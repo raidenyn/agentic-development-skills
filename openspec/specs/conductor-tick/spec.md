@@ -765,7 +765,9 @@ A board owned by another account SHALL be found through its repositories: as a b
 - **THEN** the command conducts it and reports that timer and webhook ticks will not find it until the agent can reach a repository of the board's owner
 
 ### Requirement: Project of a repository
-The tick SHALL find the T3 project folder of a repository without reading T3's internals. It SHALL keep the folder in the store entry `project-conductor/project/<repo>` and verify it in code before use: the folder exists, its `origin` remote names the repository, and `t3 thread list --project <folder>` succeeds. Only when the entry is missing or fails this check SHALL one helper turn on `model.switch` list the projects with `t3_project_list`, following every page, in this server's keeper folder: the store entry `project-conductor/keeper` (`{ folder }`), written by `install --project <folder>` and defaulting to the folder `install` runs in, which code verifies the same way (the folder exists and `t3 thread list --project <folder>` succeeds). With no verified keeper folder the tick SHALL run no listing turn and SHALL report the gap "no keeper project" for every repository without a verified entry, the remedy being `install --project <folder>`; with an unresolved `model.switch` it SHALL report the gap "no switch model" for such a repository instead; both are gaps of that repository, mapped like `none` and `several`; code SHALL verify each project it names for the repository in the same way before writing the entry. The outcome SHALL be exactly one folder, none, or several, and preflight maps none and several to its gaps. A tick whose repositories all have a verified entry SHALL start no model for this.
+The tick SHALL find the T3 project folder of a repository without reading T3's internals. It SHALL keep the folder in the store entry `project-conductor/project/<repo>` and verify it in code before use: the folder exists, its `origin` remote names the repository, and `t3 thread list --project <folder>` succeeds. Only when the entry is missing or fails this check, and no remembered miss holds, SHALL one helper turn on `model.switch` list the projects with `t3_project_list`, following every page, in this server's keeper folder: the store entry `project-conductor/keeper` (`{ folder }`), written by `install --project <folder>` and defaulting to the folder `install` runs in, which code verifies the same way (the folder exists and `t3 thread list --project <folder>` succeeds). With no verified keeper folder the tick SHALL run no listing turn and SHALL report the gap "no keeper project" for every repository without a verified entry, the remedy being `install --project <folder>`; with an unresolved `model.switch` it SHALL report the gap "no switch model" for such a repository instead; both are gaps of that repository, mapped like `none` and `several`; code SHALL verify each project it names for the repository in the same way before writing the entry. The outcome SHALL be exactly one folder, none, or several, and preflight maps none and several to its gaps. A tick whose repositories all have a verified entry SHALL start no model for this.
+
+A listing turn that completed and whose checks left none or several SHALL be remembered in the same store entry, as `{ missedAt, named }` beside the folder the entry already held, which every later tick still checks first. For 24 hours after it, a timer or webhook tick SHALL run no listing turn for that repository and SHALL report the same gap; a hand tick SHALL list again. A turn that did not complete SHALL NOT be remembered.
 
 #### Scenario: Known project
 - **WHEN** the entry of a repository names a folder that passes the check
@@ -773,7 +775,15 @@ The tick SHALL find the T3 project folder of a repository without reading T3's i
 
 #### Scenario: Helper names a wrong folder
 - **WHEN** the helper turn names a folder whose `origin` is another repository
-- **THEN** the folder is not used, the entry is not written, and the repository has the gap "no project"
+- **THEN** the folder is not used, the entry holds no folder, and the repository has the gap "no project"
+
+#### Scenario: Project not found, next timer tick
+- **WHEN** a completed listing found no project less than 24 hours ago and a timer or webhook tick runs
+- **THEN** no helper turn runs and the repository has the gap "no project"
+
+#### Scenario: Project added later
+- **WHEN** the owner adds the project and runs `cli.mjs tick --board <url>`
+- **THEN** one helper turn lists the projects and the entry names the folder
 
 #### Scenario: Project moved
 - **WHEN** the entry's folder no longer exists

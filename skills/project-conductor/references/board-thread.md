@@ -48,6 +48,7 @@ Pick a delimiter line that the owner's text does not contain (for example `ANSWE
 - The owner asks for the run id of a task or its question: `status` gives the run id and its state. A run list holds no question text: the question is in the notice, on the issue as the agent's comment, or on the run's page in Workflows, and `answer <run id>` is the control.
 - The owner says "stop" or "carry on" about a run: `cancel <run id>` or `resume <run id>`.
 - The owner says "run one now": `tick --board <url>`.
+- The owner says they added, moved or removed a T3 project, or asks to update the project mapping: `tick --board <url>`. A hand tick lists the T3 projects again for every repository of the board that has no known project; a timer or webhook tick does so at most once a day. A known project is checked on every tick and needs no command.
 - Anything else: `status`, and let the owner choose.
 
 ## Rules
