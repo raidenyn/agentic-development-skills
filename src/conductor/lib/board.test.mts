@@ -209,7 +209,10 @@ test('readBoard reads an organization board with the organization root', async (
     [/^api graphql /, { stdout: READY_README }],
   ]);
   await readBoard(gh, 'https://github.com/orgs/o/projects/2');
-  assert.match(gh.calls[1]!, /owner: organization\(login: \$login\)/);
+  assert.equal(gh.calls.length, 3);
+  for (const call of gh.calls) assert.match(call, /owner: organization\(login: \$login\)/);
+  // The fake answers whatever is selected, so the selection the gaps depend on is asserted here.
+  assert.match(gh.calls[2]!, /\.\.\. on ProjectV2SingleSelectField \{ id name options \{ id name \} \}/);
 });
 
 test('readBoard gives a gap when option care is missing', async () => {
@@ -249,6 +252,7 @@ test('readBoard matches option names exactly, case included', async () => {
 });
 
 const NO_ACCESS_ANSWERS = [
+  'gh: Your token has not been granted the required scopes to execute this query.',
   'error: your authentication token is missing required scopes [read:project]\nTo request it, run:  gh auth refresh -s read:project',
   'GraphQL: Could not resolve to a ProjectV2 with the number 6. (user.projectV2)',
   "GraphQL: Could not resolve to a User with the login of 'raidenyn-shadow'. (user)",
