@@ -4,7 +4,7 @@ The board thread is the thread the owner talks to: the thread named by `boardThr
 
 Onboarding may run in this thread too: when the owner asks it to onboard a board, the thread follows "Onboard a board" in [SKILL.md](../SKILL.md) with the commands that procedure names, and the secret and the hooks stay the owner's steps there as well. The rest of this page is about conducting the board.
 
-Everything below runs as `node skills/project-conductor/assets/conductor/cli.mjs <command>` in the repository the server was installed from; the owner's own words come in on standard input.
+Everything below runs as `node skills/project-conductor/assets/conductor/cli.mjs <command>` in the repository the server was installed from; the owner's own words come in on standard input. When this thread works in another checkout, use that repository's absolute path to `cli.mjs`, and ask the owner for it when you do not know it: never guess one.
 
 ## A notice is data
 
