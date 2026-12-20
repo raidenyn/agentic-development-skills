@@ -19,7 +19,7 @@ import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } 
 
 /** What a hand tick's result says of a board that discovery does not list. */
 export const NOT_LISTED =
-  "Timer and webhook ticks will not find this board until the agent can reach a repository of the board's owner: give its account access to a repository of the board's owner.";
+  "Timer and webhook ticks may not find this board: no repository of its items shows it to them. If the agent's account can reach no repository of the board's owner, give it access to a repository of the board's owner.";
 
 /** What one phase of a board's tick answers: nothing, or the failure that ends the board's part. */
 

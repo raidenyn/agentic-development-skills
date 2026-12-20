@@ -144,6 +144,8 @@ model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1214#high
 - D6 step 13: hand tick `cf5f84a5274df20b5e15c93c222c7870` completed: no gap, nothing started, no claim. `#175`: `not-task`. `#31` and `#190`: `not-ready`.
 - Steps of sections 5 and 6 without a time of their own ran between the timed steps around them.
 
+Owner step left for both live boards: remove the GitHub hooks of their repositories that point at the deleted webhook triggers.
+
 ## Search
 
 Task 9.1, on the commit before this record. Each hit as `file:line` with its allowed reason.
