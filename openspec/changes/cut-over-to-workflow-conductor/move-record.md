@@ -143,3 +143,69 @@ model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1214#high
 - D6 step 12, 01:50:14: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written, on the owner's word of step 1; read back equal.
 - D6 step 13: hand tick `cf5f84a5274df20b5e15c93c222c7870` completed: no gap, nothing started, no claim. `#175`: `not-task`. `#31` and `#190`: `not-ready`.
 - Steps of sections 5 and 6 without a time of their own ran between the timed steps around them.
+
+## Search
+
+Task 9.1, on the commit before this record. Each hit as `file:line` with its allowed reason.
+
+| Hit | Reason |
+|---|---|
+| `.agents/harness/hook-runtime/lib/opencode-release.mjs:104` | unrelated: "entry line" of a metadata mapping |
+| `.agents/harness/hook-runtime/lib/opencode-release.mjs:64` | unrelated: "entry line" of a metadata mapping |
+| `.agents/harness/hooked-rules/lib/run-mark.mjs:145` | conductor stop hook's accepted old values, with their tests |
+| `.agents/harness/hooked-rules/lib/run-mark.mjs:30` | conductor stop hook's accepted old values, with their tests |
+| `.agents/harness/hooked-rules/lib/run-mark.mjs:32` | conductor stop hook's accepted old values, with their tests |
+| `.agents/harness/hooked-rules/lib/run-mark.mjs:33` | conductor stop hook's accepted old values, with their tests |
+| `README.md:15` | unrelated: the telemetry "Verify phase report" |
+| `skills/agent-harness-hook-runtime/assets/hook-runtime/lib/opencode-release.mjs:104` | unrelated: "entry line" of a metadata mapping |
+| `skills/agent-harness-hook-runtime/assets/hook-runtime/lib/opencode-release.mjs:64` | unrelated: "entry line" of a metadata mapping |
+| `skills/agent-harness-hooked-rules/SKILL.md:249` | conductor stop hook's accepted old values, with their tests |
+| `skills/agent-harness-hooked-rules/assets/hooked-rules/lib/run-mark.mjs:145` | conductor stop hook's accepted old values, with their tests |
+| `skills/agent-harness-hooked-rules/assets/hooked-rules/lib/run-mark.mjs:30` | conductor stop hook's accepted old values, with their tests |
+| `skills/agent-harness-hooked-rules/assets/hooked-rules/lib/run-mark.mjs:32` | conductor stop hook's accepted old values, with their tests |
+| `skills/agent-harness-hooked-rules/assets/hooked-rules/lib/run-mark.mjs:33` | conductor stop hook's accepted old values, with their tests |
+| `skills/agent-harness-telemetry/SKILL.md:128` | unrelated: the telemetry "Verify phase report" |
+| `skills/agent-harness-telemetry/references/events.md:71` | unrelated: the telemetry "Verify phase report" |
+| `skills/project-conductor/SKILL.md:68` | earlier version's thread |
+| `skills/project-conductor/SKILL.md:82` | earlier version's thread |
+| `skills/project-conductor/assets/conductor/lib/classify.mjs:317` | unrelated: "the phase reports it" |
+| `skills/project-conductor/assets/conductor/lib/classify.mjs:374` | unrelated: "the phase reports it" |
+| `skills/project-conductor/references/onboarding-github.md:107` | earlier version's thread |
+| `skills/project-conductor/references/onboarding-github.md:78` | earlier version's thread |
+| `skills/project-conductor/references/onboarding-github.md:84` | earlier version's thread |
+| `skills/task-run/SKILL.md:28` | mapping sentence of task-run |
+| `skills/task-run/SKILL.md:38` | the sentence that forbids a watch |
+| `src/conductor/lib/classify.mts:332` | unrelated: "the phase reports it" |
+| `src/conductor/lib/classify.mts:401` | unrelated: "the phase reports it" |
+| `src/conductor/lib/hooks.test.mts:91` | earlier version's thread |
+| `src/conductor/lib/preflight.test.mts:26` | earlier version's thread |
+| `src/conductor/tick.test.mts:158` | earlier version's thread |
+| `src/hook-runtime/lib/opencode-release.mts:103` | unrelated: "entry line" of a metadata mapping |
+| `src/hook-runtime/lib/opencode-release.mts:63` | unrelated: "entry line" of a metadata mapping |
+| `src/hooked-rules/conductor-stop.test.mts:189` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/foreground.test.mts:130` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/foreground.test.mts:93` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/run-mark.mts:145` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/run-mark.mts:30` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/run-mark.mts:32` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/run-mark.mts:33` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/run-mark.test.mts:126` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/run-mark.types.mts:5` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/run-mark.types.mts:7` | conductor stop hook's accepted old values, with their tests |
+| `src/hooked-rules/lib/run-mark.types.mts:8` | conductor stop hook's accepted old values, with their tests |
+| `tests/integrations/hooked-rules/worktree.test.mts:120` | conductor stop hook's accepted old values, with their tests |
+| `tests/integrations/project-conductor/onboarding.test.mts:169` | test that checks the term is absent or unused |
+| `tests/integrations/project-conductor/onboarding.test.mts:172` | test that checks the term is absent or unused |
+| `tests/integrations/project-conductor/onboarding.test.mts:177` | test that checks the term is absent or unused |
+| `tests/integrations/project-conductor/onboarding.test.mts:178` | test that checks the term is absent or unused |
+| `tests/integrations/project-conductor/onboarding.test.mts:2` | test that checks the term is absent or unused |
+| `tests/integrations/task-run/workflow-run.test.mts:373` | test that checks the term is absent or unused |
+| `tests/integrations/task-run/workflow-run.test.mts:386` | test that checks the term is absent or unused |
+| `tests/integrations/task-run/workflow-run.test.mts:64` | test that checks the term is absent or unused |
+| `tests/integrations/task-run/workflow-run.test.mts:67` | test that checks the term is absent or unused |
+| `tests/integrations/task-run/workflow-run.test.mts:71` | test that checks the term is absent or unused |
+| `tests/integrations/task-run/workflow-run.test.mts:92` | test that checks the term is absent or unused |
+| `tests/integrations/task-run/workflow-run.test.mts:94` | test that checks the term is absent or unused |
+| `tests/integrations/task-run/workflow-run.test.mts:98` | test that checks the term is absent or unused |
+
+Task 9.2, trial archive in a scratch copy: `openspec archive cut-over-to-workflow-conductor --yes` retired `conductor-wake` and `conductor-triggers`; `openspec validate --specs`: 32 passed, 0 failed. The same search over the archived `openspec/specs/` finds only: the stop hook's accepted values (`conductor-phase-stop`, quoted by `hooked-rules-delivery`); sentences on an earlier version's thread or instruction (`board-onboarding` 249 and 306, `task-run-thread` 776); the scenario names "Board names a conductor thread", "Repository of a board that names a conductor thread" and "Compacted conductor thread gets a pull request wake"; the mapping sentence, the "calls no `watch_pull_request`" and the term ban of `task-run-thread`; and "Verify phase report" in the telemetry and harness event specs.
