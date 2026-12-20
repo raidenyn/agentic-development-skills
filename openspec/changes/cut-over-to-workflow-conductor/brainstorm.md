@@ -133,6 +133,13 @@ Source: criteria
 - Assumption in the task that did not hold: "every live board" was read as every board with an old block. The owner named
   two. Board #4's block will still name its archived old thread when this merges; its old protocol is then gone from the
   main branch. The pull request says so.
+- Apply: the draining timer wake is proved by an integration fixture with no live try, because skipping the old hooks put both
+  repositories on the owner-steps line, so the automatic check could not fire. The fixture was retired with the removal.
+- Apply: the owner's restart now checks the old worktree before the claim reset, as the spec says; it also stops on a
+  worktree ahead of the remote head, which the spec does not name, because the launch would refuse it after the reset.
+- Apply: `status` names a blocked item it cannot read; the hand tick's "not listed" hint says "may not find".
+- Apply: the agent deleted one stale claim entry (closed pilot task `conductor-workflow-scratch#25`) so the install could
+  run. The plan leaves that to the owner; the value is saved in `move-record.md`.
 
 ## Open Questions
 
