@@ -113,3 +113,30 @@ model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
 - D6 step 11: trigger check (read-only): 10 minute timer and webhook trigger (`issues`, `pull_request`) installed. For all three repositories "this server cannot read its hooks", so each is an owner step (`register-hook`, then `--confirmed`). None is confirmed yet, `agentic-development-skills` included, which the plan had expected as confirmed. The owner was given the command and chose no hook before activation.
 - D6 step 12, 01:27:43: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written on the owner's word ("Activate it yourself"); read back equal.
 - D6 step 13: hand tick `a3f41775f4fcac03114324f362e01b03` and first timer tick `073558b89c8f7e323ca77d586007b72d` completed: nothing started, no run or claim; one gap, `raidenyn/server-config` has no T3 project.
+
+## 6 Move of board #6 (`https://github.com/users/raidenyn/projects/6`, 2026-12-20)
+
+Old block, saved in full:
+
+```text
+conductor: 7e87be6f-9e5e-46b0-877f-fab7eb06f402
+maxParallel: 2
+reviewRounds: 5
+reconcileMinutes: 30
+maxAttempts: 2
+model.plan: claudeAgent/claude-opus-5-5#medium
+model.review: claudeAgent/claude-fable-5-2#medium
+model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1214#high
+```
+
+- D6 step 1: the owner gave the go, with a new board thread and the switch model of board #5. The owner was told #175 is Ready and chose "let #175 start".
+- Before the hold, about 01:47: `#31` set to Backlog, `#190` unassigned and set to In review. Reads: #31 `Backlog`; #190 `assignees: []`, `In review`. #175 `Ready`, no assignee.
+- D6 step 2: fields `Run phase`, `Attempt`, `Run thread` exist; `cli.mjs check` exits 0; no open item claimed. Old thread `7e87be6f-9e5e-46b0-877f-fab7eb06f402`: settled, run 283 completed, nothing queued. Every open issue but #175 has a key line. #175 has no milestone, so no key can be given and it is not a task.
+- D6 step 3, 01:48:29: `conductor: held` written; read back equal.
+- D6 step 5: deleted `scheduled-task:67ee08af-9a2e-4292-aeea-6181540d3050` (webhook) and `scheduled-task:66f2e1ce-0fc3-49e7-942d-5a378dfd309d` (timer), both already disabled.
+- D6 steps 6 to 8: no queued or running turn; `list_scheduled_tasks` returns none for the project.
+- D6 step 9, 01:48:53: `boardThread: mcp:9cb09ccc-99a6-450d-9f20-6f6bc6d5ecbf` ("Board: unattended-task-runs (project-conductor)") and `model.switch: claudeAgent/claude-haiku-5-5#low` added, still `held`; read back equal.
+- D6 step 10: smoke run `settings`, `store`, `turn`, `same thread` all `ok`.
+- D6 step 11: trigger check (read-only): 10 minute timer and webhook trigger installed. `raidenyn/agentic-development-skills` and `raidenyn/superspec`: "this server cannot read its hooks", both owner steps, not confirmed.
+- D6 step 12, 01:50:14: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written; read back equal.
+- D6 step 13: hand tick `cf5f84a5274df20b5e15c93c222c7870` completed: no gap, nothing started, no claim. `#175`: `not-task`. `#31` and `#190`: `not-ready`.

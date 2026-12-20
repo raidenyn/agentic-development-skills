@@ -46,9 +46,9 @@ its time and the read that proves it. The record never holds the hook URL's toke
 
 ## 6. Board #6
 
-- [ ] 6.1 Ask the owner for the go and the board thread, right before the move; then set #31 to Backlog, unassign #190 and set it to In review, as the owner decided
-- [ ] 6.2 Move `https://github.com/users/raidenyn/projects/6` by design D6, steps 1 to 13
-- [ ] 6.3 The trigger check and the first tick are recorded as in 5.3 and 5.4
+- [x] 6.1 Ask the owner for the go and the board thread, right before the move; then set #31 to Backlog, unassign #190 and set it to In review, as the owner decided
+- [x] 6.2 Move `https://github.com/users/raidenyn/projects/6` by design D6, steps 1 to 13
+- [x] 6.3 The trigger check and the first tick are recorded as in 5.3 and 5.4
 - [ ] 6.4 The owner confirms the records of both boards
 
 ## 7. Remove the old conductor from `project-conductor`
