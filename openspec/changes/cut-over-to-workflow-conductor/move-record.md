@@ -104,9 +104,10 @@ model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
 ```
 
 - D6 step 1: the owner gave the go, chose a new board thread and `model.switch: claudeAgent/claude-haiku-5-5#low`. Repositories: `raidenyn/agentic-development-skills`, `raidenyn/line-mcp`, `raidenyn/server-config`.
-- D6 step 2: the three run fields exist; all 9 open issues carry a key line; `cli.mjs check` exits 0; no item was Ready or In progress, and no open item was claimed. Old thread `fc3e6c31-53c0-48a8-9a7c-fbbfe00a094e`: settled, last run 163 completed.
+- D6 step 2: the three run fields exist; all 9 open issues carry a key line; `cli.mjs check` exits 0; no item was Ready or In progress, and no open item was claimed. T3 projects exist for `agentic-development-skills` and `line-mcp`, none for `server-config`. Old thread `fc3e6c31-53c0-48a8-9a7c-fbbfe00a094e`: settled, last run 163 completed.
 - D6 step 3, 01:10:05: `conductor: held` written; read back equal.
 - D6 step 5: deleted `scheduled-task:cb3b549c-fb46-4657-8fdf-98e934495240` (webhook) and `scheduled-task:31eb5539-62bd-464d-ad1c-b3350f28b474` (timer), both already disabled.
+- **Deviation, D6 step 4:** no claim read between the hold and the delete. The read after the delete (step 7) is the one below: every board item, with its assignees and "Run thread", equals the snapshot taken before the hold, in which no open item was claimed.
 - D6 steps 6 to 8: no queued or running turn in the old thread; no scheduled task left bound to it; the board's items unchanged.
 - D6 step 9: `boardThread: mcp:c60ec0bf-739b-4eb6-9d2e-a1748ec15880` ("Board: agent-harness (project-conductor)", created by the agent) and `model.switch` added, still `held`; read back equal.
 - D6 step 10, 01:10:25: smoke run `settings`, `store`, `turn`, `same thread` all `ok`, exit 0.
@@ -131,12 +132,14 @@ model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1214#high
 
 - D6 step 1: the owner gave the go, with a new board thread and the switch model of board #5. The owner was told #175 is Ready and chose "let #175 start".
 - Before the hold, about 01:47: `#31` set to Backlog, `#190` unassigned and set to In review. Reads: #31 `Backlog`; #190 `assignees: []`, `In review`. #175 `Ready`, no assignee.
-- D6 step 2: fields `Run phase`, `Attempt`, `Run thread` exist; `cli.mjs check` exits 0; no open item claimed. Old thread `7e87be6f-9e5e-46b0-877f-fab7eb06f402`: settled, run 283 completed, nothing queued. Every open issue but #175 has a key line. #175 has no milestone, so no key can be given and it is not a task.
+- D6 step 2: fields `Run phase`, `Attempt`, `Run thread` exist; `cli.mjs check` exits 0; no open item claimed. T3 projects exist for `agentic-development-skills` and `superspec`. Old thread `7e87be6f-9e5e-46b0-877f-fab7eb06f402`: settled, run 283 completed, nothing queued. Every open issue but #175 has a key line. #175 has no milestone, so no key can be given and it is not a task.
 - D6 step 3, 01:48:29: `conductor: held` written; read back equal.
 - D6 step 5: deleted `scheduled-task:67ee08af-9a2e-4292-aeea-6181540d3050` (webhook) and `scheduled-task:66f2e1ce-0fc3-49e7-942d-5a378dfd309d` (timer), both already disabled.
+- **Deviation, D6 steps 4 and 7:** the board was not read again between the hold and the activation. What stands in for it: the snapshot taken just before the hold showed no open item claimed, and the old thread's last run ended 2026-12-15 with nothing queued, so no wake of it could claim in between. The first tick (step 13) found no claim.
 - D6 steps 6 to 8: no queued or running turn; `list_scheduled_tasks` returns none for the project.
 - D6 step 9, 01:48:53: `boardThread: mcp:9cb09ccc-99a6-450d-9f20-6f6bc6d5ecbf` ("Board: unattended-task-runs (project-conductor)") and `model.switch: claudeAgent/claude-haiku-5-5#low` added, still `held`; read back equal.
-- D6 step 10: smoke run `settings`, `store`, `turn`, `same thread` all `ok`.
-- D6 step 11: trigger check (read-only): 10 minute timer and webhook trigger installed. `raidenyn/agentic-development-skills` and `raidenyn/superspec`: "this server cannot read its hooks", both owner steps, not confirmed.
-- D6 step 12, 01:50:14: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written; read back equal.
+- D6 step 10: smoke run `settings`, `store`, `turn`, `same thread` all `ok`, exit 0.
+- D6 step 11: trigger check (read-only): 10 minute timer and webhook trigger (`issues`, `pull_request`) installed. `raidenyn/agentic-development-skills` and `raidenyn/superspec`: "this server cannot read its hooks", both owner steps, not confirmed. **Deviation:** the board was activated with neither hook. The owner's go said the agent runs the whole move, activation included, with no further questions; the hooks were not offered separately for this board.
+- D6 step 12, 01:50:14: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written, on the owner's word of step 1; read back equal.
 - D6 step 13: hand tick `cf5f84a5274df20b5e15c93c222c7870` completed: no gap, nothing started, no claim. `#175`: `not-task`. `#31` and `#190`: `not-ready`.
+- Steps of sections 5 and 6 without a time of their own ran between the timed steps around them.
