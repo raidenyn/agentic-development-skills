@@ -93,6 +93,8 @@ async function heldMiss(store: Store, repo: string, now: Date): Promise<Miss | n
 function* rememberMiss(ctx: TickCtx, subject: string, repo: string, named: string[]): Generator<Op, Miss, unknown> {
   yield* attempt(`${subject} miss`, async (io) => {
     const old = (await io.store.get(projectKey(repo))) as { folder?: unknown } | null;
+    // A failed read may hide a folder: write nothing, and the next tick lists again.
+    if (isFailure(old)) return old;
     const folder = typeof old?.folder === 'string' ? { folder: old.folder } : {};
     return io.store.put(projectKey(repo), { ...folder, missedAt: ctx.deps.now().toISOString(), named });
   });
