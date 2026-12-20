@@ -17,7 +17,7 @@ import type {
 const PROJECT_PREFIX = 'project-conductor/project/';
 /** How long a listing that named no single project stands before a timer or webhook tick lists again. */
 const MISS_HOLDS_MS = 24 * 60 * 60 * 1000;
-const RELIST = 'The conductor lists the projects again after a day, or at once on `cli.mjs tick --board <url>`.';
+const RELIST = 'To list the projects again at once, run `cli.mjs tick --board <url>`.';
 /** The remedy of the listing turn's two missing prerequisites. */
 const KEEPER_REMEDY =
   'Run `cli.mjs install --project <folder>` with the T3 project of this repository, or open that folder in T3 Code and run it again.';
@@ -86,13 +86,16 @@ async function heldMiss(store: Store, repo: string, now: Date): Promise<Miss | n
 }
 
 /**
- * Remembers a completed listing that named no single project, so the next ticks start no model for it. A store that
- * does not take the entry only means the next tick lists again.
+ * Remembers a completed listing that named no single project, so the next ticks start no model for it. A folder the
+ * entry already holds is kept, since a check can fail for a moment. A store that does not take the entry only means
+ * the next tick lists again.
  */
 function* rememberMiss(ctx: TickCtx, subject: string, repo: string, named: string[]): Generator<Op, Miss, unknown> {
-  yield* attempt(`${subject} miss`, (io) =>
-    io.store.put(projectKey(repo), { missedAt: ctx.deps.now().toISOString(), named }),
-  );
+  yield* attempt(`${subject} miss`, async (io) => {
+    const old = (await io.store.get(projectKey(repo))) as { folder?: unknown } | null;
+    const folder = typeof old?.folder === 'string' ? { folder: old.folder } : {};
+    return io.store.put(projectKey(repo), { ...folder, missedAt: ctx.deps.now().toISOString(), named });
+  });
   return named.length > 1 ? { gap: 'several projects', named } : { gap: 'no project' };
 }
 

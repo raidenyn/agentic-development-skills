@@ -286,3 +286,13 @@ test('A failed listing is not remembered', async () => {
   await driveScript(w, projectOf(await ctxOf(w), REPO), { agent: failed });
   assert.equal(w.store.values.has(projectKey(REPO)), false);
 });
+
+test('A remembered miss keeps the known folder, which is used again as soon as it passes the check', async () => {
+  const w = world();
+  w.store.values.set(projectKey(REPO), { folder: '/work/r' });
+  gitByFolder(w, { '/keeper': 'https://github.com/raidenyn-shadow/conductor-workflow-scratch.git' });
+  await driveScript(w, projectOf(await ctxOf(w), REPO), { agent: LISTED_NOTHING });
+  gitByFolder(w, { '/work/r': 'https://github.com/raidenyn-shadow/conductor-workflow-scratch.git' });
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  assert.deepEqual(done.value, { folder: '/work/r' });
+});
