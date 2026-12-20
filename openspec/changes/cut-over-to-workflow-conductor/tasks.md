@@ -39,10 +39,10 @@ its time and the read that proves it. The record never holds the hook URL's toke
 
 ## 5. Board #5
 
-- [ ] 5.1 Ask the owner for the go and the board thread, right before the move
-- [ ] 5.2 Move `https://github.com/users/raidenyn/projects/5` by design D6, steps 1 to 13
-- [ ] 5.3 The trigger check of every repository of the board is recorded, with the events `issues` and `pull_request`; a hook that is still an owner step is named
-- [ ] 5.4 The first tick that conducts the board is recorded: the task it started, or that it found nothing to do
+- [x] 5.1 Ask the owner for the go and the board thread, right before the move
+- [x] 5.2 Move `https://github.com/users/raidenyn/projects/5` by design D6, steps 1 to 13
+- [x] 5.3 The trigger check of every repository of the board is recorded, with the events `issues` and `pull_request`; a hook that is still an owner step is named
+- [x] 5.4 The first tick that conducts the board is recorded: the task it started, or that it found nothing to do
 
 ## 6. Board #6
 

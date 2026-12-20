@@ -87,3 +87,29 @@ Changes made (undo at 4.7):
 - The old conductor's dead hook: neither scratch repository has any hook, so there was nothing to delete.
 - Old thread renamed back to `project-conductor https://github.com/users/raidenyn-shadow/projects/5` and settled.
 - The board stays with `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3`.
+
+## 5 Move of board #5 (`https://github.com/users/raidenyn/projects/5`, 2026-12-20)
+
+Old block, saved in full:
+
+```text
+conductor: fc3e6c31-53c0-48a8-9a7c-fbbfe00a094e
+maxParallel: 2
+reviewRounds: 5
+reconcileMinutes: 30
+maxAttempts: 2
+model.plan: claudeAgent/claude-opus-5-5#medium
+model.review: claudeAgent/claude-opus-5-5#medium
+model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+```
+
+- D6 step 1: the owner gave the go, chose a new board thread and `model.switch: claudeAgent/claude-haiku-5-5#low`. Repositories: `raidenyn/agentic-development-skills`, `raidenyn/line-mcp`, `raidenyn/server-config`.
+- D6 step 2: the three run fields exist; all 9 open issues carry a key line; `cli.mjs check` exits 0; no item was Ready or In progress, and no open item was claimed. Old thread `fc3e6c31-53c0-48a8-9a7c-fbbfe00a094e`: settled, last run 163 completed.
+- D6 step 3, 01:10:05: `conductor: held` written; read back equal.
+- D6 step 5: deleted `scheduled-task:cb3b549c-fb46-4657-8fdf-98e934495240` (webhook) and `scheduled-task:31eb5539-62bd-464d-ad1c-b3350f28b474` (timer), both already disabled.
+- D6 steps 6 to 8: no queued or running turn in the old thread; no scheduled task left bound to it; the board's items unchanged.
+- D6 step 9: `boardThread: mcp:c60ec0bf-739b-4eb6-9d2e-a1748ec15880` ("Board: agent-harness (project-conductor)", created by the agent) and `model.switch` added, still `held`; read back equal.
+- D6 step 10, 01:10:25: smoke run `settings`, `store`, `turn`, `same thread` all `ok`, exit 0.
+- D6 step 11: trigger check (read-only): 10 minute timer and webhook trigger (`issues`, `pull_request`) installed. For all three repositories "this server cannot read its hooks", so each is an owner step (`register-hook`, then `--confirmed`). None is confirmed yet, `agentic-development-skills` included, which the plan had expected as confirmed. The owner was given the command and chose no hook before activation.
+- D6 step 12, 01:27:43: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written on the owner's word ("Activate it yourself"); read back equal.
+- D6 step 13: hand tick `a3f41775f4fcac03114324f362e01b03` and first timer tick `073558b89c8f7e323ca77d586007b72d` completed: nothing started, no run or claim; one gap, `raidenyn/server-config` has no T3 project.
