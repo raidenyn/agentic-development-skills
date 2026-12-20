@@ -36,7 +36,7 @@ Record a [review refresh](../SKILL.md#review-refresh) with this command, in phas
 
 ```bash
 refreshed='<Review model>'; mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
-jq --arg model "$refreshed" 'if .phase != "plan" or .handoff == "plan-reported" or .handoff == "step-done" then error("no refresh in this phase") else . end
+jq --arg model "$refreshed" 'if .phase != "plan" or .handoff == "step-done" then error("no refresh in this phase") else . end
   | .reviewModel = (if $model == "none" then null else $model end)' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
 ```
 

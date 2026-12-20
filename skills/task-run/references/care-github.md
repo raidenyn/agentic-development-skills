@@ -10,7 +10,7 @@ The fixes, the ready gate, the head review and auto-merge are the schema's: foll
 gh pr list --repo <repo> --head <branch> --state all --json number,state,isDraft,isCrossRepository,closingIssuesReferences,body
 ```
 
-Keep the pull requests that are not cross-repository and whose `closingIssuesReferences` hold the task's issue. The one open match is the task's pull request; with none open, it is the merged or closed one the care message names. A failed lookup is retried once; a second failure, or several open matches, returns `question` ([Ask the owner](../SKILL.md#ask-the-owner): "look it up again"), so a fix is never dropped silently.
+Keep the pull requests that are not cross-repository and whose `closingIssuesReferences` hold the task's issue. The one open match is the task's pull request; with none open, it is the merged or closed one the care message names, or, in a turn with no care message, the merged or closed one whose head commit (`gh pr view <n> --repo <repo> --json headRefOid`) the branch holds. A failed lookup is retried once; a second failure, or several open matches, returns `question` ([Ask the owner](../SKILL.md#ask-the-owner): "look it up again"), so a fix is never dropped silently.
 
 ### Merged or closed
 
