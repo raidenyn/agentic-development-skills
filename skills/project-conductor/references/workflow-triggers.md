@@ -1,6 +1,6 @@
 # Workflow triggers: the timer and the webhook
 
-For a board whose settings block names this server, the timer and the webhook are the server's, not a thread's: one timer every 10 minutes and one `github` webhook serve every board the server conducts. Their commands are the owner's, run in a terminal, and never in a thread: the hook URL holds the hook's token. A live board that names a conductor thread keeps its own two triggers, as [triggers-github.md](triggers-github.md) says.
+For a board whose settings block names this server, the timer and the webhook are the server's, not a thread's: one timer every 10 minutes and one `github` webhook serve every board the server conducts. Their commands are the owner's, run in a terminal, and never in a thread: the hook URL holds the hook's token.
 
 Everything below runs as `node skills/project-conductor/assets/conductor/cli.mjs <command>`. The placeholders are `<board URL>`, `<repo>` as `<owner>/<name>`, `<origin>` as `https://…`, and `<dir>` for a workflows folder that is not the default.
 
@@ -32,7 +32,7 @@ Any refusal ends that run `skipped` and reads no board. Every delivery is record
 
 ## Register the hook
 
-`register-hook --board <board URL> <repo> --origin <origin>` registers this server's tick hook for one repository of one board. Before each write it reads fresh that the board names this server, or is held (`conductor: held`) while onboarding prepares it, and holds an item of the repository, and otherwise writes nothing, so a repository of a board still conducted by a thread is never touched.
+`register-hook --board <board URL> <repo> --origin <origin>` registers this server's tick hook for one repository of one board. Before each write it reads fresh that the board names this server, or is held (`conductor: held`) while onboarding prepares it, and holds an item of the repository, and otherwise writes nothing.
 
 - **Admin first.** It reads the agent's admin permission of the repository. Without it GitHub answers 404 even for a repository the agent owns, and the token then lacks the scope `admin:repo_hook`: give the owner `gh auth refresh -h github.com -s admin:repo_hook` and the owner steps below.
 - **With admin,** it reuses the hook whose `config.url` equals the full intended URL, the recorded origin and this server's hook path from `t3 workflow hooks --json`, and updates its events, content type or active flag when they differ. It sets that hook's secret on every run, so a replaced secret reaches the hook. With no such hook it creates one with the secret, content type `json` and the events `issues` and `pull_request`. It reads the hook back.

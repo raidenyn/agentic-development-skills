@@ -663,3 +663,26 @@ describe('a cancelled restart run', () => {
 
 /** The thread a restart's first turn returns; unused here but kept beside the world's shape. */
 const _shown: Partial<ShownThread> = {};
+
+describe('the pull requests of a care restart', () => {
+  it('passes a care restart whose branch has an open and a closed pull request', async () => {
+    const w = claimState(runWorld(), 'care');
+    w.runs.push(thisRun());
+    addPr(w, 'CLOSED');
+    addPr(w);
+    const proof = await proveRestart(w.deps, ioOf(w), restartPayload({ resume: 'care' }), RUN_ID);
+    assert.equal(proof.ok, true);
+  });
+
+  it('does not stand for the claimed branch’s open pull request in care', async () => {
+    const w = claimState(runWorld(), 'care');
+    w.runs.push(thisRun());
+    addPr(w);
+    Object.assign(w.state.prs.at(-1)!, { headRepository: 'fork/r', isCrossRepository: true, closes: false });
+    w.state.item.issue.linkedBranches = [BRANCH];
+    assert.match(
+      refused(await proveRestart(w.deps, ioOf(w), restartPayload({ resume: 'care' }), RUN_ID)),
+      /care and the branch has no open pull request/,
+    );
+  });
+});

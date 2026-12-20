@@ -340,3 +340,24 @@ test('Minor 5: a parked task in Run phase care resumes in care in the status tex
   );
   assert.match(text, /- raidenyn-shadow\/conductor-workflow-scratch#7 attempt 1: no iPhone; resumes in care/);
 });
+
+test('a parked question with CRLF line ends lists its reason', async () => {
+  const w = world();
+  comments(w.s, PARKED.replaceAll('\n', '\r\n'));
+  assert.equal((await parked(w))[0]?.reason, 'no iPhone is reachable');
+});
+
+test('an item whose comments or cut labels cannot be read is never listed as parked', async () => {
+  const w = world();
+  comments(w.s, PARKED);
+  const read = await readOf(w);
+  const gh = w.deps.gh;
+  w.deps.gh = async () => ({ code: 1, stdout: '', stderr: 'HTTP 502', timedOut: false });
+  const failing = {
+    ...w.deps,
+    gh: ((args, opts) => (args[1] === 'user' ? gh(args, opts) : w.deps.gh(args, opts))) as Deps['gh'],
+  };
+  assert.deepEqual((await parkedItems(failing, read, w.io)).parked, []);
+  read.items[0]!.content.labels = { totalCount: 3, nodes: [{ name: 'blocked' }] };
+  assert.deepEqual((await parkedItems(failing, read, w.io)).parked, []);
+});

@@ -22,7 +22,7 @@ Without a mark, ask in the thread plainly and wait. `<repo>` and `<issue>` are t
    When the post fails, say in the thread that the issue has no question, and skip steps 3 and 4: no label without the question. Still write the mark, starting its `question` with `(not posted to the issue) `, and ask.
 
    A question asked in the entry or in care records the pull request number in its issue comment and in its brainstorm entry, so the answer turn reads it before the pull request lookup.
-3. **Make sure the label exists**, as the conductor does in [The label `blocked`](../../project-conductor/references/run-github.md#the-label-blocked):
+3. **Make sure the label `blocked` exists** (the name matches without regard to case):
 
    ```bash
    gh api repos/<repo>/labels/blocked --jq .name > <work>/label.txt 2> <work>/label.err; echo "exit $?"

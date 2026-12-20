@@ -80,7 +80,7 @@
     {
       "name": "project-conductor",
       "source": "./skills/project-conductor",
-      "description": "Prepare a GitHub Project board and its repository for unattended task runs, and run one wake: start Ready tasks, handle phase reports and switch a task thread's model.",
+      "description": "Prepare a GitHub Project board and its repositories for unattended task runs: onboard the board, check its triggers, register a repository's webhook, and, from the board thread, give the board status, tick it, start a task, answer a question, cancel, resume or restart.",
       "category": "development",
       "tags": [
         "github-projects",

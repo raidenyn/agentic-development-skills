@@ -409,10 +409,38 @@ function* gateStopRefusal(read: ItemRead, tag: string): Generator<Op, string | n
   return effective === null ? null : stopCodeRefusal(effective, judged.run.status);
 }
 
+/** The claim's facts the gate judged beside Status, the assignees and the stop code, as one comparable text. */
+function gateFacts(item: BoardItem): string {
+  const open = item.content.blockedBy.nodes.filter((node) => node.state === 'OPEN').map((node) => node.number);
+  const key = (item.content.body.split('\n')[0] ?? '').replace(/\r$/, '');
+  const thread = (item.runThread?.text ?? '').trim();
+  return JSON.stringify([item.isArchived, thread, item.phase?.name ?? null, key, open.sort()]);
+}
+
+/** Whether a fact of the claim changed since the board read; a `blocked` another writer added counts too. */
+function changedSinceRead(before: BoardItem, fresh: BoardItem): boolean {
+  return gateFacts(before) !== gateFacts(fresh) || (hasBlocked(fresh) && !hasBlocked(before));
+}
+
 /**
- * Step 1: the label `blocked`. A fresh restart of a dead item judges the thread again first, so a thread that works
- * again is never interrupted; an automatic restart rechecks Status and the stop code; the label is written once the
- * claim still holds.
+ * The automatic restart's recheck right before its first write: Status, the facts of the board read, the stop code
+ * and the thread's own activity. A refusal throws, and nothing is written.
+ */
+async function checkGateFacts(ctx: TickCtx, io: Io, read: ItemRead, fresh: BoardItem): Promise<void> {
+  if (fresh.status?.name !== 'In progress') {
+    throw new CommandError(`Status is ${fresh.status?.name ?? 'unset'}, not In progress`);
+  }
+  if (changedSinceRead(read.item, fresh)) throw new CommandError(CHANGED);
+  const refused = await freshStopRefusal(io.store, read);
+  if (refused !== null) throw new CommandError(refused);
+  if (await worksAgain(ctx, read, fresh)) {
+    throw new CommandError('the thread works again, so the restart is not made');
+  }
+}
+
+/**
+ * Step 1: the label `blocked`. An automatic restart first rechecks what it judged, so a claim that changed or a thread
+ * that works again is never touched; the label is written once the claim still holds.
  */
 function* addBlockedStep(run: Run, by: 'gate' | 'owner'): Generator<Op, string | null, unknown> {
   const { ctx, read, tag } = run;
@@ -422,16 +450,7 @@ function* addBlockedStep(run: Run, by: 'gate' | 'owner'): Generator<Op, string |
   const value = yield* attemptOp<string | null>(`${tag} step1`, async (io) => {
     const fresh = await freshItem(ctx, read);
     if (!assignedTo(fresh, read.agent) || fresh.content.state !== 'OPEN') throw new CommandError(CHANGED);
-    if (by === 'gate' && fresh.status?.name !== 'In progress') {
-      throw new CommandError(`Status is ${fresh.status?.name ?? 'unset'}, not In progress`);
-    }
-    if (by === 'gate') {
-      const refused = await freshStopRefusal(io.store, read);
-      if (refused !== null) throw new CommandError(refused);
-    }
-    if (by === 'gate' && (await worksAgain(ctx, read, fresh))) {
-      throw new CommandError('the thread works again, so the restart is not made');
-    }
+    if (by === 'gate') await checkGateFacts(ctx, io, read, fresh);
     await ensureBlocked(ctx.deps, repo);
     await addLabel(ctx.deps, repo, issue, BLOCKED);
     await readBack(ctx.deps.gh, itemRef(ctx, item), hasBlocked, 'blocked');
@@ -1560,6 +1579,8 @@ function phaseUsable(item: BoardItem): string | null {
 /** The gate's step 6: the preconditions a restart may not go on without, or null when they all hold. */
 function preconditions(read: ItemRead, item: BoardItem): string | null {
   if (item.attempt === null) return 'Attempt is empty';
+  const attempt = item.attempt.number ?? Number.NaN;
+  if (!Number.isInteger(attempt) || attempt < 1) return 'Attempt is not a positive whole number';
   if (!assignedTo(item, read.agent)) return 'the agent is not assigned';
   if (item.status?.name !== 'In progress') return `Status is ${item.status?.name ?? 'unset'}, not In progress`;
   const phase = phaseUsable(item);

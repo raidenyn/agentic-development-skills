@@ -1,16 +1,10 @@
 // The documented fences of a skill's reference page, run in a temp folder with a stub `gh` first on
-// PATH. `DOC` is the conductor's run-github page, `fenceStartingWith` returns a fence body unchanged,
+// PATH. `fenceStartingWith` returns a fence body unchanged,
 // and `runFence` fills one and reports what it printed and which `gh` calls it made.
 import { execFile } from 'node:child_process';
 import { chmod, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { tempDir } from './temp.mts';
-
-const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-
-/** The absolute path of the conductor's run-github reference page. */
-export const DOC = path.join(ROOT, 'skills', 'project-conductor', 'references', 'run-github.md');
 
 /** The body of the fenced block in `lang` that starts with the given line, unchanged. */
 export function fenceStartingWith(doc: string, first: string, lang = 'bash'): string {

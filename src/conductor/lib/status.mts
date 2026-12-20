@@ -359,7 +359,8 @@ function startRows(value: unknown): { issue: string; started: boolean; reason: s
 async function labelsOf(deps: Deps, item: BoardItem): Promise<string[] | null> {
   const labels = item.content.labels;
   if (labels.totalCount <= labels.nodes.length) return labels.nodes.map((label) => label.name);
-  return readAllLabels(deps.gh, item.content.repository.nameWithOwner, item.content.number);
+  // A failed page leaves this one item unlisted, as unreadable comments do; it never fails the whole read.
+  return readAllLabels(deps.gh, item.content.repository.nameWithOwner, item.content.number).catch(() => null);
 }
 
 const headOf = (comment: IssueComment): string => (comment.body.split('\n', 1)[0] ?? '').replace(/\r$/, '');

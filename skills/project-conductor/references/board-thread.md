@@ -12,7 +12,7 @@ A notice from a run (`templates/board-notice.md`) is sent by the conductor workf
 
 ## The board
 
-Take the board's URL from the owner's message. When the message names none, this thread's first message is the next place to look; when neither names one, ask the owner for it, and never guess. A board that names a conductor thread instead of this server is reported by `status` as not this server, and `tick` and `restart` refuse it: give the owner that report as the answer.
+Take the board's URL from the owner's message. When the message names none, this thread's first message is the next place to look; when neither names one, ask the owner for it, and never guess.
 
 ## The seven controls
 

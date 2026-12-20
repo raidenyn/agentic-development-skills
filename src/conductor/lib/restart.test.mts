@@ -2370,3 +2370,105 @@ test('Important 4: a foreign completion comment at step 13 does not suppress the
   assert.equal(report.outcome, 'finished', JSON.stringify(report));
   assert.equal(commentsOf(w).filter((c) => c.author === AGENT && c.body.startsWith(DONE_HEAD)).length, 1);
 });
+
+// ---- the gate's fact check, the attempt's form and the resume phase ----
+
+const CHANGES: [string, (item: FakeItem) => void][] = [
+  ['the issue was labelled blocked', (i) => i.issue.labels.push(BLOCKED)],
+  ['the recorded thread was replaced', (i) => (i.fields.runThread = { text: 'thread-owner' })],
+  ['the board item was archived', (i) => (i.isArchived = true)],
+  ['the Phase changed', (i) => (i.fields.phase = { name: 'Planning' })],
+  ['the task identity changed', (i) => (i.issue.body = '<!-- task: o/rfc/99 -->')],
+  ['an open blocker appeared', (i) => (i.issue.blockedBy = [{ number: 9, state: 'OPEN' }])],
+  ['the issue was closed', (i) => (i.issue.state = 'CLOSED')],
+];
+
+for (const [name, change] of CHANGES) {
+  test(`the gate writes nothing when ${name} since the board read`, async () => {
+    const w = world();
+    seed(w, [claimed()]);
+    threadIn(w, 'thread-1', KEY);
+    runIn(w);
+    keeperScript(w, []);
+    const board = await boardOf(w);
+    const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+    change(w.state.item);
+
+    await driven(w, restartGate(ctx, board.items[0]!));
+
+    assert.deepEqual(w.gh.writes(), []);
+    assert.equal(restartedRun(w), undefined);
+  });
+}
+
+for (const attempt of [0, 1.5, -1]) {
+  test(`the gate stops an item whose Attempt ${attempt} is not a positive whole number`, async () => {
+    const w = world();
+    seed(w, [claimed(ISSUE, { fields: { attempt: { number: attempt } } })]);
+    threadIn(w, 'thread-1', KEY, { archived: true });
+    keeperScript(w, []);
+    const board = await boardOf(w);
+    const ctx = ctxFor(w, board, [readOf(board, { thread: 'archived' })]);
+
+    await driven(w, restartGate(ctx, board.items[0]!));
+
+    assert.match(commentsOf(w).at(-1)?.body ?? '', /Attempt is not a positive whole number/);
+    assert.equal(restartedRun(w), undefined);
+    assert.equal(w.state.item.fields.attempt?.number, attempt);
+  });
+}
+
+test('the owner’s restart refuses a fractional board Attempt', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 1.5 } } })]);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: 'archived' })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'reported');
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a resume reads the old thread from a restart comment without a Reason line', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  threadIn(w, 'thread-0', KEY);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-0')!.archived = true;
+  });
+  const legacy = {
+    id: 901,
+    author: AGENT,
+    body: `${RESTART_HEAD}\nAttempt: 2\nPrevious thread: thread-0\n`,
+    createdAt: '2026-12-13T06:00:00Z',
+  };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [legacy];
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [legacy] })]);
+
+  await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(w.threads.get('thread-0')!.archived, true);
+  assert.equal(w.threads.get('thread-1')!.archived, false);
+});
+
+for (const [name, fields, branches, reason] of [
+  ['Run phase closeout', { runPhase: { name: 'closeout' } }, ['feat/1-task'], /Run phase is closeout/],
+  ['no claimed branch in implement', {}, [], /no claimed branch/],
+  ['two linked branches', {}, ['feat/1-a', 'feat/1-b'], /several linked branches: feat\/1-a feat\/1-b/],
+] as const) {
+  test(`the owner’s restart is refused with ${name}`, async () => {
+    const w = world();
+    seed(w, [claimed(ISSUE, { fields, issue: { linkedBranches: [...branches] } })]);
+    const board = await boardOf(w);
+    const ctx = ctxFor(w, board, [readOf(board, { thread: 'archived' })]);
+
+    const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+    assert.equal(report.outcome, 'reported');
+    assert.match(report.reason ?? '', reason);
+    assert.deepEqual(w.gh.writes(), []);
+  });
+}

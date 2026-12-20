@@ -53,11 +53,11 @@ its time and the read that proves it. The record never holds the hook URL's toke
 
 ## 7. Remove the old conductor from `project-conductor`
 
-- [ ] 7.1 Read both live blocks again: neither names an old thread. Otherwise this group does not start
-- [ ] 7.2 Write the test map of design D8, one row per test case of the nine retired files, into `test-map.md` in this folder; write a unit test for each behavior that stays and that no test proves yet, and see it pass before its old test goes
-- [ ] 7.3 Move the nine files' checks of kept files, except checks of text group 8 removes, which retire with a row in the test map; give `tests/integrations/task-run/care-auto-merge.test.mts` its own path constants; then delete `references/run-github.md`, `references/triggers-github.md`, the nine test files and the fixture of 4.6 when one was written (with its row in the test map), and take `DOC` out of `tests/support/doc-fence.mts`
-- [ ] 7.4 `skills/project-conductor/SKILL.md` shrinks to onboarding, installing the workflow and the board thread's duties; `workflow-triggers.md` and `board-thread.md` lose their sentences on a conductor thread; the description, `README.md` and `.claude-plugin/marketplace.json` follow
-- [ ] 7.5 `pnpm run check` and `node scripts/skills.mts validate` pass; commit
+- [x] 7.1 Read both live blocks again: neither names an old thread. Otherwise this group does not start
+- [x] 7.2 Write the test map of design D8, one row per test case of the nine retired files, into `test-map.md` in this folder; write a unit test for each behavior that stays and that no test proves yet, and see it pass before its old test goes
+- [x] 7.3 Move the nine files' checks of kept files, except checks of text group 8 removes, which retire with a row in the test map; give `tests/integrations/task-run/care-auto-merge.test.mts` its own path constants; then delete `references/run-github.md`, `references/triggers-github.md`, the nine test files and the fixture of 4.6 when one was written (with its row in the test map), and take `DOC` out of `tests/support/doc-fence.mts`
+- [x] 7.4 `skills/project-conductor/SKILL.md` shrinks to onboarding, installing the workflow and the board thread's duties; `workflow-triggers.md` and `board-thread.md` lose their sentences on a conductor thread; the description, `README.md` and `.claude-plugin/marketplace.json` follow
+- [x] 7.5 `pnpm run check` and `node scripts/skills.mts validate` pass; commit
 
 ## 8. Remove the conductor thread from `task-run` and the hooked rule
 

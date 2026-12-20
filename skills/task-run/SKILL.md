@@ -5,7 +5,7 @@ description: "Use when a message invokes openspec-ff-change, openspec-apply-chan
 
 # Task run
 
-A task thread runs one task of a GitHub Project board, started by the `project-conductor` with a **start instruction**, then an **apply instruction** after the model switch. The OpenSpec skill the message invokes, `openspec-ff-change` or `openspec-apply-change`, plans or implements the task by the schema and `openspec/decision-policy.md`; in a conductor run the task file is brainstorming's design approval. This skill is only the protocol around it; the instruction texts are in [Instructions](../project-conductor/references/run-github.md#instructions).
+A task thread runs one task of a GitHub Project board, started by the `project-conductor` with a **start instruction**, then an **apply instruction** after the model switch. The OpenSpec skill the message invokes, `openspec-ff-change` or `openspec-apply-change`, plans or implements the task by the schema and `openspec/decision-policy.md`; in a conductor run the task file is brainstorming's design approval. This skill is only the protocol around it.
 
 The instructions name the fields below, one per line, as `<Field>: <value>`; the planning and close instructions have the Start fields:
 
