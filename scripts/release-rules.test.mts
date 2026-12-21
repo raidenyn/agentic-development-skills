@@ -98,3 +98,55 @@ test('package.json has no lifecycle scripts and .nvmrc pins Node 26.13.1', async
   }
   assert.equal(nvmrc, '26.13.1');
 });
+
+const WORKFLOW_URL = new URL('../.github/workflows/release.yml', import.meta.url);
+const workflow = await readFile(WORKFLOW_URL, 'utf8');
+
+/** The text of one job: from its `  <name>:` line to the next job or the end. */
+function job(name: string): string {
+  const start = workflow.search(new RegExp(`^ {2}${name}:$`, 'm'));
+  assert.ok(start >= 0, `release.yml has a ${name} job`);
+  const rest = workflow.slice(start + 1);
+  const next = rest.search(/^ {2}[a-z-]+:$/m);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+/** The text of the step whose `name:` is given, up to the next step. */
+function step(text: string, name: string): string {
+  const start = text.indexOf(`- name: ${name}`);
+  assert.ok(start >= 0, `a step named "${name}"`);
+  const rest = text.slice(start + 1);
+  const next = rest.search(/^ {6}- /m);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+test('.releaserc.json builds the catalogs into _release-check and pushes nothing itself', () => {
+  const exec = pluginConfig('@semantic-release/exec') as Record<string, string>;
+  assert.match(exec.prepareCmd, /build-pages --version \$\{nextRelease\.version\} --out _release-check/);
+  for (const command of Object.values(exec)) assert.doesNotMatch(command, /git push|publish-built/);
+});
+
+test('the release job publishes the built tag after semantic-release', () => {
+  const release = job('release');
+  assert.match(release, /contents: write/);
+  const semantic = release.indexOf('pnpm exec semantic-release');
+  const built = release.indexOf('node scripts/publish-built.mts');
+  assert.ok(semantic >= 0 && built > semantic, 'publish-built runs after semantic-release');
+  assert.match(step(release, 'Publish the built tag'), /GH_TOKEN: \$\{\{ github\.token \}\}/);
+});
+
+test('the pages job copies the ref checker out of main and checks refs before the upload', () => {
+  const pages = job('pages');
+  const copy = pages.indexOf('scripts/check-refs.mts "$RUNNER_TEMP"');
+  const mainCheckout = pages.indexOf('ref: main');
+  const tagCheckout = pages.indexOf('Check out the release tag');
+  const build = pages.indexOf('Build the Pages site');
+  const check = pages.indexOf('node "$RUNNER_TEMP/check-refs.mts" _site/claude/marketplace.json');
+  const upload = pages.indexOf('actions/upload-pages-artifact');
+  assert.ok(mainCheckout < copy && copy < tagCheckout, 'copy sits between the main checkout and the tag checkout');
+  assert.ok(build < check && check < upload, 'check sits between the build and the upload');
+  const guard = /if: steps\.pick\.outputs\.tag != ''/;
+  assert.match(step(pages, 'Copy the ref checker out of main'), guard);
+  assert.match(step(pages, 'Check the marketplace refs'), guard);
+  assert.doesNotMatch(step(pages, 'Check the marketplace refs'), /GH_TOKEN|GITHUB_TOKEN/);
+});
