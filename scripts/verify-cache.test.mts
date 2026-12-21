@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
-import { BIOME, TYPECHECK } from './affected.mts';
+import { BIOME, MODULES_CHECK, TYPECHECK } from './affected.mts';
 import type { Planner } from './affected.mts';
 import { pack } from './unit-tests.mts';
 import type { Snapshot } from './verify-cache.mts';
@@ -58,16 +58,82 @@ test('a test run and a file lint have one unit per file; other checks are one un
     ['test:tests/integrations/x.test.mts'],
   );
   assert.deepEqual(
+    unitsOf([...INTEGRATION, 'modules/m/tests/integration/x.test.mts']).map((u) => u.key),
+    ['test:modules/m/tests/integration/x.test.mts'],
+  );
+  assert.deepEqual(
     unitsOf([BIOME, 'check', 'a.mts']).map((u) => u.key),
     ['lint:a.mts'],
   );
   assert.deepEqual(
-    unitsOf([BIOME, 'check', '--error-on-warnings', 'src', 'scripts']).map((u) => u.key),
-    [`check:${BIOME} check --error-on-warnings src scripts`],
+    unitsOf([BIOME, 'check', '--error-on-warnings', 'modules', 'scripts']).map((u) => u.key),
+    [`check:${BIOME} check --error-on-warnings modules scripts`],
   );
   assert.deepEqual(
     unitsOf(TYPECHECK).map((u) => u.key),
     ['check:pnpm run typecheck'],
+  );
+});
+
+test('the boundary check unit names the base it compared against; other units ignore the base', () => {
+  assert.deepEqual(
+    unitsOf(MODULES_CHECK, 'abc123').map((u) => u.key),
+    ['check:node scripts/modules.mts check@abc123'],
+  );
+  assert.deepEqual(
+    unitsOf(MODULES_CHECK).map((u) => u.key),
+    ['check:node scripts/modules.mts check@'],
+  );
+  assert.deepEqual(
+    unitsOf(TYPECHECK, 'abc123').map((u) => u.key),
+    ['check:pnpm run typecheck'],
+  );
+  assert.deepEqual(
+    unitsOf([...UNIT, 'a.test.mts'], 'abc123').map((u) => u.key),
+    ['test:a.test.mts'],
+  );
+  const [unit] = unitsOf(MODULES_CHECK, 'abc123');
+  assert.equal(unit?.selectedBy([TYPECHECK, [...MODULES_CHECK]]), true, 'selection compares the original argv');
+  assert.equal(unit?.selectedBy([TYPECHECK]), false);
+});
+
+test('narrow hands the base-keyed unit to the filter', () => {
+  const keys: string[] = [];
+  const keep = (u: { key: string }) => {
+    keys.push(u.key);
+    return true;
+  };
+  assert.deepEqual(narrow(MODULES_CHECK, keep, 'abc123'), MODULES_CHECK);
+  assert.deepEqual(keys, ['check:node scripts/modules.mts check@abc123']);
+});
+
+test('a recorded boundary check is reused with the same base and not with another', async () => {
+  const s = await store();
+  s.record(
+    unitsOf(MODULES_CHECK, 'base-one').map((u) => u.key),
+    snap('old', { 'README.md': '1' }),
+  );
+  // Only a docs file changed since the pass, which does not select the check.
+  const filter = new PassFilter(s, snap('now', { 'README.md': '2' }), fakePlanner());
+  const [same] = unitsOf(MODULES_CHECK, 'base-one');
+  const [moved] = unitsOf(MODULES_CHECK, 'base-two');
+  assert.equal(
+    filter.mustRun(same!, () => assert.fail('a usable record does not use the fallback')),
+    false,
+  );
+  let asked = false;
+  assert.equal(
+    filter.mustRun(moved!, () => {
+      asked = true;
+      return false;
+    }),
+    false,
+    'with nothing selecting it, a moved base does not run the check',
+  );
+  assert.ok(asked, 'a moved base voids the record, so the fallback decides');
+  assert.equal(
+    filter.mustRun(moved!, () => true),
+    true,
   );
 });
 
@@ -77,7 +143,7 @@ test('fileArgs skips flags, including the results flag the verify command adds',
 });
 
 test('a folder lint is selected by any lint in a plan', () => {
-  const [unit] = unitsOf([BIOME, 'check', '--error-on-warnings', 'src']);
+  const [unit] = unitsOf([BIOME, 'check', '--error-on-warnings', 'modules']);
   assert.equal(unit?.selectedBy([[BIOME, 'check', 'x.mts']]), true);
   assert.equal(unit?.selectedBy([TYPECHECK]), false);
 });

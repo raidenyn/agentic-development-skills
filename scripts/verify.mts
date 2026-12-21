@@ -5,6 +5,8 @@
 // no file) runs everything.
 // Run by hand with `node .agents/harness/verify-gate/cli.mjs run`.
 // It runs no integration test: CI runs them all, and `pnpm run test:integration` runs them here.
+// It resolves the boundary check's base commit once per run, hands it to that check as VERIFY_BASE
+// and keys the check's pass record with it, so the checked and the recorded base are the same commit.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -18,10 +20,12 @@ import {
   BUILD_CHECK,
   CONTRACT_CHECK,
   createPlanner,
-  editChecks,
   INSTALL_CHECKS,
+  isIntegrationPath,
   LINT,
+  MODULES_CHECK,
   POINTERS,
+  selectsModulesCheck,
   TYPECHECK,
   testChecks,
   UNIT_RUNNER,
@@ -38,6 +42,7 @@ import {
   takeSnapshot,
   unitsOf,
 } from './verify-cache.mts';
+import { gitRun, resolveBase } from './modules/base.mts';
 import { PhaseLog, phaseOf } from './verify-phases.mts';
 
 export { editChecks } from './affected.mts';
@@ -46,6 +51,7 @@ export { editChecks } from './affected.mts';
 export const FULL_CHECKS: string[][] = [
   VALIDATE,
   BUILD_CHECK,
+  MODULES_CHECK,
   TYPECHECK,
   ['pnpm', 'run', 'lint'],
   ['pnpm', 'run', 'test:unit'],
@@ -55,9 +61,10 @@ export const FULL_CHECKS: string[][] = [
   LINT,
 ];
 
-/** A `node --test` run of files under tests/integrations/; CI runs those, the verify command does not. */
-const isIntegrationRun = (argv: readonly string[]): boolean =>
-  argv.includes('--test') && argv.some((arg) => arg.startsWith('tests/integrations/'));
+/** A `node --test` run of integration tests; CI runs those, the verify command does not. */
+const isIntegrationRun = (argv: readonly string[]): boolean => argv.includes('--test') && argv.some(isIntegrationPath);
+
+const MODULES_KEY = MODULES_CHECK.join(' ');
 
 function jsonProblem(relPath: string): string | null {
   if (!relPath.endsWith('.json') || !existsSync(relPath)) return null;
@@ -93,8 +100,10 @@ function printFunctionLimitHint(output: string): void {
 // The quiet variant captures both streams; the interactive one shares them with the terminal.
 // Checks never inherit VERIFY_PHASES_FILE: one that runs scripts/verify.mts again must not write
 // into the outer run's phase file.
-function spawnCheck(argv: string[], quiet: boolean): SpawnSyncReturns<string | Buffer> {
-  const env = { ...process.env, VERIFY_PHASES_FILE: undefined };
+// The boundary check gets the run's base, so it compares against the commit its record names.
+function spawnCheck(argv: string[], quiet: boolean, base: string): SpawnSyncReturns<string | Buffer> {
+  const env: NodeJS.ProcessEnv = { ...process.env, VERIFY_PHASES_FILE: undefined };
+  if (argv.join(' ') === MODULES_KEY) env.VERIFY_BASE = base;
   return quiet
     ? spawnSync(argv[0] as string, argv.slice(1), {
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -132,9 +141,9 @@ function failureReason(result: SpawnSyncReturns<string | Buffer>): string {
 
 // With `quiet` the check's output is held back and shown only when it fails, so a passing edit prints nothing.
 // Every invocation reports one phase line, timed over the spawn only.
-function run(argv: string[], quiet: boolean, log: PhaseLog): boolean {
+function run(argv: string[], quiet: boolean, log: PhaseLog, base: string): boolean {
   const start = performance.now();
-  const result = spawnCheck(argv, quiet);
+  const result = spawnCheck(argv, quiet, base);
   const ok = result.status === 0;
   log.executed(argv, performance.now() - start, ok);
   if (ok) return true;
@@ -167,7 +176,8 @@ export function fullUnits(planner: Planner): string[][] {
   const tests = testChecks({ unit: planner.unitTests().sort(), integration: planner.integrationTests().sort() });
   return [
     VALIDATE,
-    [BIOME, 'check', '--error-on-warnings', 'src', 'scripts', 'tests'],
+    MODULES_CHECK,
+    [BIOME, 'check', '--error-on-warnings', 'modules', 'scripts', 'tests'],
     TYPECHECK,
     BUILD_CHECK,
     ...INSTALL_CHECKS,
@@ -183,6 +193,13 @@ const REPORTER = fileURLToPath(new URL('./verify-reporter.mts', import.meta.url)
 interface Recorder {
   store: PassStore;
   snapshot: Snapshot;
+}
+
+/** What every check of one run shares: the quiet flag, the phase log and the boundary check's base. */
+interface RunContext {
+  quiet: boolean;
+  log: PhaseLog;
+  base: string;
 }
 
 // The build writes files, so it runs whenever an edit plans it, bypassing the pass record, and is
@@ -224,12 +241,12 @@ function reportedPasses(results: string, files: readonly string[]): string[] {
 }
 
 /** Runs a test check and records each file that passed, even when another file failed. */
-function runTests(argv: string[], quiet: boolean, recorder: Recorder, log: PhaseLog): boolean {
+function runTests(argv: string[], ctx: RunContext, recorder: Recorder): boolean {
   // A worktree's record folder can be missing on its first run; the results file lives inside it.
   mkdirSync(recorder.store.dir, { recursive: true });
   const results = join(recorder.store.dir, `results-${process.pid}.txt`);
   rmSync(results, { force: true });
-  const ok = run(withReporter(argv, results), quiet, log);
+  const ok = run(withReporter(argv, results), ctx.quiet, ctx.log, ctx.base);
   const passed = reportedPasses(results, fileArgs(argv));
   rmSync(results, { force: true });
   recorder.store.record(
@@ -239,13 +256,13 @@ function runTests(argv: string[], quiet: boolean, recorder: Recorder, log: Phase
   return ok;
 }
 
-function runRecorded(argv: string[], quiet: boolean, recorder: Recorder | null, log: PhaseLog): boolean {
-  if (recorder === null || NEVER_RECORDED.has(argv.join(' '))) return run(argv, quiet, log);
-  if (isTestArgv(argv)) return runTests(argv, quiet, recorder, log);
-  const ok = run(argv, quiet, log);
+function runRecorded(argv: string[], ctx: RunContext, recorder: Recorder | null): boolean {
+  if (recorder === null || NEVER_RECORDED.has(argv.join(' '))) return run(argv, ctx.quiet, ctx.log, ctx.base);
+  if (isTestArgv(argv)) return runTests(argv, ctx, recorder);
+  const ok = run(argv, ctx.quiet, ctx.log, ctx.base);
   if (ok)
     recorder.store.record(
-      unitsOf(argv).map((unit) => unit.key),
+      unitsOf(argv, ctx.base).map((unit) => unit.key),
       recorder.snapshot,
     );
   return ok;
@@ -256,13 +273,20 @@ interface Plan {
   recorder: Recorder | null;
 }
 
-function editPlan(file: string): string[][] {
-  return file && existsSync(file) ? editChecks(file) : [];
+/**
+ * The edit checks for one file. A missing file has nothing to lint, build or test, but its path alone
+ * still selects the boundary check: deleting a module file, the module map or a spec can break it.
+ */
+function editCandidates(planner: Planner, file: string): string[][] {
+  if (!file) return [];
+  if (existsSync(file)) return planner.plan([file], 'edit') ?? [];
+  return selectsModulesCheck(file) ? [MODULES_CHECK] : [];
 }
 
 /** Without a pass record (outside a git work tree): the checks the changed paths select. */
 function plainPlan(trigger: string): Plan {
-  if (trigger === 'edit') return { checks: editPlan(process.env.VERIFY_FILE || ''), recorder: null };
+  if (trigger === 'edit')
+    return { checks: editCandidates(createPlanner(), process.env.VERIFY_FILE || ''), recorder: null };
   const gate = gatePlan(createPlanner(), changedFiles(process.env.VERIFY_CHANGED_FILES));
   return { checks: gate ?? FULL_CHECKS, recorder: null };
 }
@@ -272,14 +296,13 @@ function plainPlan(trigger: string): Plan {
  * not select them again; a full run starts from every unit and keeps those the gate's changed list
  * selects when no record says otherwise.
  */
-function recordedPlan(trigger: string, recorder: Recorder, log: PhaseLog): Plan {
+function recordedPlan(trigger: string, recorder: Recorder, ctx: RunContext): Plan {
   const planner = createPlanner();
   const filter = new PassFilter(recorder.store, recorder.snapshot, planner);
   let candidates: string[][];
   let fallback: (unit: Unit) => boolean = () => true;
   if (trigger === 'edit') {
-    const file = process.env.VERIFY_FILE || '';
-    candidates = file && existsSync(file) ? (planner.plan([file], 'edit') ?? []) : [];
+    candidates = editCandidates(planner, process.env.VERIFY_FILE || '');
   } else {
     const gate = gatePlan(planner, changedFiles(process.env.VERIFY_CHANGED_FILES));
     candidates = fullUnits(planner);
@@ -290,8 +313,8 @@ function recordedPlan(trigger: string, recorder: Recorder, log: PhaseLog): Plan 
       const key = argv.join(' ');
       if (UNRECORDED.has(key)) return argv;
       // A never-recorded check follows path selection rather than the pass record.
-      if (NEVER_RECORDED.has(key)) return narrow(argv, fallback) ? argv : null;
-      return narrow(argv, keepFor(argv, filter, fallback, log));
+      if (NEVER_RECORDED.has(key)) return narrow(argv, fallback, ctx.base) ? argv : null;
+      return narrow(argv, keepFor(argv, filter, fallback, ctx.log), ctx.base);
     })
     .filter((argv): argv is string[] => argv !== null);
   return { checks, recorder };
@@ -325,6 +348,16 @@ function openRecorder(): Recorder | null {
   return snapshot === null || dir === null ? null : { store: new PassStore(dir), snapshot };
 }
 
+/** The boundary check's base for this run; null, after saying why, when VERIFY_BASE names no commit. */
+function runBase(): string | null {
+  try {
+    return resolveBase(gitRun(process.cwd()), process.env);
+  } catch (error) {
+    console.error(`verify: ${(error as Error).message}`);
+    return null;
+  }
+}
+
 function main(): number {
   const trigger = process.env.VERIFY_TRIGGER || 'turn-end';
   if (trigger === 'edit') {
@@ -334,12 +367,14 @@ function main(): number {
       return 1;
     }
   }
-  const log = new PhaseLog(process.env.VERIFY_PHASES_FILE);
+  const base = runBase();
+  if (base === null) return 1;
+  const ctx: RunContext = { quiet: trigger === 'edit', log: new PhaseLog(process.env.VERIFY_PHASES_FILE), base };
   const recorder = openRecorder();
-  const { checks } = recorder === null ? plainPlan(trigger) : recordedPlan(trigger, recorder, log);
-  log.flushCached();
+  const { checks } = recorder === null ? plainPlan(trigger) : recordedPlan(trigger, recorder, ctx);
+  ctx.log.flushCached();
   const local = checks.filter((argv) => !isIntegrationRun(argv));
-  for (const argv of local) if (!runRecorded(argv, trigger === 'edit', recorder, log)) return 1;
+  for (const argv of local) if (!runRecorded(argv, ctx, recorder)) return 1;
   return 0;
 }
 

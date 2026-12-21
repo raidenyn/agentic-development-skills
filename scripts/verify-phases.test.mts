@@ -7,7 +7,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
-import { BIOME, BUILD, BUILD_CHECK, INSTALL_CHECKS, LINT, POINTERS, TYPECHECK, VALIDATE } from './affected.mts';
+import {
+  BIOME,
+  BUILD,
+  BUILD_CHECK,
+  INSTALL_CHECKS,
+  LINT,
+  MODULES_CHECK,
+  POINTERS,
+  TYPECHECK,
+  VALIDATE,
+} from './affected.mts';
 import { PhaseLog, phaseOf } from './verify-phases.mts';
 
 const dirs: string[] = [];
@@ -33,13 +43,14 @@ test('each check maps to its phase', () => {
   for (const argv of INSTALL_CHECKS) assert.equal(phaseOf(argv), 'other', argv.join(' '));
   assert.equal(phaseOf(POINTERS), 'other');
   assert.equal(phaseOf(LINT), 'other');
+  assert.equal(phaseOf(MODULES_CHECK), 'other');
   assert.equal(phaseOf(['pnpm', 'run', 'check']), 'other');
-  assert.equal(phaseOf([BIOME, 'check', '--error-on-warnings', 'src', 'scripts', 'tests']), 'lint');
-  assert.equal(phaseOf([BIOME, 'check', 'src/tool/a.mts']), 'lint');
+  assert.equal(phaseOf([BIOME, 'check', '--error-on-warnings', 'modules', 'scripts', 'tests']), 'lint');
+  assert.equal(phaseOf([BIOME, 'check', 'modules/m/src/tool/a.mts']), 'lint');
   assert.equal(phaseOf(TYPECHECK), 'typecheck');
   assert.equal(phaseOf(BUILD), 'build');
   assert.equal(phaseOf(BUILD_CHECK), 'build');
-  assert.equal(phaseOf(['node', 'scripts/unit-tests.mts', 'src/tool/a.test.mts']), 'test');
+  assert.equal(phaseOf(['node', 'scripts/unit-tests.mts', 'modules/m/src/tool/a.test.mts']), 'test');
   assert.equal(
     phaseOf([
       'node',
@@ -47,7 +58,7 @@ test('each check maps to its phase', () => {
       '--import',
       './tests/support/isolate-home.mts',
       '--test',
-      'tests/integrations/tool/a.test.mts',
+      'modules/m/tests/integration/a.test.mts',
     ]),
     'test',
   );
@@ -88,7 +99,7 @@ test('an executed check writes its phase, time and result', () => {
   const path = join(scratch(), 'phases.jsonl');
   const log = new PhaseLog(path);
   log.executed(TYPECHECK, 12, true);
-  log.executed([BIOME, 'check', 'src/tool/a.mts'], 7, false);
+  log.executed([BIOME, 'check', 'modules/m/src/tool/a.mts'], 7, false);
   assert.deepEqual(lines(path), [
     { phase: 'typecheck', ms: 12, ok: true },
     { phase: 'lint', ms: 7, ok: false },
