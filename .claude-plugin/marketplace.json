@@ -7,43 +7,43 @@
   "plugins": [
     {
       "name": "agent-harness-commits",
-      "source": "./skills/agent-harness-commits",
+      "source": "./modules/commits/skills/agent-harness-commits",
       "description": "Use when a repository's commit messages and PR titles must be checked against Conventional Commits with the copied commits validator: onboarding, updating or removing agent-harness-commits, configuring its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules), or wiring its git hook, PR-title workflow or CI range check.",
       "category": "development"
     },
     {
       "name": "agent-harness-hook-runtime",
-      "source": "./skills/agent-harness-hook-runtime",
+      "source": "./modules/hook-runtime/skills/agent-harness-hook-runtime",
       "description": "Use when wiring agent hooks into a repo through a host adapter (Claude Code and OpenCode adapters exist), writing a hook handler, or checking which environment requirements an agent host must meet.",
       "category": "development"
     },
     {
       "name": "agent-harness-hooked-rules",
-      "source": "./skills/agent-harness-hooked-rules",
+      "source": "./modules/hooked-rules/skills/agent-harness-hooked-rules",
       "description": "Use when writing, reviewing or onboarding hook-delivered rules in .agents/hooked-rules/, or when a rule file is invalid and the frontmatter grammar, pointer block or supported keys need explaining.",
       "category": "development"
     },
     {
       "name": "agent-harness-instruction-files",
-      "source": "./skills/agent-harness-instruction-files",
+      "source": "./modules/instruction-files/skills/agent-harness-instruction-files",
       "description": "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, when onboarding, updating or removing the instruction-file check, or when its lint output needs explaining.",
       "category": "development"
     },
     {
       "name": "agent-harness-telemetry",
-      "source": "./skills/agent-harness-telemetry",
+      "source": "./modules/telemetry/skills/agent-harness-telemetry",
       "description": "Use when setting up or checking harness telemetry in a repository or on a machine: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions or harness.verify_run record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn or blocked turn ends means and where agent-stats shows it.",
       "category": "development"
     },
     {
       "name": "agent-harness-verify-gate",
-      "source": "./skills/agent-harness-verify-gate",
+      "source": "./modules/verify-gate/skills/agent-harness-verify-gate",
       "description": "Use when running a repo's verify command on edit, on a ticked task and at turn end, or when onboarding or updating the verify gate in a repo.",
       "category": "development"
     },
     {
       "name": "feature-rfc",
-      "source": "./skills/feature-rfc",
+      "source": "./modules/planning/skills/feature-rfc",
       "description": "Write and review a feature RFC: a system-level design with milestones and shared contracts, approved before the work is split into tasks, OpenSpec changes and PRs. An accepted RFC is frozen; a later change is a new RFC.",
       "category": "development",
       "tags": [
@@ -55,7 +55,7 @@
     },
     {
       "name": "harness-audit",
-      "source": "./skills/harness-audit",
+      "source": "./modules/onboarding/skills/harness-audit",
       "description": "Read-only audit of a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) that returns a prioritized TODO list.",
       "category": "development",
       "tags": [
@@ -67,7 +67,7 @@
     },
     {
       "name": "milestone-breakdown",
-      "source": "./skills/milestone-breakdown",
+      "source": "./modules/planning/skills/milestone-breakdown",
       "description": "Split one milestone of an accepted feature RFC into PR-sized tasks for coding agents: slice vertically, size for review, handle gaps in the RFC, check dependencies and coverage, then keep the remaining tasks current after each merge and close the milestone.",
       "category": "development",
       "tags": [
@@ -79,7 +79,7 @@
     },
     {
       "name": "project-conductor",
-      "source": "./skills/project-conductor",
+      "source": "./modules/execution/skills/project-conductor",
       "description": "Prepare a GitHub Project board and its repositories for unattended task runs: onboard the board, check its triggers, register a repository's webhook, and, from the board thread, give the board status, tick it, start a task, answer a question, cancel, resume or restart.",
       "category": "development",
       "tags": [
@@ -91,7 +91,7 @@
     },
     {
       "name": "rfc-breakdown",
-      "source": "./skills/rfc-breakdown",
+      "source": "./modules/planning/skills/rfc-breakdown",
       "description": "Turn an accepted feature RFC into a backlog that covers all its milestones: full tasks only for the milestones that can start now, usually the first, outline tasks for the rest and a consistency check across milestones.",
       "category": "development",
       "tags": [
@@ -103,13 +103,13 @@
     },
     {
       "name": "superspec-setup",
-      "source": "./skills/superspec-setup",
+      "source": "./modules/onboarding/skills/superspec-setup",
       "description": "Use when onboarding a repository to OpenSpec with the Superspec schema from the raidenyn/superspec fork (install stamp, decision policy file and reminder), updating a stamped copy by a three-way merge, or migrating an unstamped, older or hand-edited Superspec copy onto the fork.",
       "category": "development"
     },
     {
       "name": "task-publishing",
-      "source": "./skills/task-publishing",
+      "source": "./modules/planning/skills/task-publishing",
       "description": "Publish the task files of a milestone or RFC breakdown to a tracker and keep it in step: a GitHub Project with issues, milestones, blocked-by links, sub-issues and Status, Phase and Area fields.",
       "category": "development",
       "tags": [
@@ -121,7 +121,7 @@
     },
     {
       "name": "task-run",
-      "source": "./skills/task-run",
+      "source": "./modules/execution/skills/task-run",
       "description": "Use when a message invokes openspec-ff-change, openspec-apply-change, rfc-breakdown or milestone-breakdown within task-run (the project-conductor's start instruction, its apply instruction after the model switch, its planning instruction for a planning item, or its close instruction for a plan item), or an answer, continue, care or review refresh message of the run arrives in a task thread whose worktree has the conductor run mark: the conductor protocol around that OpenSpec skill - run mark, step results, asking the owner, one pull request and follow-up tasks.",
       "category": "development"
     }
