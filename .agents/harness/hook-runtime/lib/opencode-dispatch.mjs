@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-dispatch.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-dispatch.mts by scripts/build.mts. Do not edit.
 // Dispatching: the ownership gate, handler runs and their trace, session.start, the detached
 // turn-end queue and compaction, and the synthetic-message system queue. Async ordering is
 // behaviour: every helper awaits where the original inline code did.

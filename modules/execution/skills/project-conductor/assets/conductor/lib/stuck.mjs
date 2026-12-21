@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/stuck.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/stuck.mts by scripts/build.mts. Do not edit.
 /** The fixed idle limit of "Stuck threads": a thread with no activity for this long is dead. */
 export const STUCK_MS = 60 * 60 * 1000;
 /** The run phases Stuck judges: a plan or implement item may be restarted, a care item may not. */

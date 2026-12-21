@@ -1,4 +1,4 @@
-// Generated from src/shared/lib/telemetry.mts by scripts/build.mts. Do not edit.
+// Generated from modules/telemetry/api/lib/telemetry.mts by scripts/build.mts. Do not edit.
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';

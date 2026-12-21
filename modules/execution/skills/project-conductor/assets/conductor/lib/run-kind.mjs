@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/run-kind.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/run-kind.mts by scripts/build.mts. Do not edit.
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 
 /**

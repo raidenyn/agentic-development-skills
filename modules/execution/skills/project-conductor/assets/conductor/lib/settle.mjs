@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/settle.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/settle.mts by scripts/build.mts. Do not edit.
 import { rereadIssue } from './board.mjs';
 import { decodeJson } from './github.mjs';
 import { classify, currentClaim, launchOf, openRun } from './classify.mjs';

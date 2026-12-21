@@ -1,4 +1,4 @@
-// Generated from src/conductor/turns.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/turns.mts by scripts/build.mts. Do not edit.
 import { issueState, mergedIdentity, VIEW_FIELDS, viewPullRequest } from './lib/advance.mjs';
 import { assignOp, holdChannel, NO_SLOT, ownedOp, TAKEN_OVER, turnGuard } from './lib/claim.mjs';
 import { emptyLedger, patchQuestion, readLedger, readQuestion, recordQuestion } from './lib/ledger.mjs';

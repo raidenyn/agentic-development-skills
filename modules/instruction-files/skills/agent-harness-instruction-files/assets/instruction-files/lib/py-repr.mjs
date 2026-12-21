@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/py-repr.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/py-repr.mts by scripts/build.mts. Do not edit.
 // Python's `%r` for strings (design D7), copied from `scripts/skills/pyformat.mts` because the
 // shipped tool cannot import `scripts/`: the quote choice, the `\\ \n \r \t` escapes, and every
 // non-printable character as `\xNN`, `\uNNNN` or `\UNNNNNNNN`, so a ported veles message matches.

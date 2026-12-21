@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/install.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/install.mts by scripts/build.mts. Do not edit.
 import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import { dirname, join, relative, isAbsolute, resolve } from 'node:path';

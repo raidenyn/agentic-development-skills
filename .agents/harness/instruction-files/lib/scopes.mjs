@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/scopes.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/scopes.mts by scripts/build.mts. Do not edit.
 // The scoped-rule scopes (design D7), veles's `SCOPES` and `SCOPE_AGENTS` built from the settings:
 // `repo` is always on and has no folder, and each node folder is a scope named by its last segment
 // with `<folder>/<root.path>` as its listing file.

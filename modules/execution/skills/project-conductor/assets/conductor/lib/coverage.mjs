@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/coverage.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/coverage.mts by scripts/build.mts. Do not edit.
 import { fail } from './github.mjs';
 import { reviewedHeads } from './pr.mjs';
 

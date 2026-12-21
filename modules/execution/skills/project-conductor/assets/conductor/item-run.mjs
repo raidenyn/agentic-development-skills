@@ -1,4 +1,4 @@
-// Generated from src/conductor/item-run.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/item-run.mts by scripts/build.mts. Do not edit.
 import { issueState } from './lib/advance.mjs';
 import { step, stopRun } from './lib/ops.mjs';
 import { takeTold } from './lib/run-record.mjs';

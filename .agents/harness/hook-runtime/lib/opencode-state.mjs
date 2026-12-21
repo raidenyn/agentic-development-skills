@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-state.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-state.mts by scripts/build.mts. Do not edit.
 // The OpenCode adapter's one shared mutable store and the identity/parent bookkeeping that only
 // touches it. Plain functions of (host, state): none of them starts a lookup.
 import { existsSync } from 'node:fs';

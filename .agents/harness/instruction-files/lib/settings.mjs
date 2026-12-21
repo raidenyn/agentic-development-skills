@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/settings.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/settings.mts by scripts/build.mts. Do not edit.
 // The instruction-files config section (design D3): every key is optional, defaults are filled in and
 // every bad key or value is reported by its exact message. Any error means no setting is used.
 import { ConfigError, readHarnessConfig } from './config.mjs';

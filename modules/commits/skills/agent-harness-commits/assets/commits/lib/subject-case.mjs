@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/subject-case.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/subject-case.mts by scripts/build.mts. Do not edit.
 // The subject-case detection (design D6 and D7): config-conventional's four forbidden cases
 // (sentence-case, start-case, pascal-case, upper-case), without es-toolkit. Each transform leaves a
 // subject unchanged only when its first letter is already upper case, and sentence-case (upper-first)

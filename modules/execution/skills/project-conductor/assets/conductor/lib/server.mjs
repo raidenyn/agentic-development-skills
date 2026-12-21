@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/server.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/server.mts by scripts/build.mts. Do not edit.
 import { CommandError, decodeJson } from './github.mjs';
 
 /** The task run's workflow: one run per task, admitted inside its board's lock. */

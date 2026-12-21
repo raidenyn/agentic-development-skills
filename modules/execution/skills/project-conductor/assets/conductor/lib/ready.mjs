@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/ready.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/ready.mts by scripts/build.mts. Do not edit.
 import { overflowNames, takenReasons, trustReason } from './admission.mjs';
 import { agentLogin, launchKeyThreads, readBoardItems } from './board.mjs';
 import { attempt, isFailure, startRun } from './ops.mjs';

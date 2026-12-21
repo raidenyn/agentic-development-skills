@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/cli.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/cli.mts by scripts/build.mts. Do not edit.
 // instruction-files CLI (design D3 config section, D4 lint, D8 install/update/check).
 //   node <skill>/assets/instruction-files/cli.mjs install [--repo DIR]
 //   node <skill>/assets/instruction-files/cli.mjs update [--repo DIR]

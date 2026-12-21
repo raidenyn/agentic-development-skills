@@ -1,4 +1,4 @@
-// Generated from src/conductor/tick.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/tick.mts by scripts/build.mts. Do not edit.
 import { parseBoardUrl, readBoardHead, readBoardItems } from './lib/board.mjs';
 import { listBoards, notListed } from './lib/boards.mjs';
 import { readItems } from './lib/classify.mjs';

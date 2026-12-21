@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/board.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/board.mts by scripts/build.mts. Do not edit.
 import { CommandError, decodeGraphql, decodeJson, fail, isForbidden, isNotFound } from './github.mjs';
 import { threadsTitled } from './server.mjs';
 

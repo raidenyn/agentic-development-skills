@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/models.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/models.mts by scripts/build.mts. Do not edit.
 const INSTANCE = /^[A-Za-z0-9_-]+$/;
 const DEFAULT_OPTION = 't3:default';
 const FORMAT = '<providerInstanceId>/<model id>#<effort>';

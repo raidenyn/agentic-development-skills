@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/supervisor.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/supervisor.mts by scripts/build.mts. Do not edit.
 // The supervisor (design D3): each handler runs in worker_threads Workers (a pool of up to 4 per
 // handler). The supervisor owns everything that outlives JavaScript: it spawns processes in their own
 // groups and holds gate locks on a worker's behalf, and when a worker generation ends it kills that

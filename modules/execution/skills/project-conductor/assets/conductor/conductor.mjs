@@ -1,4 +1,4 @@
-// Generated from src/conductor/conductor.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/conductor.mts by scripts/build.mts. Do not edit.
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';

@@ -1,4 +1,4 @@
-// Generated from src/conductor/task-run.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/task-run.mts by scripts/build.mts. Do not edit.
 import { careLoop } from './care-run.mjs';
 import { afterItemTurn, itemRun } from './item-run.mjs';
 import { checkImplementDone, checkPlanDone } from './lib/advance.mjs';

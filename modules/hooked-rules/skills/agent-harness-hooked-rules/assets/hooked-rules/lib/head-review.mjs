@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/head-review.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/head-review.mts by scripts/build.mts. Do not edit.
 // The head-review check (spec "Head-review check", design D0–D4, D11): whether a Superspec PR's
 // `Head review: … head <sha>` line covers the PR head. It reads the PR with `gh pr view`, checks its
 // repository, fetches the base and head into private refs, decides the scope, reads the record and

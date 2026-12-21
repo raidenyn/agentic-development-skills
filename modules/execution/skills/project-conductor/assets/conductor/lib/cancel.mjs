@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/cancel.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/cancel.mts by scripts/build.mts. Do not edit.
 import { attempt, step } from './ops.mjs';
 import { cancelRun } from './ops.mjs';
 

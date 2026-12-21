@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/advance.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/advance.mts by scripts/build.mts. Do not edit.
 import { compareChanges, remoteHead, rereadIssue } from './board.mjs';
 import { decodeJson, fail } from './github.mjs';
 import { closesIn } from './pr.mjs';

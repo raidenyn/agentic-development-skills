@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/links.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/links.mts by scripts/build.mts. Do not edit.
 // The `.claude/` link group (design D8), porting veles's `check_links` without its settings-file and
 // documented-skill-list parts: `.claude/rules` points at the rules folder, every top-level skill under
 // `.agents/skills/` (except the `.openspec-target` marker) has a link under `.claude/skills/`, and any

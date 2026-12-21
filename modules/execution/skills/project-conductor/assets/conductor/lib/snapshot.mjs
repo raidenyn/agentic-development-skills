@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/snapshot.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/snapshot.mts by scripts/build.mts. Do not edit.
 /** Names of the item's linked branches; a deleted branch is left out. */
 export const linkedNames = (item) =>
   item.content.linkedBranches.nodes.flatMap((b) => (b.ref === null ? [] : [b.ref.name]));

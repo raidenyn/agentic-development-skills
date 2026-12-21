@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-adapter.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-adapter.mts by scripts/build.mts. Do not edit.
 // OpenCode 2.4.1 adapter (design D2 tool kinds, D3 event mapping, child lifecycle, superseded
 // results and notice channels, D5 turn-end queue). A V2 plugin `{id, setup(ctx)}`: tool hooks
 // `execute.before`/`execute.after`, session hooks `prompt`/`context`, and the event stream. Handlers

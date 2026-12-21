@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/settings.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/settings.mts by scripts/build.mts. Do not edit.
 // The commits config section (design D3): every key is optional, defaults are filled in and every bad
 // key or value is reported as `commits.<key>: <reason>`; a broken section never runs a half check.
 import { join } from 'node:path';

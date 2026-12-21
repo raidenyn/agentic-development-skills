@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/restart-run.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/restart-run.mts by scripts/build.mts. Do not edit.
 import {
   launchKeyThreads,
   postComment,

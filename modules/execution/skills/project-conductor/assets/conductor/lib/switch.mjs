@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/switch.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/switch.mts by scripts/build.mts. Do not edit.
 import { readReadmeById } from './board.mjs';
 import { guarded, takenOverFor } from './claim.mjs';
 import { freshSessionMessage, loadTemplates, switcherBrief } from './messages.mjs';

@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/output.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/output.mts by scripts/build.mts. Do not edit.
 // How lint prints its findings (spec "Output and exit codes"): an error as its text, a warning with
 // a `warning: ` label that never changes the exit code, and every line of a multi-line text after
 // the caller's prefix (a range's `<sha> <header>: `), so a finding is always one line per reason.

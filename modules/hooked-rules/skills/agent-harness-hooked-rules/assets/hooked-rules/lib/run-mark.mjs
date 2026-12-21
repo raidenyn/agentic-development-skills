@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/run-mark.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/run-mark.mts by scripts/build.mts. Do not edit.
 // The conductor run mark (spec "Conductor phase stop", design D1, D2): the phase and hand-off a
 // `task-run` thread records at `<git dir>/agent-harness/conductor-run.json`, where the git dir is the
 // event checkout's own `.git` directory or the `gitdir:` target of its `.git` file. Only that one

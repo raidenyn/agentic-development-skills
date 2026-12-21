@@ -1,4 +1,4 @@
-// Generated from src/verify-gate/lib/tree.mts by scripts/build.mts. Do not edit.
+// Generated from modules/verify-gate/src/verify-gate/lib/tree.mts by scripts/build.mts. Do not edit.
 // Working-tree content key and changed-file list (design D4, D5 "Every run"). Every git command
 // goes through the injected `spawn` (the supervisor's `context.spawn` in a worker). Call these only
 // while holding the gate lock: git refuses a second writer of the private index, and a leftover

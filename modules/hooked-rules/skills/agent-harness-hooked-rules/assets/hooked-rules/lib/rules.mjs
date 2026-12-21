@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/rules.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/rules.mts by scripts/build.mts. Do not edit.
 // The hooked-rule grammar (design D3, ported line by line from veles's scripts/agent_rules.py):
 // `---` frontmatter with a double-quoted `pointer` and the lists `skills`, `commands`, `gates`,
 // `stops`, `requires` and `exempt`, then a body.

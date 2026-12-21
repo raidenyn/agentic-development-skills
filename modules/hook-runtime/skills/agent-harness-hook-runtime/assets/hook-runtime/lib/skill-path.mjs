@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/skill-path.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/skill-path.mts by scripts/build.mts. Do not edit.
 // A skill file read (design D1): the skill's name when a path, resolved against a base folder, has a
 // real path ending in /skills/<name>/SKILL.md. Never throws; the cost of a plain read stays at zero
 // syscalls, because only a path whose text ends in SKILL.md is resolved.

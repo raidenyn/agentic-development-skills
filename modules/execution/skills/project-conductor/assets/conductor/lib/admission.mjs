@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/admission.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/admission.mts by scripts/build.mts. Do not edit.
 import { runKind } from './run-kind.mjs';
 
 /** The models a task start needs resolved: `model.review` may be absent, and `model.switch` is needed only later. */

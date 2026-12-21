@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/boards.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/boards.mts by scripts/build.mts. Do not edit.
 import { CommandError, decodeGraphql, fail, isNotFound, redact } from './github.mjs';
 import { canonicalBoard } from './run-key.mjs';
 

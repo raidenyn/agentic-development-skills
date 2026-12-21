@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/stops.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/stops.mts by scripts/build.mts. Do not edit.
 // The finalize-pending stop predicate (spec "Finalize-pending predicate", "Searched checkouts"): a
 // change has an apply receipt and no finalize receipt, so the turn end may block until the agent runs
 // verify and finalize. Receipts are plain files under `openspec/changes/<name>/`; the checkouts to

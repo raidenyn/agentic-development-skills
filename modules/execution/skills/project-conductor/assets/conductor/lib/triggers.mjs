@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/triggers.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/triggers.mts by scripts/build.mts. Do not edit.
 import { join } from 'node:path';
 import { agentLogin, readBoardItems, readHooks } from './board.mjs';
 import {

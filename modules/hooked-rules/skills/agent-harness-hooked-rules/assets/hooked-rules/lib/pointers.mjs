@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/pointers.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/pointers.mts by scripts/build.mts. Do not edit.
 // The AGENTS.md pointer block (design D7), ported line by line from veles's scripts/agent_rules.py:
 // render_pointer_block, _locate_block, _apply_block and _line_ending, with heading_ok folded into
 // locateBlock.

@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/ended.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/ended.mts by scripts/build.mts. Do not edit.
 import { rereadIssue } from './board.mjs';
 import { cancelWith } from './cancel.mjs';
 import { authoritative, classify, currentClaim, launchOf, openRun } from './classify.mjs';

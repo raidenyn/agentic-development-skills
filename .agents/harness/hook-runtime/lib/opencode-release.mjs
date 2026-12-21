@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-release.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-release.mts by scripts/build.mts. Do not edit.
 // The OpenCode skill cache (design D5): the newest release stamped into a published SKILL.md under
 // $XDG_CACHE_HOME/opencode/skills, or undefined when the cache holds no release. Never throws: any
 // unreadable folder or file just says nothing about the release.

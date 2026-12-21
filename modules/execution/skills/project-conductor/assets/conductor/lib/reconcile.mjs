@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/reconcile.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/reconcile.mts by scripts/build.mts. Do not edit.
 import { readAllLabels, readComments, rereadIssue } from './board.mjs';
 import { cancelWith } from './cancel.mjs';
 import { authoritative, classify, newerRecord } from './classify.mjs';

@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/result.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/result.mts by scripts/build.mts. Do not edit.
 const HEAD = /^[0-9a-f]{40}$/i;
 const DETAIL_LIMIT = 500;
 /** The longest question an item run may return, about what a GitHub comment holds. */

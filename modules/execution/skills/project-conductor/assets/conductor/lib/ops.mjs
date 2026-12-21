@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/ops.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/ops.mts by scripts/build.mts. Do not edit.
 import { patchRecord } from './run-record.mjs';
 
 /** The only workflow the tick waits for: the task run it cancelled. */

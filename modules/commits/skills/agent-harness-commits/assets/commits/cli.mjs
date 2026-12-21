@@ -1,4 +1,4 @@
-// Generated from src/commits/cli.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/cli.mts by scripts/build.mts. Do not edit.
 // commits CLI (design D1 module layout, D2 inputs, D10 install/update/check).
 //   node <skill>/assets/commits/cli.mjs install|update [--repo DIR]
 //   node .agents/harness/commits/cli.mjs check [--repo DIR]

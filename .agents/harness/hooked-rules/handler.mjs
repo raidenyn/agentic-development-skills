@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/handler.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/handler.mts by scripts/build.mts. Do not edit.
 // The hooked-rules handler (design D2–D5): delivers rule texts at a skill, a `/<skill>` prompt or
 // a successful command, denies a gated command once, and keeps one ledger per agent context. It also
 // keeps the session file, shared by the session's agent contexts, that records the apply flag and the

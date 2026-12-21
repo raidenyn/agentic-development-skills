@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/session.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/session.mts by scripts/build.mts. Do not edit.
 // The session-wide state (spec "Session state", "Session change set", "Arming by the apply skill"):
 // one `session.json` in the Git-common session directory, so every agent context of a session, in
 // every worktree of the repository, and the main context's turn end share it. It holds the change

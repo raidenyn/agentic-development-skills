@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/range.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/range.mts by scripts/build.mts. Do not edit.
 // The --range walk (design D1, D2): every commit of `git rev-list --reverse --no-merges <range>` in
 // the repo, oldest first, each checked through the same lint and printed with the commit's short sha
 // and header. A failing git command prints one error line and exits 1; findings already printed for

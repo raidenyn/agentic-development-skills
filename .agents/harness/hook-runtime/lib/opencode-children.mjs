@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-children.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-children.mts by scripts/build.mts. Do not edit.
 // The OpenCode adapter's child bookkeeping for the `launch`, `backgroundIds` and `finishedIds` event
 // fields (deny-parallel-writable-subagents design D3). A child settles from its
 // session.execution.succeeded until its own turn-end dispatch finishes without a block; a finished

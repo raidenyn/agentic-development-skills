@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/care-writes.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/care-writes.mts by scripts/build.mts. Do not edit.
 import { writeCondition } from './care.mjs';
 import { guarded, takenOver } from './claim.mjs';
 import { CommandError, decodeJson, fail, redact } from './github.mjs';

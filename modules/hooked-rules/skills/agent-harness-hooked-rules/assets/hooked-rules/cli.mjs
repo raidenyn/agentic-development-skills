@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/cli.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/cli.mts by scripts/build.mts. Do not edit.
 // hooked-rules CLI (design D7 pointer block, D8 install/update/check).
 //   node <skill>/assets/hooked-rules/cli.mjs install [--repo DIR]
 //   node <skill>/assets/hooked-rules/cli.mjs update [--repo DIR]

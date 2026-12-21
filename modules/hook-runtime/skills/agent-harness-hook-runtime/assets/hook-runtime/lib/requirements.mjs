@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/requirements.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/requirements.mts by scripts/build.mts. Do not edit.
 // Environment requirements: what the hook runtime and its handlers need from any agent host, one
 // stable id each. A host adapter declares the ids it meets in its own module (claude-adapter.mts,
 // opencode-adapter.mts); this module checks the installed handlers against the running adapter's

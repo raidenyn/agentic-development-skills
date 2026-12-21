@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/github.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/github.mts by scripts/build.mts. Do not edit.
 import { execFile } from 'node:child_process';
 
 const MAX_BUFFER = 16 * 1024 * 1024;

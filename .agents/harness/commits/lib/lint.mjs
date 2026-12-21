@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/lint.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/lint.mts by scripts/build.mts. Do not edit.
 // The lint core (design D4): one message in, its findings in the order the base check, the body rules
 // and the conventional rules report them. Pure: no file system and no git, so every rule has a unit
 // test over an in-memory message.

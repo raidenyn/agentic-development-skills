@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-hooks.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-hooks.mts by scripts/build.mts. Do not edit.
 // The host-facing surface: the four hook handlers, the event stream mapping and the session
 // folder helpers. Everything here is registered once by `register` and applied synchronously.
 import { realpathSync } from 'node:fs';

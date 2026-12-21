@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/store.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/store.mts by scripts/build.mts. Do not edit.
 import { CommandError, decodeJson, fail } from './github.mjs';
 
 const LIST = 't3 workflow store list';

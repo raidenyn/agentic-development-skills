@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-marks.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-marks.mts by scripts/build.mts. Do not edit.
 // The compaction mark: the one deferred write per session, setting it, and consuming it (with the
 // stale path a corrected provisional identity left behind). A blocked mark store never throws.
 import { existsSync, rmSync, writeFileSync } from 'node:fs';

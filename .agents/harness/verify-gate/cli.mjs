@@ -1,4 +1,4 @@
-// Generated from src/verify-gate/cli.mts by scripts/build.mts. Do not edit.
+// Generated from modules/verify-gate/src/verify-gate/cli.mts by scripts/build.mts. Do not edit.
 // verify-gate CLI (design D6 install/update/check, spec "Manual run").
 //   node <skill>/assets/verify-gate/cli.mjs install [--repo DIR]
 //   node <skill>/assets/verify-gate/cli.mjs update [--repo DIR]

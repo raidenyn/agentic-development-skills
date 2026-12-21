@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/children-state.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/children-state.mts by scripts/build.mts. Do not edit.
 // The writable-child guard (spec "writable-child guard"; design D4–D6c, D8): records allowed child
 // starts in the session file, denies a second writer or a review while a writer runs, and closes the
 // entries when the host reports a child ended. Only a `writer` or `review` start and an event that

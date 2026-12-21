@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/run-key.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/run-key.mts by scripts/build.mts. Do not edit.
 import { RUN_KINDS, runKind } from './run-kind.mjs';
 
 const BOARD = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/i;

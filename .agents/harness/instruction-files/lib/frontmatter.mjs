@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/frontmatter.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/frontmatter.mts by scripts/build.mts. Do not edit.
 // The restricted rule-frontmatter grammar (design D7), a port of veles `parse_frontmatter`
 // (`docs/checks/check_agent_files.py`): `key: scalar`, `key: ["a", "b"]` or `key:` with
 // `  - "a"` items. A BOM and CRLF (and a lone CR) are tolerated; every other YAML construct is

@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/conventional.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/conventional.mts by scripts/build.mts. Do not edit.
 // The twelve config-conventional rules (design D6), one small function each, all over the permissive
 // header parse and the body/footer split of the message. Only the rules the settings turn on report,
 // in CONVENTIONAL_RULES order, each as `<commitlint message> [<rule>]` with the setting's severity.

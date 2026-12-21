@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/refresh.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/refresh.mts by scripts/build.mts. Do not edit.
 import { readReadmeById, rereadIssue } from './board.mjs';
 import { launchOf, openRun } from './classify.mjs';
 import { fail } from './github.mjs';

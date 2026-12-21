@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/classify.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/classify.mts by scripts/build.mts. Do not edit.
 import { agentLogin, readComments, readLabelEvents } from './board.mjs';
 import { readTakeovers } from './owner.mjs';
 import { canonicalBoard } from './run-key.mjs';

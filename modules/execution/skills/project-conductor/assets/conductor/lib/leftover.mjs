@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/leftover.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/leftover.mts by scripts/build.mts. Do not edit.
 import {
   applyReleaseWrite,
   readBackRelease,

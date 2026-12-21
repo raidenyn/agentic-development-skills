@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/mask.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/mask.mts by scripts/build.mts. Do not edit.
 // The shell mask a hooked-rule regex sees (design D1): an index-walking scanner over a copy of the
 // command where every character that does not run becomes a space. Newlines, quotes, a heredoc's
 // delimiter word and its closing delimiter line keep their place, so `segments()`, `^` and

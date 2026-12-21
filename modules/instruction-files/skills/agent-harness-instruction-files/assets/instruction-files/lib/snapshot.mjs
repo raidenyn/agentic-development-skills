@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/snapshot.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/snapshot.mts by scripts/build.mts. Do not edit.
 // The snapshot core (design D2): git runs once here, and every check group is a pure function of
 // the settings and this snapshot. The file list, the index modes and the links follow veles
 // `docs/checks/check_agent_files.py` (`list_files`, `index_entries`, `list_links`, `_read_text`).

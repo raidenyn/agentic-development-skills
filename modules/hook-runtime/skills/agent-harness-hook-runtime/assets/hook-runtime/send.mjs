@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/send.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/send.mts by scripts/build.mts. Do not edit.
 // The detached sender (design D3a): posts one dispatch's handler reports and exits by their
 // deadline. It reads the settings itself, so the address never reaches a command line, and every
 // failure is silent: the hook has already delivered its result.

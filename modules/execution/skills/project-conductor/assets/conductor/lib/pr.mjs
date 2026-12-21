@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/pr.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/pr.mts by scripts/build.mts. Do not edit.
 import { covered } from './coverage.mjs';
 import { CommandError, decodeJson, fail, isNotFound } from './github.mjs';
 

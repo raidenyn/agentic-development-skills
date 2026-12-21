@@ -1,4 +1,4 @@
-// Generated from src/conductor/care-run.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/care-run.mts by scripts/build.mts. Do not edit.
 import { newCareState, seedTried, decideCare, unresolvedChecks } from './lib/care.mjs';
 import { careWrite } from './lib/care-writes.mjs';
 import { holdChannel, TAKEN_OVER } from './lib/claim.mjs';

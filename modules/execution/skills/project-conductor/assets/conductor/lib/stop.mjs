@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/stop.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/stop.mts by scripts/build.mts. Do not edit.
 import { addLabel, createLabel, postComment, readBack, readComments, rereadIssue } from './board.mjs';
 import { cancelWith } from './cancel.mjs';
 import { openRun, threadMissing } from './classify.mjs';

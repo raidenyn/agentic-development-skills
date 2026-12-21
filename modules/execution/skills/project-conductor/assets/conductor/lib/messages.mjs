@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/messages.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/messages.mts by scripts/build.mts. Do not edit.
 import { RUN_KINDS } from './run-kind.mjs';
 import { launchKey } from './run-key.mjs';
 

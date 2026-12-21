@@ -1,4 +1,4 @@
-// Generated from src/verify-gate/lib/run.mts by scripts/build.mts. Do not edit.
+// Generated from modules/verify-gate/src/verify-gate/lib/run.mts by scripts/build.mts. Do not edit.
 // Runs the verify command (design D5 "Every run", D3 "Cleanup"). The process is started through the
 // injected `spawn` (the supervisor's `context.spawn` in a worker), which puts it in its own process
 // group and sends the group SIGTERM when its `signal` aborts. runCommand owns the schedule after

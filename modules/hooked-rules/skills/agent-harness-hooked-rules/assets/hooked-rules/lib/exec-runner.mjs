@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/exec-runner.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/exec-runner.mts by scripts/build.mts. Do not edit.
 // The runner of the `head-review` CLI command: one `execFile` per call in the checkout, with no prompt
 // for credentials, a 1 MiB output limit and the same settle rule as the handler's runner (it
 // settles 100 ms after the timeout even when the child has not closed). It never rejects.

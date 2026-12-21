@@ -1,4 +1,4 @@
-// Generated from src/conductor/smoke.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/smoke.mts by scripts/build.mts. Do not edit.
 import { readBoard } from './lib/board.mjs';
 import { keeperFolder } from './lib/keeper.mjs';
 import { loadTemplates, render } from './lib/messages.mjs';

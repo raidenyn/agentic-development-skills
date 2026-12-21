@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/rule-sets.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/rule-sets.mts by scripts/build.mts. Do not edit.
 // The always-on and moved rule groups (design D7), porting veles's `check_always_on_rules` and
 // `check_moved_rules`: `rules.dir` holds exactly the configured `repo-*` rules listed by the root
 // file, and a moved rule has one home, its new path, with no stale copy or mention.

@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/stops-config.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/stops-config.mts by scripts/build.mts. Do not edit.
 // The hooked-rules config section (design D8, "Config section and rules folder"): `stops` is the
 // section's only key, a list of the stop predicates it switches on. A rule's `stops` entries may
 // name only the predicates switched on here.

@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/care.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/care.mts by scripts/build.mts. Do not edit.
 const HEAD_REVIEW = 'head-review';
 const MAX_SHORT_WAITS = 5;
 const HANDLED_AT = {

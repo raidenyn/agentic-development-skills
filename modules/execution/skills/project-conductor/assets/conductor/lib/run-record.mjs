@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/run-record.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/run-record.mts by scripts/build.mts. Do not edit.
 import { isRestart } from './result.mjs';
 import { launchKey } from './run-key.mjs';
 

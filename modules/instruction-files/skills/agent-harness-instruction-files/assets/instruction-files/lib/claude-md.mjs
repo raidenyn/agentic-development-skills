@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/claude-md.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/claude-md.mts by scripts/build.mts. Do not edit.
 // The CLAUDE.md mode (design D6): `none` rejects every CLAUDE.md, `import` wants a one-line import
 // next to each checked instruction file, and `symlink` wants a required link (design D8) to the root
 // file there. A place is the folder of the root file or of a checked node file the snapshot holds;

@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/hooks.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/hooks.mts by scripts/build.mts. Do not edit.
 import { readBoardItems, readHooks, writeHook } from './board.mjs';
 import { identityHolds } from './preflight.mjs';
 import { repositoriesOf } from './projects.mjs';

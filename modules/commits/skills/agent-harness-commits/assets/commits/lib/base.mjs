@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/base.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/base.mts by scripts/build.mts. Do not edit.
 // The base header check (design D4): today's two reasons, the code-point length first and only then
 // the header pattern. With squashSuffix one trailing " (#N)" is dropped before both checks, while the
 // invalid-header message still quotes the header the mode picked.

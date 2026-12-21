@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/pace.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/pace.mts by scripts/build.mts. Do not edit.
 import { readReadmeById } from './board.mjs';
 import { boardKey } from './run-key.mjs';
 import { parseSettings } from './settings.mjs';

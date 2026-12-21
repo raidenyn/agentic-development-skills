@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/keeper.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/keeper.mts by scripts/build.mts. Do not edit.
 import { CommandError, fail } from './github.mjs';
 import { render } from './messages.mjs';
 import { resolveCell } from './models.mjs';
@@ -11,7 +11,7 @@ export const KEEPER_KEY = 'project-conductor/keeper';
 const KEEPER_TIMEOUT = '5 minutes';
 
 /**
- * The keeper brief, word for word the template `skills/project-conductor/templates/keeper.md`; a test keeps the two
+ * The keeper brief, word for word the template `modules/execution/skills/project-conductor/templates/keeper.md`; a test keeps the two
  * equal. `keeper` builds it in code because its arguments are the brief's only inputs, and no `Deps` reaches it.
  */
 export const KEEPER_TEMPLATE = `You are the conductor's helper turn. Load no skill, read no file and change no file. Make exactly the one T3 tool call below; load the tool with ToolSearch when it is not loaded.

@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/versions.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/versions.mts by scripts/build.mts. Do not edit.
 // The `harness.versions` fields and the session-start report (design D5, D6). Nothing here throws:
 // a field whose source cannot be read is left out and the record is still sent.
 import { createHash } from 'node:crypto';

@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/preflight.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/preflight.mts by scripts/build.mts. Do not edit.
 import { ADMISSION_ROLES } from './admission.mjs';
 import { readBoardHead, readBoardItems, readReadmeById, readRepo } from './board.mjs';
 import { resolveCell } from './models.mjs';

@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/claude-adapter.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/claude-adapter.mts by scripts/build.mts. Do not edit.
 // Claude Code adapter (design D2 tool kinds, D3 event mapping and result delivery): hook payload to
 // normalized event, and merged dispatch result to the host's hook JSON.
 import { isAbsolute, relative, resolve, sep } from 'node:path';

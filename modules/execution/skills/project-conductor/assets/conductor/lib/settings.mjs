@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/settings.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/settings.mts by scripts/build.mts. Do not edit.
 const MARKER = '<!-- project-conductor -->';
 const FENCE = '```';
 const DEFAULTS = { maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30, maxAttempts: 2 };

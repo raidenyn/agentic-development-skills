@@ -1,4 +1,4 @@
-// Generated from src/conductor/cli.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/cli.mts by scripts/build.mts. Do not edit.
 import { randomBytes } from 'node:crypto';
 import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -811,7 +811,7 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-// Resolved from the built cli.mjs in skills/project-conductor/assets/conductor/.
+// Resolved from the built cli.mjs in modules/execution/skills/project-conductor/assets/conductor/.
 function realCliDeps() {
   return {
     gh: commandCaller('gh', GH_TIMEOUT_MS),

@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/status.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/status.mts by scripts/build.mts. Do not edit.
 import { agentLogin, readAllLabels, readBoardHead, readBoardItems, readComments } from './board.mjs';
 import { launchOf } from './classify.mjs';
 import { decodeJson } from './github.mjs';

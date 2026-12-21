@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/claude.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/claude.mts by scripts/build.mts. Do not edit.
 // Claude Code entry: one command for every hook event (design D3). It reads the hook payload from
 // stdin, dispatches it to the installed handlers and prints the host's hook JSON. It exits 0 on
 // every path: a hook never blocks the host on its own failure.

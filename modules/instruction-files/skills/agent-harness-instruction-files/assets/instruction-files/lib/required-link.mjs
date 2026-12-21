@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/required-link.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/required-link.mts by scripts/build.mts. Do not edit.
 // One required symlink's judgement (design D8), porting veles's `_check_required_link` and
 // `_link_standin`: the index decides a tracked entry, the worktree decides the rest.
 

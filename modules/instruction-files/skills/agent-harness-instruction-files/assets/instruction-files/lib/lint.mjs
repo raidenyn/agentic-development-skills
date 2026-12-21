@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/lint.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/lint.mts by scripts/build.mts. Do not edit.
 // The lint entry point (design D4): the groups in design order, one `<severity> <path>: <message>`
 // line per finding, exit 1 on any error, and the repository at the edge: the work-tree check first,
 // then one git snapshot, then the settings, and a failing git query as one `error <repo>: <message>`

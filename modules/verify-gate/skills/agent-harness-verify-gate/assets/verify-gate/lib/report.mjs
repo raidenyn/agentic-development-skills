@@ -1,4 +1,4 @@
-// Generated from src/verify-gate/lib/report.mts by scripts/build.mts. Do not edit.
+// Generated from modules/verify-gate/src/verify-gate/lib/report.mts by scripts/build.mts. Do not edit.
 // The verify-gate records (design D3, D4): one `harness.verify_run` per gate run that started the
 // command, built here and handed to the runtime once. Nothing in this module sends, waits or opens a
 // socket; a machine without a usable endpoint simply drops the batch.

@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/webhook.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/webhook.mts by scripts/build.mts. Do not edit.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';

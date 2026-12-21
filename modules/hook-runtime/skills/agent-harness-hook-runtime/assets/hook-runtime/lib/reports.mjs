@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/reports.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/reports.mts by scripts/build.mts. Do not edit.
 // The live reports of one dispatch, trimmed for sending (design D3a): reports whose deadline has
 // passed are left out, and merged records beyond the cap are dropped from the end.
 

@@ -1,4 +1,4 @@
-// Generated from src/conductor/engine.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/engine.mts by scripts/build.mts. Do not edit.
 import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
 import { stateWriter, unmarkWaitRequired, updateRecordRequired, writeEnd } from './lib/run-record.mjs';

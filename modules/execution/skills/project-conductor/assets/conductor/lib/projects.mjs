@@ -1,4 +1,4 @@
-// Generated from src/conductor/lib/projects.mts by scripts/build.mts. Do not edit.
+// Generated from modules/execution/src/conductor/lib/projects.mts by scripts/build.mts. Do not edit.
 import { originMatches } from './claim.mjs';
 import { folderIsProject, keeper, keeperFolder, keeperModel } from './keeper.mjs';
 import { attempt, isFailure } from './ops.mjs';
