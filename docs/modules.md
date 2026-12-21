@@ -60,7 +60,8 @@ Delivers repository rules to an agent through hooks at the moment they apply: at
 - External: none
 - Offers api: none
 - Offers contracts: none
-- Extension points: none
+- Extension points:
+  - `rules`: Hook-delivered rules a module ships: modules/<module>/rules/<name>.md is collected into the hooked-rules tool.
 - Skills: `agent-harness-hooked-rules`
 - Tools: `hooked-rules` (skill `agent-harness-hooked-rules`)
 - Specs: `hooked-rules-delivery`

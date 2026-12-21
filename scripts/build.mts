@@ -51,6 +51,8 @@ export const DIST = 'dist/skills';
 const API = /^modules\/([^/]+)\/api\/(.+)$/;
 const TOOL_SRC = /^modules\/([^/]+)\/src\/([^/]+)\/(.+)$/;
 const RELATIVE = /^\.\.?\//;
+export const RULE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const RULES_DIR = `${DIST}/agent-harness-hooked-rules/assets/hooked-rules/rules`;
 
 const header = (sourcePath: string) => `// Generated from ${sourcePath} by scripts/build.mts. Do not edit.\n`;
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -435,6 +437,57 @@ function skillFolders(root: string, tolerant: boolean): Map<string, string> {
   return folders;
 }
 
+// Why a rule file cannot ship, or null. `module` must reach hooked-rules through uses.
+function ruleProblem(set: ModuleSet, module: string, name: string, kind: 'file' | 'link' | 'other'): string | null {
+  if (kind !== 'file') return 'is not a regular file; rules ship regular files only';
+  if (!name.endsWith('.md') || !RULE_NAME.test(name.slice(0, -3))) {
+    return 'is not a rule name: use lowercase a-z, 0-9 and single hyphens, with the .md extension';
+  }
+  if (!reachable(set, module).has('hooked-rules'))
+    return `is in ${module}, which does not reach hooked-rules through uses`;
+  return null;
+}
+
+const entryKind = (abs: string): 'file' | 'link' | 'other' => {
+  const stat = lstatSync(abs);
+  return stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : 'other';
+};
+
+/**
+ * Hook-delivered rules: modules/<module>/rules/<name>.md, mapped from the path in the hooked-rules tool
+ * (dist/skills/agent-harness-hooked-rules/assets/hooked-rules/rules/<name>.md) to its source. A rule the
+ * build cannot ship throws BuildError naming the file; `tolerant` skips it (and a repeated name) instead.
+ */
+export function collectRules(root: string, set: ModuleSet, tolerant = false): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const module of [...set.modules.keys()].sort()) {
+    const dir = `${MODULES}/${module}/rules`;
+    if (!isDir(join(root, dir))) continue;
+    for (const name of readdirSync(join(root, dir)).sort()) {
+      if (!name.startsWith('.')) addRule(root, set, found, module, name, tolerant);
+    }
+  }
+  return found;
+}
+
+function addRule(
+  root: string,
+  set: ModuleSet,
+  found: Map<string, string>,
+  module: string,
+  name: string,
+  tolerant: boolean,
+): void {
+  const source = `${MODULES}/${module}/rules/${name}`;
+  const out = `${RULES_DIR}/${name}`;
+  const problem = ruleProblem(set, module, name, entryKind(join(root, source)));
+  const clash = found.get(out);
+  if (problem === null && clash === undefined) found.set(out, source);
+  else if (tolerant) return;
+  else if (problem !== null) throw new BuildError(`${source} ${problem}`);
+  else throw new BuildError(`${out} would be written from both ${clash} and ${source}`);
+}
+
 /**
  * Every file the build writes under dist/skills/, mapped to the root-relative source it comes from. It
  * reads the manifests and the tree only: no Biome call, no write. Throws BuildError on a collision, an
@@ -450,6 +503,7 @@ export function outputSources(root: string, opts: SourceOptions = {}): Map<strin
   for (const plan of readTools(root, tolerant)) {
     for (const [rel, source] of toolSources(root, plan, tolerant)) put(posix.join(plan.assetsDir, rel), source);
   }
+  for (const [out, source] of collectRules(root, loadModules(root), tolerant)) put(out, source);
   const built = readTools(root, tolerant).map((plan) => `${plan.assetsDir}/`);
   for (const [skill, dir] of skillFolders(root, tolerant)) {
     for (const rel of skillFileList(root, dir)) {

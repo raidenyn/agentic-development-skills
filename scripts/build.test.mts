@@ -1,11 +1,20 @@
 // Unit tests for the build's tool list and specifier rewriting, which loads source by its real api/ path
 // and emits the in-tool copy. Biome-backed build tests live in tests/integrations/scripts/build.test.mts.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from '../tests/support/temp.mts';
-import { BuildError, buildable, main, outputSources, reachable, readTools, rewriteSpecifiers } from './build.mts';
+import {
+  BuildError,
+  buildable,
+  collectRules,
+  main,
+  outputSources,
+  reachable,
+  readTools,
+  rewriteSpecifiers,
+} from './build.mts';
 import { loadModules } from './modules/manifest.mts';
 import { manifest, tree } from './modules/test-fixtures.mts';
 
@@ -241,4 +250,89 @@ test('main rejects --check', (t) => {
     errors.some((e) => e.includes('--check was removed: run node scripts/build.mts')),
     errors.join('\n'),
   );
+});
+
+const RULES_OUT = 'dist/skills/agent-harness-hooked-rules/assets/hooked-rules/rules';
+const hookedRules = manifest('hooked-rules', { uses: ['hook-runtime'] });
+const ruleUser = (name: string, uses = ['hooked-rules']) => manifest(name, { uses });
+const rulesIn = (mods: unknown[], extra: Record<string, string>, opts?: { tolerant?: boolean }) =>
+  inTree([telemetry, hookRuntime, hookedRules, ...mods], extra, (root) =>
+    collectRules(root, loadModules(root), opts?.tolerant === true),
+  );
+
+test('collectRules maps a rule of a module that uses hooked-rules and one of hooked-rules itself', async () => {
+  const map = await rulesIn([ruleUser('commits')], {
+    'modules/commits/rules/a.md': 'a\n',
+    'modules/hooked-rules/rules/b-1.md': 'b\n',
+  });
+  assert.equal(map.get(`${RULES_OUT}/a.md`), 'modules/commits/rules/a.md');
+  assert.equal(map.get(`${RULES_OUT}/b-1.md`), 'modules/hooked-rules/rules/b-1.md');
+  assert.equal(map.size, 2);
+});
+
+test('collectRules reaches hooked-rules through uses transitively', async () => {
+  const map = await rulesIn([ruleUser('planning'), ruleUser('commits', ['planning'])], {
+    'modules/commits/rules/a.md': 'a\n',
+  });
+  assert.equal(map.get(`${RULES_OUT}/a.md`), 'modules/commits/rules/a.md');
+});
+
+test('collectRules throws for a module that does not reach hooked-rules', async () => {
+  await inTree(
+    [telemetry, hookRuntime, hookedRules, ruleUser('commits', ['telemetry'])],
+    { 'modules/commits/rules/a.md': 'a\n' },
+    (root) => throwsBuild(() => collectRules(root, loadModules(root)), 'modules/commits/rules/a.md', 'hooked-rules'),
+  );
+});
+
+test('collectRules throws when two modules ship the same rule name', async () => {
+  const mods = [ruleUser('commits'), ruleUser('planning')];
+  await inTree(
+    [telemetry, hookRuntime, hookedRules, ...mods],
+    { 'modules/commits/rules/a.md': '1\n', 'modules/planning/rules/a.md': '2\n' },
+    (root) =>
+      throwsBuild(
+        () => collectRules(root, loadModules(root)),
+        'modules/commits/rules/a.md',
+        'modules/planning/rules/a.md',
+      ),
+  );
+});
+
+test('collectRules throws on a bad name, a non-markdown file and a symlink', async () => {
+  const mods = [telemetry, hookRuntime, hookedRules, ruleUser('commits')];
+  for (const file of ['Bad_Name.md', 'note.txt']) {
+    await inTree(mods, { [`modules/commits/rules/${file}`]: 'x\n' }, (root) =>
+      throwsBuild(() => collectRules(root, loadModules(root)), `modules/commits/rules/${file}`),
+    );
+  }
+  await inTree(mods, { 'modules/commits/rules/real.md': 'x\n' }, (root) => {
+    symlinkSync('real.md', join(root, 'modules/commits/rules/link.md'));
+    throwsBuild(() => collectRules(root, loadModules(root)), 'modules/commits/rules/link.md');
+  });
+});
+
+test('collectRules skips what would throw when tolerant', async () => {
+  const map = await rulesIn(
+    [ruleUser('commits')],
+    {
+      'modules/commits/rules/ok.md': 'x\n',
+      'modules/commits/rules/Bad_Name.md': 'x\n',
+    },
+    { tolerant: true },
+  );
+  assert.deepEqual([...map.keys()], [`${RULES_OUT}/ok.md`]);
+});
+
+test('outputSources includes rules and does not crash on a bad one when tolerant', async () => {
+  const mods = [
+    telemetry,
+    hookRuntime,
+    hookedRules,
+    manifest('commits', { uses: ['hooked-rules'], tools: { commits: { skill: 'agent-harness-commits', copy: COPY } } }),
+  ];
+  await inTree(mods, { 'modules/commits/rules/ok.md': 'x\n', 'modules/commits/rules/Bad_Name.md': 'x\n' }, (root) => {
+    assert.equal(outputSources(root, { tolerant: true }).get(`${RULES_OUT}/ok.md`), 'modules/commits/rules/ok.md');
+    throwsBuild(() => outputSources(root), 'Bad_Name.md');
+  });
 });
