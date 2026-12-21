@@ -1,0 +1,98 @@
+## Design Summary
+
+The repository holds every harness tool three times: TypeScript source under `modules/<module>/src/`, compiled `.mjs` committed inside each skill's `assets/`, and an installed copy under `.agents/harness/` that `pnpm run harness:update` rebuilds on every tool change. An agent searching for a function finds three hits and must know which to edit. A skill template and two documents also sit outside any module, and rules that fit any repository are kept as files of this one.
+
+After the change:
+
+- **`modules/` is source only.** The build writes complete, installable skills to a gitignored `dist/skills/<skill>/`. No compiled file is tracked on `main`.
+- **A release publishes the built skills.** The release job commits `dist/` as a commit on no branch and tags it `dist-v<version>` right after the release tag is pushed; the tag is made once and never moved. The Claude Code marketplace points at that tag; the OpenCode catalog is built from the same files.
+- **`.agents/harness/` is an installed release.** A repository command installs a named release from its built tag and records it. The copy changes only in a pull request made to update it. The parity test and `harness:update` go.
+- **A `skill-authoring` module** owns the skill template, the generator and the convention checks, shipped as a skill with a tool so they work in any repository. `template/` goes; `scripts/skills.mts` keeps only what is about this repository.
+- **`docs/` goes**, with the two requirements that demand it.
+- **Generic rules ship with the `hooked-rules` tool.** A module writes a rule in its own `rules/` folder, the build collects them into the tool, and a repository turns each on by name. This repository switches to them in the follow-up that pins the first release, because its installed tools must first know them.
+
+Tests need no move. `tests/integrations/hook-runtime/`, `tests/integrations/hooked-rules/` and `tests/unit/harness-contract.test.mts` import private code of more than one module, which `node-test-suites` already defines as cross-module; single-module tests already sit in their modules. `scripts/harness-contract.mts` and `scripts/project-ready.mts` stay too: both are repository checks whose specs `modules/repo.json` gives to the repo group.
+
+## Outcome
+
+Outcome: ready
+Authority: owner decisions of 2026-12-21 in this session, quoted under Key Decisions.
+Assumptions:
+- A tool's `update` installs from any folder that holds the built tool — `planTool` in `modules/hook-runtime/api/lib/install.mts` takes `sourceDir` and `repoRoot` separately, and the integration tests install from the assets folder into fixture repositories (`tests/integrations/hook-runtime/claude-checkout.test.mts`).
+- A file next to the lock in `.agents/harness/` does not fail `check` — `checkTool` compares only the files under the tool's own folder with the tool's lock entry (same file).
+- Shipped rule files inside the tool folder are covered by the lock — `listToolFiles` walks every file under the tool folder, whatever its extension.
+- The Claude Code marketplace accepts a tag as `ref` for a `git-subdir` source — the published marketplace already uses `ref: v<version>` (`scripts/skills/pages.mts`); a tag on a commit outside every branch is fetched the same way. A test in a temporary repository proves the clone of one folder at such a tag (task 3.4).
+- semantic-release pushes every local tag after its prepare step (`@semantic-release/core` in `pnpm-lock.yaml`, review round 1), so a built tag pushed inside prepare could not be replaced safely; the built tag is pushed by a workflow step after semantic-release and is never replaced (design D5).
+- The installed `hooked-rules` rejects a settings key it does not know (`modules/hooked-rules/src/hooked-rules/lib/stops-config.mts`), so this repository can enable shipped rules only once its installed tools are a release that knows the key (Key Decisions, follow-up).
+- The tool's own frontmatter reader reads every skill of this repository — each `modules/*/skills/*/SKILL.md` has a plain `name` and a plain or double-quoted one-line `description` and no other key (counted over all of them on 2026-12-21). The repository validator keeps the `yaml` reader, so its output does not depend on this.
+- The repo group may import a module's code — `module-boundary-checks`: "Files of the repo group are not checked by this rule."
+- No unit test reads the built tools — the files that import `tests/support/assets.mts` are all integration tests, except one test in `scripts/skills/pages.test.mts` that task 1.2 moves.
+Constraints:
+- Shipped tools are strict erasable TypeScript, built to dependency-free `.mjs`; never edit built or installed files by hand (`AGENTS.md`, Node code).
+- A tool change bumps `version` in its `tool.json` once per pull request (`AGENTS.md`).
+- Functions stay under Biome's complexity and length limits; no new override (`.agents/hooked-rules/repo-function-size.md`).
+- Tests never assert on wall-clock time; unit tests start no outside program (`AGENTS.md`, `node-test-suites`).
+- A new module needs `module.json`, `AGENTS.md`, `CLAUDE.md`, a root `AGENTS.md` entry and a marketplace entry per skill; crossings and misplaced entries may only shrink (`module-structure`, `module-boundary-checks`).
+- `README.md` and `AGENTS.md` say what and why, without counts or versions (owner feedback, PR #203).
+- The harness event contract is not touched; a non-additive change would raise `event.version` (`.agents/hooked-rules/repo-harness-event-contract.md`).
+- Commits and the PR title follow Conventional Commits; the change is synced and archived in the same pull request.
+
+## Approach and alternatives
+
+**Chosen: pinned release.** `main` keeps source plus one installed copy that is a published release. It was weighed against running hooks and CI from the working tree (build on every use), which leaves one copy only. The owner chose the pinned copy because it "cannot be broken by local changes or builds"; building on every use also fails in a fresh worktree, where agent hooks fire before anyone has built, and in the two CI workflows that check out the base commit and run the copy with plain Node.
+
+**Chosen: built tag, not a commit on `main`.** The published marketplace points each plugin at a folder in a git ref, so the built skills must be in some commit. A commit on `main` would put generated files back where agents edit. A tag on a commit outside every branch keeps `main` clean and needs no branch.
+
+**Chosen: rules collected by the build.** Putting every shipped rule in the `hooked-rules` module would make it describe the conductor and Superspec workflows, which other modules own. Each module writes its own rule, and `hooked-rules` offers the extension point.
+
+## Key Decisions
+
+- **Structure (owner, 2026-12-21):** "modules/ - contains all scripts in TS and skill files. scripts/ - contains only build logic highly specific to the repo (e.g. build the modules, generate final skills, run verifications). templates - it's a dedicated module like "skill-creator" (suggest better name if any). The skill should be able to create a new skill and monitor convention of existing one (their size and structure). tests/ - single module related tests should be moved to the module folder. Cross modules tests we can keep in the folder. docs/ - remove as redundant."
+- **Pinned copy (owner, 2026-12-21):** "Stable version duplicated in .agents folder. Pros: cannot be broken by local changes or builds. Cons: model can be confused by the duplications. I'm OK with second approach, but I need to understand how can we avoid confusion in the future?" The answer given and confirmed with "yes": two forms in the tree instead of three, the copy changes only in an update pull request, agents cannot edit it, searches do not return it, one line in `AGENTS.md`.
+- **Generic rules (owner, 2026-12-21):** "The skills also should be generalized to any repos. Concider to move it to hooked-rules module." Confirmed with "yes" together with the adjustment that the conductor-run and head-review rules ship from `execution`.
+- **One change (owner, 2026-12-21):** "I believe all the change scould be done in one task. No RFC needed for them. Proceed with /openspec-ff-change. Review with Astra after creating all openspec artifacts."
+- **Module name:** `skill-authoring`. `skill-creator` is an Anthropic skill name and would collide for users who have both.
+- **Follow-up after the release:** the pin command needs a release with a built tag, and none exists until this change is released. This change leaves `.agents/harness/` and `.agents/hooked-rules/` as they are. One follow-up pull request after the release pins it, enables the shipped rules by name and deletes this repository's copies of them (design, Migration Plan). Until then the shipped rule texts exist twice: in the modules' `rules/` folders and in `.agents/hooked-rules/`.
+- **Edit protection is weaker than the answer given.** The confirmed answer said agents cannot edit the installed copy. No hook can deny a file edit today, so this change detects an edit afterwards (the lock check on the next verify run, the release check in CI) and tells the agent through a rule. A denying hook is left for a later change.
+- **Shipped rules are presets.** Five of this repository's rules ship unchanged; `commit-types` ships with a body that leaves out this repository's release bumps and title length, which stay in a file of this repository.
+- **Shipped rule names** drop the `repo-` prefix. A shipped rule is off until a repository names it, so a repository that already has a file with the same name behaves as before, and its file wins.
+
+## Work decisions
+
+Design: detailed — the built layout, the release order, the pin record and the rule collection are contracts two implementers would otherwise shape differently.
+Planning: detailed — `openspec/decision-policy.md` has no "Planning depth of a change" row, and the work has ordering constraints and intermediate states.
+Execution: delegated — seven task groups with an order between them; a fresh implementer per task keeps each one's context small, and the plan names the files and interfaces a child needs.
+
+## Review mode
+
+Mode: batch
+Source: owner (input)
+Batched review: 5 rounds, owner cleared
+
+## Decided without you
+
+- Review mode: batch, from the owner's input ("Review with Astra after creating all openspec artifacts").
+- Reviewer: openai/gpt-6.3-astra for all reviews (owner instruction: "Review with Astra after creating all openspec artifacts.")
+- Tests are not moved: the tests left under `tests/` are cross-module by the existing rule in `node-test-suites`.
+- `scripts/harness-contract.mts` and `scripts/project-ready.mts` stay in `scripts/`: both are repository checks owned by the repo group.
+- The onboarding and day-to-day skill split, marketplace grouping, the Superspec guards' code and the known crossings are left to a later change.
+- The module is named `skill-authoring`.
+- The built tag is pushed after the release tag and never replaced, instead of before it (review round 1).
+- The verify command does not build before it plans or tests; unit tests never read `dist/` (review round 1).
+- The convention checks are shared code that both the repository validator and the tool call; the tool's reader refuses what it does not read (review round 1).
+- `commit-types` ships without this repository's release rules; the other five copied rules ship unchanged.
+- No hook denies an edit under `.agents/harness/`; an edit is detected afterwards.
+- The pin does its updates in a temporary checkout and copies a finished result, and the built tag is pushed only for a published GitHub release (review round 2).
+- This repository's installed tools and rule files are not changed here; the pin, the switch to shipped rules and the removal of the copies are one follow-up pull request after the release, because they need a release with a built tag.
+- Stop list of the batched review (reviewer in use: openai/gpt-6.3-astra, the chosen reviewer; cap in use: 5 rounds). Owner's call on every entry, 2026-12-21: "fix both".
+  - Round 5, high, "Generated-file edits still select unit tests": fixed by you: `plan.md`, `design.md`, `specs/code-quality-checks/spec.md`. The check round found the fix resolves it.
+  - Round 5, low, fixed after the cap as context: the generator's two output exceptions named in `plan.md`, `design.md` and `tasks.md`; the tool's `new` refuses a name ending with a line break (`plan.md`, `specs/skill-authoring/spec.md`).
+  - Check round, high, "Generated JSON edits bypass the build": fixed at the owner's call in `plan.md` (task 1.2) and `specs/code-quality-checks/spec.md` (the JSON precheck is skipped under `dist/`, with a test).
+  - Check round, high, "Published conductor instructions invoke a deleted CLI": fixed at the owner's call in `plan.md` (task 1.2, step 5a), `tasks.md` and `specs/harness-source-build/spec.md` (the references name `<skill>/assets/conductor/cli.mjs`, with a content test).
+- Stop cleared by the owner: open after check Generated JSON edits bypass the build; Published conductor instructions invoke a deleted CLI in batched review of plan.md. Both findings fixed by the author at the owner's call ("fix both").
+- Batched review: 5 rounds, owner cleared
+- Confirmation round after the owner's call (outside the counted rounds, same reviewer): 0 critical, 0 high, 2 low. Both lows fixed in `plan.md` task 1.2: the generated-JSON test runs in a temporary built copy, and the conductor content test also rejects the old `<skill>` example.
+
+## Open Questions
+
+None that block. After the first release that carries a built tag, a follow-up pull request runs the pin command and switches this repository to the shipped rules; it is listed in the design's Migration Plan.
