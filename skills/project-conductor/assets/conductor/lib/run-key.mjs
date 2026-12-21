@@ -1,6 +1,7 @@
 // Generated from src/conductor/lib/run-key.mts by scripts/build.mts. Do not edit.
+import { RUN_KINDS, runKind } from './run-kind.mjs';
+
 const BOARD = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/i;
-const PLAN_ITEM = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 const POOL_PREFIX = 'project-conductor/board/';
 const SLUG_LENGTH = 40;
 
@@ -53,17 +54,19 @@ export function runNaming(i) {
   };
 }
 
-/** The branch type of an item: a plan item and Phase Spike or Planning are `chore`; any other Phase, known or not, falls back to `feat`. */
+/**
+ * The branch type of an item: an item run's comes from the run kind table (`chore`); a task's from its Phase, and a
+ * Phase the table does not name, empty or unknown, falls back to `feat`.
+ */
 function branchType(phase, body) {
-  const firstLine = (body.split('\n')[0] ?? '').replace(/\r$/, '');
-  if (PLAN_ITEM.test(firstLine)) return 'chore';
+  const kind = RUN_KINDS[runKind(phase, body)];
+  if (kind.branch !== 'by-phase') return kind.branch;
   switch (phase ?? '') {
     case 'Refactor':
       return 'refactor';
     case 'Hardening':
       return 'fix';
     case 'Spike':
-    case 'Planning':
       return 'chore';
     default:
       return 'feat';

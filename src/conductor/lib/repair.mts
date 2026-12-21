@@ -11,6 +11,7 @@ import {
   setOption,
   setText,
 } from './board.mts';
+import { itemKind } from './admission.mts';
 import { classify, threadMissing } from './classify.mts';
 import { judgeEnded, judgedRun } from './ended.mts';
 import { fail } from './github.mts';
@@ -82,14 +83,9 @@ export function keyed(item: BoardItem): boolean {
   return TASK_KEY.test(line) || PLAN_KEY.test(line);
 }
 
-/** Whether the item is a plan item: its whole first line is a plan marker. */
-export function isPlanItem(item: BoardItem): boolean {
-  return PLAN_KEY.test((item.content.body.split('\n')[0] ?? '').replace(/\r$/, ''));
-}
-
-/** Whether the item is an item run: a plan item, or an item whose Phase is Planning. */
+/** Whether the item is an item run by the run kind table: a plan item, a Phase Planning item or a Phase Outline item. */
 export function isPlanningItem(item: BoardItem): boolean {
-  return isPlanItem(item) || item.phase?.name === 'Planning';
+  return itemKind(item) !== null;
 }
 
 /** Whether the item carries the label `blocked`, whatever its case. */

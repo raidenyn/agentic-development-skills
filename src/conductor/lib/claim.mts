@@ -15,7 +15,7 @@ import {
   setOption,
   setText,
 } from './board.mts';
-import { ADMISSION_ROLES, itemKind, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mts';
+import { ADMISSION_ROLES, itemKind, overflowNames, takenReasons, trustReason } from './admission.mts';
 import { CommandError, fail } from './github.mts';
 import { acquired, emptyLedger } from './ledger.mts';
 import { readTakeovers } from './owner.mts';
@@ -26,10 +26,9 @@ import {
   applyBrief,
   careBrief,
   cellOf,
-  closeBrief,
   continueBrief,
   loadTemplates,
-  planningBrief,
+  itemBrief,
   startBrief,
 } from './messages.mts';
 import { resolveCell } from './models.mts';
@@ -202,11 +201,6 @@ function checkItemKind(r: LookBase): string | null {
   return null;
 }
 
-function checkPhase(r: LookBase): string | null {
-  const phase = phaseAdmission(itemOf(r)!);
-  return phase.ok ? null : phase.reason;
-}
-
 function checkBlockers(r: LookBase): string | null {
   const open = itemOf(r)!.content.blockedBy.nodes.filter((b) => b.state === 'OPEN');
   return open.length > 0 ? `blocker open: ${open.map((b) => `#${b.number}`).join(', ')}` : null;
@@ -251,7 +245,6 @@ function checkOrigin(r: LookBase, input: LookInput): string | null {
 const BASE_CHECKS: LookCheck[] = [
   checkSettings,
   checkItemKind,
-  checkPhase,
   checkBlockers,
   checkReady,
   checkOverflow,
@@ -265,7 +258,6 @@ const BASE_CHECKS: LookCheck[] = [
 const RESTART_CHECKS: LookCheck[] = [
   checkSettings,
   checkItemKind,
-  checkPhase,
   checkBlockers,
   checkOverflow,
   checkTrust,
@@ -647,7 +639,7 @@ function briefOf(t: TemplateSet, base: BriefBase, model: Resolved, s: Settings, 
     case 'care':
       return careBrief(t, base, model, turn);
     case 'item':
-      return turn.item === 'planning' ? planningBrief(t, base, model, s) : closeBrief(t, base, model, s);
+      return itemBrief(t, base, model, s, turn.item);
     case 'answer':
       return answerBrief(t, base, turn.phase, turn);
     case 'continue':

@@ -1,4 +1,4 @@
-import { overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mts';
+import { overflowNames, takenReasons, trustReason } from './admission.mts';
 import { agentLogin, launchKeyThreads, readBoardItems } from './board.mts';
 import type {
   BoardItem,
@@ -216,7 +216,6 @@ function notReadyReason(item: BoardItem): string | null {
   if (item.isArchived) return 'not-task';
   if (item.content.state !== 'OPEN') return 'closed';
   if (!keyed(item)) return 'not-task';
-  if (item.phase?.name === 'Outline') return 'outline';
   const blockers = item.content.blockedBy.nodes.filter((blocker) => blocker.state === 'OPEN');
   if (blockers.length > 0) return `blocker-open:${blockers.map((blocker) => `#${blocker.number}`).join(',')}`;
   if (item.status?.name === 'Ready') return null;
@@ -228,8 +227,6 @@ function notReadyReason(item: BoardItem): string | null {
 function startReason(item: BoardItem): string | null {
   const notReady = notReadyReason(item);
   if (notReady !== null) return notReady;
-  const phase = phaseAdmission(item);
-  if (!phase.ok) return 'outline';
   const overflow = overflowNames(item);
   if (overflow.length > 0) return `overflow:${overflow.join(',')}`;
   const taken = takenReasons(item, true);

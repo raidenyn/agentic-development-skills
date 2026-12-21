@@ -389,7 +389,7 @@ test('a Ready planning item and a Ready plan item start like tasks', async () =>
   );
 });
 
-test('a Ready plan item in another Phase is admitted, and Outline comes first', async () => {
+test('a Ready plan item is admitted whatever its Phase, Outline included', async () => {
   const w = readyWorld();
   addItem(w, 3, {
     issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' },
@@ -402,13 +402,11 @@ test('a Ready plan item in another Phase is admitted, and Outline comes first', 
   const result = readyItems(await readOf(w), SETTINGS);
   assert.deepEqual(
     result.start.map((item) => item.content.number),
-    [3],
+    [3, 4],
   );
-  const reasons = new Map(result.skipped.map((s) => [s.item.content.number, s.reason]));
-  assert.equal(reasons.get(4), 'outline');
 });
 
-test('the Ready rule reports outline, keyless, closed, blocked, not-ready and waiting', async () => {
+test('the Ready rule reports keyless, closed, blocked, not-ready and waiting, and admits an outline', async () => {
   const w = readyWorld();
   addItem(w, 2, { fields: { phase: { name: 'Outline' } } });
   addItem(w, 3, { issue: { body: 'no task key here' } });
@@ -424,7 +422,7 @@ test('the Ready rule reports outline, keyless, closed, blocked, not-ready and wa
     'Backlog',
   );
   const reasons = new Map(readyItems(await readOf(w), SETTINGS).skipped.map((s) => [s.item.content.number, s.reason]));
-  assert.equal(reasons.get(2), 'outline');
+  assert.equal(reasons.has(2), false);
   assert.equal(reasons.get(3), 'not-task');
   assert.equal(reasons.get(4), 'closed');
   assert.equal(reasons.get(5), 'blocker-open:#9');
@@ -740,7 +738,7 @@ test('a board with a task, a planning item and a plan item all Ready starts the 
   }
 });
 
-test('Ready plan item starts on the same terms as a task, and Ready outline does not start', async () => {
+test('Ready plan item and Ready outline start on the same terms as a task', async () => {
   const w = readyWorld();
   addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } });
   const first = await startOf(w, await ctxOf(w));
@@ -755,9 +753,11 @@ test('Ready plan item starts on the same terms as a task, and Ready outline does
   addItem(outline, 2, { fields: { phase: { name: 'Outline' } } });
   const second = await startOf(outline, await ctxOf(outline));
   assert.ok(!('failed' in second.result));
-  assert.deepEqual(second.result.started, []);
-  assert.equal(second.result.report.find((line) => line.issue === at(2))?.reason, 'outline');
-  assert.equal(startOps(second.ops).length, 0);
+  assert.deepEqual(
+    second.result.started.map((s) => s.issue),
+    [at(2)],
+  );
+  assert.equal(startOps(second.ops).length, 1);
 });
 
 test('a claimed planning item alone counts as in use, with a live, missing or unreadable thread', async () => {
@@ -914,15 +914,6 @@ test('Important 3: a Ready task with an unknown or empty Phase is started', asyn
     [at(2), at(3)],
   );
   assert.equal(startOps(ops).length, 2);
-});
-
-test('Important 3: a Ready task in Phase Outline is not started and reports outline', async () => {
-  const w = readyWorld();
-  addItem(w, 2, { fields: { phase: { name: 'Outline' } } });
-  const { result, ops } = await startOf(w, await ctxOf(w));
-  assert.ok(!('failed' in result));
-  assert.deepEqual(startOps(ops), []);
-  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'outline');
 });
 
 test('Important 3: a Ready task starts with model.switch unresolved and a verified project', async () => {

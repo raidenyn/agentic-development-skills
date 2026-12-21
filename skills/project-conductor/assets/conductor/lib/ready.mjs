@@ -1,5 +1,5 @@
 // Generated from src/conductor/lib/ready.mts by scripts/build.mts. Do not edit.
-import { overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mjs';
+import { overflowNames, takenReasons, trustReason } from './admission.mjs';
 import { agentLogin, launchKeyThreads, readBoardItems } from './board.mjs';
 import { attempt, isFailure, startRun } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
@@ -185,7 +185,6 @@ function notReadyReason(item) {
   if (item.isArchived) return 'not-task';
   if (item.content.state !== 'OPEN') return 'closed';
   if (!keyed(item)) return 'not-task';
-  if (item.phase?.name === 'Outline') return 'outline';
   const blockers = item.content.blockedBy.nodes.filter((blocker) => blocker.state === 'OPEN');
   if (blockers.length > 0) return `blocker-open:${blockers.map((blocker) => `#${blocker.number}`).join(',')}`;
   if (item.status?.name === 'Ready') return null;
@@ -197,8 +196,6 @@ function notReadyReason(item) {
 function startReason(item) {
   const notReady = notReadyReason(item);
   if (notReady !== null) return notReady;
-  const phase = phaseAdmission(item);
-  if (!phase.ok) return 'outline';
   const overflow = overflowNames(item);
   if (overflow.length > 0) return `overflow:${overflow.join(',')}`;
   const taken = takenReasons(item, true);

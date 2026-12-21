@@ -92,7 +92,7 @@ describe('branch name', () => {
     assert.equal(branchName(item(t, 'Feature')), 'feat/15-r1-add-a-greeting-function');
     assert.equal(branchName(item(t, 'Refactor')), 'refactor/15-r1-add-a-greeting-function');
     assert.equal(branchName(item(t, 'Hardening')), 'fix/15-r1-add-a-greeting-function');
-    for (const p of ['Spike', 'Planning']) {
+    for (const p of ['Spike', 'Planning', 'Outline']) {
       assert.equal(branchName(item(t, p)), 'chore/15-r1-add-a-greeting-function');
     }
     for (const p of [null, '', 'Foundation', 'Migration']) {

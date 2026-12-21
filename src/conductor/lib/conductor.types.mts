@@ -168,8 +168,23 @@ export interface FieldIds {
   runThread: string;
 }
 
-/** The kind of item run a claim belongs to: a planning item or a close run. */
-export type ItemKind = 'planning' | 'close';
+/** The kind of item run a claim belongs to: a planning item, a close run or an outline run. */
+export type ItemKind = 'planning' | 'close' | 'outline';
+
+/** How an item is run: an ordinary task, or one of the item runs. */
+export type RunKind = 'task' | ItemKind;
+
+/** One row of the run kind table: the run type, the first instruction, its restart paragraph and the branch type. */
+export interface RunKindSpec {
+  /** `task` goes plan, switch, apply and care; `item` is one thread on the plan model that ends with the issue closed. */
+  run: 'task' | 'item';
+  /** The template of the first instruction. */
+  template: TemplateName;
+  /** The template of the paragraph the first instruction of attempt 2 or later holds. */
+  restart: TemplateName;
+  /** The branch type, or `by-phase` for the Phase table of the branch rule. */
+  branch: 'chore' | 'by-phase';
+}
 
 /** Everything the claim read once and the later writes rely on. */
 export interface ClaimFacts {

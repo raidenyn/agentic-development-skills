@@ -1,4 +1,6 @@
 // Generated from src/conductor/lib/admission.mts by scripts/build.mts. Do not edit.
+import { runKind } from './run-kind.mjs';
+
 /** The models a task start needs resolved: `model.review` may be absent, and `model.switch` is needed only later. */
 export const ADMISSION_ROLES = ['plan', 'implement'];
 
@@ -8,19 +10,13 @@ export const OVERFLOW_LISTS = ['assignees', 'labels', 'blockedBy', 'linkedBranch
 /** The pull request associations whose item counts as taken beside the agent's own. */
 export const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 
-const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
-
-const firstLine = (body) => (body.split('\n')[0] ?? '').replace(/\r$/, '');
-
-/** What the shared Phase rule says of one item: admitted, or the kind and reason it is refused. */
-
 /**
- * The kind of item run an item is: a plan marker is a close run whatever its Phase, and Phase Planning is a planning
- * item; every other item is an ordinary task.
+ * The kind of item run an item is, by the run kind table of `run-kind.mts`: a close run, a planning item or an outline
+ * run, or null for an ordinary task.
  */
 export function itemKind(item) {
-  if (PLAN_KEY.test(firstLine(item.content.body))) return 'close';
-  return item.phase?.name === 'Planning' ? 'planning' : null;
+  const kind = runKind(item.phase?.name ?? null, item.content.body);
+  return kind === 'task' ? null : kind;
 }
 
 /** Why a restart of an item run is refused, or null: an item run resumes only in plan or an empty Run phase. */
@@ -28,14 +24,6 @@ export function itemResume(item) {
   if (itemKind(item) === null) return null;
   const phase = item.runPhase?.name ?? '';
   return phase === '' || phase === 'plan' ? null : `an item run resumes only in plan, not ${phase}`;
-}
-
-/**
- * The one Phase admission rule the look and Start share: Phase Outline is a placeholder and is refused; every other
- * Phase, an empty or unknown one included, is admitted.
- */
-export function phaseAdmission(item) {
-  return item.phase?.name === 'Outline' ? { ok: false, kind: 'outline', reason: 'Phase Outline' } : { ok: true };
 }
 
 /** The nested lists of an item that the board read cut at a page. */

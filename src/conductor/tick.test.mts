@@ -711,13 +711,14 @@ test('Ready planning item with one slot: one starts by start order and the other
   assert.equal(results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#3`)?.reason, 'no free slot');
 });
 
-test('Ready outline is not started', async () => {
+test('Ready outline is started as a run', async () => {
   const w = world();
   oneSlot(w);
   w.state.boards[0]!.items.push(readyItem(2, { fields: { phase: { name: 'Outline' } } }));
   const results = await driveOne(w, { trigger: 'timer' });
-  assert.equal(w.runs.size, 0);
-  assert.equal(results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#2`)?.reason, 'outline');
+  assert.equal(w.runs.size, 1);
+  assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
+  assert.ok(results[0]?.start?.started.some((line) => line.issue === `${repo(w)}#2`));
 });
 
 test('a hand tick reports the hinted issue first in the board result', async () => {

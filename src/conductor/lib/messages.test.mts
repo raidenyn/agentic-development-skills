@@ -7,11 +7,10 @@ import {
   answerBrief,
   applyBrief,
   careBrief,
-  closeBrief,
   continueBrief,
   freshSessionMessage,
+  itemBrief,
   loadTemplates,
-  planningBrief,
   refreshMessage,
   render,
   resultRules,
@@ -142,11 +141,11 @@ describe('careBrief', () => {
   });
 });
 
-describe('planningBrief and closeBrief', () => {
+describe('itemBrief', () => {
   const itemDone = '{"kind":"done","phase":"item"}';
   test('attempt 1 has no restart paragraph and attempt 2 has its own', () => {
-    const p1 = planningBrief(templates, base, plan, settings(REVIEW, 5));
-    const p2 = planningBrief(templates, { ...base, attempt: 2 }, plan, settings(REVIEW, 5));
+    const p1 = itemBrief(templates, base, plan, settings(REVIEW, 5), 'planning');
+    const p2 = itemBrief(templates, { ...base, attempt: 2 }, plan, settings(REVIEW, 5), 'planning');
     assert.ok(!p1.includes('This is attempt'));
     assert.ok(p1.includes(itemDone));
     assert.ok(p1.includes(`Review model: ${REVIEW}\n`));
@@ -155,8 +154,8 @@ describe('planningBrief and closeBrief', () => {
         "This is attempt 2; the worktree's tasks folder and the tracker hold the earlier attempts' work. Continue from the folder when it is there, restore it only when it is gone, and continue: task-publishing continues at the first step not yet true.",
       ),
     );
-    const c1 = closeBrief(templates, base, plan, settings(REVIEW, 5));
-    const c2 = closeBrief(templates, { ...base, attempt: 2 }, plan, settings(REVIEW, 5));
+    const c1 = itemBrief(templates, base, plan, settings(REVIEW, 5), 'close');
+    const c2 = itemBrief(templates, { ...base, attempt: 2 }, plan, settings(REVIEW, 5), 'close');
     assert.ok(!c1.includes('This is attempt'));
     assert.ok(c1.includes(itemDone));
     assert.ok(
@@ -165,8 +164,20 @@ describe('planningBrief and closeBrief', () => {
       ),
     );
   });
+  test('the outline brief runs task-publishing, changes no code and has its own restart paragraph', () => {
+    const o1 = itemBrief(templates, base, plan, settings(REVIEW, 5), 'outline');
+    const o2 = itemBrief(templates, { ...base, attempt: 2 }, plan, settings(REVIEW, 5), 'outline');
+    assert.ok(
+      o1.startsWith('/task-publishing within /task-run: run the outline item of the issue below as an outline run'),
+    );
+    assert.ok(o1.includes('This run changes no code, and commits and pushes nothing.'));
+    assert.ok(o1.includes('{"kind":"done","phase":"item"}'));
+    assert.ok(o1.includes('Launch key: o/r#7 attempt 1\n'));
+    assert.ok(!o1.includes('This is attempt'));
+    assert.ok(o2.includes("This is attempt 2; the tracker holds the earlier attempts' work."));
+  });
   test('close brief has no for review sentence', () => {
-    const out = closeBrief(templates, base, plan, settings(REVIEW, 5));
+    const out = itemBrief(templates, base, plan, settings(REVIEW, 5), 'close');
     assert.ok(!out.includes('for review'));
     assert.ok(out.startsWith('/milestone-breakdown within /task-run'));
   });
@@ -364,25 +375,30 @@ describe('item instructions', () => {
   const FIELD = /^(Issue|Launch key|Attempt|Branch|Board|Run|Review model|Review rounds): /;
   const fields = (text: string) => text.split('\n').filter((line) => FIELD.test(line));
 
-  test('the planning and close instructions hold the start instruction’s field lines and the load sentence', () => {
+  test('the planning, close and outline instructions hold the start instruction’s field lines and the load sentence', () => {
     const start = fields(startBrief(templates, base, plan, settings(REVIEW)));
     assert.equal(start.length, 8);
     const load = 'Load the task-run skill before the first write: it checks the worktree and writes the run mark.';
     for (const out of [
-      planningBrief(templates, base, plan, settings(REVIEW)),
-      closeBrief(templates, base, plan, settings(REVIEW)),
+      itemBrief(templates, base, plan, settings(REVIEW), 'planning'),
+      itemBrief(templates, base, plan, settings(REVIEW), 'close'),
+      itemBrief(templates, base, plan, settings(REVIEW), 'outline'),
     ]) {
       assert.deepEqual(fields(out), start);
       assert.ok(out.includes(`\n\n${load}`), out);
     }
   });
   test('the planning instruction ends its first line with the reviewer sentence only with a cell', () => {
-    const named = firstLine(planningBrief(templates, base, plan, settings(REVIEW)));
+    const named = firstLine(itemBrief(templates, base, plan, settings(REVIEW), 'planning'));
     assert.ok(named?.startsWith('/rfc-breakdown within /task-run'), named);
     assert.ok(named?.endsWith(`confirmation of its conditions. Use ${REVIEW} for review.`), named);
     assert.ok(
-      firstLine(planningBrief(templates, base, plan, settings(null)))?.endsWith('confirmation of its conditions.'),
+      firstLine(itemBrief(templates, base, plan, settings(null), 'planning'))?.endsWith(
+        'confirmation of its conditions.',
+      ),
     );
-    assert.ok(firstLine(closeBrief(templates, base, plan, settings(REVIEW)))?.endsWith("before the owner's yes."));
+    assert.ok(
+      firstLine(itemBrief(templates, base, plan, settings(REVIEW), 'close'))?.endsWith("before the owner's yes."),
+    );
   });
 });
