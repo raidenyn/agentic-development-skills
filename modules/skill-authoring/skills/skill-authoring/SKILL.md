@@ -72,4 +72,4 @@ Anything else gives one error, `frontmatter uses YAML this check does not read`,
 
 ## Keeping a skill small
 
-Keep `SKILL.md` to what an agent needs on every use. Move long reference material (tables, schemas, examples, rare procedures) to `references/<topic>.md` in the skill's folder and link it from `SKILL.md` with a line that says when to read it, so it loads only when needed. Put programs the skill runs under `assets/`, and name them by their path inside the skill folder, never by a path of the repository the skill was written in: the skill must work wherever it is installed.
+Keep `SKILL.md` to what an agent needs on every use. Move long reference material (tables, schemas, examples, rare procedures) to `references/<topic>.md` in the skill's folder and link it from `SKILL.md` with a line that says when to read it, so it loads only when needed. Name every file or program the skill uses by its path inside the skill folder, never by a path of the repository the skill was written in: the skill must work wherever it is installed.

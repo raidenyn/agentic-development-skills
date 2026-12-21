@@ -48,9 +48,9 @@ test('metadata with one level of indented values', () => {
   );
 });
 
-test('blank lines and an empty block', () => {
+test('blank lines, and a block holding only a blank line', () => {
   assert.deepEqual(data(['name: demo', '', 'license: MIT']), { name: 'demo', license: 'MIT' });
-  assert.deepEqual(readFrontmatter('---\n---\n'), { ok: true, data: {} });
+  assert.deepEqual(readFrontmatter('---\n\n---\n'), { ok: true, data: {} });
 });
 
 test('CRLF line ends', () => {
@@ -64,6 +64,8 @@ test('no opening or no closing --- is missing', () => {
   assert.deepEqual(readFrontmatter('name: demo\n'), { ok: false, reason: 'missing' });
   assert.deepEqual(readFrontmatter('---\nname: demo\n'), { ok: false, reason: 'missing' });
   assert.deepEqual(readFrontmatter(''), { ok: false, reason: 'missing' });
+  // The repository reader finds the closing line only after the opening line's line break.
+  assert.deepEqual(readFrontmatter('---\n---\n'), { ok: false, reason: 'missing' });
 });
 
 const unreadable: Record<string, string> = {

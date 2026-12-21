@@ -98,7 +98,9 @@ function blockLines(text: string): string[] | FrontmatterResult {
   const normalized = text.replaceAll('\r\n', '\n');
   if (!normalized.startsWith('---\n')) return MISSING;
   const lines = normalized.slice(4).split('\n');
-  const end = lines.findIndex((line) => line.startsWith('---'));
+  // As the repository reader does, a closing line counts only after the opening line's line break,
+  // so a `---` right after the opening one closes nothing; that first line is then read as content.
+  const end = lines.findIndex((line, i) => i > 0 && line.startsWith('---'));
   if (end === -1) return MISSING;
   const block = lines.slice(0, end);
   if (lines[end] !== '---' || block.some((line) => /[\t\r]/.test(line))) return UNREADABLE;

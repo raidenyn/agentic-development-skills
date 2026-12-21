@@ -41,7 +41,10 @@ export function asciiJson(json: string): string {
   return json.replace(/[\u007f-\uffff]/g, (unit) => `\\u${hex(unit.charCodeAt(0), 4)}`);
 }
 
-/** The name as YAML reads it back as a string: plain when it starts with a letter and is no YAML word. */
+/**
+ * For a name that passes checkName: plain when it starts with a letter and is no YAML 1.1 boolean or
+ * null word, double-quoted otherwise, so YAML reads it back as that string.
+ */
 export function yamlName(name: string): string {
   return /^[a-z]/.test(name) && !YAML_WORDS.has(name) ? name : JSON.stringify(name);
 }
