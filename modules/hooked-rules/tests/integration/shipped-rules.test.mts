@@ -20,6 +20,10 @@ const SHIPPED_BODY = 'Shipped rule x: HARNESS_DENY needs a reason.';
 const SHIPPED = `---\npointer: "Read x"\ngates: ["HARNESS_DENY"]\n---\n${SHIPPED_BODY}\n`;
 const LOCAL_BODY = 'Local rule: echo hi is delivered once.';
 const LOCAL = `---\npointer: "Read local"\ncommands: ["^echo hi"]\n---\n${LOCAL_BODY}\n`;
+const REPO_BODY = 'Repository rule x: this repository words HARNESS_DENY its own way.';
+const REPO_X = `---\npointer: "Read my x"\ngates: ["HARNESS_DENY"]\n---\n${REPO_BODY}\n`;
+// A shipped rule whose stop predicate the settings must switch on.
+const RUN = '---\npointer: "Read run"\nstops: ["conductor-phase-open"]\n---\nHand off the phase.\n';
 const INSTALLED_RULE = '.agents/harness/hooked-rules/rules/x.md';
 
 const cleanups: (() => unknown)[] = [];
@@ -27,7 +31,7 @@ after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
 });
 
-// The built tool with the shipped rule `x` added to its `rules/` folder.
+// The built tool with the shipped rules `x` and `run` added to its `rules/` folder.
 function toolWithRule(): string {
   const parent = mkdtempSync(join(tmpdir(), 'agent-harness-shipped-'));
   cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
@@ -35,6 +39,7 @@ function toolWithRule(): string {
   cpSync(ASSETS.hookedRules, source, { recursive: true });
   mkdirSync(join(source, 'rules'), { recursive: true });
   writeFileSync(join(source, 'rules', 'x.md'), SHIPPED);
+  writeFileSync(join(source, 'rules', 'run.md'), RUN);
   return source;
 }
 
@@ -42,13 +47,14 @@ function toolWithRule(): string {
 async function installed(section: Record<string, unknown>, files: Record<string, string> = {}) {
   const r = await tempRepo({ files });
   cleanups.push(r.cleanup);
-  for (const sourceDir of [ASSETS.hookRuntime, toolWithRule()]) {
+  const source = toolWithRule();
+  for (const sourceDir of [ASSETS.hookRuntime, source]) {
     const res = installTool({ sourceDir, repoRoot: r.dir, mode: 'install' });
     assert.equal(res.code, 0, res.messages.join('\n'));
   }
   await settings(r, section);
   guardDeadlines(r.dir);
-  return r;
+  return Object.assign(r, { source });
 }
 
 const settings = (r: TempRepo, section: Record<string, unknown>) =>
@@ -110,4 +116,30 @@ test('a repository rule delivered before the settings enabled shipped rules is n
   assert.ok((await hook(r, 'PostToolUse-Bash')).includes(LOCAL_BODY), 'the first delivery');
   await settings(r, { rules: ['x'] });
   assert.equal(await hook(r, 'PostToolUse-Bash'), '', 'the ledger entry still matches');
+});
+
+test('a repository file named like an enabled shipped rule is delivered instead of it, once', async () => {
+  const r = await installed({ rules: ['x'] }, { '.agents/hooked-rules/x.md': REPO_X });
+  const out = JSON.parse(await hook(r, 'PreToolUse-Bash'));
+  const reason: string = out.hookSpecificOutput.permissionDecisionReason;
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  assert.ok(reason.includes(REPO_BODY), reason);
+  assert.ok(!reason.includes(SHIPPED_BODY), reason);
+  assert.equal(await hook(r, 'PreToolUse-Bash'), '', 'the gate denies once per context');
+});
+
+test('install and update fail on an enabled shipped rule whose stop predicate is off, naming its installed path', async () => {
+  const r = await installed({ rules: ['run'] });
+  for (const mode of ['install', 'update']) {
+    const out = await runNode(join(r.source, 'cli.mjs'), [mode, '--repo', r.dir], { cwd: r.dir });
+    assert.equal(out.code, 1, `${mode}: ${out.stdout}`);
+    assert.ok(out.stderr.includes('.agents/harness/hooked-rules/rules/run.md'), `${mode}: ${out.stderr}`);
+    assert.ok(out.stderr.includes('"hooked-rules": {"stops": ["conductor-phase-open"]}'), `${mode}: ${out.stderr}`);
+  }
+});
+
+test('install still passes with an invalid repository rule file', async () => {
+  const r = await installed({ rules: ['x'] }, { '.agents/hooked-rules/broken.md': 'not a rule\n' });
+  const out = await runNode(join(r.source, 'cli.mjs'), ['update', '--repo', r.dir], { cwd: r.dir });
+  assert.equal(out.code, 0, out.stderr);
 });

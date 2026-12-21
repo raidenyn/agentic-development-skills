@@ -552,3 +552,22 @@ test("ruleOptions reads the tool folder's rules for the enabled names and keeps 
     enabled: ['a'],
   });
 });
+
+test('an issue of an enabled shipped rule is marked shipped, one of a repository rule is not', async () => {
+  const r = await shippedRepo({
+    [`${TOOL}/${SHIPPED_DIR}/bad.md`]: rule('pointer: "p"\nskills: ["a"]\nwhen: "x"'),
+    [`${RULES_DIR}/broken.md`]: rule('when: "x"'),
+  });
+  try {
+    const { errors } = loadRules(r.dir, shippedOptions(r.dir, ['bad']));
+    assert.deepEqual(
+      errors.map((issue) => [issue.path, issue.shipped]),
+      [
+        [`${INSTALLED}/bad.md`, true],
+        [`${RULES_DIR}/broken.md`, undefined],
+      ],
+    );
+  } finally {
+    await r.cleanup();
+  }
+});

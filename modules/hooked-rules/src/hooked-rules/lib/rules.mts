@@ -357,11 +357,18 @@ function shippedSources(options: RuleOptions, taken: Set<string>): RuleSource[] 
   return (options.enabled ?? [])
     .map((enabled) => `${enabled}.md`)
     .filter((name) => !taken.has(name))
-    .map((name) => ({ name, file: join(shippedDir, name), path: `${SHIPPED_PATH}/${name}` }));
+    .map((name) => ({ name, file: join(shippedDir, name), path: `${SHIPPED_PATH}/${name}`, shipped: true }));
+}
+
+// One rule file read and parsed, or the issue that names it by its shown path; a shipped rule's issue
+// is marked so.
+function loadSource(source: RuleSource, options: RuleOptions): Rule | RuleIssue {
+  const loaded = readSource(source, options);
+  return source.shipped && !('sha256' in loaded) ? { ...loaded, shipped: true } : loaded;
 }
 
 // One rule file read and parsed, or the issue that names it by its shown path.
-function loadSource(source: RuleSource, options: RuleOptions): Rule | RuleIssue {
+function readSource(source: RuleSource, options: RuleOptions): Rule | RuleIssue {
   const { name, path } = source;
   // A name with a line break cannot be one pointer-block line; reject it like any invalid rule.
   if (name.includes('\n') || name.includes('\r'))
@@ -411,7 +418,12 @@ export function loadRules(repoRoot: string, options: RuleOptions = {}): RuleLoad
   if (failure !== null) return { rules: [], errors: [failure] };
   const local = names.filter((name) => name.endsWith('.md'));
   const sources: RuleSource[] = [
-    ...local.map((name) => ({ name, file: join(repoRoot, RULES_DIR, name), path: `${RULES_DIR}/${name}` })),
+    ...local.map((name) => ({
+      name,
+      file: join(repoRoot, RULES_DIR, name),
+      path: `${RULES_DIR}/${name}`,
+      shipped: false,
+    })),
     ...shippedSources(options, new Set(local)),
   ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const rules: Rule[] = [];

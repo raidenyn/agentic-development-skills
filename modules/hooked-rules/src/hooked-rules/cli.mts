@@ -96,6 +96,14 @@ function rulesDirError(repoRoot: string): string | null {
   return null;
 }
 
+// The issues of the enabled shipped rules in the merged set: `install` and `update` refuse them, and
+// keep passing over an invalid repository rule file as before.
+function shippedIssues(repoRoot: string, options: RuleOptions): string[] {
+  return loadRules(repoRoot, options)
+    .errors.filter((issue) => issue.shipped)
+    .map((issue) => `${issue.path}: ${issue.message}`);
+}
+
 function install(repoRoot: string, mode: InstallMode, io: Io): number {
   const node = requireNode24();
   if (node) return io.fail([node]);
@@ -109,11 +117,13 @@ function install(repoRoot: string, mode: InstallMode, io: Io): number {
   } catch (err) {
     return io.fail([errText(err)]);
   }
-  const { errors } = readConfig(config[TOOL]);
-  if (errors.length) return io.fail(errors.map((e) => `.agents/harness.json: ${e}`));
+  const section = readConfig(config[TOOL]);
+  if (section.errors.length) return io.fail(section.errors.map((e) => `.agents/harness.json: ${e}`));
   // Every refusal is decided before anything is written; the copies and the lock come last.
   const rulesFailure = rulesDirError(repoRoot);
   if (rulesFailure !== null) return io.fail([rulesFailure]);
+  const shippedFailures = shippedIssues(repoRoot, ruleOptions(section, HERE));
+  if (shippedFailures.length) return io.fail(shippedFailures);
   const res = installTool({ sourceDir: HERE, repoRoot, mode });
   if (res.code !== 0) return io.fail(res.messages);
   const messages = [...res.messages];

@@ -41,6 +41,8 @@ export interface RuleIssue {
   message: string;
   /** True for a failure to read `.agents/hooked-rules/` itself, rather than one invalid file in it. */
   directory?: true;
+  /** True for an issue of an enabled shipped rule, which `install` and `update` refuse. */
+  shipped?: true;
 }
 
 export interface RuleLoad {
@@ -55,9 +57,11 @@ export interface FrontmatterParse {
   block: string[] | null;
 }
 
-// One rule file to read: its file name (the rule's name), where it is read, and the path it is shown as.
+// One rule file to read: its file name (the rule's name), where it is read, the path it is shown as,
+// and whether it is a shipped rule.
 export interface RuleSource {
   name: string;
   file: string;
   path: string;
+  shipped: boolean;
 }
