@@ -21,7 +21,12 @@ function shipped(): Map<string, string> {
     } catch {
       continue;
     }
-    for (const file of files) found.set(file.slice(0, -3), join(dir, file));
+    for (const file of files) {
+      const name = file.slice(0, -3);
+      const path = join(dir, file);
+      assert.ok(!found.has(name), `rule name "${name}" is shipped twice: ${found.get(name)} and ${path}`);
+      found.set(name, path);
+    }
   }
   return found;
 }
@@ -29,7 +34,11 @@ function shipped(): Map<string, string> {
 const read = (path: string) => readFileSync(path, 'utf8');
 const rules = shipped();
 const own = (name: string) => read(join(REPO, '.agents', 'hooked-rules', `repo-${name}.md`));
-const head = (text: string) => text.slice(0, text.indexOf('\n---\n', 4) + 5);
+function head(text: string): string {
+  const close = text.indexOf('\n---\n', 4);
+  assert.ok(close > 0, 'the rule has no closing --- line');
+  return text.slice(0, close + 5);
+}
 
 test('the modules ship exactly these rules', () => {
   assert.deepEqual([...rules.keys()].sort(), [
@@ -45,19 +54,19 @@ test('the modules ship exactly these rules', () => {
 
 test('every shipped rule parses with the real stop predicates', () => {
   for (const [name, path] of rules) {
-    assert.doesNotThrow(() => parseRule(name, read(path), { stops: STOP_PREDICATES }), name);
+    assert.doesNotThrow(() => parseRule(name, read(path), { stops: STOP_PREDICATES }), path);
   }
 });
 
 test('the stop-gated rules throw while their predicate is off', () => {
   for (const name of ['conductor-run', 'superspec-finalize']) {
-    assert.throws(() => parseRule(name, read(rules.get(name)!), { stops: [] }), name);
+    assert.throws(() => parseRule(name, read(rules.get(name)!), { stops: [] }), rules.get(name));
   }
 });
 
 test('the copied rules equal this repository own rules byte for byte', () => {
   for (const name of ['push-verified', 'search-first', 'superspec-finalize', 'conductor-run', 'head-review-ready']) {
-    assert.equal(read(rules.get(name)!), own(name), name);
+    assert.equal(read(rules.get(name)!), own(name), rules.get(name));
   }
 });
 
