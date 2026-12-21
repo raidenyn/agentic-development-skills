@@ -1,6 +1,6 @@
 # Head review
 
-Review a pull request's head before it is marked ready. `finalize`, `task-run` care and the `head-review` hook use it. `Head review stopped` never counts as the review and keeps the draft.
+Review a pull request's head before it is marked ready. First follow the [entry check](../procedures/entry-check.md). `Head review stopped` never counts as the review and keeps the draft.
 
 Only a `Head review: ` line naming the current PR head counts in every review mode; `Head review stopped` never counts; merged, closed or non-draft are done.
 

@@ -4,7 +4,7 @@ The caller of a planning review supplies these inputs and slots.
 
 ## Inputs
 
-The artifacts reviewed, the change's input (the task file when there is one), `brainstorm.md` and every artifact they depend on, directly or indirectly. The question: can the change be implemented correctly from these files alone in a fresh session? The listing goes under "Decided without you" in the change's `brainstorm.md`; finalize copies it into the pull request.
+The artifacts reviewed, the change's input (the task file when there is one), `brainstorm.md` and every artifact they depend on, directly or indirectly. The question: can the change be implemented correctly from these files alone in a fresh session, is the approach feasible on the evidence recorded, and do the artifacts respect the constraints recorded? A task that would determine the design is critical. The listing goes under "Decided without you" in the change's `brainstorm.md`; finalize copies it into the pull request.
 
 ## Writable files
 

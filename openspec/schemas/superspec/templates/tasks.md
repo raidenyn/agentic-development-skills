@@ -1,6 +1,6 @@
 ## 1. <!-- Task Group Name -->
 
-- [ ] 1.1 <!-- Task description -->
+- [ ] 1.1 <!-- Task description and its verifiable outcome -->
 - [ ] 1.2 <!-- Task description -->
 
 ## 2. <!-- Task Group Name -->

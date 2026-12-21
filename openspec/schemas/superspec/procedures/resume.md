@@ -4,7 +4,7 @@
 
 See [ship terms](../references/terms.md). Done when condition holds; recheck entries. Steps 3-11 session (`cd`/`git -C`), stage named paths; before step 4, note calls under "Decided without you" in apply `brainstorm.md` (steps 1-3 too), later session copy committed step 5. Before any step `Head review stopped`: [head stopped](head-stopped.md).
 
-1. **Gate**: PASS/PASS_WITH_WARNINGS; tasks `- [x]`; no `finalize.md` here/archived: `apply.md` checkout stands in for missing apply worktree, `git -C <apply worktree> status --porcelain` empty except uncommitted `retrospective.md`/`brainstorm.md`, [checked tree](../references/checked-tree.md) in apply worktree = `Checked tree`; fail/two-checkout head: [gate](gate.md).
+1. **Gate**: PASS/PASS_WITH_WARNINGS; tasks `- [x]` with evidence; no pending `Revision:`/`Catch-up review:` line; no `finalize.md` here/archived: `apply.md` checkout stands in for missing apply worktree, `git -C <apply worktree> status --porcelain` empty except uncommitted `retrospective.md`/`brainstorm.md`, [checked tree](../references/checked-tree.md) in apply worktree = `Checked tree`; fail/two-checkout head: [gate](gate.md).
 2. **Worktree**: apply worktree/branch confirmed; missing [escape](escape.md); else confirmed or `finalize.md` here/archived.
 3. **Feature branch**: session current branch unless integration; integration `git switch change/<change-name>` else `switch -c`; detached [escape](escape.md); never `apply.md`. Receipt `Branch`: no switch/pull, off fails. Before receipt remote (`git ls-remote --exit-code --heads origin refs/heads/<feature branch>`); found `git pull --ff-only origin <feature branch>`; refusal fails; no other upstream.
 4. **Merge back**: no `finalize.md`: before test/merge recheck tree; one checkout: `Checked tree` equal, commit changed `brainstorm.md` apply worktree (`docs(openspec): note finalize calls for <change-name>`), outside tree; mismatch/two checkouts [merge](merge.md).
@@ -13,5 +13,5 @@ See [ship terms](../references/terms.md). Done when condition holds; recheck ent
 7. **Draft PR**: open PR ready: `gh pr ready <n> --undo` before push; [draft](draft.md).
 8. **Monitor draft** [monitor](monitor.md) until ready gate holds. Done when merged, closed or no longer a draft.
 9. **Head review** [head review entry](../entrypoints/head-review.md): `Head review: ` line names PR head (`gh pr view <n> --json headRefOid`), or merged/closed/no longer draft.
-10. **Ready**: gate holds, step 9 done; `gh pr ready <n>`, confirm `isDraft` false, request review, arm auto-merge. Done when merged, closed or no longer a draft.
+10. **Ready**: gate holds, step 9 done; `gh pr ready <n>`, confirm `isDraft` false, request review; arm auto-merge only when the base branch enforces every documented required check, else list `Auto-merge not armed:` ([project checks](project-checks.md)). Done when merged, closed or no longer a draft.
 11. **Monitor to merge** [monitor](monitor.md); gate holds: Review/Auto-merge. Done when merged or closed.

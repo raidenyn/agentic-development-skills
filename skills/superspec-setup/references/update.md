@@ -528,6 +528,10 @@ diff and report first. If `git add` succeeded and the commit itself failed, run
 refuse the update's own staged changes. If the owner rejects the result, run the undo block; to change an answer, run
 it and start again at prepare.
 
+Update never edits `openspec/decision-policy.md`. The schema trusts an input record, such as a task file from an
+accepted feature RFC, as owner approval only when the policy says so. If the policy has no such row, say that it is
+missing, show the row from the [policy template](decision-policy.md) and offer to add it.
+
 After the commit, go on with [step 9](#9-register-the-lifecycle-action).
 
 ## Undo

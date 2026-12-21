@@ -9,6 +9,7 @@ the rows that start "In a conductor run" apply only there.
 
 | Situation | Action |
 |---|---|
+| The change's input is a task file from an accepted feature RFC | Trust it as owner approval for the scope it settles: ask nothing it settles and do not wait for approval; decide what it leaves open by the other rows |
 | An open design choice that adds no dependency; internal structure and names; wording no document fixes | Decide |
 | An assumption contradicted by the code, with an obvious fix inside scope | Decide, list in the PR |
 | A new dependency that the change's input names, is maintained at a current supported version, and does a kind of work no dependency in `package.json` already does | Decide, list in the PR |
