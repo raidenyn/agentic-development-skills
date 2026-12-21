@@ -72,12 +72,17 @@ type Scenario = {
   lsRemote?: string;
   remoteTree?: string;
   push?: Result;
+  fetch?: Result;
+  tracked?: string[];
 };
 
 const ok = (stdout = ''): Result => ({ status: 0, stdout });
 
-/** The answer a git command gets in the temporary repository. */
-function tempAnswer(args: string[]): Result {
+/** The answer a git command gets in the temporary repository; ls-tree lists what git committed. */
+function tempAnswer(args: string[], cwd: string, s: Scenario): Result {
+  if (args.join(' ') === 'ls-tree -r --name-only -z HEAD') {
+    return ok((s.tracked ?? filesUnder(cwd)).map((path) => `${path}\0`).join(''));
+  }
   if (args.join(' ') === 'rev-parse HEAD') return ok(`${BUILT_COMMIT}\n`);
   if (args.join(' ') === 'rev-parse HEAD^{tree}') return ok(`${BUILT_TREE}\n`);
   return ok();
@@ -91,10 +96,19 @@ function repoAnswer(args: string[], s: Scenario): Result {
   if (args[0] === 'ls-remote') return ok(s.lsRemote ?? '');
   if (line === `rev-parse ${REMOTE_SHA}^{tree}`) return ok(`${s.remoteTree ?? BUILT_TREE}\n`);
   if (args[0] === 'push') return s.push ?? ok();
+  if (args[0] === 'fetch' && args.includes('origin')) return s.fetch ?? ok();
   return ok();
 }
 
-type Harness = { root: string; calls: Call[]; addSnapshot: string[]; tempDir: string[]; deps: any };
+type Harness = {
+  root: string;
+  calls: Call[];
+  addSnapshot: string[];
+  tempDir: string[];
+  deps: Deps;
+};
+
+type Deps = NonNullable<Parameters<typeof publishBuilt>[1]>;
 
 /** A fake Run and build for one scenario; build is recorded as the call `build`. */
 function harness(s: Scenario = {}): Harness {
@@ -109,7 +123,7 @@ function harness(s: Scenario = {}): Harness {
     if (opts.cwd === root) return repoAnswer(args, s);
     tempDir.push(opts.cwd);
     if (args.join(' ') === 'add -A') addSnapshot.push(...filesUnder(opts.cwd));
-    return tempAnswer(args);
+    return tempAnswer(args, opts.cwd, s);
   };
   const build = (dir: string): void => {
     calls.push({ cmd: 'build', args: [], cwd: dir });
@@ -178,6 +192,7 @@ for (const [name, release] of unpublished) {
     assert.equal(out.code, 1);
     assert.match(out.stderr, /v0\.3\.0 has no published GitHub release/);
     assert.match(out.stderr, /See README → Releasing → Recovery/);
+    if (release.stderr !== undefined) assert.match(out.stderr, new RegExp(release.stderr));
     assert.ok(!h.calls.some((call) => call.cmd === 'build'));
     assertSafe(h.calls, false);
   });
@@ -211,6 +226,7 @@ test('push: builds, commits in a temporary repository and pushes the built tag',
       ],
       cwd: tmp,
     },
+    { cmd: 'git', args: ['ls-tree', '-r', '--name-only', '-z', 'HEAD'], cwd: tmp },
     { cmd: 'git', args: ['rev-parse', 'HEAD'], cwd: tmp },
     { cmd: 'git', args: ['rev-parse', 'HEAD^{tree}'], cwd: tmp },
     { cmd: 'git', args: ['fetch', tmp, 'HEAD'], cwd: h.root },
@@ -227,7 +243,7 @@ test('same: the remote tag holds the built tree, so nothing is pushed', () => {
   const out = capture(() => publishBuilt(h.root, h.deps));
   assert.equal(out.code, 0, out.stderr);
   const lines = h.calls.map((call) => [call.cmd, ...call.args].join(' '));
-  assert.ok(lines.includes('git fetch --no-tags origin refs/tags/dist-v0.3.0'), lines.join('\n'));
+  assert.ok(lines.includes('git fetch --no-tags --refmap= origin refs/tags/dist-v0.3.0'), lines.join('\n'));
   assert.ok(lines.includes(`git rev-parse ${REMOTE_SHA}^{tree}`), lines.join('\n'));
   assertSafe(h.calls, false);
   assert.equal(existsSync(h.tempDir[0]), false);
@@ -248,5 +264,27 @@ test('a failing push returns 1 and prints the runner stderr', () => {
   const out = capture(() => publishBuilt(h.root, h.deps));
   assert.equal(out.code, 1);
   assert.match(out.stderr, /remote rejected: tag exists/);
+  assert.equal(existsSync(h.tempDir[0]), false);
+});
+
+test('a built file git did not commit (ignored) fails the step before any push', () => {
+  const h = harness({ tracked: ['skills/alpha/SKILL.md'] });
+  const out = capture(() => publishBuilt(h.root, h.deps));
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /skills\/alpha\/assets\/tool\.mjs/);
+  assert.match(out.stderr, /not committed/);
+  assertSafe(h.calls, false);
+  assert.equal(existsSync(h.tempDir[0]), false);
+});
+
+test('a failing fetch of the remote built tag returns 1, prints stderr and removes the temp dir', () => {
+  const h = harness({
+    lsRemote: `${REMOTE_SHA}\trefs/tags/dist-v0.3.0\n`,
+    fetch: { status: 128, stdout: '', stderr: 'fatal: could not read from remote' },
+  });
+  const out = capture(() => publishBuilt(h.root, h.deps));
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /fatal: could not read from remote/);
+  assertSafe(h.calls, false);
   assert.equal(existsSync(h.tempDir[0]), false);
 });

@@ -8,9 +8,9 @@
 // one fails. It writes no index, working tree, branch or local tag here, and never forces a push.
 //
 // Usage: node scripts/publish-built.mts [--remote origin]
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import { DIST, writeBuild } from './build.mts';
 import { realRun } from './skills/git.mts';
@@ -61,11 +61,14 @@ function must(run: Run, cwd: string, cmd: string, args: string[]): string {
   throw new StepError(`${[cmd, ...args].join(' ')} failed: ${reason}${stderr === '' ? '' : `\n${stderr}`}`);
 }
 
-/** True when GitHub has a published (not draft, not prerelease) release for the tag. */
+/** True when GitHub has a published (not draft, not prerelease) release; prints why gh failed. */
 function hasPublishedRelease(ctx: Ctx): boolean {
   const args = ['release', 'view', `v${ctx.version}`, '--json', 'isDraft,isPrerelease'];
   const result = ctx.run('gh', args, { cwd: ctx.root });
-  return result.error === undefined && result.status === 0 && isPublished(result.stdout);
+  if (result.error === undefined && result.status === 0) return isPublished(result.stdout);
+  const reason = result.error !== undefined ? result.error.message : (result.stderr ?? '').trim();
+  if (reason !== '') console.error(`gh ${args.join(' ')} failed: ${reason}`);
+  return false;
 }
 
 /** The object the remote built tag points at, or null when the remote has no such tag. */
@@ -75,10 +78,28 @@ function remoteTagSha(ctx: Ctx): string | null {
   return sha === undefined || sha === '' ? null : sha;
 }
 
-/** The tree of the remote built tag, fetched into FETCH_HEAD only (no local tag is written). */
+/** The tree of the remote built tag, fetched into FETCH_HEAD only: --refmap= keeps a configured
+ * remote.<name>.fetch refspec from writing a local tag. */
 function remoteTree(ctx: Ctx, sha: string): string {
-  must(ctx.run, ctx.root, 'git', ['fetch', '--no-tags', ctx.remote, `refs/tags/${ctx.tag}`]);
+  must(ctx.run, ctx.root, 'git', ['fetch', '--no-tags', '--refmap=', ctx.remote, `refs/tags/${ctx.tag}`]);
   return must(ctx.run, ctx.root, 'git', ['rev-parse', `${sha}^{tree}`]).trim();
+}
+
+/** Every file under dir, relative to base with forward slashes, sorted. */
+function filesUnder(base: string, dir: string): string[] {
+  const entries = readdirSync(dir, { withFileTypes: true, recursive: true });
+  const files = entries.filter((entry) => !entry.isDirectory());
+  return files.map((entry) => relative(base, join(entry.parentPath, entry.name)).split('\\').join('/')).sort();
+}
+
+/** Fails when the commit lacks a copied file, as a .gitignore or exclude file can make `add -A` do. */
+function assertAllCommitted(ctx: Ctx, tmp: string): void {
+  const out = must(ctx.run, tmp, 'git', ['ls-tree', '-r', '--name-only', '-z', 'HEAD']);
+  const committed = new Set(out.split('\0').filter((path) => path !== ''));
+  const missing = filesUnder(tmp, join(tmp, 'skills')).filter((path) => !committed.has(path));
+  if (missing.length > 0) {
+    throw new StepError(`built files not committed (ignored by git?):\n${missing.join('\n')}`);
+  }
 }
 
 /** Commits a copy of dist/skills/ as skills/ in the temporary repository tmp. */
@@ -96,6 +117,7 @@ function commitBuild(ctx: Ctx, tmp: string, source: string): Built {
     '-m',
     `build: skills ${ctx.version} from ${source}`,
   ]);
+  assertAllCommitted(ctx, tmp);
   return { commit: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) };
 }
 
