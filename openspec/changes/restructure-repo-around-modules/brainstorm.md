@@ -63,6 +63,17 @@ Design: detailed — the built layout, the release order, the pin record and the
 Planning: detailed — `openspec/decision-policy.md` has no "Planning depth of a change" row, and the work has ordering constraints and intermediate states.
 Execution: delegated — seven task groups with an order between them; a fresh implementer per task keeps each one's context small, and the plan names the files and interfaces a child needs.
 
+Tasks run one after another; the session is the integrator and owns every shared edit (`tasks.md`, `brainstorm.md`).
+
+| Deliverable | Inputs | Write scope | Check |
+|---|---|---|---|
+| 1.1–1.3 built layout, readers, CI | `plan.md` tasks 1.x, design D1–D2 | `scripts/build.mts`, `scripts/affected.mts`, `scripts/verify*.mts`, `scripts/skills/pages.mts`, test helpers, `package.json`, `validate.yml` | the task's tests; `rm -rf dist && pnpm run check` |
+| 2.1–2.4 shipped rules | `outputSources`, design D3 | `scripts/build.mts` (rules), `modules/hooked-rules/`, `modules/*/rules/` | unit and integration tests of `hooked-rules`; `check:modules` |
+| 3.1–3.5 built tag release | `writeBuild`, design D4–D6 | `scripts/skills/pages.mts`, `scripts/publish-built.mts`, `scripts/check-refs.mts`, `release.yml`, `README.md` | unit tests; `tests/integrations/scripts/publish-built.test.mts` |
+| 4.1–4.3 pin command | `builtTag`, `Run`, design D7 | `scripts/harness-pin.mts`, its tests, `validate.yml` | unit and integration tests; `--check --allow-unpinned` |
+| 5.1–5.2 skill-authoring | `scripts/skills/validate.mts`, `new.mts`, design D8 | `modules/skill-authoring/`, `scripts/skills/`, `template/` | module tests; `skills validate`; `plugin validate` |
+| 6.1–7.2 docs and instructions | earlier tasks | `scripts/modules/map.mts`, `docs/`, `AGENTS.md` files, `README.md` | `map --check`; instruction-file lint; final `pnpm run check` |
+
 ## Review mode
 
 Mode: batch
@@ -73,6 +84,8 @@ Batched review: 5 rounds, owner cleared
 
 - Review mode: batch, from the owner's input ("Review with Astra after creating all openspec artifacts").
 - Reviewer: openai/gpt-6.3-astra for all reviews (owner instruction: "Review with Astra after creating all openspec artifacts.")
+- Reviewer: opus (claude-opus-5-5, effort medium) for apply reviews (owner instruction: "use Opus medium for review")
+- Apply workspace: the session's own T3 worktree on `refactor/split-onboarding-skills`; no second worktree.
 - Tests are not moved: the tests left under `tests/` are cross-module by the existing rule in `node-test-suites`.
 - `scripts/harness-contract.mts` and `scripts/project-ready.mts` stay in `scripts/`: both are repository checks owned by the repo group.
 - The onboarding and day-to-day skill split, marketplace grouping, the Superspec guards' code and the known crossings are left to a later change.
