@@ -2,7 +2,7 @@
 
 For a board whose settings block names this server, the timer and the webhook are the server's, not a thread's: one timer every 10 minutes and one `github` webhook serve every board the server conducts. `secret` and `register-hook` are the owner's, run in their own terminal and never in a thread: the secret and the hook's token must not enter one. The other commands on this page may run in a thread.
 
-Everything below runs as `node skills/project-conductor/assets/conductor/cli.mjs <command>`. The placeholders are `<board URL>`, `<repo>` as `<owner>/<name>`, `<origin>` as `https://…`, and `<dir>` for a workflows folder that is not the default.
+Everything below runs as `node modules/execution/skills/project-conductor/assets/conductor/cli.mjs <command>`. The placeholders are `<board URL>`, `<repo>` as `<owner>/<name>`, `<origin>` as `https://…`, and `<dir>` for a workflows folder that is not the default.
 
 ## Install
 

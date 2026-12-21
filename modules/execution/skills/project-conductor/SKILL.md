@@ -15,7 +15,7 @@ The board thread is the thread named by `boardThread` in the settings block, the
 
 ## How an item is run
 
-Every Ready item starts, whatever its Phase; no Phase value refuses it. The run reads its first line and Phase, picks the first instruction from this one table (`src/conductor/lib/run-kind.mts`), and starts a new thread with it; a restart takes the same row, with the restart paragraph from attempt 2. (Spec: conductor-rules, Run kind table.)
+Every Ready item starts, whatever its Phase; no Phase value refuses it. The run reads its first line and Phase, picks the first instruction from this one table (`modules/execution/src/conductor/lib/run-kind.mts`), and starts a new thread with it; a restart takes the same row, with the restart paragraph from attempt 2. (Spec: conductor-rules, Run kind table.)
 
 | Item | Run | First instruction | From attempt 2 | Branch |
 |---|---|---|---|---|

@@ -464,8 +464,8 @@ so elsewhere it never blocks.
    the handler for each hook call.
 
 In the skill's own source repo, `assets/hooked-rules/` is generated from TypeScript under
-`src/hooked-rules/`; edit the source, never the assets. When you change it, bump `version` in
-`src/hooked-rules/tool.json` by hand and rebuild. Nothing enforces the bump yet.
+`modules/hooked-rules/src/hooked-rules/`; edit the source, never the assets. When you change it, bump `version` in
+`modules/hooked-rules/src/hooked-rules/tool.json` by hand and rebuild. Nothing enforces the bump yet.
 
 ## Remove
 

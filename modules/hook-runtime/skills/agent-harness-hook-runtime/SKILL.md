@@ -99,7 +99,7 @@ A field whose source cannot be read is left out and the record is still sent. Th
 
 ## Handler interface
 
-A handler is its own tool folder `.agents/harness/<name>/` with a lock entry, a `tool.json` of `{"name", "version", "handler": true, "tools"?}` and a `handler.mjs` whose default export is the handler object. The verify gate (`skills/agent-harness-verify-gate/assets/verify-gate/`) is the reference: its `cli.mjs` installs it with the shared `lib/install.mjs`. A tool without `"handler": true` is not loaded. A copy that differs from its lock is not loaded, and a `hook <tool> was not loaded` notice says why: on Claude Code at every event that has a channel and reaches handler loading, on OpenCode at `session.start`. On Claude Code, a tool call whose kind every installed handler's `tools` list provably excludes returns before handlers load and prints nothing.
+A handler is its own tool folder `.agents/harness/<name>/` with a lock entry, a `tool.json` of `{"name", "version", "handler": true, "tools"?}` and a `handler.mjs` whose default export is the handler object. The verify gate (`modules/verify-gate/skills/agent-harness-verify-gate/assets/verify-gate/`) is the reference: its `cli.mjs` installs it with the shared `lib/install.mjs`. A tool without `"handler": true` is not loaded. A copy that differs from its lock is not loaded, and a `hook <tool> was not loaded` notice says why: on Claude Code at every event that has a channel and reaches handler loading, on OpenCode at `session.start`. On Claude Code, a tool call whose kind every installed handler's `tools` list provably excludes returns before handlers load and prints nothing.
 
 ```
 handler: { name, events, handle(event, context) -> result | null,
@@ -260,7 +260,7 @@ Host behaviour to know when you write a handler:
 3. **Check.** Run `node .agents/harness/hook-runtime/cli.mjs check`; it also fails on a runtime hook entry whose timeout is not the mapped one.
 4. **Restart host sessions.** OpenCode reloads the hook-runtime plugin when files in its plugin folder change, at its next request (handler workers load again with it); if a session still runs the old copy, restart OpenCode. An update that changes only a handler tool (for example the verify gate alone) does not touch the plugin's files, so restart OpenCode for it. Claude Code loads the runtime for each hook call.
 
-In the skill's own source repo, `assets/hook-runtime/` is generated from TypeScript under `src/hook-runtime/`; edit the source, never the assets. When you change it, bump `version` in `src/hook-runtime/tool.json` by hand and rebuild. Nothing enforces the bump yet. The lock's per-file hashes still show an outdated copy in a target repo.
+In the skill's own source repo, `assets/hook-runtime/` is generated from TypeScript under `modules/hook-runtime/src/hook-runtime/`; edit the source, never the assets. When you change it, bump `version` in `modules/hook-runtime/src/hook-runtime/tool.json` by hand and rebuild. Nothing enforces the bump yet. The lock's per-file hashes still show an outdated copy in a target repo.
 
 ## Remove
 

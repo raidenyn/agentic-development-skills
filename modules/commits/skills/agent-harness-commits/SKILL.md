@@ -311,8 +311,8 @@ Other problems are printed as an `error:` line and exit 1:
 3. **Check.** Run `node .agents/harness/commits/cli.mjs check` and a `lint` on a known-good and a
    known-bad message.
 
-In the skill's own source repo, `assets/commits/` is generated from TypeScript under `src/commits/`;
-edit the source, never the assets. When you change the tool, bump `version` in `src/commits/tool.json`
+In the skill's own source repo, `assets/commits/` is generated from TypeScript under `modules/commits/src/commits/`;
+edit the source, never the assets. When you change the tool, bump `version` in `modules/commits/src/commits/tool.json`
 by hand once per pull request, then `pnpm run harness:update`, which rebuilds the assets and refreshes
 this repository's installed copy and lock.
 

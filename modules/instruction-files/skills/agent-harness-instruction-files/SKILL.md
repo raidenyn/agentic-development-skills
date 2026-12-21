@@ -278,8 +278,8 @@ section included. CI needs both commands.
    `node .agents/harness/instruction-files/cli.mjs lint`.
 
 In the skill's own source repo, `assets/instruction-files/` is generated from TypeScript under
-`src/instruction-files/`; edit the source, never the assets. When you change the tool, bump `version` in
-`src/instruction-files/tool.json` by hand once per pull request, then `pnpm run harness:update`, which
+`modules/instruction-files/src/instruction-files/`; edit the source, never the assets. When you change the tool, bump `version` in
+`modules/instruction-files/src/instruction-files/tool.json` by hand once per pull request, then `pnpm run harness:update`, which
 rebuilds the assets and refreshes this repository's installed copy and lock.
 
 ## Remove
