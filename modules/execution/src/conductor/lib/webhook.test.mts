@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { chmod, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fakeKeyStore } from '../../../../../tests/support/conductor/fakes.mts';
+import { fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import { tempDir } from '../../../../../tests/support/temp.mts';
 import type {
   FileStat,

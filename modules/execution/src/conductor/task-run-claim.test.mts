@@ -11,7 +11,7 @@ import {
   runWorld,
   type Script,
   THREAD,
-} from '../../../../tests/support/conductor/fake-driver.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, Op } from './lib/conductor.types.mts';
 
 const CLAIM = [

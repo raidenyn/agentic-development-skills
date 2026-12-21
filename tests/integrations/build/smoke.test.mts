@@ -30,7 +30,10 @@ function filesUnder(dir: string): string[] {
 const RUNS_ON_IMPORT = ['send.mjs', 'worker-entry.mjs'];
 
 test('every shipped .mjs is an importable module', async () => {
-  const shipped = [...filesUnder(join(root, 'skills')), ...filesUnder(join(root, '.agents', 'harness'))];
+  const skillDirs = readdirSync(join(root, 'modules'))
+    .map((m) => join(root, 'modules', m, 'skills'))
+    .filter((d) => existsSync(d));
+  const shipped = [...skillDirs.flatMap(filesUnder), ...filesUnder(join(root, '.agents', 'harness'))];
   for (const path of shipped.filter((p) => p.endsWith('.mjs') && !RUNS_ON_IMPORT.includes(basename(p)))) {
     await import(pathToFileURL(path).href);
   }

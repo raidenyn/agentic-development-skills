@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { README, boardWorld, driveScript, type BoardWorld } from '../../../../../tests/support/conductor/fake-driver.mts';
-import { fakeItem, type FakeItem, type FakeItemOver } from '../../../../../tests/support/conductor/fake-github.mts';
+import { README, boardWorld, driveScript, type BoardWorld } from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeItem, type FakeItem, type FakeItemOver } from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
 import type {
   BoardItem,

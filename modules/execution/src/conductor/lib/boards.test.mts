@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boardWorld, type BoardWorld } from '../../../../../tests/support/conductor/fake-driver.mts';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
-import { type FakeBoard, fakeItem } from '../../../../../tests/support/conductor/fake-github.mts';
+import { boardWorld, type BoardWorld } from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
+import { type FakeBoard, fakeItem } from '../../../tests/support/conductor/fake-github.mts';
 import { listBoards, notListed } from './boards.mts';
 import type { BoardRef } from './conductor.types.mts';
 

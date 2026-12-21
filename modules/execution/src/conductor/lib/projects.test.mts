@@ -6,8 +6,8 @@ import {
   boardWorld,
   driveScript,
   type BoardWorld,
-} from '../../../../../tests/support/conductor/fake-driver.mts';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './board.mts';
 import type { TickCtx } from './conductor.types.mts';
 import { parseSettings } from './settings.mts';

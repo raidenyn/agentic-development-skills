@@ -8,13 +8,13 @@ import {
   fakeThread,
   type BoardWorld,
   type FakeRun,
-} from '../../../../../tests/support/conductor/fake-driver.mts';
+} from '../../../tests/support/conductor/fake-driver.mts';
 import {
   fakeItem,
   type FakeItem,
   type FakeItemOver,
   type FakePr,
-} from '../../../../../tests/support/conductor/fake-github.mts';
+} from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
 import { tick } from '../tick.mts';
 import type {

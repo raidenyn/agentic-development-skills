@@ -1,4 +1,4 @@
-// A real handler loaded from source: the supervisor's worker file re-exports src/<tool>/handler.mts,
+// A real handler loaded from source: the supervisor's worker file re-exports modules/<tool>/src/<tool>/handler.mts,
 // and the hooked-rules handler reports one invalid rule file from the session-start path.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';

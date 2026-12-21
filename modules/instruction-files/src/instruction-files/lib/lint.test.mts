@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { memorySnapshot } from '../../../../../tests/support/instruction-snapshot.mts';
-import type { MemorySnapshotSpec } from '../../../../../tests/support/instruction-snapshot.mts';
+import { memorySnapshot } from '../../../tests/support/instruction-snapshot.mts';
+import type { MemorySnapshotSpec } from '../../../tests/support/instruction-snapshot.mts';
 import { tempDir } from '../../../../../tests/support/temp.mts';
 import type { Finding } from './finding.types.mts';
 import { exitCode, formatFinding, GROUPS, lint, runLint } from './lint.mts';

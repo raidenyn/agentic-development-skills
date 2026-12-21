@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { issueKey } from '../../../../tests/support/conductor/fake-github.mts';
+import { issueKey } from '../../tests/support/conductor/fake-github.mts';
 import {
   addHook,
   type Driven,
@@ -12,7 +12,7 @@ import {
   type RunWorld,
   runWorld,
   THREAD,
-} from '../../../../tests/support/conductor/fake-driver.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
 import { TAKEN_OVER } from './lib/claim.mts';
 import type { AgentOutcome, AskAnswer, Op } from './lib/conductor.types.mts';
 import { CLOSE_TITLE } from './lib/owner.mts';

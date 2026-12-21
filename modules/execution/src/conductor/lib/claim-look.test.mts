@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { boardState, fakeGitHub } from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
+import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { admission, judgeLook, originMatches, readLook } from './claim.mts';
 import type { BoardItem, ClaimFacts, Deps, FieldIds, LookRead, OrdinaryInput, Resolved } from './conductor.types.mts';
 

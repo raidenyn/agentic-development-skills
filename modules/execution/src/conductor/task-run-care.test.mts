@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import type { FakePr } from '../../../../tests/support/conductor/fake-github.mts';
+import type { FakePr } from '../../tests/support/conductor/fake-github.mts';
 import {
   addHook,
   BRANCH,
@@ -19,8 +19,8 @@ import {
   switchOk,
   switchWorld,
   THREAD,
-} from '../../../../tests/support/conductor/fake-driver.mts';
-import { fakeClock } from '../../../../tests/support/conductor/fakes.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
+import { fakeClock } from '../../tests/support/conductor/fakes.mts';
 import type { AgentOutcome, AskAnswer, Op, Standing } from './lib/conductor.types.mts';
 import { patchRecord, readRecord } from './lib/run-record.mts';
 

@@ -8,14 +8,14 @@ import {
   fakeThread,
   type BoardWorld,
   type FakeThread,
-} from '../../../../../tests/support/conductor/fake-driver.mts';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import {
   fakeItem,
   type FakeItem,
   type FakeItemOver,
   type FakePr,
-} from '../../../../../tests/support/conductor/fake-github.mts';
+} from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
 import type {
   BoardItem,

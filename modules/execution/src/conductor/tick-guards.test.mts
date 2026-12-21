@@ -20,8 +20,8 @@ import {
   switchOk,
   type BoardWorld,
   type FakeRun,
-} from '../../../../tests/support/conductor/fake-driver.mts';
-import { fakeItem, type FakeItem, type FakeItemOver } from '../../../../tests/support/conductor/fake-github.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
+import { fakeItem, type FakeItem, type FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './lib/board.mts';
 import type {
   AgentOutcome,

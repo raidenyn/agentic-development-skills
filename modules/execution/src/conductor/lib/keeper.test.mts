@@ -8,7 +8,7 @@ import {
   driveScript,
   fakeThread,
   type BoardWorld,
-} from '../../../../../tests/support/conductor/fake-driver.mts';
+} from '../../../tests/support/conductor/fake-driver.mts';
 import { readBoardItems } from './board.mts';
 import type { EngineModel, Op, TickCtx } from './conductor.types.mts';
 import { KEEPER_TEMPLATE, callText, keeper, keeperBrief, organize } from './keeper.mts';

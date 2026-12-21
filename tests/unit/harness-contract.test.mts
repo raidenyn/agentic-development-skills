@@ -25,7 +25,7 @@ import { postRecords } from '../../modules/telemetry/api/lib/telemetry.mts';
 export const DUTY =
   'Tell the user before going on: this change may break comparison with harness events already stored and the agent-stats parser (raidenyn/server-config).';
 
-const REPO = join(import.meta.dirname, '..', '..', '..');
+const REPO = join(import.meta.dirname, '..', '..');
 const CONTRACT_PATH = join(REPO, 'contracts', 'harness-events', 'contract.json');
 const EXAMPLES = join(REPO, 'contracts', 'harness-events', 'examples');
 const WRITE = process.env.HARNESS_CONTRACT_WRITE === '1';

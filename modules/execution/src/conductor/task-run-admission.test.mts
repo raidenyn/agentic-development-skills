@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fakeItem } from '../../../../tests/support/conductor/fake-github.mts';
+import { fakeItem } from '../../tests/support/conductor/fake-github.mts';
 import {
   boardWorld,
   CLOCK,
@@ -10,7 +10,7 @@ import {
   type BoardWorld,
   type RunWorld,
   runWorld,
-} from '../../../../tests/support/conductor/fake-driver.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
 import type { Op, OrdinaryInput, RunEnd, RunInfo } from './lib/conductor.types.mts';
 import { startRun, within } from './lib/ops.mts';
 import { boardPool, runKey } from './lib/run-key.mts';

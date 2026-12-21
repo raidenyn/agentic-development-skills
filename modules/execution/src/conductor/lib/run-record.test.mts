@@ -10,8 +10,8 @@ import {
   runWorld,
   type Script,
   THREAD,
-} from '../../../../../tests/support/conductor/fake-driver.mts';
-import { fakeKeyStore } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import type { ClaimFacts, ReleaseProgress, RunRecord, StopCode, Store } from './conductor.types.mts';
 import {
   clearSending,

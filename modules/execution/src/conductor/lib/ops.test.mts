@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boardWorld, driveBoard, type FakeEnd } from '../../../../../tests/support/conductor/fake-driver.mts';
+import { boardWorld, driveBoard, type FakeEnd } from '../../../tests/support/conductor/fake-driver.mts';
 import type { Op, RunEnd } from './conductor.types.mts';
 import { awaitEnd, cancelRun, listRuns, signalRun, skip, sleep, startRun, step, within } from './ops.mts';
 

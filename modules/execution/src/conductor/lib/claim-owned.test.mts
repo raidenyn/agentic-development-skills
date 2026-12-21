@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boardState, type FakeBoardState, fakeGitHub } from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeStore } from '../../../../../tests/support/conductor/fakes.mts';
+import { boardState, type FakeBoardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeStore } from '../../../tests/support/conductor/fakes.mts';
 import { assignOp, factsOp, judgeLook, ownedCheck, ownedOp, readLook, runOwned, transitionSpec } from './claim.mts';
 import type {
   BoardItem,

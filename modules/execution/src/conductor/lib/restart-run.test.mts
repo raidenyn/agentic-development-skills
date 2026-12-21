@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
-import { issueKey } from '../../../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
+import { issueKey } from '../../../tests/support/conductor/fake-github.mts';
 import {
   BRANCH,
   HEAD,
@@ -9,7 +9,7 @@ import {
   type RunWorld,
   runWorld,
   type ShownThread,
-} from '../../../../../tests/support/conductor/fake-driver.mts';
+} from '../../../tests/support/conductor/fake-driver.mts';
 import { releaseOnCancel } from './ledger.mts';
 import { readLedger } from './ledger.mts';
 import { proveRestart, restartLabelDecision } from './restart-run.mts';

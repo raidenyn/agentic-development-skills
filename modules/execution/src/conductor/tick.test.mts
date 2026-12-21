@@ -10,10 +10,10 @@ import {
   fakeThread,
   type BoardWorld,
   type FakeRun,
-} from '../../../../tests/support/conductor/fake-driver.mts';
-import type { FakeBoard, FakeItem, FakeItemOver } from '../../../../tests/support/conductor/fake-github.mts';
-import { fakeItem, issueKey } from '../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller } from '../../../../tests/support/conductor/fakes.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
+import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
+import { fakeItem, issueKey } from '../../tests/support/conductor/fake-github.mts';
+import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './lib/board.mts';
 import type { BoardResult, Op, RunEnd, TickInput } from './lib/conductor.types.mts';
 import { ORIGIN_KEY, TRIGGERS_PREFIX } from './lib/hooks.mts';

@@ -8,8 +8,8 @@ import {
   type FakePr,
   fakeGitHub,
   issueKey,
-} from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from '../../../tests/support/conductor/fakes.mts';
 import {
   claimedBranches,
   expectedSnapshot,
@@ -473,7 +473,7 @@ function depsOn(s: FakeBoardState): Deps {
     },
     uid: 0,
     t3Home: '/t3',
-    templatesDir: 'skills/project-conductor/templates',
+    templatesDir: 'modules/execution/skills/project-conductor/templates',
   };
 }
 

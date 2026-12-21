@@ -7,8 +7,8 @@ import {
   driveBoard,
   driveScript,
   type BoardWorld,
-} from '../../../../tests/support/conductor/fake-driver.mts';
-import { fakeClock } from '../../../../tests/support/conductor/fakes.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
+import { fakeClock } from '../../tests/support/conductor/fakes.mts';
 import type { BoardResult, OpenedFile, RunEnd, WebhookRequest } from './lib/conductor.types.mts';
 import { deliveryKey, tick, webhookGate } from './tick.mts';
 

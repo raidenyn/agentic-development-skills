@@ -17,9 +17,9 @@ import {
   type Script,
   switchOk,
   type ShownThread,
-} from '../../../../tests/support/conductor/fake-driver.mts';
-import { fakeCaller } from '../../../../tests/support/conductor/fakes.mts';
-import { issueKey } from '../../../../tests/support/conductor/fake-github.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
+import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
+import { issueKey } from '../../tests/support/conductor/fake-github.mts';
 import { emptyLedger, ledgerKey, readLedger } from './lib/ledger.mts';
 import { patchRecord, readRecord } from './lib/run-record.mts';
 import { restartKey } from './lib/run-key.mts';

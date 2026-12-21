@@ -6,8 +6,8 @@ import {
   boardWorld,
   driveScript,
   fakeThread,
-} from '../../../../tests/support/conductor/fake-driver.mts';
-import { fakeCaller } from '../../../../tests/support/conductor/fakes.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
+import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import type { AgentOutcome, Deps, Op, SmokeResult } from './lib/conductor.types.mts';
 import { SMOKE_PREFIX, smoke } from './smoke.mts';
 

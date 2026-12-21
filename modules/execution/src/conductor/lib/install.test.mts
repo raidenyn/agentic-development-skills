@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { tempDir } from '../../../../../tests/support/temp.mts';
 import type { InstallFs, InstallSource } from './conductor.types.mts';
 import { check, ENTRY, install, keeperEntry, recordKeeper, refusal, remove, workflowsDir } from './install.mts';

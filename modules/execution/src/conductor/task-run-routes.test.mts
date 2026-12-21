@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type FakePr, issueKey } from '../../../../tests/support/conductor/fake-github.mts';
+import { type FakePr, issueKey } from '../../tests/support/conductor/fake-github.mts';
 import {
   BRANCH,
   type Driven,
@@ -12,7 +12,7 @@ import {
   runWorld,
   type Script,
   THREAD,
-} from '../../../../tests/support/conductor/fake-driver.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, AskAnswer, Op } from './lib/conductor.types.mts';
 import { readRecord, recordKey } from './lib/run-record.mts';
 

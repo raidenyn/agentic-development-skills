@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { issueKey } from '../../../../tests/support/conductor/fake-github.mts';
+import { issueKey } from '../../tests/support/conductor/fake-github.mts';
 import {
   addHook,
   careDone,
@@ -16,7 +16,7 @@ import {
   type Script,
   switchOk,
   THREAD,
-} from '../../../../tests/support/conductor/fake-driver.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, AskAnswer, CallResult, Op } from './lib/conductor.types.mts';
 import { readQuestion } from './lib/ledger.mts';
 import { LOST_OWNERSHIP, LOST_RELEASE } from './lib/owner.mts';

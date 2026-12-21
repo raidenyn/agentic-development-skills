@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { CommandError } from './github.mts';
 import { commandRuns, commandStore } from './store.mts';
 

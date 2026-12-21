@@ -8,9 +8,9 @@ import {
   keyLedger,
   type BoardWorld,
   type FakeRun,
-} from '../../../../../tests/support/conductor/fake-driver.mts';
-import { boardState, fakeGitHub, fakeItem, type FakeItemOver } from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-driver.mts';
+import { boardState, fakeGitHub, fakeItem, type FakeItemOver } from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './board.mts';
 import type {
   BoardItem,

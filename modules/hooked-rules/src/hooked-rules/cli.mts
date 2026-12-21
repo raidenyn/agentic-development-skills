@@ -8,7 +8,13 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readHarnessConfig } from '../../../hook-runtime/api/lib/config.mts';
-import { checkTool, ensureSection, installTool, readLock, requireNode24 } from '../../../hook-runtime/api/lib/install.mts';
+import {
+  checkTool,
+  ensureSection,
+  installTool,
+  readLock,
+  requireNode24,
+} from '../../../hook-runtime/api/lib/install.mts';
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mts';
 import { execRunner } from './lib/exec-runner.mts';
 import { checkHeadReview } from './lib/head-review.mts';

@@ -6,8 +6,8 @@ import {
   type FakeBoardState,
   fakeGitHub,
   issueKey,
-} from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './board.mts';
 import type { BoardRead, Deps, IssueComment, ParkedEntry, RunInfo, StatusRead } from './conductor.types.mts';
 import { openQuestion, parkedItems, redactHookUrls, statusText, tickResults, tickText } from './status.mts';
@@ -71,7 +71,7 @@ function world(s: FakeBoardState = state(), runs: RunInfo[] = []) {
     },
     uid: 0,
     t3Home: '/t3',
-    templatesDir: 'skills/project-conductor/templates',
+    templatesDir: 'modules/execution/skills/project-conductor/templates',
   };
   const io = { store, runs: async (): Promise<RunInfo[]> => runs };
   return { s, deps, store, io };

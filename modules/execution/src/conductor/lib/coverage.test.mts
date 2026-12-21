@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { covered, stopUncleared } from './coverage.mts';
 import { reviewedHeads } from './pr.mts';
 

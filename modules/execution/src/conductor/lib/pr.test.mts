@@ -5,8 +5,8 @@ import {
   type FakeBoardState,
   type FakePr,
   fakeGitHub,
-} from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { mergedIdentity } from './advance.mts';
 import type { ClaimFacts, Deps, PrRef, PrView } from './conductor.types.mts';
 import { findPullRequest, readCare, selectClosing } from './pr.mts';

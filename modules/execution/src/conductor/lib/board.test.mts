@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
-import { boardState, fakeGitHub, fakeItem, issueKey } from '../../../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
+import { boardState, fakeGitHub, fakeItem, issueKey } from '../../../tests/support/conductor/fake-github.mts';
 import {
   addLabel,
   agentLogin,

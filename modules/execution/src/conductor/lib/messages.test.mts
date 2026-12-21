@@ -20,7 +20,7 @@ import {
   templateNames,
 } from './messages.mts';
 
-const DIR = 'skills/project-conductor/templates';
+const DIR = 'modules/execution/skills/project-conductor/templates';
 const REVIEW = 'opencode/openai/gpt-6.3-astra#high';
 const read = (p: string) => readFile(p, 'utf8');
 

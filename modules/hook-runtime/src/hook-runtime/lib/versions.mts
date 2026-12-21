@@ -5,7 +5,13 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, resolve, sep, win32 } from 'node:path';
 import { readHarnessConfig } from '../../../api/lib/config.mts';
 import { readLock } from '../../../api/lib/install.mts';
-import { homeFolder, isRegularFile, postEvent, readEndpoint, SEND_TIMEOUT_MS } from '../../../../telemetry/api/lib/telemetry.mts';
+import {
+  homeFolder,
+  isRegularFile,
+  postEvent,
+  readEndpoint,
+  SEND_TIMEOUT_MS,
+} from '../../../../telemetry/api/lib/telemetry.mts';
 import { claudeSkillRelease } from './claude-release.mts';
 import { opencodeSkillRelease } from './opencode-release.mts';
 import { sendBudgetMs } from './send-budget.mts';

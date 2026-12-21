@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { CommandError } from './github.mts';
 import {
   claimEntries,

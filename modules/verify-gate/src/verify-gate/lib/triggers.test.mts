@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, parseItem, suppressSeen } from './triggers.mts';
 
-const FIXTURES = join(import.meta.dirname, '..', '..', '..', 'tests', 'support', 'fixtures');
+const FIXTURES = join(import.meta.dirname, '..', '..', '..', '..', '..', 'tests', 'support', 'fixtures');
 const fixture = (p: string): any => JSON.parse(readFileSync(join(FIXTURES, p), 'utf8'));
 const ticks = (before: unknown, after: unknown): string[] => detectTicks(itemCounts(before), itemCounts(after));
 

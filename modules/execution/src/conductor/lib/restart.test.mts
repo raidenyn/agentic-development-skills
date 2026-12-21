@@ -7,9 +7,9 @@ import {
   fakeThread,
   type BoardWorld,
   type FakeRun,
-} from '../../../../../tests/support/conductor/fake-driver.mts';
-import { fakeCaller } from '../../../../../tests/support/conductor/fakes.mts';
-import { fakeItem, type FakeItem, type FakeItemOver } from '../../../../../tests/support/conductor/fake-github.mts';
+} from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
+import { fakeItem, type FakeItem, type FakeItemOver } from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
 import { classify } from './classify.mts';
 import type { BoardItem, BoardRead, ItemRead, Op, RunEnd, RunRecord, ThreadShow, TickCtx } from './conductor.types.mts';

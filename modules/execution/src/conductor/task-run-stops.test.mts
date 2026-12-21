@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { FakePr } from '../../../../tests/support/conductor/fake-github.mts';
+import type { FakePr } from '../../tests/support/conductor/fake-github.mts';
 import {
   addHook,
   BRANCH,
@@ -17,8 +17,8 @@ import {
   switchOk,
   switchWorld,
   THREAD,
-} from '../../../../tests/support/conductor/fake-driver.mts';
-import type { FakeBoardState } from '../../../../tests/support/conductor/fake-github.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
+import type { FakeBoardState } from '../../tests/support/conductor/fake-github.mts';
 import type { AgentOutcome, AskAnswer, Standing, StopCode } from './lib/conductor.types.mts';
 import { readRecord, STOP_CODES } from './lib/run-record.mts';
 

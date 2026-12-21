@@ -8,7 +8,7 @@ import { tempDir } from '../../../../../tests/support/temp.mts';
 import { claudeSkillRelease, SKILL_MARKETPLACE } from './claude-release.mts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(HERE, '..', '..', '..');
+const REPO_ROOT = resolve(HERE, '..', '..', '..', '..', '..');
 const PLUGINS = ['plugins', 'installed_plugins.json'];
 const PLUGIN = `agent-harness-hook-runtime@${SKILL_MARKETPLACE}`;
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { README, boardWorld, type BoardWorld } from '../../../../../tests/support/conductor/fake-driver.mts';
+import { README, boardWorld, type BoardWorld } from '../../../tests/support/conductor/fake-driver.mts';
 import type { BoardRef } from './conductor.types.mts';
 import { preflight, stillOurs } from './preflight.mts';
 

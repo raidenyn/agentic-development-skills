@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { README, boardWorld, type BoardWorld } from '../../../../../tests/support/conductor/fake-driver.mts';
-import { fakeKeyStore } from '../../../../../tests/support/conductor/fakes.mts';
+import { README, boardWorld, type BoardWorld } from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import type { Hook } from './conductor.types.mts';
 import { hookPath, hookReportText, recordTrigger, registerHook, ORIGIN_KEY, TRIGGERS_PREFIX } from './hooks.mts';
 

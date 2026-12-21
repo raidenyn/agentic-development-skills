@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { README, boardWorld, type BoardWorld } from '../../../../../tests/support/conductor/fake-driver.mts';
-import { fakeItem } from '../../../../../tests/support/conductor/fake-github.mts';
+import { README, boardWorld, type BoardWorld } from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeItem } from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
 import type { BoardEnd, BoardRead, RunInfo, ThreadState, TriggerRead } from './conductor.types.mts';
 import { ORIGIN_KEY, TRIGGERS_PREFIX } from './hooks.mts';

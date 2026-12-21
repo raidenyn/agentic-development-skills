@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { issueKey } from '../../../../tests/support/conductor/fake-github.mts';
+import { issueKey } from '../../tests/support/conductor/fake-github.mts';
 import {
   addHook,
   driveWorld,
@@ -12,7 +12,7 @@ import {
   switchOk,
   switchWorld,
   THREAD,
-} from '../../../../tests/support/conductor/fake-driver.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, AskAnswer, Op } from './lib/conductor.types.mts';
 
 const CLAIM = [

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { FakePr } from '../../../../tests/support/conductor/fake-github.mts';
+import type { FakePr } from '../../tests/support/conductor/fake-github.mts';
 import {
   BRANCH,
   careWorld,
@@ -16,7 +16,7 @@ import {
   type Script,
   switchOk,
   switchWorld,
-} from '../../../../tests/support/conductor/fake-driver.mts';
+} from '../../tests/support/conductor/fake-driver.mts';
 import { markSent, patchRecord, readRecord } from './lib/run-record.mts';
 import type { AgentOutcome, Op } from './lib/conductor.types.mts';
 

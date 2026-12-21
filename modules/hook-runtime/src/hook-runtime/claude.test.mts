@@ -11,7 +11,7 @@ import { fakeRepo, tempDir } from '../../../../tests/support/temp.mts';
 import { installTool } from '../../api/lib/install.mts';
 import { closeAll, main, onSignal } from './claude.mts';
 
-const FIXTURES = join(import.meta.dirname, '..', '..', 'tests', 'support', 'fixtures', 'claude');
+const FIXTURES = join(import.meta.dirname, '..', '..', '..', '..', 'tests', 'support', 'fixtures', 'claude');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
 
 function sessionStart(root: string, source = 'startup') {

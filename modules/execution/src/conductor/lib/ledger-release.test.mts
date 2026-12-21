@@ -7,8 +7,8 @@ import {
   type FakePr,
   fakeGitHub,
   issueKey,
-} from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from '../../../tests/support/conductor/fakes.mts';
 import type {
   CancelPurpose,
   ClaimFacts,

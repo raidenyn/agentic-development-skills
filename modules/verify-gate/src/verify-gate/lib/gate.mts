@@ -10,7 +10,12 @@ import { readPhases } from './phases.mts';
 import { runCommand as defaultRunCommand } from './run.mts';
 import { acquireGateLock, writeJsonAtomic } from '../../../../hook-runtime/api/lib/state.mts';
 import { changedFiles as defaultChangedFiles, contentKey as defaultContentKey } from './tree.mts';
-import type { LockHandle, SpawnOptions, SpawnResult, WorkerContext } from '../../../../hook-runtime/api/lib/handler.types.mts';
+import type {
+  LockHandle,
+  SpawnOptions,
+  SpawnResult,
+  WorkerContext,
+} from '../../../../hook-runtime/api/lib/handler.types.mts';
 import type { Clock } from './clock.types.mts';
 import type { ContentKey } from './tree.mts';
 import type { RunResult } from './run.mts';

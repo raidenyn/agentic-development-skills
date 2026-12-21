@@ -7,8 +7,8 @@ import {
   type FakePr,
   fakeGitHub,
   issueKey,
-} from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import { careWrite } from './care-writes.mts';
 import { recordKey } from './run-record.mts';
 import type {
@@ -171,7 +171,7 @@ function depsOn(s: FakeBoardState): Deps {
     },
     uid: 0,
     t3Home: '/t3',
-    templatesDir: 'skills/project-conductor/templates',
+    templatesDir: 'modules/execution/skills/project-conductor/templates',
   };
 }
 

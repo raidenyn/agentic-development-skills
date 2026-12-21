@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { type FakeBoardState, boardState, fakeGitHub } from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore } from '../../../../../tests/support/conductor/fakes.mts';
+import { type FakeBoardState, boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import type {
   ClaimFacts,
   Deps,
@@ -306,7 +306,7 @@ function depsOn(s: FakeBoardState): Deps {
     },
     uid: 0,
     t3Home: '/t3',
-    templatesDir: 'skills/project-conductor/templates',
+    templatesDir: 'modules/execution/skills/project-conductor/templates',
   };
 }
 

@@ -6,8 +6,8 @@ import {
   type FakeBoardState,
   fakeGitHub,
   issueKey,
-} from '../../../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore } from '../../../../../tests/support/conductor/fakes.mts';
+} from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import type {
   CallResult,
   ClaimFacts,
@@ -31,7 +31,7 @@ import {
   takeoverText,
 } from './owner.mts';
 
-const DIR = 'skills/project-conductor/templates';
+const DIR = 'modules/execution/skills/project-conductor/templates';
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
 const REPO = 'raidenyn-shadow/conductor-workflow-scratch';
 const TARGET = { board: BOARD, repo: REPO, issue: 1 };

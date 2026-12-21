@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { memorySnapshot } from '../../../../../tests/support/instruction-snapshot.mts';
+import { memorySnapshot } from '../../../tests/support/instruction-snapshot.mts';
 import type { Finding } from './finding.types.mts';
 import { alwaysOnFindings, movedFindings } from './rule-sets.mts';
 import { parseSettings } from './settings.mts';

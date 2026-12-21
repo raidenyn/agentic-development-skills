@@ -122,7 +122,7 @@ Tests:
   only that module's code, offered `api/` files and built assets of modules it uses, and top-level
   `tests/support/`; running a used module's built tool, as the verify-gate contract test does, keeps
   it in the module. A test file in those folders that imports another module's private code, or
-  exercises a module its module does not use, stays at the top level as a cross-module test (found so far:
+  exercises a module its module does not use, stays at the top level as a cross-module test (the final list, confirmed by scanning every test's imports, loads and the tools its helpers install during apply:
   `hook-runtime/opencode-adapter.test.mts`; `hook-runtime/claude-checkout.test.mts` and
   `hook-runtime/claude-signals.test.mts`, which install `verify-gate` through a helper;
   `hooked-rules/worktree.test.mts`; `hooked-rules/delivery.test.mts`, which reads `task-run` and

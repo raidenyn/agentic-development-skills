@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boardState, fakeGitHub } from '../../../../../tests/support/conductor/fake-github.mts';
+import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import {
   assignAgent,
   clearField,

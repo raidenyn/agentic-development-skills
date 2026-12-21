@@ -8,7 +8,13 @@ import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readHarnessConfig } from '../../../hook-runtime/api/lib/config.mts';
 import { configErrors, normalizeConfig, runGate } from './lib/gate.mts';
-import { checkTool, ensureSection, installTool, readLock, requireNode24 } from '../../../hook-runtime/api/lib/install.mts';
+import {
+  checkTool,
+  ensureSection,
+  installTool,
+  readLock,
+  requireNode24,
+} from '../../../hook-runtime/api/lib/install.mts';
 import { isWorkTree, showToplevel, toolStateDir } from '../../../hook-runtime/api/lib/state.mts';
 import type { InstallMode } from '../../../hook-runtime/api/lib/install.mts';
 
