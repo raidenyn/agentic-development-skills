@@ -117,6 +117,9 @@ Considered:
   modules with it): "yes to both."
 - Touch points between modules are kept to the necessary ones (owner: "Can we minimize the touch
   points between the modules and keep only necessary ones").
+- 2026-12-21, owner, on acknowledging the harness event contract after the three contract tests
+  move (asked: "may I acknowledge the harness event contract once the files have moved?"): "Fine, go
+  ahead."
 
 ## Work decisions
 
@@ -208,6 +211,8 @@ Source: criteria
 - Plan review, round 3: 0 critical, 1 high, 1 low; all accepted and fixed.
 - Plan review, round 4: 0 critical, 0 high, 0 low; the plan review ended clean after 4 rounds.
 - Execution: direct, by the delegation test.
+- Reviewer: claude-opus-5-5 at medium effort for apply reviews (owner instruction: "use Opus medium
+  for review.").
 
 ## Open Questions
 
