@@ -7,6 +7,12 @@ import type { BoardRef, Deps, Store, StoreFailure } from './conductor.types.mts'
 export const PASS_PREFIX = 'project-conductor/pass/';
 
 const MINUTE = 60_000;
+/**
+ * Half the tick timer's 10-minute period. Two ticks reach a board at different offsets from their timer (discovery,
+ * the lock wait, boards conducted before it), so a pass that is due within this slack counts as due: the board is then
+ * conducted at the first timer after the gap, not one period later.
+ */
+export const PACE_SLACK_MS = 5 * MINUTE;
 
 /** The store key of a board's last full pass. */
 export function passKey(url: string): string {
@@ -22,14 +28,14 @@ function passTime(value: unknown): number | null {
 }
 
 /**
- * Why a timer tick skips the board, or null when it conducts it: the board's last full pass is less than `minutes` ago.
- * No record, an unreadable one or one in the future conducts the board.
+ * Why a timer tick skips the board, or null when it conducts it: the board's last full pass is less than `minutes` ago,
+ * less the slack of `PACE_SLACK_MS`. No record, an unreadable one or one in the future conducts the board.
  */
 export function paceReason(record: unknown, minutes: number | null, now: Date): string | null {
   const last = passTime(record);
   if (last === null || minutes === null) return null;
   const age = now.getTime() - last;
-  if (age < 0 || age >= minutes * MINUTE) return null;
+  if (age < 0 || age >= minutes * MINUTE - PACE_SLACK_MS) return null;
   const ago = Math.floor(age / MINUTE);
   return `the last full pass was ${ago} minutes ago, under reconcileMinutes ${minutes}`;
 }

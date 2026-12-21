@@ -386,7 +386,7 @@ function* passPhase(board, startedAt, result) {
 function* boardWork(board, input, runId, deps) {
   const result = { board: board.url, phases: [], gaps: [], notes: [] };
   // Recorded, so a replay keeps the time; the pass is stamped with it when the part runs through the sweep.
-  const startedAt = yield* step(phaseName(board.url, 'start'), async () => deps.now().toISOString());
+  const startedAt = yield* step(phaseName(board.url, 'started'), async () => deps.now().toISOString());
   if (yield* paced(board, input, deps, result)) return result;
   const opened = yield* openBoard(board, deps, result);
   if (opened === null) return result;

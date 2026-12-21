@@ -15,7 +15,16 @@ test('passKey names the canonical board under the pass prefix', () => {
 
 test('paceReason skips a board inside the gap and names the minutes', () => {
   assert.equal(paceReason(ago(0), 30, NOW), 'the last full pass was 0 minutes ago, under reconcileMinutes 30');
-  assert.equal(paceReason(ago(29.9), 30, NOW), 'the last full pass was 29 minutes ago, under reconcileMinutes 30');
+  assert.equal(paceReason(ago(24.9), 30, NOW), 'the last full pass was 24 minutes ago, under reconcileMinutes 30');
+});
+
+test('paceReason counts a pass due within half a timer period as due, so jitter between ticks never costs a period', () => {
+  // The next timer tick can reach the board seconds sooner after its timer than the pass did.
+  assert.equal(paceReason(ago(29.95), 30, NOW), null);
+  assert.equal(paceReason(ago(25), 30, NOW), null);
+  assert.equal(paceReason(ago(9.9), 10, NOW), null);
+  // One timer period short of the gap is still skipped.
+  assert.equal(paceReason(ago(20.1), 30, NOW), 'the last full pass was 20 minutes ago, under reconcileMinutes 30');
 });
 
 test('paceReason conducts the board once the gap has passed', () => {

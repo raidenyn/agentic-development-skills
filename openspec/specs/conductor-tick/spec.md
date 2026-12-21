@@ -123,16 +123,16 @@ Everything a tick does for one board SHALL run inside the pool `project-conducto
 - **THEN** the tick ends that board's part with the failure in the status, the run is not paused, and the next tick starts the board from fresh reads
 
 ### Requirement: Timer pace by reconcileMinutes
-A timer tick SHALL skip a board until `reconcileMinutes` (the settings block's value, default 30, from 1 to 1440) have passed since that board's last full pass. A full pass is a board's part of a tick, by any trigger, that ran every phase to the sweep; it SHALL record the time the part started, read once by the injected clock in a recorded step before the pace, in the store entry `project-conductor/pass/<canonical board URL>` as `{ at }`. Stamping the start, not the end, keeps the cadence: the timer tick `reconcileMinutes` after a pass started finds the gap passed, however long that pass took. A part that stops early, fails, or finds a board that does not name this server records nothing.
+A timer tick SHALL skip a board until `reconcileMinutes` (the settings block's value, default 30, from 1 to 1440), less a slack of 5 minutes (half the timer period), have passed since that board's last full pass. The slack absorbs the different offsets at which two ticks reach a board (discovery, the lock wait, boards conducted before it), so a pass that is due is never put off by a whole timer period. A full pass is a board's part of a tick, by any trigger, that ran every phase to the sweep; it SHALL record the time the part started, read once by the injected clock in a recorded step before the pace, in the store entry `project-conductor/pass/<canonical board URL>` as `{ at }`. Stamping the start, not the end, keeps the cadence: the timer tick `reconcileMinutes` after a pass started finds the gap passed, however long that pass took. A part that stops early, fails, or finds a board that does not name this server records nothing.
 
-- The pace SHALL be the first step inside the board's lock. With no pass record it SHALL read nothing more and conduct the board; with one, it SHALL read the board's readme by its node id for `reconcileMinutes`.
+- The pace SHALL be the first step inside the board's lock after the recorded read of the part's start time. With no pass record it SHALL read nothing more and conduct the board; with one, it SHALL read the board's readme by its node id for `reconcileMinutes`.
 - A skipped board SHALL get no other read and no write and start nothing; its result SHALL list only the phase `pace` and give the reason in `skipped`, such as `the last full pass was 12 minutes ago, under reconcileMinutes 30`.
 - A pass record that cannot be read, holds no valid time or lies in the future, and a `reconcileMinutes` value that is invalid, SHALL conduct the board. A pace read that fails SHALL conduct the board and add a note.
 - Webhook and hand ticks SHALL always conduct the board and SHALL still record their full pass.
 - The timer fires every 10 minutes, so a value under 10 behaves like 10, and a timer tick conducts a board at the first timer after the gap ends.
 
 #### Scenario: Timer tick inside the gap
-- **WHEN** `reconcileMinutes` is 30, the board's last full pass was 29 minutes ago, and a timer tick runs with a Ready task on the board
+- **WHEN** `reconcileMinutes` is 30, the board's last full pass was 24 minutes ago, and a timer tick runs with a Ready task on the board
 - **THEN** the board is skipped with the reason, nothing is written, no run is started, and the pass record is unchanged
 
 #### Scenario: Timer tick after the gap
@@ -146,6 +146,10 @@ A timer tick SHALL skip a board until `reconcileMinutes` (the settings block's v
 #### Scenario: A slow pass keeps the cadence
 - **WHEN** a full pass starts at T, takes four minutes, and `reconcileMinutes` is 10
 - **THEN** the pass record holds T, and the timer tick at T+10 conducts the board
+
+#### Scenario: A tick reaches the board sooner than the last one did
+- **WHEN** `reconcileMinutes` is 30 and the board's last full pass started 29 minutes 54 seconds before a timer tick reaches the board
+- **THEN** the board is conducted
 
 #### Scenario: Two ticks queue on one board's lock
 - **WHEN** two timer ticks of one board queue on its lock and the first makes a full pass

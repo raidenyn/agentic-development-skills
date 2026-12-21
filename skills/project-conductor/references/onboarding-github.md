@@ -498,7 +498,7 @@ model.switch: claudeAgent/claude-sonnet-5-5#low
 
 - `conductor` is `held` while no conductor may act on the board, and `server:<env id>` once the board is active.
 - `boardThread` is one thread id without spaces: the thread that gets the board's notices and takes the owner's commands, as [board-thread.md](board-thread.md) says.
-- `reconcileMinutes` (from 1 to 1440) is the gap between the board's full passes on timer ticks: a timer tick skips the board, with no read beyond its readme and no write, until that many minutes have passed since the board's last full pass, which the store keeps in `project-conductor/pass/<canonical board URL>`. Webhook ticks and `cli.mjs tick` or `start` always conduct the board, and their full pass counts too. The timer fires every 10 minutes, so a value under 10 behaves like 10, and a board is conducted at the first timer tick after its gap ends.
+- `reconcileMinutes` (from 1 to 1440) is the gap between the board's full passes on timer ticks: a timer tick skips the board, with no read beyond its readme and no write, until that many minutes have passed since the board's last full pass, which the store keeps in `project-conductor/pass/<canonical board URL>`. Webhook ticks and `cli.mjs tick` or `start` always conduct the board, and their full pass counts too. The timer fires every 10 minutes, so a value under 10 behaves like 10, and a board is conducted at the first timer tick after its gap ends: a pass due within 5 minutes counts as due, so the varying time a tick takes to reach the board never delays it by a whole period.
 - `model.<role>` is `<providerInstanceId>/<model id>#<effort>`, resolved as [Model resolution](#model-resolution) says.
 
 ### The parser

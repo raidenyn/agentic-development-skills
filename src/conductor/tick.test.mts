@@ -268,12 +268,12 @@ function pacedWorld(minutesAgo: number, minutes = 30): BoardWorld {
 }
 
 test('reconcileMinutes: a timer tick inside the gap skips the board with no write, no start and no record', async () => {
-  const w = pacedWorld(29);
+  const w = pacedWorld(24);
   w.state.boards[0]!.items.push(readyItem(2));
   const before = w.store.values.get(passKey(boardUrl(w)));
   const results = await driveOne(w, { trigger: 'timer' });
   assert.deepEqual(results[0]?.phases, ['pace']);
-  assert.equal(results[0]?.skipped, 'the last full pass was 29 minutes ago, under reconcileMinutes 30');
+  assert.equal(results[0]?.skipped, 'the last full pass was 24 minutes ago, under reconcileMinutes 30');
   assert.equal(results[0]?.start, undefined);
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(w.runs.size, 0);
@@ -299,10 +299,21 @@ test('reconcileMinutes: the pass is stamped when it started, so the timer tick a
   assert.deepEqual(w.store.values.get(passKey(boardUrl(w))), { at: PASS_AT });
 });
 
+test('reconcileMinutes: a timer tick that reaches the board seconds sooner than the last pass still conducts it', async () => {
+  // The pass started 29 minutes 54 seconds before this tick reached the board: due, not one timer period away.
+  const w = pacedWorld(29.9);
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(results[0]?.skipped, undefined);
+  assert.equal(results[0]?.phases.at(-1), 'pass');
+});
+
 test('reconcileMinutes: the readme value decides the gap', async () => {
-  const w = pacedWorld(5, 10);
-  assert.match((await driveOne(w, { trigger: 'timer' }))[0]?.skipped ?? '', /5 minutes ago, under reconcileMinutes 10/);
-  const late = pacedWorld(11, 10);
+  const w = pacedWorld(14, 20);
+  assert.match(
+    (await driveOne(w, { trigger: 'timer' }))[0]?.skipped ?? '',
+    /14 minutes ago, under reconcileMinutes 20/,
+  );
+  const late = pacedWorld(14, 10);
   assert.equal((await driveOne(late, { trigger: 'timer' }))[0]?.skipped, undefined);
 });
 
