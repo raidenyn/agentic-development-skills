@@ -123,7 +123,7 @@ Everything a tick does for one board SHALL run inside the pool `project-conducto
 - **THEN** the tick ends that board's part with the failure in the status, the run is not paused, and the next tick starts the board from fresh reads
 
 ### Requirement: Timer pace by reconcileMinutes
-A timer tick SHALL skip a board until `reconcileMinutes` (the settings block's value, default 30, from 1 to 1440) have passed since that board's last full pass. A full pass is a board's part of a tick, by any trigger, that ran every phase to the sweep; it SHALL record its time, by the injected clock, in the store entry `project-conductor/pass/<canonical board URL>` as `{ at }`. A part that stops early, fails, or finds a board that does not name this server records nothing.
+A timer tick SHALL skip a board until `reconcileMinutes` (the settings block's value, default 30, from 1 to 1440) have passed since that board's last full pass. A full pass is a board's part of a tick, by any trigger, that ran every phase to the sweep; it SHALL record the time the part started, read once by the injected clock in a recorded step before the pace, in the store entry `project-conductor/pass/<canonical board URL>` as `{ at }`. Stamping the start, not the end, keeps the cadence: the timer tick `reconcileMinutes` after a pass started finds the gap passed, however long that pass took. A part that stops early, fails, or finds a board that does not name this server records nothing.
 
 - The pace SHALL be the first step inside the board's lock. With no pass record it SHALL read nothing more and conduct the board; with one, it SHALL read the board's readme by its node id for `reconcileMinutes`.
 - A skipped board SHALL get no other read and no write and start nothing; its result SHALL list only the phase `pace` and give the reason in `skipped`, such as `the last full pass was 12 minutes ago, under reconcileMinutes 30`.
@@ -143,7 +143,11 @@ A timer tick SHALL skip a board until `reconcileMinutes` (the settings block's v
 - **WHEN** the board's last full pass was 1 minute ago and `cli.mjs tick --board <url>` runs
 - **THEN** the board is conducted and the pass time is recorded
 
-#### Scenario: Two timer ticks one after the other
+#### Scenario: A slow pass keeps the cadence
+- **WHEN** a full pass starts at T, takes four minutes, and `reconcileMinutes` is 10
+- **THEN** the pass record holds T, and the timer tick at T+10 conducts the board
+
+#### Scenario: Two ticks queue on one board's lock
 - **WHEN** two timer ticks of one board queue on its lock and the first makes a full pass
 - **THEN** the second reads only the readme and skips the board
 

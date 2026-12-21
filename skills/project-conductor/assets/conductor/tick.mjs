@@ -3,7 +3,7 @@ import { parseBoardUrl, readBoardHead, readBoardItems } from './lib/board.mjs';
 import { listBoards, notListed } from './lib/boards.mjs';
 import { readItems } from './lib/classify.mjs';
 import { reconcile, sweepRecords } from './lib/reconcile.mjs';
-import { attempt, isFailure, skip, within } from './lib/ops.mjs';
+import { attempt, isFailure, skip, step, within } from './lib/ops.mjs';
 import { recordPass, timerPace } from './lib/pace.mjs';
 import { identityHolds, preflight } from './lib/preflight.mjs';
 import { repair } from './lib/repair.mjs';
@@ -377,14 +377,16 @@ function* paced(board, input, deps, result) {
 }
 
 /** Records the board's full pass, by any trigger; a failed write is a note, and the next timer tick conducts the board. */
-function* passPhase(board, deps, result) {
-  const written = yield* attempt(phaseName(board.url, 'pass'), (io) => recordPass(deps, io.store, board.url));
+function* passPhase(board, startedAt, result) {
+  const written = yield* attempt(phaseName(board.url, 'pass'), (io) => recordPass(io.store, board.url, startedAt));
   if (written !== null) result.notes.push(`the pass record was not written: ${written.failed}`);
   else result.phases.push('pass');
 }
 
 function* boardWork(board, input, runId, deps) {
   const result = { board: board.url, phases: [], gaps: [], notes: [] };
+  // Recorded, so a replay keeps the time; the pass is stamped with it when the part runs through the sweep.
+  const startedAt = yield* step(phaseName(board.url, 'start'), async () => deps.now().toISOString());
   if (yield* paced(board, input, deps, result)) return result;
   const opened = yield* openBoard(board, deps, result);
   if (opened === null) return result;
@@ -413,7 +415,7 @@ function* boardWork(board, input, runId, deps) {
   if (end === 'stopped') return result;
   yield* sweepRecords(ctx);
   result.phases.push('sweep');
-  yield* passPhase(board, deps, result);
+  yield* passPhase(board, startedAt, result);
   return result;
 }
 

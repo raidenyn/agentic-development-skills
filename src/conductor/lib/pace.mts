@@ -45,7 +45,10 @@ export async function timerPace(deps: Deps, store: Store, board: BoardRef): Prom
   return paceReason(record, settings.reconcileMinutes, deps.now());
 }
 
-/** Records the time of the board's full pass by the injected clock. */
-export function recordPass(deps: Deps, store: Store, url: string): Promise<StoreFailure | null> {
-  return store.put(passKey(url), { at: deps.now().toISOString() });
+/**
+ * Records the board's full pass at the time it started, not the time it ended: the timer fires on a fixed period, so a
+ * pass stamped at its end would make the tick `reconcileMinutes` later see an age just under the limit and skip.
+ */
+export function recordPass(store: Store, url: string, startedAt: string): Promise<StoreFailure | null> {
+  return store.put(passKey(url), { at: startedAt });
 }

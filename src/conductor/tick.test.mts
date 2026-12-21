@@ -289,6 +289,16 @@ test('reconcileMinutes: a timer tick once the gap has passed conducts the board 
   assert.deepEqual(w.store.values.get(passKey(boardUrl(w))), { at: PASS_AT });
 });
 
+test('reconcileMinutes: the pass is stamped when it started, so the timer tick a gap later conducts it', async () => {
+  const w = world();
+  const start = Date.parse(PASS_AT);
+  let reads = 0;
+  // The first read is the start of the board's part; every later read is four minutes on, as in a slow pass.
+  w.deps.now = () => new Date(start + (reads++ === 0 ? 0 : 4 * 60_000));
+  await driveOne(w, { trigger: 'timer' });
+  assert.deepEqual(w.store.values.get(passKey(boardUrl(w))), { at: PASS_AT });
+});
+
 test('reconcileMinutes: the readme value decides the gap', async () => {
   const w = pacedWorld(5, 10);
   assert.match((await driveOne(w, { trigger: 'timer' }))[0]?.skipped ?? '', /5 minutes ago, under reconcileMinutes 10/);

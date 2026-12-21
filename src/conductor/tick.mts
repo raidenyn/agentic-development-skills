@@ -20,7 +20,7 @@ import type {
 } from './lib/conductor.types.mts';
 import { readItems } from './lib/classify.mts';
 import { reconcile, sweepRecords } from './lib/reconcile.mts';
-import { attempt, isFailure, skip, within } from './lib/ops.mts';
+import { attempt, isFailure, skip, step, within } from './lib/ops.mts';
 import { recordPass, timerPace } from './lib/pace.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { repair } from './lib/repair.mts';
@@ -418,14 +418,16 @@ function* paced(board: BoardRef, input: TickInput, deps: Deps, result: BoardResu
 }
 
 /** Records the board's full pass, by any trigger; a failed write is a note, and the next timer tick conducts the board. */
-function* passPhase(board: BoardRef, deps: Deps, result: BoardResult): Generator<Op, void, unknown> {
-  const written = yield* attempt(phaseName(board.url, 'pass'), (io) => recordPass(deps, io.store, board.url));
+function* passPhase(board: BoardRef, startedAt: string, result: BoardResult): Generator<Op, void, unknown> {
+  const written = yield* attempt(phaseName(board.url, 'pass'), (io) => recordPass(io.store, board.url, startedAt));
   if (written !== null) result.notes.push(`the pass record was not written: ${written.failed}`);
   else result.phases.push('pass');
 }
 
 function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps): Generator<Op, BoardResult, unknown> {
   const result: BoardResult = { board: board.url, phases: [], gaps: [], notes: [] };
+  // Recorded, so a replay keeps the time; the pass is stamped with it when the part runs through the sweep.
+  const startedAt = yield* step(phaseName(board.url, 'start'), async () => deps.now().toISOString());
   if (yield* paced(board, input, deps, result)) return result;
   const opened = yield* openBoard(board, deps, result);
   if (opened === null) return result;
@@ -454,7 +456,7 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
   if (end === 'stopped') return result;
   yield* sweepRecords(ctx);
   result.phases.push('sweep');
-  yield* passPhase(board, deps, result);
+  yield* passPhase(board, startedAt, result);
   return result;
 }
 
