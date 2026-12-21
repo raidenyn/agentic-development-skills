@@ -1,0 +1,25 @@
+{
+  "name": "commits",
+  "description": "Checks commit messages and pull request titles against Conventional Commits.",
+  "layer": "checks",
+  "uses": ["hook-runtime"],
+  "external": [],
+  "offers": {
+    "api": [],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": ["commit-validation"],
+  "tools": {
+    "commits": {
+      "skill": "agent-harness-commits",
+      "copy": [
+        "hook-runtime/api/lib/config.mts",
+        "hook-runtime/api/lib/state.mts",
+        "hook-runtime/api/lib/install.mts",
+        "telemetry/api/lib/telemetry.mts"
+      ]
+    }
+  },
+  "misplaced": []
+}

@@ -1,0 +1,28 @@
+{
+  "name": "execution",
+  "description": "Runs board tasks unattended: the project conductor, its tool and the task-run protocol around OpenSpec.",
+  "layer": "workflow",
+  "uses": ["superspec-guards", "hooked-rules", "hook-runtime"],
+  "external": ["superspec"],
+  "offers": {
+    "api": [],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": [
+    "conductor-workflow",
+    "conductor-rules",
+    "conductor-tick",
+    "conductor-phase-stop",
+    "board-onboarding",
+    "task-run-thread",
+    "head-review-coverage"
+  ],
+  "tools": {
+    "conductor": {
+      "skill": "project-conductor",
+      "copy": []
+    }
+  },
+  "misplaced": []
+}

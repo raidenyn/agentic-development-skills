@@ -1,0 +1,25 @@
+{
+  "name": "onboarding",
+  "description": "Audits a repository's agent harness and sets up Superspec, so it may name and install every other module.",
+  "layer": "onboarding",
+  "uses": [
+    "telemetry",
+    "hook-runtime",
+    "verify-gate",
+    "hooked-rules",
+    "commits",
+    "instruction-files",
+    "superspec-guards",
+    "planning",
+    "execution"
+  ],
+  "external": [],
+  "offers": {
+    "api": [],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": ["harness-audit-checklist", "superspec-onboarding", "superspec-migration"],
+  "tools": {},
+  "misplaced": []
+}

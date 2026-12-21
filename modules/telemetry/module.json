@@ -1,0 +1,15 @@
+{
+  "name": "telemetry",
+  "description": "Records harness events through OpenTelemetry and owns the harness event contract every tool emits against.",
+  "layer": "foundation",
+  "uses": [],
+  "external": [],
+  "offers": {
+    "api": ["lib/telemetry.mts", "lib/telemetry.types.mts"],
+    "contracts": ["contracts/harness-events/"],
+    "extensionPoints": []
+  },
+  "specs": ["harness-event-contract", "telemetry-guidance"],
+  "tools": {},
+  "misplaced": []
+}

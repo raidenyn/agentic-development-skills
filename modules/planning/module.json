@@ -1,0 +1,15 @@
+{
+  "name": "planning",
+  "description": "Turns a feature into an RFC, milestones and PR-sized tasks, and publishes those tasks to a tracker.",
+  "layer": "workflow",
+  "uses": [],
+  "external": ["superspec"],
+  "offers": {
+    "api": [],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": ["milestone-task-sizing"],
+  "tools": {},
+  "misplaced": []
+}

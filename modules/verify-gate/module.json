@@ -1,0 +1,25 @@
+{
+  "name": "verify-gate",
+  "description": "Runs the repository's verify command on agent edits, ticked tasks and turn end, and blocks the agent while it fails.",
+  "layer": "checks",
+  "uses": ["hook-runtime", "telemetry"],
+  "external": [],
+  "offers": {
+    "api": [],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": ["verify-gate-triggers", "verify-run-events"],
+  "tools": {
+    "verify-gate": {
+      "skill": "agent-harness-verify-gate",
+      "copy": [
+        "hook-runtime/api/lib/config.mts",
+        "hook-runtime/api/lib/state.mts",
+        "hook-runtime/api/lib/install.mts",
+        "telemetry/api/lib/telemetry.mts"
+      ]
+    }
+  },
+  "misplaced": []
+}
