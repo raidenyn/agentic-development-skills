@@ -229,7 +229,7 @@ function startReason(item: BoardItem): string | null {
   const notReady = notReadyReason(item);
   if (notReady !== null) return notReady;
   const phase = phaseAdmission(item);
-  if (!phase.ok) return phase.kind === 'outline' ? 'outline' : phase.reason;
+  if (!phase.ok) return 'outline';
   const overflow = overflowNames(item);
   if (overflow.length > 0) return `overflow:${overflow.join(',')}`;
   const taken = takenReasons(item, true);

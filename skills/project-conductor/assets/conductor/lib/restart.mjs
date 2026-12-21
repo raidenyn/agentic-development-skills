@@ -619,7 +619,6 @@ function* claimedBranch(ctx, read, tag) {
     phase: item.phase?.name ?? null,
     body: item.content.body,
   });
-  if (name === null) return { reason: `no branch type for Phase ${item.phase?.name ?? 'unset'}` };
   const facts = yield* attemptOp(`${tag} branch-repo`, () => repoFacts(ctx, item));
   return isFailure(facts) || facts === null ? { reason: 'the repository cannot be read' } : { branch: name };
 }

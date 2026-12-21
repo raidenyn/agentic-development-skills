@@ -903,13 +903,26 @@ function record(over: Partial<RunRecord> = {}): RunRecord {
 
 // ---- Important 3: one shared admission rule for the look and Start ----
 
-test('Important 3: a Ready task whose Phase has no branch type is not started and reports why', async () => {
-  const w = readyWorld();
+test('Important 3: a Ready task with an unknown or empty Phase is started', async () => {
+  const w = readyWorld(2);
   addItem(w, 2, { fields: { phase: { name: 'Other' } } });
+  addItem(w, 3, { fields: { phase: null } });
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(
+    result.started.map((s) => s.issue),
+    [at(2), at(3)],
+  );
+  assert.equal(startOps(ops).length, 2);
+});
+
+test('Important 3: a Ready task in Phase Outline is not started and reports outline', async () => {
+  const w = readyWorld();
+  addItem(w, 2, { fields: { phase: { name: 'Outline' } } });
   const { result, ops } = await startOf(w, await ctxOf(w));
   assert.ok(!('failed' in result));
   assert.deepEqual(startOps(ops), []);
-  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'no branch type for Phase Other');
+  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'outline');
 });
 
 test('Important 3: a Ready task starts with model.switch unresolved and a verified project', async () => {

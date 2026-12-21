@@ -87,6 +87,32 @@ test('a switch model that does not resolve fails settings and starts no turn', a
   assert.deepEqual(agents(ops), []);
 });
 
+test('a board without the run options and fields fails settings with the preflight gaps and starts no turn', async () => {
+  const w = world();
+  w.state.fields = w.state.fields
+    .filter((f) => f.name !== 'Attempt')
+    .map((f) => (f.name === 'Status' ? { ...f, options: f.options?.filter((o) => o.name !== 'Ready') } : f));
+  const { value, ops } = await run(w);
+  assert.deepEqual(
+    value.checks.map((c) => [c.name, c.ok]),
+    [['settings', false]],
+  );
+  const detail = failedCheck(value)?.detail ?? '';
+  assert.ok(
+    detail.includes(
+      "Add the option `Ready` to the board's Status field, spelled exactly so. (missing option Status / Ready)",
+    ),
+  );
+  assert.ok(detail.includes('(missing field Attempt)'));
+  assert.deepEqual(agents(ops), []);
+});
+
+test('a board without a Phase field passes settings', async () => {
+  const w = world();
+  w.state.fields = w.state.fields.filter((f) => f.name !== 'Phase');
+  assert.equal((await run(w)).value.ok, true);
+});
+
 test('no keeper folder fails settings', async () => {
   const w = world();
   w.store.values.delete(KEEPER_KEY);

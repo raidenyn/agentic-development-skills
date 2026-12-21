@@ -53,6 +53,7 @@ export function runNaming(i) {
   };
 }
 
+/** The branch type of an item: a plan item and Phase Spike or Planning are `chore`; any other Phase, known or not, falls back to `feat`. */
 function branchType(phase, body) {
   const firstLine = (body.split('\n')[0] ?? '').replace(/\r$/, '');
   if (PLAN_ITEM.test(firstLine)) return 'chore';
@@ -64,13 +65,8 @@ function branchType(phase, body) {
     case 'Spike':
     case 'Planning':
       return 'chore';
-    case '':
-    case 'Feature':
-    case 'Foundation':
-    case 'Migration':
-      return 'feat';
     default:
-      return null;
+      return 'feat';
   }
 }
 
@@ -84,7 +80,6 @@ function slugOf(title) {
 
 export function branchName(item) {
   const type = branchType(item.phase, item.body);
-  if (type === null) return null;
   const slug = slugOf(item.title);
   return slug === '' ? `${type}/${item.number}` : `${type}/${item.number}-${slug}`;
 }

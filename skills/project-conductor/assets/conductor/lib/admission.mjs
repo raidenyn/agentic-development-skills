@@ -1,6 +1,4 @@
 // Generated from src/conductor/lib/admission.mts by scripts/build.mts. Do not edit.
-import { branchName } from './run-key.mjs';
-
 /** The models a task start needs resolved: `model.review` may be absent, and `model.switch` is needed only later. */
 export const ADMISSION_ROLES = ['plan', 'implement'];
 
@@ -33,17 +31,11 @@ export function itemResume(item) {
 }
 
 /**
- * The one Phase admission rule the look and Start share: Outline is refused first, a planning item or plan item is
- * admitted, and every other Phase needs a branch type.
+ * The one Phase admission rule the look and Start share: Phase Outline is a placeholder and is refused; every other
+ * Phase, an empty or unknown one included, is admitted.
  */
 export function phaseAdmission(item) {
-  const phase = item.phase?.name ?? null;
-  if (phase === 'Outline') return { ok: false, kind: 'outline', reason: 'Phase Outline' };
-  if (itemKind(item) !== null) return { ok: true };
-  const name = branchName({ number: item.content.number, title: item.content.title, phase, body: item.content.body });
-  return name === null
-    ? { ok: false, kind: 'no-branch-type', reason: `no branch type for Phase ${phase}` }
-    : { ok: true };
+  return item.phase?.name === 'Outline' ? { ok: false, kind: 'outline', reason: 'Phase Outline' } : { ok: true };
 }
 
 /** The nested lists of an item that the board read cut at a page. */

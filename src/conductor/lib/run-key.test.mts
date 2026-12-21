@@ -126,7 +126,7 @@ describe('branch name', () => {
     assert.equal(branchName(item('a'.repeat(60), 'Feature')), `feat/15-${'a'.repeat(40)}`);
   });
 
-  test('Phase Other has no type', () => {
-    assert.equal(branchName(item('x', 'Other')), null);
+  test('an unknown Phase falls back to feat', () => {
+    assert.equal(branchName(item('x', 'Other')), 'feat/15-x');
   });
 });

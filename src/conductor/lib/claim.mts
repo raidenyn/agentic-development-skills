@@ -314,7 +314,7 @@ export function factsOf(r: LookBase, input: Pick<OrdinaryInput, 'repo' | 'issue'
     title: item.content.title,
     body: item.content.body,
     phase,
-  })!;
+  });
   const kind = itemKind(item);
   return {
     itemId: item.id,
