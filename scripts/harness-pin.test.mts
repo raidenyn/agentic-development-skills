@@ -1,0 +1,123 @@
+// Unit tests for harness-pin. A fake Run answers git and records every call, so nothing here starts
+// another program; the refusals tested here all happen before the pin makes a temporary folder.
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { after } from 'node:test';
+
+import { findBuiltTool, pin, RECORD, readRecord, toolOrder } from './harness-pin.mts';
+import type { Run } from './skills/git.types.mts';
+
+const base = mkdtempSync(join(tmpdir(), 'harness-pin-test-'));
+let count = 0;
+
+after(() => {
+  rmSync(base, { recursive: true, force: true });
+});
+
+type Call = { cmd: string; args: string[] };
+type Result = ReturnType<Run>;
+type Captured = { code: number; out: string };
+
+const BUILT = 'b'.repeat(40);
+const RELEASE = 'c'.repeat(40);
+
+function newDir(): string {
+  count += 1;
+  const dir = join(base, `dir-${count}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** A Run that answers each command from answer (by its joined text) and records every call. */
+function fakeRun(answer: (line: string) => Result): { run: Run; calls: Call[] } {
+  const calls: Call[] = [];
+  const run: Run = (cmd, args) => {
+    calls.push({ cmd, args });
+    return answer([cmd, ...args].join(' '));
+  };
+  return { run, calls };
+}
+
+/** Runs fn with both console streams captured, then restores them. */
+function capture(fn: () => number): Captured {
+  const lines: string[] = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  console.log = (...args: unknown[]) => lines.push(args.map(String).join(' '));
+  console.error = (...args: unknown[]) => lines.push(args.map(String).join(' '));
+  try {
+    return { code: fn(), out: lines.join('\n') };
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+}
+
+const ok = (stdout = ''): Result => ({ status: 0, stdout });
+const fail = (stderr = 'fatal'): Result => ({ status: 128, stdout: '', stderr });
+
+test('toolOrder puts hook-runtime first and keeps the rest as given', () => {
+  assert.deepEqual(toolOrder(['commits', 'hook-runtime', 'verify-gate']), ['hook-runtime', 'commits', 'verify-gate']);
+  assert.deepEqual(toolOrder(['commits', 'verify-gate']), ['commits', 'verify-gate']);
+});
+
+test('readRecord returns null for a missing record and the object for a written one', () => {
+  const root = newDir();
+  assert.equal(readRecord(root), null);
+  mkdirSync(join(root, '.agents', 'harness'), { recursive: true });
+  writeFileSync(join(root, RECORD), '{"release":"0.2.0","commit":"abc"}\n');
+  assert.deepEqual(readRecord(root), { release: '0.2.0', commit: 'abc' });
+});
+
+test('findBuiltTool finds the folder whose tool.json names the tool', () => {
+  const extracted = newDir();
+  const folder = join(extracted, 'skills', 'agent-harness-commits', 'assets', 'commits');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'tool.json'), '{"name":"commits","version":"0.1.0"}\n');
+  const other = join(extracted, 'skills', 'other', 'assets', 'verify-gate');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'tool.json'), '{"name":"something-else"}\n');
+  assert.equal(findBuiltTool(extracted, 'commits'), folder);
+  assert.equal(findBuiltTool(extracted, 'verify-gate'), null);
+  assert.equal(findBuiltTool(extracted, 'hook-runtime'), null);
+});
+
+test('a version that is not major.minor.patch fails without a git call', () => {
+  const { run, calls } = fakeRun(() => ok());
+  const result = capture(() => pin('abc', newDir(), run));
+  assert.equal(result.code, 1);
+  assert.match(result.out, /abc/);
+  assert.deepEqual(calls, []);
+});
+
+test('a missing built tag fails naming it and git fetch --tags', () => {
+  const { run, calls } = fakeRun(() => fail());
+  const result = capture(() => pin('9.9.9', newDir(), run));
+  assert.equal(result.code, 1);
+  assert.match(result.out, /dist-v9\.9\.9/);
+  assert.match(result.out, /git fetch --tags/);
+  assert.deepEqual(calls[0], { cmd: 'git', args: ['rev-parse', '--verify', 'refs/tags/dist-v9.9.9^{commit}'] });
+});
+
+test('a built tag without its release tag fails naming the release tag', () => {
+  const { run } = fakeRun((line) => (line.includes('refs/tags/dist-v0.3.0') ? ok(`${BUILT}\n`) : fail()));
+  const result = capture(() => pin('0.3.0', newDir(), run));
+  assert.equal(result.code, 1);
+  assert.match(result.out, /v0\.3\.0/);
+  assert.match(result.out, /git fetch --tags/);
+});
+
+test('a working tree with changes fails and runs nothing after the status', () => {
+  const { run, calls } = fakeRun((line) => {
+    if (line.includes('refs/tags/dist-v0.3.0')) return ok(`${BUILT}\n`);
+    if (line.includes('refs/tags/v0.3.0')) return ok(`${RELEASE}\n`);
+    if (line.startsWith('git status --porcelain')) return ok(' M README.md\n');
+    return ok();
+  });
+  const result = capture(() => pin('0.3.0', newDir(), run));
+  assert.equal(result.code, 1);
+  assert.match(result.out, /the working tree must be clean/);
+  assert.equal(calls.at(-1)?.args[0], 'status');
+});
