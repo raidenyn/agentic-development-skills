@@ -267,7 +267,7 @@ Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exist
 
 ### Independent review model
 
-Settings "Independent review model" is the instruction's `Review model`, never asked. It is the reviewer selection operation's choice (`openspec/schemas/superspec/entrypoints/reviewer-selection.md` when present, else the Review rule in `openspec/schemas/superspec/rules/review.md`): the instruction's review sentence, else the run mark's cell, else a separate child on the session's model, so `Review model: none` still reviews.
+Settings "Independent review model" is the instruction's `Review model`, never asked. It is the reviewer selection operation's choice (`openspec/schemas/superspec/entrypoints/reviewer-selection.md` when present, else the Review rule in `openspec/schemas/superspec/rules/review.md`): the instruction's review sentence, else a separate child on the session's model, so `Review model: none` still reviews.
 
 ### How a task is started
 
