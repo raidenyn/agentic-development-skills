@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
-import { findBuiltTool, pin, RECORD, readRecord, toolOrder } from './harness-pin.mts';
+import { checkPin, findBuiltTool, main, newer, pin, RECORD, readRecord, releases, toolOrder } from './harness-pin.mts';
 import type { Run } from './skills/git.types.mts';
 
 const base = mkdtempSync(join(tmpdir(), 'harness-pin-test-'));
@@ -119,5 +119,50 @@ test('a working tree with changes fails and runs nothing after the status', () =
   const result = capture(() => pin('0.3.0', newDir(), run));
   assert.equal(result.code, 1);
   assert.match(result.out, /the working tree must be clean/);
-  assert.equal(calls.at(-1)?.args[0], 'status');
+  assert.deepEqual(calls.at(-1), { cmd: 'git', args: ['status', '--porcelain', '--untracked-files=normal'] });
+});
+
+test('findBuiltTool names the tag and the tool when a built tool.json is not JSON', () => {
+  const extracted = newDir();
+  const folder = join(extracted, 'skills', 'agent-harness-commits', 'assets', 'commits');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'tool.json'), '{"name":');
+  assert.throws(
+    () => findBuiltTool(extracted, 'commits', 'dist-v0.3.0'),
+    (error: Error) => /dist-v0\.3\.0/.test(error.message) && /commits/.test(error.message),
+  );
+});
+
+test('releases keeps the versions that have both tags, in version order', () => {
+  const tags = ['v0.2.0', 'dist-v0.2.0', 'dist-v0.10.0', 'v0.10.0', 'dist-v0.3.0', 'v0.9.0'];
+  assert.deepEqual(releases(tags), ['0.2.0', '0.10.0']);
+});
+
+test('newer keeps the versions above the pinned one, in order', () => {
+  assert.deepEqual(newer(['0.2.0', '0.3.0', '0.10.0'], '0.2.0'), ['0.3.0', '0.10.0']);
+  assert.deepEqual(newer(['0.2.0'], '0.2.0'), []);
+});
+
+test('checkPin without a record fails, and passes with allowUnpinned, without a git call', () => {
+  const { run, calls } = fakeRun(() => ok());
+  const strict = capture(() => checkPin(newDir(), false, run));
+  assert.equal(strict.code, 1);
+  assert.match(strict.out, /not pinned/);
+  const allowed = capture(() => checkPin(newDir(), true, run));
+  assert.equal(allowed.code, 0);
+  assert.equal(allowed.out, 'not pinned to a release');
+  assert.deepEqual(calls, []);
+});
+
+test('main accepts --check, --check --allow-unpinned and --status, and refuses other options', () => {
+  const { run } = fakeRun(() => ok());
+  assert.equal(capture(() => main(['--check', '--allow-unpinned'], newDir(), run)).code, 0);
+  assert.equal(capture(() => main(['--allow-unpinned', '--check'], newDir(), run)).code, 0);
+  assert.equal(capture(() => main(['--check'], newDir(), run)).code, 1);
+  assert.equal(capture(() => main(['--status'], newDir(), run)).code, 0);
+  for (const argv of [['--allow-unpinned'], ['--status', '--allow-unpinned'], ['--check', '0.2.0'], []]) {
+    const result = capture(() => main(argv, newDir(), run));
+    assert.equal(result.code, 2, argv.join(' '));
+    assert.match(result.out, /--check/);
+  }
 });

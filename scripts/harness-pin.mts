@@ -10,7 +10,12 @@
 // commit's. It never restores, resets or cleans the working tree, and removes the temporary checkout
 // and folder in every case.
 //
-// Usage: node scripts/harness-pin.mts <version>
+// --check compares every tool folder the lock lists with the same tool in the recorded release's built
+// tag and fails on each file that differs, is missing or is extra, on a recorded tag that is absent or
+// points at another commit, and on a missing record unless --allow-unpinned is given. --status prints
+// the record, the newest release that has both tags and how many releases are newer; it always exits 0.
+//
+// Usage: node scripts/harness-pin.mts <version> | --check [--allow-unpinned] | --status
 import {
   copyFileSync,
   existsSync,
@@ -22,7 +27,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import type { PinRecord } from './harness-pin.types.mts';
 import { realRun } from './skills/git.mts';
@@ -35,13 +40,22 @@ const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const FETCH = 'Run `git fetch --tags` if the release was published, or name a published release.';
 const RESTORE =
   'Restore .agents/harness from a commit where its check passes (for example `git checkout origin/main -- .agents/harness`), commit it and pin again.';
-const USAGE = 'Usage: node scripts/harness-pin.mts <version>';
+const USAGE = 'Usage: node scripts/harness-pin.mts <version> | --check [--allow-unpinned] | --status';
+const UNPINNED = 'not pinned to a release';
 
 /** A refusal or a failed step; its message is printed and the pin exits 1. */
 class PinError extends Error {}
 
-type Base = { root: string; run: Run; version: string; tag: string; commit: string; start: string };
-type Ctx = Base & { tmp: string; stage: string };
+type Ctx = {
+  root: string;
+  run: Run;
+  version: string;
+  tag: string;
+  commit: string;
+  start: string;
+  tmp: string;
+  stage: string;
+};
 type Change = { path: string; added: boolean; deleted: boolean };
 type Result = ReturnType<Run>;
 
@@ -78,14 +92,23 @@ export function toolOrder(lockTools: readonly string[]): string[] {
   return lockTools.includes('hook-runtime') ? ['hook-runtime', ...rest] : rest;
 }
 
-/** The folder skills/<skill>/assets/<tool> under extracted whose tool.json names tool, or null. */
-export function findBuiltTool(extracted: string, tool: string): string | null {
+/** The name a built tool.json gives; a file that is not JSON is a PinError naming tag and tool. */
+function builtName(meta: string, tag: string, tool: string): unknown {
+  try {
+    return JSON.parse(readFileSync(meta, 'utf8'))?.name;
+  } catch (error) {
+    throw new PinError(`${tag} holds a ${tool} tool.json that cannot be read: ${(error as Error).message}`);
+  }
+}
+
+/** The folder skills/<skill>/assets/<tool> under extracted (taken from tag) whose tool.json names tool, or null. */
+export function findBuiltTool(extracted: string, tool: string, tag = 'the release'): string | null {
   const skills = join(extracted, 'skills');
   if (!existsSync(skills)) return null;
   for (const skill of readdirSync(skills).sort()) {
     const folder = join(skills, skill, 'assets', tool);
     const meta = join(folder, 'tool.json');
-    if (existsSync(meta) && JSON.parse(readFileSync(meta, 'utf8'))?.name === tool) return folder;
+    if (existsSync(meta) && builtName(meta, tag, tool) === tool) return folder;
   }
   return null;
 }
@@ -106,24 +129,24 @@ function requireTags(run: Run, root: string, version: string): string {
 }
 
 function requireClean(run: Run, root: string): void {
-  if (must(run, root, 'git', ['status', '--porcelain']).trim() === '') return;
+  if (must(run, root, 'git', ['status', '--porcelain', '--untracked-files=normal']).trim() === '') return;
   throw new PinError('the working tree must be clean: commit or remove every change and untracked file first');
 }
 
-/** Writes the built tag's skills/ to <tmp>/built. */
-function extract(ctx: Ctx): string {
-  const tar = join(ctx.tmp, 'built.tar');
-  const built = join(ctx.tmp, 'built');
-  must(ctx.run, ctx.root, 'git', ['archive', '--format=tar', `--output=${tar}`, ctx.tag, 'skills']);
+/** Writes the skills/ of the built tag's tree rev to <tmp>/built. */
+function extract(run: Run, root: string, tmp: string, rev: string): string {
+  const tar = join(tmp, 'built.tar');
+  const built = join(tmp, 'built');
+  must(run, root, 'git', ['archive', '--format=tar', `--output=${tar}`, rev, 'skills']);
   mkdirSync(built);
-  must(ctx.run, ctx.root, 'tar', ['-xf', tar, '-C', built]);
+  must(run, root, 'tar', ['-xf', tar, '-C', built]);
   return built;
 }
 
-/** The tools the temporary checkout's lock lists, in update order. */
-function lockTools(stage: string): string[] {
+/** The tools the lock under dir lists, in update order. */
+function lockTools(dir: string): string[] {
   try {
-    return toolOrder(Object.keys(JSON.parse(readFileSync(join(stage, LOCK), 'utf8')).tools));
+    return toolOrder(Object.keys(JSON.parse(readFileSync(join(dir, LOCK), 'utf8')).tools));
   } catch (error) {
     throw new PinError(`cannot read the tools of ${LOCK}: ${(error as Error).message}`);
   }
@@ -133,7 +156,7 @@ function lockTools(stage: string): string[] {
 function builtTools(ctx: Ctx, built: string, tools: string[]): Map<string, string> {
   const folders = new Map<string, string>();
   for (const tool of tools) {
-    const folder = findBuiltTool(built, tool);
+    const folder = findBuiltTool(built, tool, ctx.tag);
     if (folder === null) throw new PinError(`${ctx.tag} holds no built ${tool} tool, which ${LOCK} lists`);
     folders.set(tool, folder);
   }
@@ -171,7 +194,7 @@ function writeRecord(ctx: Ctx): void {
 
 /** Extracts the release, checks the installed tools, updates them and writes the record, all in the stage. */
 function install(ctx: Ctx): void {
-  const built = extract(ctx);
+  const built = extract(ctx.run, ctx.root, ctx.tmp, ctx.commit);
   const tools = lockTools(ctx.stage);
   const folders = builtTools(ctx, built, tools);
   preflight(ctx, tools);
@@ -242,26 +265,20 @@ function inStage(ctx: Ctx): void {
   }
 }
 
-/** Runs the pin in a temporary folder, removed in every case. */
-function pinFrom(base: Base): void {
+/** Calls fn with a temporary folder, removed in every case. */
+function withTemp<T>(fn: (tmp: string) => T): T {
   const tmp = mkdtempSync(join(tmpdir(), 'harness-pin-'));
   try {
-    inStage({ ...base, tmp, stage: join(tmp, 'stage') });
+    return fn(tmp);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-/** Installs release version into the repository at root and returns the exit code. */
-export function pin(version: string, root: string, run: Run = realRun): number {
+/** Runs fn and returns its exit code; a PinError is printed and becomes 1. */
+function report(fn: () => number): number {
   try {
-    if (!VERSION_RE.test(version)) throw new PinError(`${version} is not a release version (major.minor.patch)`);
-    const commit = requireTags(run, root, version);
-    requireClean(run, root);
-    const start = must(run, root, 'git', ['rev-parse', 'HEAD']).trim();
-    pinFrom({ root, run, version, tag: builtTag(version), commit, start });
-    console.log(`.agents/harness now holds release ${version} (${builtTag(version)} at ${commit})`);
-    return 0;
+    return fn();
   } catch (error) {
     if (!(error instanceof PinError)) throw error;
     console.error(error.message);
@@ -269,13 +286,153 @@ export function pin(version: string, root: string, run: Run = realRun): number {
   }
 }
 
-/** Parses `<version>` and runs the pin; returns 2 for a usage error. */
-export function main(argv: string[], root: string = resolve(import.meta.dirname, '..'), run: Run = realRun): number {
-  if (argv.length !== 1 || argv[0].startsWith('-')) {
-    console.error(USAGE);
-    return 2;
+/** Installs release version into the repository at root and returns the exit code. */
+export function pin(version: string, root: string, run: Run = realRun): number {
+  return report(() => {
+    if (!VERSION_RE.test(version)) throw new PinError(`${version} is not a release version (major.minor.patch)`);
+    const commit = requireTags(run, root, version);
+    requireClean(run, root);
+    const start = must(run, root, 'git', ['rev-parse', 'HEAD']).trim();
+    const base = { root, run, version, tag: builtTag(version), commit, start };
+    withTemp((tmp) => inStage({ ...base, tmp, stage: join(tmp, 'stage') }));
+    console.log(`.agents/harness now holds release ${version} (${builtTag(version)} at ${commit})`);
+    return 0;
+  });
+}
+
+/** The record, with a record that cannot be read turned into a PinError. */
+function loadRecord(root: string): PinRecord | null {
+  try {
+    return readRecord(root);
+  } catch (error) {
+    throw new PinError(`cannot read ${RECORD}: ${(error as Error).message}`);
   }
-  return pin(argv[0], root, run);
+}
+
+/** Refuses a recorded built tag that is absent or points at a commit other than the recorded one. */
+function requireRecordedTag(run: Run, root: string, tag: string, recorded: string): void {
+  const commit = tagCommit(run, root, tag);
+  if (commit === null) throw new PinError(`There is no local tag ${tag}, which ${RECORD} names. ${FETCH}`);
+  if (commit === recorded) return;
+  throw new PinError(
+    `${tag} points at ${commit}, but ${RECORD} records ${recorded}; the built tag moved since the pin`,
+  );
+}
+
+/** Every file under dir, relative to dir with / separators, sorted; none when dir is absent. */
+function filesUnder(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .sort();
+}
+
+/** Each file of the installed folder that differs from the built one, is missing there or is extra. */
+function compareFolders(installed: string, built: string, label: string): string[] {
+  const have = filesUnder(installed);
+  const want = filesUnder(built);
+  const problems: string[] = [];
+  for (const file of want) {
+    if (!have.includes(file)) problems.push(`${label}/${file} is missing (the release has it)`);
+    else if (!readFileSync(join(installed, file)).equals(readFileSync(join(built, file))))
+      problems.push(`${label}/${file} differs from the release`);
+  }
+  for (const file of have) if (!want.includes(file)) problems.push(`${label}/${file} is extra (the release lacks it)`);
+  return problems;
+}
+
+/** The problems of every tool the lock lists against the built tag's tree at commit. */
+function compareRelease(run: Run, root: string, tag: string, commit: string): string[] {
+  return withTemp((tmp) => {
+    const built = extract(run, root, tmp, commit);
+    return lockTools(root).flatMap((tool) => {
+      const folder = findBuiltTool(built, tool, tag);
+      if (folder === null) return [`${tag} holds no built ${tool} tool, which ${LOCK} lists`];
+      const label = `.agents/harness/${tool}`;
+      return compareFolders(join(root, '.agents', 'harness', tool), folder, label);
+    });
+  });
+}
+
+/** The exit code for a repository with no record. */
+function unpinned(allowUnpinned: boolean): number {
+  if (!allowUnpinned) {
+    throw new PinError(
+      `this repository is ${UNPINNED}: ${RECORD} does not exist; pin a release with \`node scripts/harness-pin.mts <version>\``,
+    );
+  }
+  console.log(UNPINNED);
+  return 0;
+}
+
+/** Compares the installed tools with the recorded release and returns the exit code. */
+export function checkPin(root: string, allowUnpinned: boolean, run: Run = realRun): number {
+  return report(() => {
+    const record = loadRecord(root);
+    if (record === null) return unpinned(allowUnpinned);
+    const tag = builtTag(record.release);
+    requireRecordedTag(run, root, tag, record.commit);
+    const problems = compareRelease(run, root, tag, record.commit);
+    const name = `release ${record.release} (${tag} at ${record.commit})`;
+    if (problems.length > 0) throw new PinError([`.agents/harness differs from ${name}:`, ...problems].join('\n'));
+    console.log(`.agents/harness equals ${name}`);
+    return 0;
+  });
+}
+
+/** Negative, zero or positive as version a is below, equal to or above version b (major.minor.patch). */
+function compareVersions(a: string, b: string): number {
+  const left = a.split('.').map(Number);
+  const right = b.split('.').map(Number);
+  for (let i = 0; i < 3; i += 1) if (left[i] !== right[i]) return left[i] - right[i];
+  return 0;
+}
+
+/** The versions that have both v<version> and dist-v<version> among tags, in version order. */
+export function releases(tags: readonly string[]): string[] {
+  const names = new Set(tags);
+  const versions = tags.filter((tag) => tag.startsWith('v')).map((tag) => tag.slice(1));
+  return versions.filter((v) => VERSION_RE.test(v) && names.has(builtTag(v))).sort(compareVersions);
+}
+
+/** The versions of all above pinned, in the order given. */
+export function newer(all: readonly string[], pinned: string): string[] {
+  return all.filter((version) => compareVersions(version, pinned) > 0);
+}
+
+function statusLine(record: PinRecord | null, all: string[]): string {
+  const newest = all.length === 0 ? 'no release has a built tag' : `newest release ${all.at(-1)}`;
+  if (record === null) return `${UNPINNED}; ${newest}`;
+  const pinned = `pinned to release ${record.release} (${builtTag(record.release)} at ${record.commit})`;
+  return `${pinned}; ${newest}; ${newer(all, record.release).length} newer`;
+}
+
+/** Prints the record, the newest release and how many releases are newer; returns the exit code. */
+export function status(root: string, run: Run = realRun): number {
+  return report(() => {
+    const tags = must(run, root, 'git', ['tag', '--list']).split('\n');
+    console.log(statusLine(loadRecord(root), releases(tags.map((tag) => tag.trim()))));
+    return 0;
+  });
+}
+
+/** The exit code of the command argv names, or null when argv names none. */
+function dispatch(argv: string[], root: string, run: Run): number | null {
+  const options = [...argv].sort().join(' ');
+  if (options === '--check') return checkPin(root, false, run);
+  if (options === '--allow-unpinned --check') return checkPin(root, true, run);
+  if (options === '--status') return status(root, run);
+  if (argv.length === 1 && !argv[0].startsWith('-')) return pin(argv[0], root, run);
+  return null;
+}
+
+/** Parses the arguments and runs the pin, --check or --status; returns 2 for a usage error. */
+export function main(argv: string[], root: string = resolve(import.meta.dirname, '..'), run: Run = realRun): number {
+  const code = dispatch(argv, root, run);
+  if (code !== null) return code;
+  console.error(USAGE);
+  return 2;
 }
 
 if (import.meta.main) process.exitCode = main(process.argv.slice(2));

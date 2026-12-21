@@ -24,7 +24,7 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { writeBuild } from '../../../scripts/build.mts';
-import { pin, RECORD, readRecord } from '../../../scripts/harness-pin.mts';
+import { checkPin, pin, RECORD, readRecord, status as pinStatus } from '../../../scripts/harness-pin.mts';
 import { publishBuilt } from '../../../scripts/publish-built.mts';
 import { realRun } from '../../../scripts/skills/git.mts';
 import type { Run } from '../../../scripts/skills/git.types.mts';
@@ -180,6 +180,21 @@ async function fixture(): Promise<string> {
 }
 
 type Pinned = { code: number; out: string; stage: string | null };
+type Captured = { code: number; out: string };
+
+/** Runs fn with console captured and returns its exit code and every printed line. */
+function captured(t: TestContext, fn: () => number): Captured {
+  const log = t.mock.method(console, 'log', () => {});
+  const err = t.mock.method(console, 'error', () => {});
+  try {
+    const code = fn();
+    const lines = [...log.mock.calls, ...err.mock.calls].map((call) => call.arguments.join(' '));
+    return { code, out: lines.join('\n') };
+  } finally {
+    log.mock.restore();
+    err.mock.restore();
+  }
+}
 
 /** Runs pin with console captured; onUpdate runs before each tool's update, given the tool name. */
 function runPin(t: TestContext, root: string, version: string, onUpdate?: (tool: string) => void): Pinned {
@@ -339,4 +354,109 @@ test('a commit made during the updates stops the pin before it copies anything',
   assert.equal(readFileSync(file, 'utf8'), content);
   assert.equal(git(root, 'diff', '--name-only', 'HEAD~1', 'HEAD'), 'opencode.json');
   assertCleanedUp(root, pinned);
+});
+
+test('a malformed built tool.json is refused naming the tag and the tool', async (t) => {
+  const root = await fixture();
+  deriveRelease(root, '0.2.3', (skills) => {
+    writeFileSync(join(skills, TOOLS['verify-gate'], 'assets', 'verify-gate', 'tool.json'), '{"name":');
+  });
+  const pinned = runPin(t, root, '0.2.3');
+  assert.equal(pinned.code, 1, pinned.out);
+  assert.match(pinned.out, /dist-v0\.2\.3/);
+  assert.match(pinned.out, /verify-gate/);
+  assert.equal(status(root), '');
+  assertCleanedUp(root, pinned);
+});
+
+/** Writes a release record naming version and commit into the fixture. */
+function writeRecord(root: string, version: string, commit: string): void {
+  writeFileSync(join(root, RECORD), `${JSON.stringify({ release: version, commit })}\n`);
+}
+
+test('--check without a record fails, and passes with --allow-unpinned', async (t) => {
+  const root = await fixture();
+  const strict = captured(t, () => checkPin(root, false));
+  assert.equal(strict.code, 1, strict.out);
+  assert.match(strict.out, /not pinned/);
+  const allowed = captured(t, () => checkPin(root, true));
+  assert.equal(allowed.code, 0, allowed.out);
+  assert.match(allowed.out, /not pinned to a release/);
+});
+
+test('--check passes on a pinned copy', async (t) => {
+  const root = await fixture();
+  const pinned = runPin(t, root, '0.2.0');
+  assert.equal(pinned.code, 0, pinned.out);
+  const checked = captured(t, () => checkPin(root, false));
+  assert.equal(checked.code, 0, checked.out);
+});
+
+/** Updates verify-gate from another build: one file changed, one added and one removed. */
+function updateFromOtherBuild(root: string): void {
+  const dir = extract(root, 'dist-v0.2.0');
+  const tool = join(dir, 'skills', TOOLS['verify-gate'], 'assets', 'verify-gate');
+  writeFileSync(join(tool, 'lib', 'report.mjs'), `${readFileSync(join(tool, 'lib', 'report.mjs'), 'utf8')}// other\n`);
+  writeFileSync(join(tool, 'lib', 'extra.mjs'), 'export {};\n');
+  rmSync(join(tool, 'handler.mjs'));
+  const result = node(root, join(tool, 'cli.mjs'), 'update');
+  assert.equal(result.code, 0, result.out);
+  assertChecksPass(root);
+}
+
+test('--check names each file that differs, is missing or is extra after an update from another build', async (t) => {
+  const root = await fixture();
+  const pinned = runPin(t, root, '0.2.0');
+  assert.equal(pinned.code, 0, pinned.out);
+  updateFromOtherBuild(root);
+  const checked = captured(t, () => checkPin(root, false));
+  assert.equal(checked.code, 1, checked.out);
+  assert.match(checked.out, /\.agents\/harness\/verify-gate\/lib\/report\.mjs differs/);
+  assert.match(checked.out, /\.agents\/harness\/verify-gate\/handler\.mjs is missing/);
+  assert.match(checked.out, /\.agents\/harness\/verify-gate\/lib\/extra\.mjs is extra/);
+  assert.doesNotMatch(checked.out, /hook-runtime\//);
+});
+
+test('--check fails naming the tag and git fetch --tags when the recorded tag is absent', async (t) => {
+  const root = await fixture();
+  writeRecord(root, '0.9.9', 'a'.repeat(40));
+  const checked = captured(t, () => checkPin(root, false));
+  assert.equal(checked.code, 1, checked.out);
+  assert.match(checked.out, /dist-v0\.9\.9/);
+  assert.match(checked.out, /git fetch --tags/);
+});
+
+test('--check fails naming both commits when the built tag moved', async (t) => {
+  const root = await fixture();
+  const recorded = git(root, 'rev-parse', 'refs/tags/dist-v0.2.1^{commit}');
+  const actual = git(root, 'rev-parse', 'refs/tags/dist-v0.2.0^{commit}');
+  writeRecord(root, '0.2.0', recorded);
+  const checked = captured(t, () => checkPin(root, false));
+  assert.equal(checked.code, 1, checked.out);
+  assert.match(checked.out, new RegExp(recorded));
+  assert.match(checked.out, new RegExp(actual));
+});
+
+test('--status two releases behind names the pinned and newest versions and the distance', async (t) => {
+  const root = await fixture();
+  writeRecord(root, '0.2.0', git(root, 'rev-parse', 'refs/tags/dist-v0.2.0^{commit}'));
+  const shown = captured(t, () => pinStatus(root));
+  assert.equal(shown.code, 0, shown.out);
+  assert.match(shown.out, /0\.2\.0/);
+  assert.match(shown.out, /0\.2\.2/);
+  assert.match(shown.out, /\b2 newer/);
+});
+
+test('--status without a record names the newest release, or that none has a built tag', async (t) => {
+  const root = await fixture();
+  const shown = captured(t, () => pinStatus(root));
+  assert.equal(shown.code, 0, shown.out);
+  assert.match(shown.out, /not pinned to a release/);
+  assert.match(shown.out, /0\.2\.2/);
+
+  git(root, 'tag', '-d', 'v0.2.0', 'v0.2.1', 'v0.2.2');
+  const none = captured(t, () => pinStatus(root));
+  assert.equal(none.code, 0, none.out);
+  assert.match(none.out, /not pinned to a release/);
+  assert.match(none.out, /no release has a built tag/);
 });
