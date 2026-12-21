@@ -1,5 +1,5 @@
 // install/check/update against a fixture tool folder, plus the host-config merge and the Node
-// minimum. The tests that run the copied CLI live in tests/integrations/hook-runtime/install-cli.
+// minimum. The tests that run the copied CLI live in modules/hook-runtime/tests/integration/install-cli.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

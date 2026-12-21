@@ -31,7 +31,7 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 ## Workflow
 
 0. Run `node scripts/skills.mts install-hooks` once per clone; commits and PR titles must follow Conventional Commits (`feat:`, `fix:`, `docs:` …).
-1. `node scripts/skills.mts new --module <module> <name> "<description>"`, then write the skill and add it to the Skills table in `README.md`.
+1. `node scripts/skills.mts new --module <module> <name> "<description>"`, then write the skill, run `node scripts/modules.mts map` and add the skill to the Skills table in `README.md`.
 2. `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` must all pass (`pnpm install --frozen-lockfile` first; pnpm is the only package manager). `pnpm run test:unit` is the fast loop; `pnpm run check` runs everything.
 
 ## Node code

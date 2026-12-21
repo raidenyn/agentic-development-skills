@@ -227,6 +227,13 @@ Source: criteria
   test now resolving the published layout, the seeded instruction-file test copying the module
   node files).
 
+- Head review, round 1: 0 critical, 0 high, 3 low; the review ended clean. Two lows fixed: the
+  Workflow step in `AGENTS.md` now says to run `node scripts/modules.mts map` after adding a skill,
+  and a test comment names the moved install-cli test. One low not taken: the crossing from
+  `task-run/references/item-run.md` to the conductor's trust section keeps "planning and execution
+  contract" as its remover, because that change redefines the planning-item run this file
+  describes.
+
 ## Open Questions
 
 - None for the owner. The exact manifest fields and the form of each cross-module contract are left
