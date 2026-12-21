@@ -120,7 +120,6 @@ const fixture: Record<string, string> = {
   'README.md': '# readme\n',
   'AGENTS.md': '# agents\n',
   'docs/CLAUDE.md': '@../AGENTS.md\n',
-  'docs/modules.md': '# modules\n',
   '.agents/rules/repo-x.md': '# rule\n',
   'openspec/specs/x/spec.md': '# spec\n',
 };
@@ -196,14 +195,14 @@ test('an instruction path selects the instruction-file lint and no test', () => 
   assert.deepEqual(planChecks(['modules/m/AGENTS.md'], 'full', root), [MODULES_CHECK, LINT]);
 });
 
-test('the boundary check is selected by module, module map and spec paths', () => {
+test('the boundary check is selected by module and spec paths', () => {
   for (const file of [
     'modules/hooked-rules/src/hooked-rules/handler.mts',
     'modules/planning/module.json',
     'modules/repo.json',
     'modules/crossings.json',
     'modules/planning/skills/feature-rfc/SKILL.md',
-    'docs/modules.md',
+    'modules/commits/AGENTS.md',
     'openspec/specs/new-capability/spec.md',
     'openspec/specs/code-quality-checks/spec.md',
     'openspec/changes/some-change/specs/new-capability/spec.md',
@@ -234,7 +233,6 @@ test('a spec path selects the boundary check and no test, whether added, edited 
     'openspec/specs/new-capability/spec.md',
     'openspec/specs/x/spec.md',
     'openspec/changes/some-change/specs/new-capability/spec.md',
-    'docs/modules.md',
   ]) {
     assert.deepEqual(planChecks([file], 'full', root), [MODULES_CHECK], file);
     assert.deepEqual(planChecks([file], 'edit', root), [MODULES_CHECK], file);
@@ -612,8 +610,8 @@ test('a .py path runs the full checks', () => {
   assert.equal(planChecks(['scripts/x.py'], 'full', root), null);
 });
 
-test('a spec or module map path plans no test', () => {
-  for (const file of ['openspec/specs/x/spec.md', 'docs/modules.md', 'modules/repo.json'])
+test('a spec or module path plans no test', () => {
+  for (const file of ['openspec/specs/x/spec.md', 'modules/commits/AGENTS.md', 'modules/repo.json'])
     assert.ok(!hasTest(planChecks([file], 'full', root)), file);
 });
 

@@ -784,12 +784,12 @@ test('an edit that breaks a built tool.json is written again by the build and pa
   }
 });
 
-test('an edit of a deleted module map, a deleted active-change spec or a module fixture runs only the boundary check', async () => {
+test('an edit of a hand-edited or deleted module map, a deleted active-change spec or a module fixture runs only the boundary check', async () => {
   const r = await recordedRepo();
   try {
     await r.write('modules/m/tests/support/fixtures/x.json', '{}\n');
     for (const file of [
-      'docs/modules.md',
+      'modules/commits/AGENTS.md',
       'openspec/changes/some-change/specs/new-capability/spec.md',
       'modules/m/tests/support/fixtures/x.json',
     ]) {

@@ -26,7 +26,7 @@ The skills cover three jobs: keeping a coding agent inside a repository's rules 
 | [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md) | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, and check a skills folder against those conventions in any repository. |
 | [`superspec-setup`](modules/onboarding/skills/superspec-setup/SKILL.md) | Gives a repository spec-driven development with OpenSpec and the Superspec schema, and keeps that setup current with its upstream. |
 
-What each skill does step by step is in its `SKILL.md`; what the repository implements, and how, is in [docs/features.md](docs/features.md).
+What each skill does step by step is in its `SKILL.md`.
 
 ## Install
 
@@ -107,7 +107,7 @@ Copies do not update themselves. For claude.ai, zip the skill folder and upload 
 
 | Path | Why it is there |
 | --- | --- |
-| `modules/<module>/` | One folder per module: a feature area with a declared contract (`module.json`) of what it uses and offers, so each part can be read and checked on its own. [`docs/modules.md`](docs/modules.md) maps them. |
+| `modules/<module>/` | One folder per module: a feature area with a declared contract (`module.json`) of what it uses and offers, so each part can be read and checked on its own. Each module's `AGENTS.md` maps its contract. |
 | `modules/<module>/skills/<name>/` | One folder per skill, in the open Agent Skills format, so any agent can load it and each one installs as its own plugin. |
 | `.claude-plugin/marketplace.json` | Makes this repository a Claude Code marketplace with one plugin per skill. |
 | `modules/<module>/src/`, `api/` | TypeScript source of the tools some skills ship, and the code a module offers others, built into each skill's `assets/`, so the published skill carries plain Node with no build step. |

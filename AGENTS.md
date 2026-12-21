@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This repo publishes Agent Skills, grouped into modules. Each skill lives in `modules/<module>/skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`. A module's `module.json` declares its contract (uses, offers, specs, tools); `pnpm run check:modules` fails on a crossing it does not allow, and `node scripts/modules.mts map` regenerates `docs/modules.md` and each module's `AGENTS.md` block after a manifest changes.
+This repo publishes Agent Skills, grouped into modules. Each skill lives in `modules/<module>/skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`. A module's `module.json` declares its contract (uses, offers, specs, tools); `pnpm run check:modules` fails on a crossing it does not allow, and `node scripts/modules.mts map` regenerates each module's `AGENTS.md` block after a manifest changes.
 
 For any where/why/which question, run `repo-search -- "<the words the code uses>"` first; use `grep` for exact identifiers and strings, YAML/CI workflows, and extensionless files, or when repo-search is missing or prints the weak-query warning.
 

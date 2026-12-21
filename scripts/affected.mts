@@ -402,12 +402,11 @@ const buildInput = (file: string): boolean => isBuildSource(file) || isDist(file
 
 /**
  * True when a path can change what the boundary check finds: anything under modules/, the module
- * map, and the specs of openspec/specs/ or of an active (not archived) change.
+ * maps, and the specs of openspec/specs/ or of an active (not archived) change.
  */
 export function selectsModulesCheck(file: string): boolean {
   return (
     file.startsWith('modules/') ||
-    file === 'docs/modules.md' ||
     file.startsWith('openspec/specs/') ||
     /^openspec\/changes\/(?!archive\/)[^/]+\/specs\//.test(file)
   );
