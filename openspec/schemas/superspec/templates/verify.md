@@ -1,8 +1,6 @@
 # Verification Report
 
-> This file is the `verify` artifact, written after apply completes,
-> to confirm that the implementation is consistent with specs / design / tasks.
-> Failed checks must be fixed in the corresponding artifact, then re-run verify.
+> Written after apply completes, to confirm the implementation matches specs, design and tasks.
 > Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `<change-name>`
@@ -22,8 +20,6 @@
 ```text
 <summary of the openspec validate --all run made after the record>
 ```
-
-If any items failed, list id + issues:
 
 | Item | Type | Issues |
 |---|---|---|
@@ -45,8 +41,7 @@ If any items failed, list id + issues:
 
 ## 3. Delta Spec Sync State
 
-For each capability directory under `openspec/changes/<name>/specs/`,
-compare with `openspec/specs/<capability>/spec.md`:
+Compare each `openspec/changes/<name>/specs/` capability with `openspec/specs/<capability>/spec.md`:
 
 | Capability | Sync status | Notes |
 |---|---|---|
@@ -56,8 +51,7 @@ compare with `openspec/specs/<capability>/spec.md`:
 
 ## 4. Design / Specs Coherence Spot Check
 
-Spot-check whether decisions in `design.md` are reflected in the Requirements and
-Scenarios in `specs/*.md`:
+Spot-check `design.md` decisions against `specs/*.md`:
 
 | Sample item | design description | specs counterpart | Gap |
 |---|---|---|---|
@@ -78,19 +72,26 @@ Scenarios in `specs/*.md`:
 
 ---
 
+## 6. Project Checks
+
+The checks the repository documents as required for the change, each for the checked tree (none documented: say so).
+
+| Check | Required by | Result | Source |
+|---|---|---|---|
+| — | — | — | — |
+
+`Missing prerequisite: <what> — <recovery action>` when a required check cannot run.
+
+---
+
 ## Overall Decision
 
-- [ ] ✅ PASS — no CRITICAL issue, failed `openspec validate`, uncommitted code, changed checked tree, warning or unverified check; ready for the finalize artifact
-- [ ] ⚠️ PASS_WITH_WARNINGS — none of the FAIL causes, but warnings or checks reported as not verified: `<list>`; ready for the finalize artifact
-- [ ] ❌ FAIL — CRITICAL issue, failed `openspec validate`, uncommitted code or a checked tree that changed during the checks: `<which>`
+- [ ] ✅ PASS — no CRITICAL issue, failed `openspec validate`, uncommitted code, changed checked tree, failed or unverified required check, warning or unverified check; ready for the finalize artifact
+- [ ] ⚠️ PASS_WITH_WARNINGS — none of the FAIL causes, but warnings or checks not required reported as not verified: `<list>`; ready for the finalize artifact
+- [ ] ❌ FAIL — CRITICAL issue, failed `openspec validate`, uncommitted code, a changed checked tree, or a required project check that failed, is absent or was produced for another tree: `<which>`
 
 **Next step**:
 
 <describe the next action>
 
-> **Convergence loop reminder**:
-> - PASS / PASS_WITH_WARNINGS → the finalize artifact (`openspec-continue-change`).
-> - FAIL, code-fixable → fix the findings (directly, or as new tasks), then the receipt (next iteration) and verify again.
-> - FAIL, artifact-level → fix the artifact, then what that leaves to do in the code, then the receipt (next iteration) and verify again.
-> - FAIL, checked tree changed → commit or revert what changed it, then the receipt (next iteration) and verify again.
-> - Iteration > 5 → stop and report to the user.
+> **Convergence loop reminder**: PASS or PASS_WITH_WARNINGS → the finalize artifact. FAIL → follow the convergence procedure: fix code, a `Missing prerequisite:` line waits, a `revision pending:` reason finishes the revision; then the receipt (next iteration) and verify again. Iteration > 5 → stop and report to the user.

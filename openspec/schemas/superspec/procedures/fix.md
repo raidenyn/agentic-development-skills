@@ -4,7 +4,7 @@ Fix the findings you accept and note why you reject any critical or high one; th
 
 ## Fix after the cap
 
-At the cap, when a critical or high finding is open, start the reviewer of the last completed round once more, allowed to edit, with the session host's in-session subagent tool (trusted), to fix the open findings. Start its prompt with the `writer` marker from the [child role marker](../references/child-role.md). Ask it to list the files it changed, and name in its prompt the files it may change: the files the caller allows. Where the caller says so, commit your fixes of the last round first, before the record below is taken.
+At the cap, when a critical or high finding is open, start the reviewer of the last completed round once more, allowed to edit, as a separate child agent (trusted), to fix the open findings. Start its prompt with the `writer` marker from the [child role marker](../references/child-role.md). Ask it to list the files it changed, and name in its prompt the files it may change: the files the caller allows. Where the caller says so, commit your fixes of the last round first, before the record below is taken.
 
 ## The stray-write record
 

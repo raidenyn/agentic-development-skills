@@ -9,24 +9,15 @@ artifacts:
     requires: []
     template: brainstorm.md
     instruction: |
-      Use the Skill tool to invoke **superpowers:brainstorming**.
+      Use the Skill tool to invoke **superpowers:brainstorming**, overridden as follows:
 
-      IMPORTANT output redirection:
+      - Write no design doc under `docs/superpowers/`; write the brainstorming output directly to this change's `brainstorm.md` using the template structure. Write no approach or design document anywhere else, `design.md` included: it is written by its own step.
+      - Follow the [feasibility procedure](openspec/schemas/superspec/procedures/feasibility.md): discover, test material assumptions, then resolve choices. Propose alternatives only where a material trade-off exists.
+      - Decide what to ask by the [owner boundary](openspec/schemas/superspec/rules/owner-boundary.md); where it says to proceed, ask for no approval.
+      - Record one outcome by the [outcome rule](openspec/schemas/superspec/rules/outcome.md); go on only when it is `ready`.
+      - Decide Design by the [work decisions rule](openspec/schemas/superspec/rules/work-decisions.md) and write the line under `## Work decisions`.
 
-      - Write no design doc under `docs/superpowers/`. Instead, write the brainstorming design output directly to this change's `brainstorm.md`.
-      - If brainstorming produces a design document, also write it to this change's `design.md` (this will pre-fill the design artifact).
-
-      After brainstorming completes, summarize the agreed design in `brainstorm.md` using the template structure.
-
-      The brainstorming skill will:
-
-      1. Explore project context
-      2. Ask clarifying questions (one at a time)
-      3. Propose 2-3 approaches with trade-offs
-      4. Present design sections for approval
-      5. Output the validated design
-
-      When the change implements a task file from an accepted feature RFC, that task file is brainstorming's design approval: ask nothing it settles and do not wait for approval. Decide what it leaves open by the repository's decision policy, `openspec/decision-policy.md`; only the cases where the policy says to ask reach the owner, in the task thread.
+      When the change's input is a record that `openspec/decision-policy.md` trusts as owner approval (for example a task file from an accepted feature RFC), it is the approval for the scope it settles: ask nothing it settles and do not wait for approval. Decide what it leaves open by the decision policy; only the cases where the policy says to ask reach the owner.
 
       Review mode: once the approach is agreed, decide the review mode yourself, without asking the owner, and write the Review mode entry in this change's `brainstorm.md` by the [review mode rule](openspec/schemas/superspec/rules/mode.md). If that file cannot be loaded, stop and report it.
 
@@ -40,7 +31,7 @@ artifacts:
     instruction: |
       Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
       Create the proposal document from the agreed design in `brainstorm.md`. Extract:
 
@@ -54,16 +45,16 @@ artifacts:
       After writing, invoke the [planning review](openspec/schemas/superspec/procedures/planning.md) for step `proposal` and wait for its result before this step is done. The procedure owns the review mode, the review and any deferral. If a required file cannot be loaded, stop and report it.
   - id: design
     generates: design.md
-    description: Technical design document with implementation details
+    description: Design record, inline or detailed by the Design decision
     requires:
       - brainstorm
     template: design.md
     instruction: |
       Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
-      Create the design document explaining how to implement the change. Always write `design.md`; if there is no technical decision to explain, say why in it.
+      Create the design document explaining how to implement the change. Always write `design.md`; if there is no technical decision to explain, say why in it. Decide a pending `Design:` line by the [work decisions rule](openspec/schemas/superspec/rules/work-decisions.md), then write it: `inline` keeps the headings below, points to the decisions in `brainstorm.md` and names the applicable constraints, without repeating the approved design; `detailed` adds the missing contract, interaction or trade-off.
 
       If brainstorming already produced `design.md`, review and refine it rather than starting from scratch. If it is empty or absent, create it from `brainstorm.md`.
 
@@ -76,7 +67,7 @@ artifacts:
       - **Migration Plan**: deployment and rollback steps, if any.
       - **Open Questions**: outstanding decisions or unknowns.
 
-      Focus on architecture and approach, not line-by-line implementation.
+      Respect the constraints recorded in `brainstorm.md` by the [project guidance](openspec/schemas/superspec/rules/project-guidance.md). Focus on architecture and approach, not line-by-line implementation.
 
       After writing, invoke the [planning review](openspec/schemas/superspec/procedures/planning.md) for step `design` and wait for its result before this step is done. The procedure owns the review mode, the review and any deferral. If a required file cannot be loaded, stop and report it.
   - id: specs
@@ -88,7 +79,7 @@ artifacts:
     instruction: |
       Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
       Create specification files that define what the system should do: one delta spec per capability in the proposal's Capabilities section.
 
@@ -108,7 +99,7 @@ artifacts:
     instruction: |
       Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
       Create the task list that breaks down the implementation work. Follow the template exactly: the apply phase parses `- [ ]` to track progress, and a task not using it is not tracked.
 
@@ -116,42 +107,31 @@ artifacts:
 
       - Group related tasks under `##` numbered headings.
       - Each task is a checkbox: `- [ ] X.Y Task description`.
-      - Make each task small enough for one session and order tasks by dependency.
+      - Make each task small enough for one session, with an independently verifiable outcome, and order tasks by dependency. Respect the recorded constraints ([project guidance](openspec/schemas/superspec/rules/project-guidance.md)).
       - Read `specs/` for what to build and `design.md` for how.
       - Keep the template's closing line, which is not a checkbox, at the end of `tasks.md`, including after adding tasks. Leave it as plain text (no clickable relative link): it carries the post-tick fallback to the receipt and apply command and stays readable from active and archived changes.
+
+      After writing `tasks.md`, reassess Design and decide Planning by the [work decisions rule](openspec/schemas/superspec/rules/work-decisions.md); when that raises a value over an artifact already reviewed, follow the [revision procedure](openspec/schemas/superspec/procedures/revision.md).
 
       After writing, invoke the [planning review](openspec/schemas/superspec/procedures/planning.md) for step `tasks` and wait for its result before this step is done. The procedure owns the review mode, any Re-check at this step and any deferral. If a required file cannot be loaded, stop and report it.
   - id: plan
     generates: plan.md
-    description: Micro-task implementation plan using Superpowers writing-plans
+    description: Implementation plan, tasks-only or detailed by the Planning decision
     requires:
       - tasks
     template: plan.md
     instruction: |
       Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
-      Review guard: before writing the plan, run the [review guard](openspec/schemas/superspec/procedures/guard.md); it runs only after the stop check and owns which interrupted, catch-up or batched review is due. If that file cannot be loaded, stop and report it.
+      Review guard: before writing the plan, run the [review guard](openspec/schemas/superspec/procedures/guard.md); a missing file stops.
 
-      Use the Skill tool to invoke **superpowers:writing-plans**.
-
-      IMPORTANT output redirection:
-
-      - Do NOT write to `docs/superpowers/plans/`. Instead, write the plan directly to this change's `plan.md`.
-
-      The writing-plans skill will:
-
-      1. Read the tasks.md and design.md for context
-      2. Break each task into 2-5 minute micro-steps (TDD style)
-      3. Include exact file paths, code snippets, test commands
-      4. Add commit points after each task
-
-      Pass the tasks.md content to the skill as the input for decomposition. The plan should reference the specs and design artifacts in this change directory.
+      Decide a pending `Planning:` line first by the [work decisions rule](openspec/schemas/superspec/rules/work-decisions.md). Write the plan by that line: the [tasks-only plan](openspec/schemas/superspec/procedures/tasks-only.md) or the [detailed plan](openspec/schemas/superspec/procedures/detailed.md), respecting the [project guidance](openspec/schemas/superspec/rules/project-guidance.md).
 
       After writing, invoke the [planning review](openspec/schemas/superspec/procedures/planning.md) for step `plan` and wait for its result before the hand-off below. The procedure owns the review mode, the Batched review and its record. If a required file cannot be loaded, stop and report it.
 
-      Do not ask the owner for a plan review or an execution choice: the apply phase names the executor. Then go on to apply; in a conductor-started run, follow `task-run`'s phase report.
+      Then decide Execution by the [work decisions rule](openspec/schemas/superspec/rules/work-decisions.md), ask the owner for no plan review or execution choice, and go on to apply.
   - id: apply
     generates: apply.md
     description: Implementation receipt confirming the apply phase completed
@@ -161,7 +141,7 @@ artifacts:
     instruction: |
       Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
       Review guard: before implementing, run the [review guard](openspec/schemas/superspec/procedures/guard.md); it runs only after the stop check and owns which interrupted, catch-up or batched review is due. If that file cannot be loaded, stop and report it.
 
@@ -177,13 +157,13 @@ artifacts:
     instruction: |
       Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
-      Checked tree: before anything below, in the apply worktree (`apply.md`'s `Worktree`, or the checkout holding `apply.md` when it no longer exists), record `git rev-parse HEAD` as `Checked head` and the checked tree of the [checked-tree reference](openspec/schemas/superspec/references/checked-tree.md) as `Checked tree`. If a required file is missing, stop and report. Commit nothing first: uncommitted code is check 5 FAIL, never committed here. After this record, use the Skill tool to invoke **openspec-verify-change** and run all five checks fresh, each from a command or file read after the record, with no earlier result or skill report counting, by the [checks procedure](openspec/schemas/superspec/procedures/checks.md). Compute the checked tree again; if it differs, the Overall Decision is FAIL.
+      Checked tree: before anything below, in the apply worktree (`apply.md`'s `Worktree`, or the checkout holding `apply.md` when it no longer exists), record `git rev-parse HEAD` as `Checked head` and the checked tree of the [checked-tree reference](openspec/schemas/superspec/references/checked-tree.md) as `Checked tree`. If a required file is missing, stop and report. Commit nothing first: uncommitted code is check 5 FAIL, never committed here. After this record, use the Skill tool to invoke **openspec-verify-change** and run all six checks by the [checks procedure](openspec/schemas/superspec/procedures/checks.md). Checks 1 to 5 each come from a command or file read after that record; no earlier result or skill report counts. Check 6 may also cite a current, trustworthy result for the same tree, one produced before the record included. Compute the checked tree again; if it differs, the Overall Decision is FAIL.
 
-      Do not archive here; on "Ready for archive", follow the [finalize handoff procedure](openspec/schemas/superspec/procedures/ready-finalize.md). FAIL only for CRITICAL issues, failed `openspec validate`, uncommitted code or changed checked tree; PASS_WITH_WARNINGS for warnings or unverified checks recorded in `verify.md`; else PASS.
+      Do not archive here; on "Ready for archive", follow the [finalize handoff procedure](openspec/schemas/superspec/procedures/ready-finalize.md). FAIL for CRITICAL issues, failed `openspec validate`, uncommitted code, a changed checked tree, check 2 not passing, or a required project check that failed, is absent or was produced for another tree; PASS_WITH_WARNINGS for warnings or unverified checks that are not required, recorded in `verify.md`; else PASS. When `verify.md` of the receipt's iteration reads `FAIL` with a `revision pending:` reason, run no check and overwrite nothing: follow convergence; the checks run for the next receipt.
 
-      `apply.md` MUST exist first; when missing, follow the [missing apply procedure](openspec/schemas/superspec/procedures/missing-apply.md). After every apply iteration verify runs; the [convergence procedure](openspec/schemas/superspec/procedures/convergence.md) routes the outcome. The loop is in the top-level [apply command](openspec/schemas/superspec/schema.yaml "apply:"); `openspec instructions apply` omits it once every task is ticked. Copy `Iteration:` from `apply.md`; `verify.md` is overwritten each run.
+      `apply.md` MUST exist first; when missing, follow the [missing apply procedure](openspec/schemas/superspec/procedures/missing-apply.md). After every apply iteration verify runs; the [convergence procedure](openspec/schemas/superspec/procedures/convergence.md) routes the outcome. The loop is in the top-level [apply command](openspec/schemas/superspec/schema.yaml "apply:"). Copy `Iteration:` from `apply.md`; `verify.md` is overwritten each run.
   - id: finalize
     generates: finalize.md
     description: Ship flow that merges the apply worktree back, writes the receipt, archives the change and carries a draft pull request through checks, review and auto-merge to merge
@@ -193,14 +173,11 @@ artifacts:
     instruction: |
       Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+      Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
       After archive (step 6) reread `finalize` in `openspec/schemas/superspec/schema.yaml`; the change stops resolving. Every entry locates, resumes first unfinished step. Follow [ship resume](openspec/schemas/superspec/procedures/resume.md); missing file stops.
 
-
       Environment: no `git worktree remove`/`git branch -d`; never checkout/pull/merge integration branch except escape merge-locally on owner answer. Stops: verify iteration limit, PR merged/closed, policy ask/stop; failed step names step, why, PR URL, report.
-
-      Borrowing: step 4 test/merge/test pattern from superpowers:finishing-a-development-branch (Step 5, Option 1); port meaningful changes; update the hash. Upstream: `https://github.com/obra/superpowers/blob/main/skills/finishing-a-development-branch/SKILL.md` (commit `f2cbfbefebbfef77321e4c9abc9e949826bea9d7`).
 apply:
   requires:
     - plan
@@ -208,22 +185,20 @@ apply:
   instruction: |
     Question boundary: follow the [question boundary](openspec/schemas/superspec/rules/question-boundary.md) for the whole step.
 
-    Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. If either file cannot be loaded, stop and report the missing file.
+    Stop check: before anything else in this step, follow the [stop check](openspec/schemas/superspec/procedures/recovery.md). It runs before any review guard. Then follow the [entry check](openspec/schemas/superspec/procedures/entry-check.md). If any of these files cannot be loaded, stop and report the missing file.
 
-    Review guard: before implementing, run the [review guard](openspec/schemas/superspec/procedures/guard.md); it runs only after the stop check and owns which interrupted, catch-up or batched review is due. If that file cannot be loaded, stop and report it.
+    Review guard: before implementing, run the [review guard](openspec/schemas/superspec/procedures/guard.md); a missing file stops.
 
-    You run this phase through openspec-apply-change. Its pauses for an unclear task, added scope or a blocker go to the decision policy. Do not end with its advice to review before archiving: step 4 says what comes next.
+    You run this phase through openspec-apply-change. Its pauses for an unclear task, added scope or a blocker go to the decision policy. Do not end with its advice to review before archiving: step 4 says what comes next. When the scope grows during implementation, stop the task and return to brainstorm for that decision before any affected edit, by the [project guidance](openspec/schemas/superspec/rules/project-guidance.md). A tick needs the [evidence rule](openspec/schemas/superspec/rules/evidence.md).
 
     Before implementing:
 
     0. **Pre-flight and workspace**: follow the [pre-flight and workspace procedure](openspec/schemas/superspec/procedures/preflight.md); it records the session fields, commits pending changes and sets up the worktree.
 
-    2. **Executor** — on Claude Code, Cursor, or OpenCode, you should **always use 2a**. 2b exists only as a fallback for platforms without subagent support. When using 2a, follow the [2a procedure](openspec/schemas/superspec/procedures/executor-2a.md); only when subagent support is unavailable and using 2b, follow the [2b procedure](openspec/schemas/superspec/procedures/executor-2b.md).
-
-    Override for 2a and 2b: when the executor finishes, do not run **superpowers:finishing-a-development-branch**; write the receipt (step 3).
+    2. **Executor**: follow the [executor choice](openspec/schemas/superspec/procedures/executor-choice.md).
 
     3. **Receipt**: write `apply.md` by the [receipt procedure](openspec/schemas/superspec/procedures/receipt.md).
 
     4. **Verification**: produce `verify.md` by the verify instruction (`openspec instructions verify`), running **openspec-verify-change**; `verify` needs `apply.md` from the DAG. React by the [convergence procedure](openspec/schemas/superspec/procedures/convergence.md).
 
-    If any skill is unavailable, fall back to manual implementation using the standard task-by-task loop from `tasks.md`; its whole-branch review follows the [apply reviews procedure](openspec/schemas/superspec/procedures/apply.md). Stop and report a missing linked file.
+    Stop and report a missing linked file.

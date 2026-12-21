@@ -4,7 +4,7 @@ Review the artifact of the step that invoked this procedure, with the [planning 
 
 ## Mode
 
-Read the Review mode entry. Before deciding it, follow the [review mode rule](../rules/mode.md); it alone owns validity, unsupported values and the default. An accepted `per-artifact` entry runs this review now and the invoking step waits; an accepted `batch` entry defers it to the `plan` step's Batched review.
+Read the Review mode entry. Before deciding it, follow the [review mode rule](../rules/mode.md); it alone owns validity, unsupported values and the default. An accepted `per-artifact` entry runs this review now and the invoking step waits; an accepted `batch` entry defers it to the `plan` step's Batched review. While a `Revision: pending` line exists, dispatch no review.
 
 ## Sequence
 

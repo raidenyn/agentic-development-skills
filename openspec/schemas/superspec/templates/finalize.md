@@ -25,7 +25,6 @@
 
 ## Next step
 - `merge-locally`: "Ship flow step 6 (archive) on the integration branch; the flow ends there."
-- `pr-created`: "Continue the ship flow at step 6 (archive); on a later entry, at the first step not done."
-- `pr-updated`: "Continue the ship flow at step 6 (archive); on a later entry, at the first step not done."
+- `pr-created`, `pr-updated`: "Continue the ship flow at step 6 (archive); on a later entry, at the first step not done."
 - `kept-as-is`: "No further action: the flow is over. The branch and worktree are kept."
 - `discarded`: "No further action: the flow is over. The change directory may be discarded if appropriate."
