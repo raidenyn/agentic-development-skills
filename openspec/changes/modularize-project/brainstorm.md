@@ -214,6 +214,19 @@ Source: criteria
 - Reviewer: claude-opus-5-5 at medium effort for apply reviews (owner instruction: "use Opus medium
   for review.").
 
+- Apply, whole-branch review: round 1, head 3359e71, 0 critical, 0 high, 3 low; the loop ended
+  at round 1. Deferred lows: the verify selection does not rerun the boundary check when the
+  checker's own files change (CI runs it); a nested template literal can hide a later import from
+  the import scanner; a percent-encoded link target is not decoded before its existence check.
+- Apply: the harness event contract was acknowledged twice for path changes of the move (the
+  contract test paths, and the test path named in the `harness.tools` rule text). No event,
+  attribute, type or value changed, so stored events and the agent-stats parser are unaffected;
+  the owner agreed to acknowledging the move's path changes on 2026-12-21.
+- Apply: tests that the move and the version bumps had left stale were fixed (version literals in
+  the commits and instruction-files CLI tests, the run-mark reference path, the task-run link
+  test now resolving the published layout, the seeded instruction-file test copying the module
+  node files).
+
 ## Open Questions
 
 - None for the owner. The exact manifest fields and the form of each cross-module contract are left
