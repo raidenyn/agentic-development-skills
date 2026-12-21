@@ -22,8 +22,8 @@
 ## 4. Pin the installed harness to a release
 
 - [x] 4.1 Add `scripts/harness-pin.mts <version>`: both tags required, clean tree required, the updates and the record made in a temporary checkout, and the finished result copied into the working tree path by path. Outcome: integration tests for a newer release, a missing tag, a built tag without its release tag, an edited copy and its recovery, a missing tool, a dirty tree, a failing update during which unrelated files change in the working tree and stay as they are, and a commit made during the pin, which stops it. (evidence: scripts/harness-pin.test.mts 7/7, tests/integrations/scripts/harness-pin.test.mts 6/6, `.agents/harness` unchanged at a7b05df0)
-- [ ] 4.2 Add `--check` (with `--allow-unpinned`) and `--status`. Outcome: tests for a pinned copy, a drifted copy, no record with and without the option, a missing tag, a moved tag, and the status line two releases behind.
-- [ ] 4.3 Run `harness-pin --check --allow-unpinned` and `--status` in `validate.yml`. Outcome: the workflow test proves the steps, and the check prints `not pinned to a release` on this tree.
+- [x] 4.2 Add `--check` (with `--allow-unpinned`) and `--status`. Outcome: tests for a pinned copy, a drifted copy, no record with and without the option, a missing tag, a moved tag, and the status line two releases behind. (evidence: harness-pin unit 16/16, integration 14/14 at 580b937b)
+- [x] 4.3 Run `harness-pin --check --allow-unpinned` and `--status` in `validate.yml`. Outcome: the workflow test proves the steps, and the check prints `not pinned to a release` on this tree. (evidence: scripts/validate-workflow.test.mts 4/4; `--check --allow-unpinned` prints `not pinned to a release` at 413e5a89)
 
 ## 5. Add the skill-authoring module
 
