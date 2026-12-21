@@ -37,7 +37,7 @@ The tree does not pass its checks between 2.2 and 3.8; the outcomes of these tas
 
 ## 4. The boundary check on the real tree
 
-- [ ] 4.1 Update skill text that names a moved repository path (a command run from this checkout, a source path); leave cross-skill links in their sibling form. Outcome: grep finds no `skills/<name>` or `src/` repository path in skill folders outside `assets/`, and the skill content tests under `modules/*/tests/unit/` pass.
+- [x] 4.1 Update skill text that names a moved repository path (a command run from this checkout, a source path); leave cross-skill links in their sibling form. Outcome: grep finds no `skills/<name>` or `src/` repository path in skill folders outside `assets/`, and the skill content tests under `modules/*/tests/unit/` pass. (evidence: no skills/<name> or src/ repository path left in skill text outside assets; module content tests 18 pass, at a3e5afb)
 - [ ] 4.2 Fill the `misplaced` entries:
   - `hooked-rules`, target `execution`: `lib/run-mark*.mts`, `lib/foreground*.mts`, `lib/head-review*.mts`, `conductor-stop.test.mts`, `head-review-gate.test.mts`, and the integration tests `foreground.test.mts` and `head-review.test.mts`.
   - `hooked-rules`, target `superspec-guards`: `lib/children*.mts`, `lib/stops.types.mts` and the integration test `stops.test.mts`; in `lib/stops.mts`, which the framework and the conductor code also import from, the `changeRoots` and `finalizePending` functions by marker.

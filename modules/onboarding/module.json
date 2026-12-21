@@ -21,5 +21,12 @@
   },
   "specs": ["harness-audit-checklist", "superspec-onboarding", "superspec-migration"],
   "tools": {},
-  "misplaced": []
+  "misplaced": [
+    {
+      "path": "modules/onboarding/skills/superspec-setup/references/decision-policy.md",
+      "target": "execution",
+      "reason": "The decision rows for a conductor run, which execution owns.",
+      "marker": "In a conductor run"
+    }
+  ]
 }
