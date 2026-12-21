@@ -15,9 +15,9 @@ Agent Skills spec (https://agentskills.io/specification) and checks that
 .claude-plugin/marketplace.json lists exactly one plugin entry per skill, with
 the source ./modules/<module>/skills/<name>.
 
-`new` copies template/SKILL.md into modules/<module>/skills/<name>/, where
-<module> must be an existing folder under modules/, and adds the matching
-marketplace entry.
+`new` creates a skill from the skill-authoring template in
+modules/<module>/skills/<name>/, where <module> must be an existing folder
+under modules/, and adds the matching marketplace entry.
 
 `build-pages` validates the repository, then writes the static catalogs for a
 release into DIR: opencode/index.json plus a copy of every skill file, byte for

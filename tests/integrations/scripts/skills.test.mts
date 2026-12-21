@@ -88,6 +88,12 @@ async function fixtureRepo(): Promise<TempRepo> {
   return repo;
 }
 
+/** Copies the skill-authoring api/ that validate and new import from the scripts. */
+function copySkillAuthoringApi(dir: string): void {
+  const api = join('modules', 'skill-authoring', 'api');
+  cpSync(join(ROOT, api), join(dir, api), { recursive: true });
+}
+
 /** Writes an executable script; the explicit chmod makes the mode independent of the umask. */
 function executable(path: string, text: string): void {
   writeFileSync(path, text, { mode: 0o755 });
@@ -397,14 +403,14 @@ test('build-pages writes the catalog through the CLI', async () => {
 test('new scaffolds into a module through the CLI and validate accepts it', async (t) => {
   const repo = await fixtureRepo();
   t.after(() => repo.cleanup());
-  cpSync(join(ROOT, 'template'), join(repo.dir, 'template'), { recursive: true });
+  copySkillAuthoringApi(repo.dir);
   // validate needs the yaml package; the link reuses this checkout's install.
   symlinkSync(join(ROOT, 'node_modules'), join(repo.dir, 'node_modules'), 'dir');
   const script = join(repo.dir, 'scripts', 'skills.mts');
 
   const missing = await runNode(script, ['new', 'my-skill', 'Use when testing.'], { cwd: repo.dir });
   assert.equal(missing.code, 1);
-  assert.equal(missing.stdout, 'error: --module must name one of: demo\n');
+  assert.equal(missing.stdout, 'error: --module must name one of: demo, skill-authoring\n');
   assert.ok(!existsSync(join(repo.dir, 'modules', 'demo', 'skills', 'my-skill')));
 
   const created = await runNode(script, ['new', 'my-skill', 'Use when testing.', '--module', 'demo'], {
@@ -428,6 +434,7 @@ test('without node_modules the CLI runs and validate names the install hint', as
   try {
     const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
     cpSync(join(ROOT, 'scripts'), join(root, 'scripts'), { recursive: true });
+    copySkillAuthoringApi(root);
     cpSync(join(ROOT, '.agents', 'harness', 'commits'), join(root, '.agents', 'harness', 'commits'), {
       recursive: true,
     });

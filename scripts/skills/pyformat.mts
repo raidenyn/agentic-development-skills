@@ -1,5 +1,9 @@
 // Python str(), repr() and ensure_ascii formatting for the messages the ported scripts print.
-// Python keeps floats apart from integers, so the YAML float tag resolves to a PyFloat.
+// Python keeps floats apart from integers, so the YAML float tag resolves to a PyFloat. asciiJson
+// lives in the skill-authoring module's api/ and is exported again here for pages.mts.
+import { asciiJson } from '../../modules/skill-authoring/api/lib/template.mts';
+
+export { asciiJson };
 
 /** A YAML float: pyStr prints it in Python float repr form, not as an integer. */
 export class PyFloat {
@@ -100,9 +104,4 @@ export function pyStr(v: unknown): string {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (Array.isArray(v) || isMapping(v)) return pyRepr(v);
   return String(v);
-}
-
-/** Python json.dumps(ensure_ascii=True): every UTF-16 unit from 0x7f up becomes `\uXXXX`. */
-export function asciiJson(json: string): string {
-  return json.replace(/[\u007f-\uffff]/g, (unit) => `\\u${hex(unit.charCodeAt(0), 4)}`);
 }

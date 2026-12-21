@@ -117,7 +117,6 @@ Copies do not update themselves. For claude.ai, zip the skill folder and upload 
 | `openspec/` | Specs and change history for this repository's own behaviour, with its decision policy. |
 | `.agents/`, `.claude/`, `opencode.json` | This repository runs its own harness: the installed tools, their settings and its hook-delivered rules. |
 | `.github/workflows/` | CI checks, the PR title and head review checks, the board's Ready sync and the release. |
-| `template/` | The starting point for a new skill. |
 
 ## Adding a skill
 

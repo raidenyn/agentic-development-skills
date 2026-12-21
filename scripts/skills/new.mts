@@ -1,33 +1,21 @@
-// Scaffolds modules/<module>/skills/<name>/SKILL.md from template/SKILL.md and adds the matching
-// marketplace entry, a port of Python's skills.new. Errors go to stdout as `error: …`, like the
-// reference, and every check runs before anything is written.
+// Scaffolds modules/<module>/skills/<name>/SKILL.md from the skill-authoring template and adds the
+// matching marketplace entry, a port of Python's skills.new. Errors go to stdout as `error: …`, like
+// the reference, and every check runs before anything is written.
 import { mkdirSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { asciiJson } from './pyformat.mts';
+import { checkNewDescription, renderTemplate } from '../../modules/skill-authoring/api/lib/template.mts';
 import { checkName, moduleNames, skillDirs, skillFolder } from './validate.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
-const MAX_DESCRIPTION = 1024;
 
 type MarketEntry = { name: string; source: string; description: string; category: string };
-
-/** Python's str.replace: every occurrence of both placeholders, name first. */
-function renderTemplate(template: string, name: string, description: string): string {
-  return template.replaceAll('{{name}}', name).replaceAll('{{description}}', asciiJson(JSON.stringify(description)));
-}
 
 /** Python's list.sort(key=lambda p: p["name"]): code-unit order, never locale order. */
 function byName(left: MarketEntry, right: MarketEntry): number {
   if (left.name < right.name) return -1;
   return left.name > right.name ? 1 : 0;
-}
-
-function checkDescription(description: string, errors: string[]): void {
-  if ([...description].length > MAX_DESCRIPTION || description.includes('<') || description.includes('>')) {
-    errors.push("description must be at most 1024 characters with no '<' or '>'");
-  }
 }
 
 /** An empty or unknown module is an error that lists the modules there are. */
@@ -63,7 +51,7 @@ export async function newSkill(
 ): Promise<number> {
   const errors: string[] = [];
   checkName(name, 'name', errors);
-  checkDescription(description, errors);
+  checkNewDescription(description, errors);
   checkModule(root, module, errors);
   checkExisting(root, name, errors);
   if (errors.length > 0) {
@@ -73,9 +61,8 @@ export async function newSkill(
 
   const rel = skillFolder(module, name);
   const target = join(root, rel);
-  const template = await readFile(join(root, 'template', 'SKILL.md'), 'utf8');
   mkdirSync(target, { recursive: true });
-  await writeFile(join(target, 'SKILL.md'), renderTemplate(template, name, description), 'utf8');
+  await writeFile(join(target, 'SKILL.md'), renderTemplate(name, description), 'utf8');
   await addPlugin(root, { name, source: `./${rel}`, description, category });
   log(`Created ${rel}/SKILL.md and added it to ${MARKET_REL}`);
   return 0;

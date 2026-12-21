@@ -3,27 +3,23 @@
 // one mkdtemp directory; nothing here starts another program.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import test, { after } from 'node:test';
 
 import { DEFAULT_MODULE, makeRepo, skillRel } from '../../tests/support/skills-repo.mts';
 import { newSkill } from './new.mts';
 
-const TEMPLATE = await readFile(resolve(import.meta.dirname, '..', '..', 'template', 'SKILL.md'), 'utf8');
 const root = await mkdtemp(join(tmpdir(), 'new-'));
 
 after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/** Writes a test repo with the real template under the shared temp root. */
+/** Writes a test repo under the shared temp root. */
 async function make(skills: Record<string, Record<string, string>>): Promise<string> {
-  const repo = await makeRepo(await mkdtemp(join(root, 'repo-')), skills);
-  await mkdir(join(repo, 'template'), { recursive: true });
-  await writeFile(join(repo, 'template', 'SKILL.md'), TEMPLATE, 'utf8');
-  return repo;
+  return makeRepo(await mkdtemp(join(root, 'repo-')), skills);
 }
 
 /** Runs newSkill over repo, collecting every printed line. */
@@ -131,4 +127,61 @@ test('an empty module is reported with the other errors', async () => {
       'error: --module must name one of: demo',
     ],
   });
+});
+
+test('the generated SKILL.md is the template filled in', async () => {
+  const repo = await make({});
+  assert.equal((await run(repo, 'alpha', 'Use when testing.')).code, 0);
+  assert.equal(
+    await readFile(skillPath(repo, 'alpha'), 'utf8'),
+    `---
+name: alpha
+description: "Use when testing."
+---
+
+# alpha
+
+<!--
+Write the instructions an agent follows when this skill is triggered.
+- The description above decides when the skill is used. Start it with
+  "Use when ..." and name the concrete situations and keywords.
+- Keep this file under ~500 lines. Put long reference material in
+  references/<topic>.md and scripts in scripts/, and link them from here
+  so they load only when needed.
+- Keep frontmatter to spec keys (name, description, license, compatibility,
+  metadata, allowed-tools) so the skill also works on claude.ai and other agents.
+-->
+
+## When to use
+
+## Procedure
+
+1.
+
+## Output
+`,
+  );
+});
+
+test('a name YAML would not read as a string is written in double quotes', async () => {
+  const repo = await make({});
+  for (const name of ['3d-tools', '1e3', 'yes', 'on']) {
+    assert.equal((await run(repo, name, 'Use when testing.')).code, 0);
+    const body = await readFile(skillPath(repo, name), 'utf8');
+    assert.ok(body.startsWith(`---\nname: "${name}"\ndescription: "Use when testing."\n---\n\n# ${name}\n`), body);
+  }
+});
+
+test('a description with $ sequences is written as given', async () => {
+  const repo = await make({});
+  const cases: [string, string][] = [
+    ['dollar-a', 'Use when debugging $$ in shell'],
+    ['dollar-b', 'Use when $& x'],
+    ['dollar-c', "Use when $' x"],
+  ];
+  for (const [name, description] of cases) {
+    assert.equal((await run(repo, name, description)).code, 0);
+    const body = await readFile(skillPath(repo, name), 'utf8');
+    assert.ok(body.startsWith(`---\nname: ${name}\ndescription: "${description}"\n---\n`), body);
+  }
 });
