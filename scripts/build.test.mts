@@ -301,7 +301,7 @@ test('collectRules throws when two modules ship the same rule name', async () =>
 
 test('collectRules throws on a bad name, a non-markdown file and a symlink', async () => {
   const mods = [telemetry, hookRuntime, hookedRules, ruleUser('commits')];
-  for (const file of ['Bad_Name.md', 'note.txt']) {
+  for (const file of ['Bad_Name.md', 'note.txt', '.gitkeep']) {
     await inTree(mods, { [`modules/commits/rules/${file}`]: 'x\n' }, (root) =>
       throwsBuild(() => collectRules(root, loadModules(root)), `modules/commits/rules/${file}`),
     );
@@ -322,6 +322,31 @@ test('collectRules skips what would throw when tolerant', async () => {
     { tolerant: true },
   );
   assert.deepEqual([...map.keys()], [`${RULES_OUT}/ok.md`]);
+});
+
+test('collectRules, when tolerant, keeps the first of a duplicate, skips a symlink and an unreachable module', async () => {
+  const mods = [
+    telemetry,
+    hookRuntime,
+    hookedRules,
+    ruleUser('commits'),
+    ruleUser('planning'),
+    ruleUser('stray', ['telemetry']),
+  ];
+  const extra = {
+    'modules/commits/rules/a.md': '1\n',
+    'modules/planning/rules/a.md': '2\n',
+    'modules/commits/rules/real.md': 'x\n',
+    'modules/stray/rules/s.md': 's\n',
+  };
+  await inTree(mods, extra, (root) => {
+    symlinkSync('real.md', join(root, 'modules/commits/rules/link.md'));
+    const map = collectRules(root, loadModules(root), true);
+    assert.deepEqual([...map].sort(), [
+      [`${RULES_OUT}/a.md`, 'modules/commits/rules/a.md'],
+      [`${RULES_OUT}/real.md`, 'modules/commits/rules/real.md'],
+    ]);
+  });
 });
 
 test('outputSources includes rules and does not crash on a bad one when tolerant', async () => {

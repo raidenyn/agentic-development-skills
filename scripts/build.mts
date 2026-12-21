@@ -456,16 +456,14 @@ const entryKind = (abs: string): 'file' | 'link' | 'other' => {
 /**
  * Hook-delivered rules: modules/<module>/rules/<name>.md, mapped from the path in the hooked-rules tool
  * (dist/skills/agent-harness-hooked-rules/assets/hooked-rules/rules/<name>.md) to its source. A rule the
- * build cannot ship throws BuildError naming the file; `tolerant` skips it (and a repeated name) instead.
+ * build cannot ship throws BuildError naming the file; `tolerant` skips it (and a repeated name) instead. Dotfiles are not exempt.
  */
 export function collectRules(root: string, set: ModuleSet, tolerant = false): Map<string, string> {
   const found = new Map<string, string>();
   for (const module of [...set.modules.keys()].sort()) {
     const dir = `${MODULES}/${module}/rules`;
     if (!isDir(join(root, dir))) continue;
-    for (const name of readdirSync(join(root, dir)).sort()) {
-      if (!name.startsWith('.')) addRule(root, set, found, module, name, tolerant);
-    }
+    for (const name of readdirSync(join(root, dir)).sort()) addRule(root, set, found, module, name, tolerant);
   }
   return found;
 }
