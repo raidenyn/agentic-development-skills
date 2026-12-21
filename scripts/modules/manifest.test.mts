@@ -4,29 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { tempDir } from '../../tests/support/temp.mts';
 import { loadModules } from './manifest.mts';
-
-type Json = Record<string, unknown>;
-
-export function manifest(name: string, extra: Json = {}): Json {
-  return {
-    name,
-    description: `The ${name} module.`,
-    layer: 'checks',
-    uses: [],
-    external: [],
-    offers: { api: [], contracts: [], extensionPoints: [] },
-    specs: [],
-    tools: {},
-    misplaced: [],
-    ...extra,
-  };
-}
-
-export function tree(manifests: Json[], repo: Json = { specs: [] }): Record<string, string> {
-  const files: Record<string, string> = { 'modules/repo.json': JSON.stringify(repo) };
-  for (const m of manifests) files[`modules/${String(m.name)}/module.json`] = JSON.stringify(m);
-  return files;
-}
+import { manifest, tree } from './test-fixtures.mts';
 
 async function load(files: Record<string, string>) {
   const t = await tempDir({ files });
