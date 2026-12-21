@@ -385,6 +385,10 @@ test('build-pages writes the catalog through the CLI', async () => {
     const source = readFileSync(join(ROOT, 'modules', 'onboarding', 'skills', 'harness-audit', 'SKILL.md'), 'utf8');
     const stamped = source.replace('\n---\n', '\nmetadata:\n  agentic-development-skills-release: "0.1.0"\n---\n');
     assert.equal(readFileSync(join(out, 'opencode', 'harness-audit', 'SKILL.md'), 'utf8'), stamped);
+    const market = JSON.parse(readFileSync(join(out, 'claude', 'marketplace.json'), 'utf8'));
+    const audit = market.plugins.find((plugin: { name: string }) => plugin.name === 'harness-audit');
+    assert.equal(audit.source.path, 'skills/harness-audit');
+    assert.equal(audit.source.ref, 'dist-v0.1.0');
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

@@ -711,8 +711,8 @@ test('finds skills in every module and publishes them flat, sorted by name', asy
   const generated = JSON.parse(readFileSync(join(out, 'claude', 'marketplace.json'), 'utf8'));
   const paths = generated.plugins.map((entry: any) => [entry.name, entry.source.path]);
   assert.deepEqual(paths, [
-    ['alpha', 'modules/planning/skills/alpha'],
-    ['beta', 'modules/onboarding/skills/beta'],
+    ['alpha', 'skills/alpha'],
+    ['beta', 'skills/beta'],
   ]);
 });
 
@@ -744,8 +744,8 @@ test('writes the Claude marketplace with every field', async () => {
   assert.deepEqual(entry.source, {
     source: 'git-subdir',
     url: 'https://github.com/o/r.git',
-    path: 'modules/demo/skills/demo-skill',
-    ref: 'v0.2.0',
+    path: 'skills/demo-skill',
+    ref: 'dist-v0.2.0',
   });
 });
 

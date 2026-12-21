@@ -23,7 +23,7 @@ import type { Document, Pair, YAMLMap } from 'yaml';
 import { DIST } from '../build.mts';
 import { loadYaml, pyYamlTags, readFrontmatter } from './frontmatter.mts';
 import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
-import { skillDirs, skillFolder, validate } from './validate.mts';
+import { skillDirs, validate } from './validate.mts';
 import type { SkillDir } from './validate.types.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
@@ -97,11 +97,14 @@ export function skillFiles(skillDir: string): string[] {
   return files.sort();
 }
 
+/** The tag of the parentless commit that holds a release's built skills. */
+export const builtTag = (version: string): string => `dist-v${version}`;
+
 /**
- * Returns the URL-based Claude marketplace to publish for a release; modules maps each skill name to
- * its module, so the git-subdir path is modules/<module>/skills/<name>.
+ * Returns the URL-based Claude marketplace to publish for a release; each plugin points at
+ * skills/<name> on the built tag.
  */
-export function claudeMarketplace(market: any, version: string, slug: string, modules: Map<string, string>): any {
+export function claudeMarketplace(market: any, version: string, slug: string): any {
   const published: any = {};
   for (const key of ['name', 'owner', 'description']) {
     if (key in market) published[key] = market[key];
@@ -115,8 +118,8 @@ export function claudeMarketplace(market: any, version: string, slug: string, mo
     plugin.source = {
       source: 'git-subdir',
       url: `https://github.com/${slug}.git`,
-      path: skillFolder(modules.get(entry.name) ?? '', entry.name),
-      ref: `v${version}`,
+      path: `skills/${entry.name}`,
+      ref: builtTag(version),
     };
     return plugin;
   });
@@ -525,8 +528,7 @@ export async function buildPages(version: string, out: string, slug: string, roo
 
   // validate() read and checked the committed marketplace, so this read cannot fail here.
   const market = JSON.parse(readFileSync(join(root, MARKET_REL), 'utf8'));
-  const modules = new Map(dirs.map((skill): [string, string] => [skill.name, skill.module]));
-  const claudeMarket = claudeMarketplace(market, version, slug, modules);
+  const claudeMarket = claudeMarketplace(market, version, slug);
   const page = indexPage(market, version, slug);
   // validate() parsed every SKILL.md, so the yaml package is loaded and cached here.
   const yaml = await loadYaml();
