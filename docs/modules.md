@@ -104,7 +104,7 @@ Delivers repository rules to an agent through hooks at the moment they apply: at
 Checks commit messages and pull request titles against Conventional Commits.
 
 - Layer: checks
-- Uses: `hook-runtime`
+- Uses: `hooked-rules`, `hook-runtime`
 - External: none
 - Offers api: none
 - Offers contracts: none

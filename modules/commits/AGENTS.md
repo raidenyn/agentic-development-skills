@@ -3,7 +3,7 @@
 Owns the commits tool (`src/commits/`) and the `agent-harness-commits` skill: the commit-msg hook and the pull request title check.
 
 <!-- modules:generated -->
-- Uses: `hook-runtime`
+- Uses: `hooked-rules`, `hook-runtime`
 - External: none
 - Offers api: none
 - Offers contracts: none

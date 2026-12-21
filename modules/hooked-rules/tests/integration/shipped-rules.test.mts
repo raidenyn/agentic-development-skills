@@ -61,8 +61,9 @@ const settings = (r: TempRepo, section: Record<string, unknown>) =>
   r.write('.agents/harness.json', JSON.stringify({ 'hooked-rules': section }));
 
 // One Claude Code hook event through the installed runtime entry.
-async function hook(r: TempRepo, name: string) {
+async function hook(r: TempRepo, name: string, command?: string) {
   const payload = claudePayload(name, r.dir);
+  if (command !== undefined) payload.tool_input.command = command;
   const out = await runNode(join(r.dir, '.agents', 'harness', 'hook-runtime', 'claude.mjs'), [], {
     cwd: r.dir,
     input: JSON.stringify(payload),
@@ -142,4 +143,20 @@ test('install still passes with an invalid repository rule file', async () => {
   const r = await installed({ rules: ['x'] }, { '.agents/hooked-rules/broken.md': 'not a rule\n' });
   const out = await runNode(join(r.source, 'cli.mjs'), ['update', '--repo', r.dir], { cwd: r.dir });
   assert.equal(out.code, 0, out.stderr);
+});
+
+test('the real shipped set: the stop-gated rule passes check with its switch and is refused without it', async () => {
+  const r = await installed({ stops: ['conductor-phase-open'], rules: ['push-verified', 'conductor-run'] });
+  const on = await check(r);
+  assert.equal(on.code, 0, on.stderr);
+  const out = JSON.parse(await hook(r, 'PreToolUse-Bash', 'git push origin main'));
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  assert.ok(
+    out.hookSpecificOutput.permissionDecisionReason.includes('Push only what verify passed'),
+    JSON.stringify(out),
+  );
+  await settings(r, { rules: ['conductor-run'] });
+  const off = await check(r);
+  assert.equal(off.code, 1, off.stdout);
+  assert.ok(off.stderr.includes('.agents/harness/hooked-rules/rules/conductor-run.md'), off.stderr);
 });
