@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This repo publishes Agent Skills. Each skill lives in `skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`.
+This repo publishes Agent Skills, grouped into modules. Each skill lives in `modules/<module>/skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`. A module's `module.json` declares its contract (uses, offers, specs, tools); `pnpm run check:modules` fails on a crossing it does not allow, and `node scripts/modules.mts map` regenerates `docs/modules.md` and each module's `AGENTS.md` block after a manifest changes.
 
 For any where/why/which question, run `repo-search -- "<the words the code uses>"` first; use `grep` for exact identifiers and strings, YAML/CI workflows, and extensionless files, or when repo-search is missing or prints the weak-query warning.
 
@@ -22,7 +22,7 @@ For any where/why/which question, run `repo-search -- "<the words the code uses>
 They keep every skill loadable by any agent, by claude.ai and by the Skills API, and let an agent tell from the description alone when to load it. `node scripts/skills.mts validate` enforces them in CI; the two marked "warns" are reported but do not fail.
 
 - Folder name, frontmatter `name` and marketplace plugin `name` are identical: lowercase `a-z`, `0-9` and single hyphens, at most 64 characters, and not a name Claude Code reserves for plugins (such as a `claude-` or `anthropic-` prefix; `RESERVED_*` in `scripts/skills/validate.mts` has the full list).
-- Marketplace entry `source` is `./skills/<name>`. Every skill has exactly one entry, and every entry has a skill.
+- Marketplace entry `source` is `./modules/<module>/skills/<name>`. Every skill has exactly one entry, and every entry has a skill.
 - `description` is required, at most 1024 characters, no `<` or `>`. Start it with "Use when" and name the triggers, because it decides when an agent loads the skill.
 - Keep frontmatter to spec keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`). Claude Code-only keys work there but are rejected by claude.ai and the Skills API (warns).
 - Keep `SKILL.md` under about 500 lines, so it fits an agent's context; move long material to `references/` and link it (warns).
@@ -31,15 +31,15 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 ## Workflow
 
 0. Run `node scripts/skills.mts install-hooks` once per clone; commits and PR titles must follow Conventional Commits (`feat:`, `fix:`, `docs:` …).
-1. `node scripts/skills.mts new <name> "<description>"`, then write the skill and add it to the Skills table in `README.md`.
+1. `node scripts/skills.mts new --module <module> <name> "<description>"`, then write the skill and add it to the Skills table in `README.md`.
 2. `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` must all pass (`pnpm install --frozen-lockfile` first; pnpm is the only package manager). `pnpm run test:unit` is the fast loop; `pnpm run check` runs everything.
 
 ## Node code
 
-- **Shipped tools** are strict TypeScript in `src/<tool>/` (files in `src/shared/` go into every tool that lists them in `src/build.json`). `pnpm run build` writes the committed `.mjs` under `skills/<skill>/assets/<tool>/`. Never edit `skills/*/assets/` or `.agents/harness/` by hand.
-- After changing a tool: bump `version` in `src/<tool>/tool.json` once per pull request, then `pnpm run harness:update`, which rebuilds and refreshes this repo's installed copy and lock.
+- **Shipped tools** are strict TypeScript in `modules/<module>/src/<tool>/`; a module offers shared code in its `api/`, and each tool's entry in `module.json` lists the `api/` files copied into it. `pnpm run build` writes the committed `.mjs` under `modules/<module>/skills/<skill>/assets/<tool>/`. Never edit `modules/*/skills/*/assets/` or `.agents/harness/` by hand.
+- After changing a tool: bump `version` in `modules/<module>/src/<tool>/tool.json` once per pull request, then `pnpm run harness:update`, which rebuilds and refreshes this repo's installed copy and lock.
 - Source uses erasable syntax only. Put type-only declarations in `*.types.mts` or inside a type; a comment above a type ships orphaned.
-- **Repo scripts** are `.mts` in `scripts/`, run by Node 26 without a build. Unit tests are `*.test.mts` next to their source under `src/`, `scripts/` and `tests/support/`; they start no outside program (the `--import` preload blocks it) and run with `pnpm run test:unit`. Integration tests live in `tests/integrations/` and run with `pnpm run test:integration`. Every test is a strict `.mts`; the shipped tools' tests use only Node built-ins and run on Node 24.0.0 in CI.
+- **Repo scripts** are `.mts` in `scripts/`, run by Node 26 without a build. Unit tests are `*.test.mts` next to their source (a module's `src/` and `api/`, `scripts/`, `tests/support/`) or in a module's `tests/unit/`; they start no outside program (the `--import` preload blocks it) and run with `pnpm run test:unit`. Integration tests live in `modules/<module>/tests/integration/`, or in `tests/integrations/` when they span modules, and run with `pnpm run test:integration`. Every test is a strict `.mts`; the shipped tools' tests use only Node built-ins and run on Node 24.0.0 in CI.
 - Tests never assert on wall-clock time: inject the clock (`tests/support/clock.mts`), or, for a spawned hook no test can hand one, preload `tests/support/test-clock.mts`; a per-test timeout or `until` is a hang guard only.
 - Biome lints and formats; `noNonNullAssertion` is off because `!` keeps the typed build byte-identical, and `noExplicitAny` is off because `any` marks host and JSON boundaries on purpose (strict `tsc` still rejects implicit `any`). Use `any` only there. Biome fails a function over a cognitive complexity of 15 or 80 lines; a file with a higher limit under `overrides` in `biome.json` is legacy, and its limit only goes down; an override is at most 20, and there is no length override.
 
