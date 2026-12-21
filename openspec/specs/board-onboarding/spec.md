@@ -153,7 +153,7 @@ Every run SHALL end with a report listing:
 The procedure SHALL keep the board's settings in one fenced `text` block following the line `<!-- project-conductor -->` in the board readme. The block has these keys:
 - `conductor`: `server:<environment id>`, or `held` while no conductor may act on the board;
 - `boardThread`: the thread that gets the board's notices;
-- `maxParallel` (default 2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440; it has no effect on a board a server conducts) and `maxAttempts` (2);
+- `maxParallel` (default 2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440: the minutes a timer tick waits after the board's last full pass before it conducts the board again, at least the timer's 10 minutes in effect; webhook and hand ticks always conduct it) and `maxAttempts` (2);
 - `model.plan`, `model.review`, `model.implement` and `model.switch`, each written `<providerInstanceId>/<model id>#<effort>`.
 
 Valid keys already in the block MUST be kept as written.
@@ -340,7 +340,7 @@ For each repository of the board, the procedure SHALL print the command `cli.mjs
 - **THEN** the board is activated and the report lists that repository's hook as an owner step
 
 ### Requirement: Activation
-The last write of the procedure on a board that is held SHALL replace `conductor: held` with `conductor: server:<this server's environment id>` and read it back; nothing else in the readme changes. It SHALL be made only when the run fields exist, the block has no gap, the discovery finds the board, `model.plan`, `model.implement` and `model.switch` resolve, the smoke run passed in this run of the procedure with the files now installed, and the hooks step is done. The report SHALL then name the first tick that conducts the board, or say how to see it with `cli.mjs status`.
+The last write of the procedure on a board that is held SHALL replace `conductor: held` with `conductor: server:<this server's environment id>` and read it back; nothing else in the readme changes. It SHALL be made only when the run fields exist (the smoke run's `settings` check proves it with the preflight's field check), the block has no gap, the discovery finds the board, `model.plan`, `model.implement` and `model.switch` resolve, the smoke run passed in this run of the procedure with the files now installed, and the hooks step is done. The report SHALL then name the first tick that conducts the board, or say how to see it with `cli.mjs status`.
 
 #### Scenario: Board activated
 - **WHEN** every step before it is done

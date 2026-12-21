@@ -12,13 +12,19 @@ Before the steps, every tick SHALL read, for each board that names this server:
 - the settings block from the board readme;
 - for each repository of the board, its default branch and the agent's permission.
 
-Field and option names MUST match exactly, case included: Status with "Ready" and "In progress", "Phase", "Run phase" with plan and implement, "Attempt" and "Run thread".
+Field and option names MUST match exactly, case included: Status with "Ready" and "In progress", "Run phase" with plan, implement and care, "Attempt" and "Run thread". A board that lacks one of these has a gap of the whole board.
+
+The single-select field "Phase" is not required. When the board has it, its value chooses how an item is handled ("Ready rule", "Items that are not tasks", "Claim order"); a board without it reads as an empty Phase for every item and has no gap for it.
 
 In this capability "the report" is what the run that did the step returns, which `cli.mjs status` shows for the board, and for a restart the output of `cli.mjs restart`.
 
 #### Scenario: Board without a Ready option
 - **WHEN** the board's Status field has no option named exactly "Ready"
 - **THEN** no issue is claimed, no thread is started, and the report names the missing option
+
+#### Scenario: Board without a Phase field
+- **WHEN** the board has every run field and option but no field "Phase"
+- **THEN** the preflight reports no gap, and every item is judged as one with an empty Phase
 
 ### Requirement: Settings and board preflight: invalid settings block
 The block is defined in `conductor-workflow`'s "Board registration" and `board-onboarding`'s "Settings block in the board readme". The block is invalid when any of these holds:
@@ -66,8 +72,14 @@ A bare name, no match, or an effort that no option of that model offers MUST sto
 - **WHEN** `model.plan` is `Opus-5.5`
 - **THEN** no thread is started, and the report names the line and asks for `<provider>/<model>#<effort>`
 
-### Requirement: Board read in one query
-Every tick SHALL read every page of the board in one paginated query that returns the project's readme and, per item:
+### Requirement: Board read
+Every tick SHALL read the board with a fixed set of GitHub calls:
+- one query for the project's node id;
+- every page of one paginated item query, which also returns the project's readme;
+- one query for the project's fields and their options, the source of the preflight's field gaps;
+- for each repository whose items hold a milestone, the REST list of its milestones, every page, for their titles.
+
+The item query returns, per item:
 - the repository;
 - Status, Phase and the three run fields;
 - assignees and labels;
@@ -82,16 +94,16 @@ Every tick SHALL read every page of the board in one paginated query that return
 - **WHEN** the board holds more items than one page returns
 - **THEN** every page is read before any claim, and items on later pages are judged like the first
 
-### Requirement: Board read in one query: truncated lists
+### Requirement: Board read: truncated lists
 When any nested list holds more entries than it returned, the item MUST NOT be started and MUST be reported.
 
 #### Scenario: Nested list not complete
-- **WHEN** a nested list of an item holds more entries than the query returned
+- **WHEN** a nested list of an item holds more entries than the item query returned
 - **THEN** the item is not started and is reported
 
 ### Requirement: Ready rule
 An item SHALL be Ready when, and only when, all three of these hold:
-- it is a task in the monitored project: an open issue of any repository, on the conductor's board, whose whole first line is a task key `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` or a plan marker `<!-- plan: <rfc-slug>/<milestone-slug> -->`, and whose Phase is not Outline (a Phase Planning item counts, as a planning item; an issue with a plan marker counts, as a plan item);
+- it is a task in the monitored project: an open issue of any repository, on the conductor's board, whose whole first line is a task key `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` or a plan marker `<!-- plan: <rfc-slug>/<milestone-slug> -->`, and whose Phase is not Outline (a Phase Planning item counts, as a planning item; an issue with a plan marker counts, as a plan item; any other Phase, an empty or unknown one included, counts as an ordinary task);
 - it has no blockers: no issue it is blocked by is open;
 - its Status is "Ready".
 
@@ -115,7 +127,7 @@ Readiness MUST NOT depend on any other fact. Every file and verdict of the tick 
 
 ### Requirement: Items that are not tasks
 These SHALL be reported as not handled and MUST be left alone:
-- items with Phase Outline;
+- items with Phase Outline, which are placeholders and never implemented; Outline is the only Phase value that keeps an item from starting;
 - keyless issues (no task key and no plan marker);
 - pull requests;
 - draft items.
@@ -133,6 +145,10 @@ A Ready item whose repository has no T3 project SHALL be reported as `no-project
 #### Scenario: Outline
 - **WHEN** a keyed issue with Status "Ready" has Phase "Outline"
 - **THEN** it is not started, and the report says an outline is never started
+
+#### Scenario: Unknown or empty Phase
+- **WHEN** a keyed issue with Status "Ready", no open blocker, and passing the start guards has the Phase "Research", which the conductor does not know, or no Phase
+- **THEN** it is started as an ordinary task on a `feat/<n>-<slug>` branch
 
 #### Scenario: Repository without a project
 - **WHEN** a Ready task belongs to a repository that no T3 project has
@@ -201,7 +217,7 @@ The conductor SHALL write the claim in this order, reading each write back:
 2. set Status "In progress";
 3. set "Attempt" to 1;
 4. set "Run phase" to plan;
-5. create and link the branch `<type>/<n>-<slug>` with `gh issue develop`. `<type>` is `chore` for a plan item whatever its Phase, and otherwise `feat` for Feature, Foundation, Migration or an empty Phase, `refactor` for Refactor, `fix` for Hardening and `chore` for Spike or Planning.
+5. create and link the branch `<type>/<n>-<slug>` with `gh issue develop`. `<type>` is `chore` for a plan item whatever its Phase, and otherwise `refactor` for Refactor, `fix` for Hardening, `chore` for Spike or Planning, and `feat` for every other Phase: Feature, Foundation, Migration, an empty Phase and a value the conductor does not know.
 
 The thread launch, the instruction it gets and the write of "Run thread" come after these and before the agent's work, as `conductor-workflow`'s "Claim writes" says. A failed step MUST stop that item's claim and be reported; completed writes stay.
 
@@ -210,8 +226,8 @@ The thread launch, the instruction it gets and the write of "Run thread" come af
 - **THEN** it shows the agent as assignee, Status "In progress", "Run phase" plan, "Attempt" 1, the thread id and a linked branch. The thread's title is the launch key, and its project is the repository's T3 project
 
 #### Scenario: Branch types
-- **WHEN** the branch rule runs on items with Phase Planning, Spike and Feature, on a plan item with no Phase, and on an item with an empty body and Phase Feature
-- **THEN** it gives `chore/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>`, `chore/<n>-<slug>` and `feat/<n>-<slug>`
+- **WHEN** the branch rule runs on items with Phase Planning, Spike and Feature, on a plan item with no Phase, on an item with an empty body and Phase Feature, and on an item with the unknown Phase "Research"
+- **THEN** it gives `chore/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>` and `feat/<n>-<slug>`
 
 ### Requirement: Repair half-made claims
 Repair SHALL run first in every tick that finds the board naming this server, even when the settings block has a gap. It covers each open board issue that:

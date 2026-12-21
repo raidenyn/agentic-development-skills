@@ -60,7 +60,7 @@ A run SHALL be started with the key `<owner>/<repo>#<issue> attempt <n> ready <s
 - **THEN** the new run has the key `… restart 123 try 2`
 
 ### Requirement: Board registration
-The run and the tick SHALL read their settings from the board readme's settings block (`board-onboarding`, "Settings block in the board readme"; what makes it invalid: conductor-rules, "Settings and board preflight: invalid settings block"). Its keys are `conductor`, `boardThread` (optional), `maxParallel`, `maxAttempts`, `reconcileMinutes`, `reviewRounds`, `model.plan`, `model.implement`, `model.review` and `model.switch`. The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it names the thread that gets the board's notices. A board is held when its `conductor` value is exactly `held`: no run and no tick conducts it, and for every check that asks whether the board names this server it is a board of another server. Only `register-hook` accepts it beside a board that names this server. `reconcileMinutes` SHALL still be parsed and SHALL have no effect on a board that names a server. Nothing that registers a board, sets it up or decides who conducts it SHALL be stored on the server; the server keeps only its own records per run and per repository (`conductor-tick`, "Server records only").
+The run and the tick SHALL read their settings from the board readme's settings block (`board-onboarding`, "Settings block in the board readme"; what makes it invalid: conductor-rules, "Settings and board preflight: invalid settings block"). Its keys are `conductor`, `boardThread` (optional), `maxParallel`, `maxAttempts`, `reconcileMinutes`, `reviewRounds`, `model.plan`, `model.implement`, `model.review` and `model.switch`. The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it names the thread that gets the board's notices. A board is held when its `conductor` value is exactly `held`: no run and no tick conducts it, and for every check that asks whether the board names this server it is a board of another server. Only `register-hook` accepts it beside a board that names this server. `reconcileMinutes` SHALL set the gap between a board's full passes on timer ticks (`conductor-tick`, "Timer pace by reconcileMinutes"); webhook and hand ticks ignore it. Nothing that registers a board, sets it up or decides who conducts it SHALL be stored on the server; the server keeps only its own records per run and per repository (`conductor-tick`, "Server records only").
 
 #### Scenario: Board names another server
 - **WHEN** the settings block reads `conductor: server:other` or a thread id
@@ -1131,7 +1131,7 @@ A question of a close run whose text starts with `Close question:` SHALL be a co
 
 ### Requirement: Smoke run
 The tool `conductor` SHALL define a third T3 workflow, `project-conductor-smoke`, with no trigger and no `onEnd`, that proves on this server the platform parts a task run needs, before a board is made active. Its payload SHALL be the board URL. It SHALL run for a board with any `conductor` value, `held` included, and SHALL write nothing to GitHub. It SHALL make these checks in this order and stop at the first that fails:
-1. `settings`: the board's settings block is read, `model.plan`, `model.implement` and `model.switch` resolve, and the keeper folder is verified;
+1. `settings`: the board's settings block is read, the board's fields have no gap of the whole board by the preflight's field check (`conductor-rules`, "Settings and board preflight": Status with "Ready" and "In progress", "Run phase" with plan, implement and care, "Attempt" and "Run thread"), `model.plan`, `model.implement` and `model.switch` resolve, and the keeper folder is verified;
 2. `store`: the store entry `project-conductor/smoke/<run id>` is written, read back with the same value and deleted;
 3. `turn`: one agent turn in a new thread on `model.switch` in the keeper folder, with a limit of 5 minutes, is given a random word and returns it as its result;
 4. `same thread`: a second agent turn in that same thread, with the same limit, is asked for the word of its first message, which its own brief does not hold, returns it, and settles the thread.
@@ -1145,6 +1145,14 @@ Code SHALL compare the words; the model's own statement of success SHALL NOT cou
 #### Scenario: Switch model does not resolve
 - **WHEN** the board's `model.switch` names a model the server does not offer
 - **THEN** the check `settings` fails with that gap and no agent turn starts
+
+#### Scenario: Board without a run field
+- **WHEN** the board's Status field has no option "Ready" and the board has no field "Attempt"
+- **THEN** the check `settings` fails, its detail holds the preflight's gap message for each, and no agent turn starts
+
+#### Scenario: Board without a Phase field
+- **WHEN** the board has every run field and option and no field "Phase"
+- **THEN** the check `settings` passes
 
 #### Scenario: Second turn lost the session
 - **WHEN** the second turn returns another word

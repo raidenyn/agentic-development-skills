@@ -772,17 +772,17 @@ A conductor run is a workflow run: a task thread driven turn by turn by the T3 w
 
 `SKILL.md` SHALL point to `skills/task-run/references/workflow-run.md` within its line limit, and `run-mark.md` SHALL describe the `run` field and the `step-` hand-offs.
 
-#### Scenario: Old conductor run unchanged
-- **WHEN** a start instruction with `Conductor thread: t-1` and no `Run:` line arrives
+#### Scenario: Instruction without a Run line
+- **WHEN** a start instruction without a `Run:` line arrives
 - **THEN** the thread writes no mark, starts no work and says that the `Run:` line is missing
 
 #### Scenario: Workflow start
 - **WHEN** a start instruction with `Run: 8a0d` arrives
 - **THEN** the thread writes the mark with `run` and ends the turn with one step result
 
-#### Scenario: Compacted conductor thread gets a pull request wake
-- **WHEN** a thread whose mark holds no `run` gets a pull request wake
-- **THEN** it changes nothing on GitHub and in the worktree, and says that the owner controls the task from the board thread
+#### Scenario: Leftover mark gets a message that is not the run's
+- **WHEN** a thread whose mark holds no `run`, left by an earlier version, gets a message that is not an instruction of a run
+- **THEN** it changes nothing on GitHub and in the worktree, and says that the owner controls the task from the board thread or the Workflows page
 
 #### Scenario: Sixth fix attempt in a workflow run
 - **WHEN** a required check still fails after 5 fix attempts for the same root cause

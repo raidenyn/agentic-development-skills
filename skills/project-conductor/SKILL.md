@@ -39,7 +39,7 @@ These are frozen. Write them verbatim.
 
 | What | Name and value |
 |---|---|
-| Settings block | the line `<!-- project-conductor -->` in the board readme, followed by one fenced `text` block with the keys `conductor` (`held`, then `server:<environment id>`), `boardThread`, `maxParallel` (2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440), `maxAttempts` (2), `model.plan`, `model.review`, `model.implement`, `model.switch` |
+| Settings block | the line `<!-- project-conductor -->` in the board readme, followed by one fenced `text` block with the keys `conductor` (`held`, then `server:<environment id>`), `boardThread`, `maxParallel` (2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440: a timer tick conducts the board only once this many minutes have passed since its last full pass, at least the timer's 10 in effect; webhook and hand ticks always conduct it), `maxAttempts` (2), `model.plan`, `model.review`, `model.implement`, `model.switch` |
 | Board fields | "Run phase" (single select: `plan`, `implement`, `closeout`, `care`), "Attempt" (number), "Run thread" (text) |
 | Task key | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`, the first line of the issue body |
 | Server records | the workflow files and the store entry `project-conductor/keeper`, both through `cli.mjs install --project <folder>` |
@@ -186,7 +186,7 @@ Reference: [Smoke run](references/onboarding-github.md#smoke-run). Spec: Smoke r
 
 Survey: none; on a held board the smoke run counts as not done in a new run, and a pass in this thread since the last install counts as done when the owner comes back from the hooks; on an active board it is not repeated unless the owner asks.
 
-Write: nothing on the board. Run `cli.mjs smoke --board <board URL>` and go on only when it exits 0. The report holds its line for each check, and says what it does not prove: a question to the owner, the pull request wait, the timer and the webhook. A failed check, or a wait that ran out, leaves the board held, asks for no hook, and the report holds the failed line and the command to repeat.
+Write: nothing on the board. Run `cli.mjs smoke --board <board URL>` and go on only when it exits 0. Its `settings` check also fails on every gap of the board's fields the tick's preflight finds: the Status options `Ready` and `In progress`, the "Run phase" options `plan`, `implement` and `care`, and the fields "Attempt" and "Run thread"; a missing "Phase" field is no gap. The report holds its line for each check, and says what it does not prove: a question to the owner, the pull request wait, the timer and the webhook. A failed check, or a wait that ran out, leaves the board held, asks for no hook, and the report holds the failed line and the command to repeat.
 
 ### 9. Hooks
 
@@ -200,7 +200,7 @@ Write: none by the agent. For each other repository print the owner's command `c
 
 Reference: [Activation](references/onboarding-github.md#activation). Spec: Activation.
 
-Survey: the conditions: the run fields exist, the block has no gap, the discovery lists the board, `model.plan`, `model.implement` and `model.switch` resolve, the smoke run passed in this run with the files now installed, and the hooks step is done.
+Survey: the conditions: the run fields exist, with the Status options `Ready` and `In progress` (the smoke run's `settings` check proves both), the block has no gap, the discovery lists the board, `model.plan`, `model.implement` and `model.switch` resolve, the smoke run passed in this run with the files now installed, and the hooks step is done.
 
 Write, as the last write on a held board: replace `conductor: held` with `conductor: server:<this server's environment id>`, nothing else, and read it back. A `conductor` other than `held` at that moment writes nothing, and the report names the value found. The report then names the first tick that conducts the board, or `cli.mjs status --board <board URL>` to see it.
 
