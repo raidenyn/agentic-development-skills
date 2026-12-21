@@ -276,7 +276,7 @@ interface Plan {
 
 /**
  * The edit checks for one file. A missing file has nothing to lint, build or test, but its path alone
- * still selects the boundary check: deleting a module file, the module map or a spec can break it.
+ * still selects the boundary check: deleting a module file, a module's AGENTS.md or a spec can break it.
  */
 function editCandidates(planner: Planner, file: string): string[][] {
   if (!file) return [];

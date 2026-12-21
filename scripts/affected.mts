@@ -4,7 +4,7 @@
 // from the build's own mapping (outputSources), worked out from the manifests and the source tree:
 // nothing under dist/ is read, so a plan is the same whether dist/ is missing, stale or current.
 // A change under modules/<m>/skills/<name>/ also selects modules/<m>/tests/unit/<name>.test.mts by
-// name. A module, module map or spec path also selects the boundary check; see selectsModulesCheck.
+// name. A module or spec path also selects the boundary check; see selectsModulesCheck.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
@@ -401,8 +401,8 @@ const isRulePath = (file: string): boolean => /^modules\/[^/]+\/rules\//.test(fi
 const buildInput = (file: string): boolean => isBuildSource(file) || isDist(file) || file === 'scripts/build.mts';
 
 /**
- * True when a path can change what the boundary check finds: anything under modules/, the module
- * maps, and the specs of openspec/specs/ or of an active (not archived) change.
+ * True when a path can change what the boundary check finds: anything under modules/ and the specs
+ * of openspec/specs/ or of an active (not archived) change.
  */
 export function selectsModulesCheck(file: string): boolean {
   return (

@@ -1,4 +1,4 @@
-// Unit tests for the generated module map and the generated block of each module's AGENTS.md.
+// Unit tests for the generated block of each module's AGENTS.md, rendered from the module's manifest.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
