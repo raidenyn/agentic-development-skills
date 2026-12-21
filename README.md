@@ -110,7 +110,7 @@ Copies do not update themselves. For claude.ai, zip the skill folder and upload 
 | `modules/<module>/` | One folder per module: a feature area with a declared contract (`module.json`) of what it uses and offers, so each part can be read and checked on its own. Each module's `AGENTS.md` maps its contract. |
 | `modules/<module>/skills/<name>/` | One folder per skill, in the open Agent Skills format, so any agent can load it and each one installs as its own plugin. |
 | `.claude-plugin/marketplace.json` | Makes this repository a Claude Code marketplace with one plugin per skill. |
-| `modules/<module>/src/`, `api/` | TypeScript source of the tools some skills ship, and the code a module offers others, built into each skill's `assets/`, so the published skill carries plain Node with no build step. |
+| `modules/<module>/src/`, `api/` | TypeScript source of the tools some skills ship, and the code a module offers others, built into `dist/skills/<skill>/assets/` and published in the release's built tag, so the published skill carries plain Node with no build step. |
 | `scripts/` | Repository tooling: scaffolding and validating skills, building the tools and the release catalogs, and the verify command the agent hooks run. |
 | `tests/` | Tests that span modules, and those of the scripts; each module keeps its own tests under `modules/<module>/`. |
 | `contracts/` | The harness telemetry event contract, which receivers rely on, guarded against unannounced breaking changes. |
@@ -199,7 +199,7 @@ The dry run shows the next version and notes; it needs a token with push access 
 
 ### Recovery
 
-- **The run failed after the release tag and before the built tag.** Run the Release workflow again. On the same commit it publishes the built tag; after new merges it releases a new version instead. The built tag step fails with `See README → Releasing → Recovery` when the release is missing or an existing built tag holds a different tree: in the first case use the orphan-tag recovery below, in the second do not move the tag, release a new version.
+- **The run failed after the release tag and before the built tag.** Run the Release workflow again. On the same commit it publishes the built tag; after new merges it releases a new version instead. The built tag step fails with `See README → Releasing → Recovery` when the release is missing or an existing built tag holds a different tree: in the first case use the orphan-tag recovery below, in the second do not move the tag: merge a `fix:` or `feat:` change and run Release again, which releases a new version; the failed version then gets no built tag.
 - **The Pages deploy failed.** Start a new release run. Do not re-run the old job, which can reuse an old artifact; with no new commits the run redeploys the latest published release.
 - **The tag exists but the GitHub release does not.** The next run fails and prints `See README → Releasing → Recovery`. Delete the orphan tag and start a new run, which makes the same version again with proper notes:
 
