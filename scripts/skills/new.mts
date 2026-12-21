@@ -1,11 +1,12 @@
-// Scaffolds skills/<name>/SKILL.md from template/SKILL.md and adds the matching marketplace
-// entry, a port of Python's skills.new. Errors go to stdout as `error: …`, like the reference.
-import { existsSync, mkdirSync } from 'node:fs';
+// Scaffolds modules/<module>/skills/<name>/SKILL.md from template/SKILL.md and adds the matching
+// marketplace entry, a port of Python's skills.new. Errors go to stdout as `error: …`, like the
+// reference, and every check runs before anything is written.
+import { mkdirSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { asciiJson } from './pyformat.mts';
-import { checkName } from './validate.mts';
+import { checkName, moduleNames, skillDirs, skillFolder } from './validate.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
 const MAX_DESCRIPTION = 1024;
@@ -29,6 +30,18 @@ function checkDescription(description: string, errors: string[]): void {
   }
 }
 
+/** An empty or unknown module is an error that lists the modules there are. */
+function checkModule(root: string, module: string, errors: string[]): void {
+  const modules = moduleNames(root);
+  if (!modules.includes(module)) errors.push(`--module must name one of: ${modules.join(', ')}`);
+}
+
+/** A skill of the same name in any module, including the target one, is an existing skill. */
+function checkExisting(root: string, name: string, errors: string[]): void {
+  const existing = skillDirs(root).find((skill) => skill.name === name);
+  if (existing !== undefined) errors.push(`${skillFolder(existing.module, name)} already exists`);
+}
+
 /** Appends the plugin entry, sorts by name, and writes the marketplace with a trailing newline. */
 async function addPlugin(root: string, entry: MarketEntry): Promise<void> {
   const path = join(root, MARKET_REL);
@@ -39,28 +52,31 @@ async function addPlugin(root: string, entry: MarketEntry): Promise<void> {
   await writeFile(path, `${JSON.stringify(market, null, 2)}\n`, 'utf8');
 }
 
-/** Scaffolds a skill folder and its marketplace entry, returning 1 on any validation error. */
+/** Scaffolds a skill folder in a module and its marketplace entry, returning 1 on any validation error. */
 export async function newSkill(
   name: string,
   description: string,
   category: string,
   root: string,
+  module: string,
   log: (line: string) => void = console.log,
 ): Promise<number> {
   const errors: string[] = [];
   checkName(name, 'name', errors);
   checkDescription(description, errors);
-  const target = join(root, 'skills', name);
-  if (existsSync(target)) errors.push(`skills/${name} already exists`);
+  checkModule(root, module, errors);
+  checkExisting(root, name, errors);
   if (errors.length > 0) {
     for (const error of errors) log(`error: ${error}`);
     return 1;
   }
 
+  const rel = skillFolder(module, name);
+  const target = join(root, rel);
   const template = await readFile(join(root, 'template', 'SKILL.md'), 'utf8');
   mkdirSync(target, { recursive: true });
   await writeFile(join(target, 'SKILL.md'), renderTemplate(template, name, description), 'utf8');
-  await addPlugin(root, { name, source: `./skills/${name}`, description, category });
-  log(`Created skills/${name}/SKILL.md and added it to ${MARKET_REL}`);
+  await addPlugin(root, { name, source: `./${rel}`, description, category });
+  log(`Created ${rel}/SKILL.md and added it to ${MARKET_REL}`);
   return 0;
 }

@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,7 +56,7 @@ function marketplace(descriptions: Record<string, string>): string {
     .sort()
     .map((name) => ({
       name,
-      source: `./skills/${name}`,
+      source: `./modules/demo/skills/${name}`,
       description: descriptions[name],
       category: 'development',
     }));
@@ -76,7 +77,7 @@ async function fixtureRepo(): Promise<TempRepo> {
   });
   cpSync(join(ROOT, '.githooks'), join(repo.dir, '.githooks'), { recursive: true });
   chmodSync(join(repo.dir, '.githooks', 'commit-msg'), 0o755);
-  await repo.write('skills/demo-skill/SKILL.md', skillMd('demo-skill'));
+  await repo.write('modules/demo/skills/demo-skill/SKILL.md', skillMd('demo-skill'));
   await repo.write('.claude-plugin/marketplace.json', marketplace({ 'demo-skill': 'demo-skill test skill.' }));
   repo.git('add', '-A');
   repo.git('commit', '-q', '-m', 'chore: fixture');
@@ -380,6 +381,33 @@ test('build-pages writes the catalog through the CLI', async () => {
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
+});
+
+test('new scaffolds into a module through the CLI and validate accepts it', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  cpSync(join(ROOT, 'template'), join(repo.dir, 'template'), { recursive: true });
+  // validate needs the yaml package; the link reuses this checkout's install.
+  symlinkSync(join(ROOT, 'node_modules'), join(repo.dir, 'node_modules'), 'dir');
+  const script = join(repo.dir, 'scripts', 'skills.mts');
+
+  const missing = await runNode(script, ['new', 'my-skill', 'Use when testing.'], { cwd: repo.dir });
+  assert.equal(missing.code, 1);
+  assert.equal(missing.stdout, 'error: --module must name one of: demo\n');
+  assert.ok(!existsSync(join(repo.dir, 'modules', 'demo', 'skills', 'my-skill')));
+
+  const created = await runNode(script, ['new', 'my-skill', 'Use when testing.', '--module', 'demo'], {
+    cwd: repo.dir,
+  });
+  assert.equal(created.code, 0, created.stdout + created.stderr);
+  assert.ok(existsSync(join(repo.dir, 'modules', 'demo', 'skills', 'my-skill', 'SKILL.md')));
+  const market = JSON.parse(readFileSync(join(repo.dir, '.claude-plugin', 'marketplace.json'), 'utf8'));
+  const entry = market.plugins.find((plugin: { name: string }) => plugin.name === 'my-skill');
+  assert.equal(entry.source, './modules/demo/skills/my-skill');
+
+  const validate = await runNode(script, ['validate'], { cwd: repo.dir });
+  assert.equal(validate.code, 0, validate.stdout + validate.stderr);
+  assert.match(validate.stdout, /2 skill\(s\), 0 error\(s\)/);
 });
 
 // -- no dependencies ---------------------------------------------------------------------------

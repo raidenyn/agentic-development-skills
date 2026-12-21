@@ -1,13 +1,14 @@
-// Validates skills/<name>/SKILL.md and .claude-plugin/marketplace.json, a port of Python's
-// skills.validate. Skill folders are found with statSync, so a symlinked folder is followed.
+// Validates modules/<module>/skills/<name>/SKILL.md and .claude-plugin/marketplace.json, a port of
+// Python's skills.validate. Skill folders are found with statSync, so a symlinked folder is followed.
 import { readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { readFrontmatter } from './frontmatter.mts';
 import { isMapping, pyStr } from './pyformat.mts';
+import type { SkillDir } from './validate.types.mts';
 
-const SKILLS_REL = 'skills';
+const MODULES_REL = 'modules';
 const MARKET_REL = '.claude-plugin/marketplace.json';
 
 export const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*\n?$/;
@@ -114,11 +115,16 @@ function checkFrontmatter(
   }
 }
 
+/** The repo-relative folder of a skill, as messages and marketplace sources name it. */
+export function skillFolder(module: string, name: string): string {
+  return `${MODULES_REL}/${module}/skills/${name}`;
+}
+
 /** Checks one skill folder, returning true when it counts towards the summary. */
-async function checkSkill(root: string, dirName: string, report: Report): Promise<boolean> {
-  const rel = `${SKILLS_REL}/${dirName}`;
+async function checkSkill(skill: SkillDir, report: Report): Promise<boolean> {
+  const rel = skillFolder(skill.module, skill.name);
   const where = `${rel}/SKILL.md`;
-  const skillMd = join(root, SKILLS_REL, dirName, 'SKILL.md');
+  const skillMd = join(skill.dir, 'SKILL.md');
   if (!isFile(skillMd)) {
     report.errors.push(`${rel}: missing SKILL.md`);
     return false;
@@ -128,25 +134,49 @@ async function checkSkill(root: string, dirName: string, report: Report): Promis
     report.errors.push(`${where}: ${frontmatter.error}`);
     return false;
   }
-  checkFrontmatter(frontmatter.data, dirName, where, frontmatter.text, report);
+  checkFrontmatter(frontmatter.data, skill.name, where, frontmatter.text, report);
   return true;
 }
 
-/** The skills/ entries that are directories, sorted; a symlinked folder counts. */
-function skillDirs(root: string): string[] {
-  const dir = join(root, SKILLS_REL);
+/** The entries of dir that are directories, sorted; a symlinked folder counts. */
+function subdirs(dir: string): string[] {
   if (!isDirectory(dir)) return [];
   return readdirSync(dir)
     .filter((name) => isDirectory(join(dir, name)))
     .sort();
 }
 
-async function collectSkills(root: string, report: Report): Promise<Set<string>> {
-  const names = new Set<string>();
-  for (const dirName of skillDirs(root)) {
-    if (await checkSkill(root, dirName, report)) names.add(dirName);
+/** The module folder names under modules/, sorted. */
+export function moduleNames(root: string): string[] {
+  return subdirs(join(root, MODULES_REL));
+}
+
+/** Every skill folder at modules/<module>/skills/<name>, sorted by module, then name. */
+export function skillDirs(root: string): SkillDir[] {
+  return moduleNames(root).flatMap((module) => {
+    const skills = join(root, MODULES_REL, module, 'skills');
+    return subdirs(skills).map((name) => ({ module, name, dir: join(skills, name) }));
+  });
+}
+
+/** Reports every skill name found in more than one module, naming each path. */
+function checkDuplicates(skills: SkillDir[], errors: string[]): void {
+  const paths = new Map<string, string[]>();
+  for (const { module, name } of skills) paths.set(name, [...(paths.get(name) ?? []), skillFolder(module, name)]);
+  for (const [name, found] of paths) {
+    if (found.length > 1) errors.push(`skill '${name}' is in two modules: ${found.join(' and ')}`);
   }
-  return names;
+}
+
+/** Checks every skill folder; returns each counted skill's name mapped to its first module. */
+async function collectSkills(root: string, report: Report): Promise<Map<string, string>> {
+  const modules = new Map<string, string>();
+  const skills = skillDirs(root);
+  for (const skill of skills) {
+    if ((await checkSkill(skill, report)) && !modules.has(skill.name)) modules.set(skill.name, skill.module);
+  }
+  checkDuplicates(skills, report.errors);
+  return modules;
 }
 
 async function readMarketplace(root: string, errors: string[]): Promise<any> {
@@ -161,7 +191,7 @@ async function readMarketplace(root: string, errors: string[]): Promise<any> {
 function checkEntry(
   entry: MarketEntry,
   index: number,
-  skillNames: Set<string>,
+  skills: Map<string, string>,
   listed: Set<string>,
   errors: string[],
 ): void {
@@ -169,12 +199,15 @@ function checkEntry(
   const where = `${MARKET_REL} plugins[${index}]`;
   checkName(name, where, errors);
   if (typeof name === 'string') listed.add(name);
-  const expected = `./skills/${pyStr(name)}`;
-  if (entry.source !== expected) {
-    errors.push(`${where}: source must be '${expected}', found '${pyStr(entry.source)}'`);
-  }
-  if (!(typeof name === 'string' && skillNames.has(name))) {
-    errors.push(`${where}: no skill directory ${SKILLS_REL}/${pyStr(name)}/`);
+  const module = typeof name === 'string' ? skills.get(name) : undefined;
+  if (module === undefined) {
+    // With no folder there is no module to name, so the source cannot be checked.
+    errors.push(`${where}: no skill directory ${MODULES_REL}/*/skills/${pyStr(name)}/`);
+  } else {
+    const expected = `./${skillFolder(module, name as string)}`;
+    if (entry.source !== expected) {
+      errors.push(`${where}: source must be '${expected}', found '${pyStr(entry.source)}'`);
+    }
   }
   if (!truthy(entry.description)) errors.push(`${where}: description is required`);
   if (Object.hasOwn(entry, 'version')) {
@@ -182,7 +215,7 @@ function checkEntry(
   }
 }
 
-function checkMarketplace(market: any, skillNames: Set<string>, errors: string[]): void {
+function checkMarketplace(market: any, skills: Map<string, string>, errors: string[]): void {
   const entries: MarketEntry[] = market?.plugins ?? [];
   const counts = new Map<unknown, number>();
   const listed = new Set<string>();
@@ -190,15 +223,15 @@ function checkMarketplace(market: any, skillNames: Set<string>, errors: string[]
     // Python keys the count by the raw value, so null and the string "None" stay apart.
     const key = entry.name ?? null;
     counts.set(key, (counts.get(key) ?? 0) + 1);
-    checkEntry(entry, index, skillNames, listed, errors);
+    checkEntry(entry, index, skills, listed, errors);
   });
   for (const [name, count] of counts) {
     if (count > 1) errors.push(`${MARKET_REL}: plugin '${pyStr(name)}' is listed ${count} times`);
   }
-  const unlisted = [...skillNames].filter((name) => !listed.has(name)).sort();
+  const unlisted = [...skills.keys()].filter((name) => !listed.has(name)).sort();
   for (const name of unlisted) {
     errors.push(
-      `${SKILLS_REL}/${name}/: not listed in ${MARKET_REL} (add an entry, or create skills with: node scripts/skills.mts new)`,
+      `${skillFolder(skills.get(name)!, name)}/: not listed in ${MARKET_REL} (add an entry, or create skills with: node scripts/skills.mts new)`,
     );
   }
 }
@@ -206,11 +239,11 @@ function checkMarketplace(market: any, skillNames: Set<string>, errors: string[]
 /** Validates root, logging warnings, then errors, then the summary; returns 1 on any error. */
 export async function validate(root: string, log: (line: string) => void = console.log): Promise<number> {
   const report: Report = { errors: [], warnings: [] };
-  const skillNames = await collectSkills(root, report);
+  const skills = await collectSkills(root, report);
   const market = await readMarketplace(root, report.errors);
-  checkMarketplace(market, skillNames, report.errors);
+  checkMarketplace(market, skills, report.errors);
   for (const warning of report.warnings) log(`warning: ${warning}`);
   for (const error of report.errors) log(`error: ${error}`);
-  log(`${skillNames.size} skill(s), ${report.errors.length} error(s), ${report.warnings.length} warning(s)`);
+  log(`${skills.size} skill(s), ${report.errors.length} error(s), ${report.warnings.length} warning(s)`);
   return report.errors.length > 0 ? 1 : 0;
 }

@@ -1,14 +1,39 @@
 // A minimal skills repository for the validate and build-pages suites, ported from Python's
-// make_repo. Every skill gets one sorted marketplace entry with the same test description.
+// make_repo. A key `name` puts the skill in the module DEFAULT_MODULE, a key `module/name` in that
+// module; every skill gets one marketplace entry, sorted by name, with the same test description.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+
+/** The module a skill key without a `module/` prefix goes into; makeRepo always creates it. */
+export const DEFAULT_MODULE = 'demo';
+
+type SkillKey = { module: string; name: string };
+
+/** Splits a makeRepo key into its module and skill name. */
+function splitKey(key: string): SkillKey {
+  const cut = key.indexOf('/');
+  return cut === -1 ? { module: DEFAULT_MODULE, name: key } : { module: key.slice(0, cut), name: key.slice(cut + 1) };
+}
+
+/** The repo-relative folder of a skill: modules/<module>/skills/<name>. */
+export function skillRel(name: string, module: string = DEFAULT_MODULE): string {
+  return `modules/${module}/skills/${name}`;
+}
+
+/** Python's list.sort(key=lambda p: p["name"]): code-unit order. */
+function byName(left: SkillKey, right: SkillKey): number {
+  if (left.name < right.name) return -1;
+  return left.name > right.name ? 1 : 0;
+}
 
 /** Writes a skills repo under dir and returns its root. */
 export async function makeRepo(dir: string, skills: Record<string, Record<string, string>>): Promise<string> {
   const root = join(dir, 'repo');
-  for (const [name, files] of Object.entries(skills)) {
+  await mkdir(join(root, 'modules', DEFAULT_MODULE), { recursive: true });
+  for (const [key, files] of Object.entries(skills)) {
+    const { module, name } = splitKey(key);
     for (const [filename, content] of Object.entries(files)) {
-      const path = join(root, 'skills', name, filename);
+      const path = join(root, skillRel(name, module), filename);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, content, 'utf8');
     }
@@ -17,10 +42,11 @@ export async function makeRepo(dir: string, skills: Record<string, Record<string
     name: 'test-marketplace',
     owner: { name: 'Test' },
     plugins: Object.keys(skills)
-      .sort()
-      .map((name) => ({
+      .map(splitKey)
+      .sort(byName)
+      .map(({ module, name }) => ({
         name,
-        source: `./skills/${name}`,
+        source: `./${skillRel(name, module)}`,
         description: `${name} test skill.`,
         category: 'development',
       })),
