@@ -7,7 +7,7 @@ Why installed users get only published releases: the versioned OpenCode catalog 
 ## Requirements
 
 ### Requirement: Release stamp in the OpenCode catalog
-`build-pages --version X` SHALL write `X` into the frontmatter `metadata` of every `opencode/<name>/SKILL.md`, under the key `agentic-development-skills-release`, as a double-quoted string, and the file SHALL otherwise equal `skills/<name>/SKILL.md` byte for byte. Every other published file SHALL stay a byte-for-byte copy, and the build SHALL NOT modify any file under `skills/`.
+`build-pages --version X` SHALL write `X` into the frontmatter `metadata` of every `opencode/<name>/SKILL.md`, under the key `agentic-development-skills-release`, as a double-quoted string, and the file SHALL otherwise equal `modules/<module>/skills/<name>/SKILL.md` byte for byte. Every other published file SHALL stay a byte-for-byte copy, and the build SHALL NOT modify any file under `modules/`.
 
 #### Scenario: Other files
 - **WHEN** a skill has `references/guide.md` and `assets/tool.mjs`
@@ -44,10 +44,10 @@ With no `metadata` key, the build SHALL add a `metadata:` block holding only the
 - **THEN** `build-pages` exits non-zero and names the skill, because the runtime reader cannot reliably find that header
 
 ### Requirement: OpenCode URL catalog
-`build-pages` SHALL write `opencode/index.json` as `{"skills":[{"name","version","files"}]}`. It SHALL include one entry for every skill, with `version` set to the release version and `files` listing every file under `skills/<name>/` (relative POSIX paths, sorted, no dotfiles, no `__pycache__`). It SHALL also copy those files to `opencode/<name>/<file>`, byte for byte, except the release stamp in `SKILL.md` (Requirement: Release stamp in the OpenCode catalog). Symlinks SHALL make the build fail.
+`build-pages` SHALL write `opencode/index.json` as `{"skills":[{"name","version","files"}]}`. It SHALL find skills under `modules/*/skills/*` and include one entry for every skill, with `version` set to the release version and `files` listing every file under `modules/<module>/skills/<name>/` (relative POSIX paths, sorted, no dotfiles, no `__pycache__`). It SHALL also copy those files to the flat folder `opencode/<name>/<file>`, without the module in the path, byte for byte, except the release stamp in `SKILL.md` (Requirement: Release stamp in the OpenCode catalog). Symlinks SHALL make the build fail.
 
 #### Scenario: Catalog content
-- **WHEN** `build-pages --version 0.2.0 --out DIR` runs on a repo with skill `harness-audit`
+- **WHEN** `build-pages --version 0.2.0 --out DIR` runs on a repo with skill `harness-audit` in `modules/onboarding/skills/harness-audit/`
 - **THEN** `DIR/opencode/index.json` lists `harness-audit` with version `0.2.0` and `files` including `SKILL.md`, and every listed file exists under `DIR/opencode/harness-audit/`
 
 #### Scenario: OpenCode update
@@ -59,11 +59,15 @@ With no `metadata` key, the build SHALL add a `metadata:` block holding only the
 - **THEN** `build-pages` exits non-zero
 
 ### Requirement: Claude Code URL marketplace pinned to the release tag
-`build-pages` SHALL write `claude/marketplace.json` with the same `name`, `owner` and `description` as `.claude-plugin/marketplace.json`. In every plugin entry, `version` SHALL be the release version, and `source` SHALL be `{"source":"git-subdir","url":"https://github.com/<slug>.git","path":"skills/<name>","ref":"v<version>"}`. The committed `.claude-plugin/marketplace.json` SHALL keep relative sources and no `version`.
+`build-pages` SHALL write `claude/marketplace.json` with the same `name`, `owner` and `description` as `.claude-plugin/marketplace.json`. In every plugin entry, `version` SHALL be the release version, and `source` SHALL be `{"source":"git-subdir","url":"https://github.com/<slug>.git","path":"modules/<module>/skills/<name>","ref":"v<version>"}`. The committed `.claude-plugin/marketplace.json` SHALL keep relative sources of the form `./modules/<module>/skills/<name>` and no `version`.
 
 #### Scenario: Generated entry
 - **WHEN** `build-pages --version 0.2.0` runs
-- **THEN** the `harness-audit` entry has `version` `0.2.0`, and its source is `git-subdir` with an HTTPS URL, path `skills/harness-audit` and ref `v0.2.0`
+- **THEN** the `harness-audit` entry has `version` `0.2.0`, and its source is `git-subdir` with an HTTPS URL, path `modules/onboarding/skills/harness-audit` and ref `v0.2.0`
+
+#### Scenario: Committed entry
+- **WHEN** `.claude-plugin/marketplace.json` is read
+- **THEN** the `harness-audit` entry has `source` `./modules/onboarding/skills/harness-audit` and no `version`
 
 #### Scenario: Claude update on release
 - **WHEN** Claude Code has the URL marketplace with `autoUpdate: true`, and a new release changes `version`
@@ -75,13 +79,13 @@ With no `metadata` key, the build SHALL add a `metadata:` block holding only the
 
 ### Requirement: Catalog build consistency checks
 `build-pages` SHALL exit non-zero, without writing a usable catalog, when:
-- a skill folder has no marketplace entry;
+- a skill folder under `modules/*/skills/` has no marketplace entry;
 - a marketplace entry has no skill folder;
 - a skill has no `SKILL.md`;
 - the output directory is not empty.
 
 #### Scenario: Unlisted skill
-- **WHEN** `skills/new-skill/` exists but isn't in `.claude-plugin/marketplace.json`
+- **WHEN** `modules/planning/skills/new-skill/` exists but isn't in `.claude-plugin/marketplace.json`
 - **THEN** `build-pages` exits non-zero and names the skill
 
 #### Scenario: Output directory not empty

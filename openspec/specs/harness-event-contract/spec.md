@@ -115,18 +115,18 @@ cannot be read the comparison SHALL be skipped with a note on stderr.
 The check SHALL run in `pnpm run check`, in PR CI, and in every full run of `node scripts/verify.mts`
 (turn end or ticked task, and so before a push, which needs a passing verify run) whose changed paths
 select it. An edit run of `node scripts/verify.mts` SHALL NOT run the check; an edit of a file under
-`contracts/harness-events/` SHALL still run `src/shared/lib/harness-contract.test.mts`.
+`contracts/harness-events/` SHALL still run `tests/unit/harness-contract.test.mts`.
 
 #### Scenario: Contract file edited
 
 - **WHEN** the verify command runs for an edit of `contracts/harness-events/contract.json`
-- **THEN** its planned checks include `src/shared/lib/harness-contract.test.mts` and do not include
+- **THEN** its planned checks include `tests/unit/harness-contract.test.mts` and do not include
   `node scripts/harness-contract.mts check`
 
 #### Scenario: Guard or contract test edited
 
 - **WHEN** the verify command runs for an edit of `scripts/harness-contract.mts` or
-  `tests/integrations/verify-gate/contract.test.mts`
+  `modules/verify-gate/tests/integration/contract.test.mts`
 - **THEN** its planned checks do not include `node scripts/harness-contract.mts check`
 
 #### Scenario: Full run after a guard change

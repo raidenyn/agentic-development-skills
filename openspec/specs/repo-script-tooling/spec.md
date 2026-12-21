@@ -6,7 +6,7 @@ The `skills.mts` and `pages-release.mts` command contract, the commit tools with
 ## Requirements
 
 ### Requirement: Skill tooling CLI
-`node scripts/skills.mts` SHALL provide the subcommands `validate`, `new <name> <description> [--category CATEGORY]`, `check-commit-msg [PATH] [--text TITLE]`, `install-hooks [--force]` and `build-pages --version X.Y.Z --out DIR`, with the same checks, messages, output files and exit codes as `scripts/skills.py`, except that `check-commit-msg` runs the copied commit validator (capability `commit-validation`), which checks a multi-line `--text` as a header and a body instead of as one header, and fails with `error: .agents/harness.json: <problem>` on an invalid `commits` section. The category defaults to `development`. The Pages slug comes from `GITHUB_REPOSITORY`, and falls back to `raidenyn/agentic-development-skills`.
+`node scripts/skills.mts` SHALL provide the subcommands `validate`, `new <name> <description> --module <module> [--category CATEGORY]`, `check-commit-msg [PATH] [--text TITLE]`, `install-hooks [--force]` and `build-pages --version X.Y.Z --out DIR`, with the same checks, messages, output files and exit codes as `scripts/skills.py`, except for three things. `check-commit-msg` runs the copied commit validator (capability `commit-validation`), which checks a multi-line `--text` as a header and a body instead of as one header, and fails with `error: .agents/harness.json: <problem>` on an invalid `commits` section. `validate` reads every skill folder at `modules/*/skills/*`, names each file by its path from the repository root (`modules/<module>/skills/<name>/...`), and expects each marketplace entry's `source` to be `./modules/<module>/skills/<name>`. `new` MUST be given `--module`, which names an existing folder under `modules/`; it creates the skill in `modules/<module>/skills/<name>/` and adds a marketplace entry whose `source` is `./modules/<module>/skills/<name>`. The category defaults to `development`. The Pages slug comes from `GITHUB_REPOSITORY`, and falls back to `raidenyn/agentic-development-skills`.
 
 #### Scenario: Validate this repository
 - **WHEN** `node scripts/skills.mts validate` runs on this repository
@@ -14,7 +14,7 @@ The `skills.mts` and `pages-release.mts` command contract, the commit tools with
 
 #### Scenario: A broken skill
 - **WHEN** a SKILL.md frontmatter `name` does not match its folder
-- **THEN** `validate` prints `error: skills/<dir>/SKILL.md: name '<name>' must match its directory '<dir>'` and exits 1
+- **THEN** `validate` prints `error: modules/<module>/skills/<dir>/SKILL.md: name '<name>' must match its directory '<dir>'` and exits 1
 
 #### Scenario: Frontmatter is YAML 1.1
 - **WHEN** a frontmatter value is an unquoted `yes`, `y` or `1e3`
@@ -63,6 +63,26 @@ The `skills.mts` and `pages-release.mts` command contract, the commit tools with
 #### Scenario: Lengths count code points
 - **WHEN** a PR title has 92 code points, some of them emoji
 - **THEN** `check-commit-msg --text` accepts it when the header rule matches
+
+#### Scenario: A marketplace source with the old path
+- **WHEN** the marketplace entry of the skill in `modules/planning/skills/feature-rfc/` has the `source` `./skills/feature-rfc`
+- **THEN** `validate` reports that the source must be `./modules/planning/skills/feature-rfc` and exits 1
+
+#### Scenario: One skill name in two modules
+- **WHEN** `modules/planning/skills/x/` and `modules/execution/skills/x/` both exist
+- **THEN** `validate` reports the duplicate name with both paths and exits 1
+
+#### Scenario: Scaffold into a module
+- **WHEN** `node scripts/skills.mts new my-skill "Use when …" --module planning` runs
+- **THEN** it creates `modules/planning/skills/my-skill/SKILL.md`, adds a marketplace entry with the `source` `./modules/planning/skills/my-skill`, and exits 0
+
+#### Scenario: Scaffold without a module
+- **WHEN** `node scripts/skills.mts new my-skill "Use when …"` runs without `--module`
+- **THEN** it exits non-zero, lists the existing modules, and creates no folder and no marketplace entry
+
+#### Scenario: Scaffold into an unknown module
+- **WHEN** `node scripts/skills.mts new my-skill "Use when …" --module nope` runs and `modules/nope/` does not exist
+- **THEN** it exits non-zero, lists the existing modules, and creates no folder and no marketplace entry
 
 ### Requirement: Commit tooling runs without dependencies
 `check-commit-msg` and `install-hooks` SHALL run when `node_modules` is absent. `check-commit-msg` SHALL load the copied validator `.agents/harness/commits/cli.mjs`, found from its own location in `scripts/skills/` with no git call, only when that subcommand runs, and pass the validator's exit code through: a path becomes `lint --file <path>` and `--text <title>` becomes `lint --title <title>`. Its own check for exactly one of PATH and `--text` SHALL print `error: pass exactly one of PATH or --text` and exit 1. When the copy is missing it SHALL print `error: .agents/harness/commits/cli.mjs is missing; run pnpm run harness:update` and exit 1. No other subcommand SHALL load the copy. Only the subcommands that read frontmatter SHALL load `yaml`. When `yaml` cannot be loaded, those subcommands MUST exit 1 with `yaml is required: pnpm install --frozen-lockfile`.

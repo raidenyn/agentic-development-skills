@@ -6,9 +6,9 @@ The "Onboard a board" procedure of the `project-conductor` skill prepares a GitH
 ## Requirements
 
 ### Requirement: Skill and procedure exist
-The repository SHALL contain a skill `project-conductor` at `skills/project-conductor/`. It MUST have:
+The repository SHALL contain a skill `project-conductor` at `modules/execution/skills/project-conductor/`. It MUST have:
 - a `SKILL.md` whose procedure "Onboard a board" takes a GitHub Project board URL and runs in any thread, whatever its project and first message;
-- a marketplace entry with source `./skills/project-conductor`;
+- a marketplace entry with source `./modules/execution/skills/project-conductor`;
 - a row in the README's Skills table;
 - a reference file `references/onboarding-github.md` holding the `gh` commands the procedure uses.
 

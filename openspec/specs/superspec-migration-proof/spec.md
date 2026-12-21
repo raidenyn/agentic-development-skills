@@ -56,7 +56,7 @@ After the migration, no Superspec rule's text SHALL be stated in two files among
 - **THEN** each names the commit it ran on and shows the four commands passing
 
 ### Requirement: Skill fixes proved by the run
-Every fix to `skills/superspec-setup/` in this change SHALL be listed in `run/findings.md` with the evidence from the run that proved it, and the final migration commit SHALL be made after the last fix, with the fixed skill.
+Every fix to the `superspec-setup` skill in this change SHALL be listed in `run/findings.md` with the evidence from the run that proved it, and the final migration commit SHALL be made after the last fix, with the fixed skill.
 
 #### Scenario: Fix precedes the migration commit
 - **WHEN** a reader lists the branch's commits
