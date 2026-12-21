@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -335,6 +336,19 @@ test('a path edited in the working tree during the updates is named and nothing 
   assert.match(pinned.out, /\.agents\/harness\/lock\.json/);
   assert.equal(status(root), ' M .agents/harness/lock.json');
   assert.equal(readFileSync(lock, 'utf8'), edited);
+  assertCleanedUp(root, pinned);
+});
+
+test('a file that cannot be written during the copy is named with how to restore the tree', async (t) => {
+  const root = await fixture();
+  const lock = join(root, '.agents', 'harness', 'lock.json');
+  const pinned = runPin(t, root, '0.2.0', (tool) => {
+    if (tool === 'hook-runtime') chmodSync(lock, 0o444);
+  });
+  chmodSync(lock, 0o644);
+  assert.equal(pinned.code, 1, pinned.out);
+  assert.match(pinned.out, /\.agents\/harness\/lock\.json/);
+  assert.match(pinned.out, /git checkout -- \.agents\/harness/);
   assertCleanedUp(root, pinned);
 });
 

@@ -241,19 +241,32 @@ function requireUnchanged(ctx: Ctx, list: Change[]): void {
   }
 }
 
+/** Copies or deletes one path of the stage's result in the working tree. */
+function copyOne(ctx: Ctx, change: Change): void {
+  const target = join(ctx.root, change.path);
+  if (change.deleted) {
+    rmSync(target, { force: true });
+    return;
+  }
+  mkdirSync(dirname(target), { recursive: true });
+  copyFileSync(join(ctx.stage, change.path), target);
+}
+
 /** Copies the stage's finished result into the working tree, path by path. */
 function apply(ctx: Ctx): void {
   const list = changes(ctx);
   requireUnmoved(ctx);
   requireUnchanged(ctx, list);
   for (const change of list) {
-    const target = join(ctx.root, change.path);
-    if (change.deleted) {
-      rmSync(target, { force: true });
-      continue;
+    try {
+      copyOne(ctx, change);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new PinError(
+        `copying ${change.path} failed (${reason}); .agents/harness may be half-written. ` +
+          'Run git checkout -- .agents/harness and remove any new untracked files there before pinning again',
+      );
     }
-    mkdirSync(dirname(target), { recursive: true });
-    copyFileSync(join(ctx.stage, change.path), target);
   }
 }
 

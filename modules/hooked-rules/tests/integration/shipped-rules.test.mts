@@ -1,8 +1,8 @@
 // Shipped rules in the installed tool (spec "Shipped rules"; design D4): a rule under the tool's own
 // `rules/` folder is read only when `.agents/harness.json` enables it by name, the installed copy's
-// lock covers it, and an unknown name is an error for `check` and the session-start report. Until the
-// build ships real rules, each test copies the built tool, adds its own rule to the copy and installs
-// from there, so the lock is taken over a tool that holds the rule.
+// lock covers it, and an unknown name is an error for `check` and the session-start report. Most tests
+// copy the built tool, add their own rules to the copy and install from there, so the lock is taken
+// over a tool that holds the rule; one case installs the real shipped set.
 import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
