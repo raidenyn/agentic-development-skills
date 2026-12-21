@@ -12,8 +12,10 @@
 //
 // --check compares every tool folder the lock lists with the same tool in the recorded release's built
 // tag and fails on each file that differs, is missing or is extra, on a recorded tag that is absent or
-// points at another commit, and on a missing record unless --allow-unpinned is given. --status prints
-// the record, the newest release that has both tags and how many releases are newer; it always exits 0.
+// points at another commit, and on a missing record unless --allow-unpinned is given. Like the tools'
+// own file list, it skips every file or folder whose name starts with a dot. --status prints the
+// record, the newest release that has both tags and how many releases are newer; it exits 0 whatever
+// the distance, and 1 only when git or the record cannot be read.
 //
 // Usage: node scripts/harness-pin.mts <version> | --check [--allow-unpinned] | --status
 import {
@@ -38,6 +40,7 @@ export const RECORD = '.agents/harness/release.json';
 const LOCK = '.agents/harness/lock.json';
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const FETCH = 'Run `git fetch --tags` if the release was published, or name a published release.';
+const FETCH_RECORDED = 'Run `git fetch --tags`, or pin a published release.';
 const RESTORE =
   'Restore .agents/harness from a commit where its check passes (for example `git checkout origin/main -- .agents/harness`), commit it and pin again.';
 const USAGE = 'Usage: node scripts/harness-pin.mts <version> | --check [--allow-unpinned] | --status';
@@ -152,12 +155,14 @@ function lockTools(dir: string): string[] {
   }
 }
 
+const noBuiltTool = (tag: string, tool: string): string => `${tag} holds no built ${tool} tool, which ${LOCK} lists`;
+
 /** Each tool's built folder; refuses a release that lacks a listed tool. */
 function builtTools(ctx: Ctx, built: string, tools: string[]): Map<string, string> {
   const folders = new Map<string, string>();
   for (const tool of tools) {
     const folder = findBuiltTool(built, tool, ctx.tag);
-    if (folder === null) throw new PinError(`${ctx.tag} holds no built ${tool} tool, which ${LOCK} lists`);
+    if (folder === null) throw new PinError(noBuiltTool(ctx.tag, tool));
     folders.set(tool, folder);
   }
   return folders;
@@ -312,19 +317,24 @@ function loadRecord(root: string): PinRecord | null {
 /** Refuses a recorded built tag that is absent or points at a commit other than the recorded one. */
 function requireRecordedTag(run: Run, root: string, tag: string, recorded: string): void {
   const commit = tagCommit(run, root, tag);
-  if (commit === null) throw new PinError(`There is no local tag ${tag}, which ${RECORD} names. ${FETCH}`);
+  if (commit === null) throw new PinError(`There is no local tag ${tag}, which ${RECORD} names. ${FETCH_RECORDED}`);
   if (commit === recorded) return;
   throw new PinError(
     `${tag} points at ${commit}, but ${RECORD} records ${recorded}; the built tag moved since the pin`,
   );
 }
 
-/** Every file under dir, relative to dir with / separators, sorted; none when dir is absent. */
+/**
+ * Every file under dir, relative to dir with / separators, sorted; none when dir is absent. Like the
+ * tools' listToolFiles, it skips every file or folder whose name starts with a dot.
+ */
 function filesUnder(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true, recursive: true })
     .filter((entry) => entry.isFile())
-    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep))
+    .filter((parts) => !parts.some((part) => part.startsWith('.')))
+    .map((parts) => parts.join('/'))
     .sort();
 }
 
@@ -348,7 +358,7 @@ function compareRelease(run: Run, root: string, tag: string, commit: string): st
     const built = extract(run, root, tmp, commit);
     return lockTools(root).flatMap((tool) => {
       const folder = findBuiltTool(built, tool, tag);
-      if (folder === null) return [`${tag} holds no built ${tool} tool, which ${LOCK} lists`];
+      if (folder === null) return [noBuiltTool(tag, tool)];
       const label = `.agents/harness/${tool}`;
       return compareFolders(join(root, '.agents', 'harness', tool), folder, label);
     });

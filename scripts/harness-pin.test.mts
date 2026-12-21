@@ -166,3 +166,68 @@ test('main accepts --check, --check --allow-unpinned and --status, and refuses o
     assert.match(result.out, /--check/);
   }
 });
+
+/** A repository root whose lock lists commits, installed with tool.json and dotfiles, recorded at BUILT. */
+function pinnedRoot(): string {
+  const root = newDir();
+  const tool = join(root, '.agents', 'harness', 'commits');
+  mkdirSync(join(tool, '.cache'), { recursive: true });
+  writeFileSync(join(tool, 'tool.json'), '{"name":"commits"}\n');
+  writeFileSync(join(tool, '.DS_Store'), 'x');
+  writeFileSync(join(tool, '.cache', 'state'), 'x');
+  writeFileSync(join(root, '.agents', 'harness', 'lock.json'), '{"version":1,"tools":{"commits":{}}}\n');
+  writeFileSync(join(root, RECORD), `{"release":"0.3.0","commit":"${BUILT}"}\n`);
+  return root;
+}
+
+/** Answers the tag at BUILT, and stands in for tar by writing the built commits tool with a dotfile. */
+function builtAnswer(line: string, args: string[]): Result {
+  if (line.includes('refs/tags/dist-v0.3.0')) return ok(`${BUILT}\n`);
+  if (line.includes('refs/tags/v0.3.0')) return ok(`${RELEASE}\n`);
+  if (args[0] === '-xf') {
+    const tool = join(args[3], 'skills', 'agent-harness-commits', 'assets', 'commits');
+    mkdirSync(tool, { recursive: true });
+    writeFileSync(join(tool, 'tool.json'), '{"name":"commits"}\n');
+    writeFileSync(join(tool, '.gitkeep'), '');
+  }
+  return ok();
+}
+
+function fakeBuiltRun(): { run: Run; calls: Call[] } {
+  const calls: Call[] = [];
+  const run: Run = (cmd, args) => {
+    calls.push({ cmd, args });
+    return builtAnswer([cmd, ...args].join(' '), args);
+  };
+  return { run, calls };
+}
+
+const archiveRevision = (calls: Call[]): string | undefined =>
+  calls.find((call) => call.args[0] === 'archive')?.args.at(-2);
+
+test('checkPin archives the recorded commit, not the tag name', () => {
+  const { run, calls } = fakeBuiltRun();
+  capture(() => checkPin(pinnedRoot(), false, run));
+  assert.equal(archiveRevision(calls), BUILT);
+});
+
+test('pin archives the commit the built tag resolved to, not the tag name', () => {
+  const { run, calls } = fakeBuiltRun();
+  capture(() => pin('0.3.0', newDir(), run));
+  assert.equal(archiveRevision(calls), BUILT);
+});
+
+test('checkPin skips dot entries on both sides, as the tools list their files', () => {
+  const { run } = fakeBuiltRun();
+  const result = capture(() => checkPin(pinnedRoot(), false, run));
+  assert.equal(result.code, 0, result.out);
+});
+
+test('checkPin with an absent recorded tag asks for git fetch --tags or a pin, not a version', () => {
+  const { run } = fakeRun(() => fail());
+  const result = capture(() => checkPin(pinnedRoot(), false, run));
+  assert.equal(result.code, 1);
+  assert.match(result.out, /git fetch --tags/);
+  assert.match(result.out, /pin a published release/);
+  assert.doesNotMatch(result.out, /name a published release/);
+});
