@@ -1,0 +1,51 @@
+// Generated from src/conductor/lib/pace.mts by scripts/build.mts. Do not edit.
+import { readReadmeById } from './board.mjs';
+import { boardKey } from './run-key.mjs';
+import { parseSettings } from './settings.mjs';
+
+/** The store entries of the last full pass per board: `project-conductor/pass/<canonical board URL>`, `{ at }`. */
+export const PASS_PREFIX = 'project-conductor/pass/';
+
+const MINUTE = 60_000;
+
+/** The store key of a board's last full pass. */
+export function passKey(url) {
+  return `${PASS_PREFIX}${boardKey(url)}`;
+}
+
+/** The time a pass record holds, or null when the entry is absent, failed to read or holds no valid time. */
+function passTime(value) {
+  const at = value?.at;
+  if (typeof at !== 'string') return null;
+  const time = Date.parse(at);
+  return Number.isNaN(time) ? null : time;
+}
+
+/**
+ * Why a timer tick skips the board, or null when it conducts it: the board's last full pass is less than `minutes` ago.
+ * No record, an unreadable one or one in the future conducts the board.
+ */
+export function paceReason(record, minutes, now) {
+  const last = passTime(record);
+  if (last === null || minutes === null) return null;
+  const age = now.getTime() - last;
+  if (age < 0 || age >= minutes * MINUTE) return null;
+  const ago = Math.floor(age / MINUTE);
+  return `the last full pass was ${ago} minutes ago, under reconcileMinutes ${minutes}`;
+}
+
+/**
+ * The pacing of a timer tick: the board's readme for its `reconcileMinutes` and the board's pass record. A readme whose
+ * value is invalid conducts the board, so the preflight reports the gap.
+ */
+export async function timerPace(deps, store, board) {
+  const record = await store.get(passKey(board.url));
+  if (passTime(record) === null) return null;
+  const { settings } = parseSettings(await readReadmeById(deps.gh, board.id));
+  return paceReason(record, settings.reconcileMinutes, deps.now());
+}
+
+/** Records the time of the board's full pass by the injected clock. */
+export function recordPass(deps, store, url) {
+  return store.put(passKey(url), { at: deps.now().toISOString() });
+}

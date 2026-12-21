@@ -460,6 +460,8 @@ export interface BoardResult {
   notes: string[];
   /** The failure that ended this board's part; absent when it went on. */
   failed?: string;
+  /** Why a timer tick skipped the board before any read or write: its last full pass is under `reconcileMinutes` ago. */
+  skipped?: string;
   /** Start's report, the hand tick's hint first; absent when Start was skipped. */
   start?: StartReport;
   /** The restart the hand tick's hint named, when it named one; absent otherwise. */

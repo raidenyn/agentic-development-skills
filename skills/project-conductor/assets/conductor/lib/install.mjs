@@ -21,6 +21,7 @@ const CANCEL_PREFIX = 'project-conductor/cancel/';
 const CACHE_PREFIXES = [
   KEEPER_KEY,
   'project-conductor/notice/',
+  'project-conductor/pass/',
   'project-conductor/project/',
   'project-conductor/smoke/',
   'project-conductor/webhook/',
