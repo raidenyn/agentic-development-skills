@@ -44,7 +44,7 @@ function defaultRepo(): string {
 }
 
 // A locked version must be a complete major.minor.patch number before anything is compared, so a
-// partial or malformed entry can never satisfy the 0.2.0 prerequisite.
+// partial or malformed entry can never satisfy the runtime prerequisite (MIN_RUNTIME).
 const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 const PARTS = 3;
 
