@@ -1,10 +1,10 @@
 # Shipped rules
 
-The tools ship ready-made rules, so a repository does not copy them. A repository enables the ones it
+The `hooked-rules` tool ships ready-made rules, so a repository does not copy them. A repository enables the ones it
 wants with the `rules` key of `hooked-rules` in `.agents/harness.json` (names without `.md`):
 
 ```json
-"hooked-rules": {"rules": ["commit-types", "push-verified"], "stops": ["conductor-phase-open"]}
+"hooked-rules": {"rules": ["push-verified", "conductor-run"], "stops": ["conductor-phase-open"]}
 ```
 
 A shipped rule is parsed like a repository rule, and the installed tool delivers it from its own files, so
@@ -17,7 +17,7 @@ does not ship is an error, and so is a rule that names a stop the settings do no
 |---|---|---|
 | `commit-types` | Brings the Conventional Commits form and types to the model at `openspec-apply-change` and before `git commit` or `gh pr create`/`edit` | the `commits` tool, which checks the message |
 | `push-verified` | Denies `git push` until verify passed for the current tree | the verify gate |
-| `search-first` | Points to `repo-search` before `grep`/`rg` for where/why questions | a `repo-search` command |
+| `search-first` | Points to `repo-search` before `grep`/`rg` for where/why questions, and is delivered at the planning and apply skills | a `repo-search` command |
 | `harness-read-only` | Says `.agents/harness/` is an installed release, never edited by hand | nothing |
 | `superspec-finalize` | Reminds the model to reread the apply instruction after the last task and blocks a turn end before finalize | Superspec; stop `superspec-finalize-pending` |
 | `conductor-run` | Asks for the phase hand-off before a conductor run's turn ends | the project conductor; stop `conductor-phase-open` |

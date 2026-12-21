@@ -86,12 +86,7 @@ that rule; it assumes the limit already fails the repository's verify command.
 
 The tool ships rules for common cases: `commit-types`, `push-verified`, `search-first`,
 `harness-read-only`, `superspec-finalize`, `conductor-run` and `head-review-ready`. A repository turns one
-on with the `rules` key (beside `stops`) without copying it:
-
-```json
-"hooked-rules": {"rules": ["commit-types", "push-verified"], "stops": ["conductor-phase-open"]}
-```
-
+on with the `rules` key (beside `stops`, see Config) without copying it.
 A repository file with the same file name wins. What each rule does and needs (a tool, a proof, a `stops`
 entry) is in [references/shipped-rules.md](references/shipped-rules.md); read it before enabling one.
 
@@ -408,7 +403,7 @@ the stop predicates it switches on; any other key, a duplicate entry, and a valu
 known names are errors for `install`, `update` and `check`:
 
 ```json
-"hooked-rules": {"stops": ["conductor-phase-open", "superspec-finalize-pending"]}
+"hooked-rules": {"rules": ["push-verified", "conductor-run"], "stops": ["conductor-phase-open"]}
 ```
 
 A missing `stops` key or an empty list switches no predicate on, and no turn end blocks. Switch
