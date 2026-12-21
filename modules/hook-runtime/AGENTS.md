@@ -4,4 +4,11 @@ Owns the hook runtime tool (`src/hook-runtime/`), its skill, and the shared inst
 Other modules import only the files `offers.api` lists.
 
 <!-- modules:generated -->
+- Uses: `telemetry`
+- External: none
+- Offers api: `lib/config.mts`, `lib/handler.types.mts`, `lib/install.mts`, `lib/state.mts`
+- Offers contracts: none
+- Extension points: none
+- Tools: `hook-runtime` (skill `agent-harness-hook-runtime`)
+- Specs: `agent-hook-runtime`, `harness-tool-install`
 <!-- /modules:generated -->
