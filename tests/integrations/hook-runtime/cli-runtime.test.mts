@@ -1,5 +1,5 @@
-// hook-runtime cli.mjs (design D6 install/update/check, D3 capability report), spawned against temp
-// repos, plus the capability check at session.start with a stubbed capability table.
+// hook-runtime cli.mjs (design D6 install/update/check, D3 environment requirements report), spawned
+// against temp repos, plus the requirement check at session.start with a stubbed adapter declaration.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { appendFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -15,9 +15,9 @@ import { slowClockEnv, stretchChildTimeouts } from '../../support/test-clock.mts
 stretchChildTimeouts();
 
 const lib = (f: any) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
-const { HOST_CAPABILITIES, EVENT_NEEDS, missingCapabilities } = await lib('capabilities.mjs');
-const { CLAUDE_EVENTS } = await lib('claude-adapter.mjs');
-const { createOpencodePlugin } = await lib('opencode-adapter.mjs');
+const { REQUIREMENTS, missingRequirements, requirementNotice } = await lib('requirements.mjs');
+const { ADAPTER: CLAUDE_ADAPTER, CLAUDE_EVENTS } = await lib('claude-adapter.mjs');
+const { ADAPTER: OPENCODE_ADAPTER, createOpencodePlugin } = await lib('opencode-adapter.mjs');
 const { createRuntime } = await lib('runtime.mjs');
 
 const CLI = join(ASSETS.hookRuntime, 'cli.mjs');
@@ -172,72 +172,105 @@ test('check fails on an unknown own key and names it', async () => {
   assert.match(bad.stdout + bad.stderr, /colour/);
 });
 
-test('capabilities prints both hosts and five rows each', async () => {
+test('capabilities prints the requirements and what each adapter meets, without loading handlers', async () => {
   const r = await repo();
   assert.equal((await cli(r, 'install')).code, 0);
+  // A handler that would throw on load proves the report starts no handler worker.
+  const src = join(r.dir, '.git', 'src-broken');
+  await r.write('.git/src-broken/tool.json', JSON.stringify({ name: 'broken', version: '0.1.0', handler: true }));
+  await r.write('.git/src-broken/handler.mjs', "throw new Error('loaded');\n");
+  const { installTool } = await lib('install.mjs');
+  assert.equal(installTool({ sourceDir: src, repoRoot: r.dir }).code, 0);
   const out = await installed(r, 'capabilities');
   assert.equal(out.code, 0, out.stderr);
+  assert.doesNotMatch(out.stdout + out.stderr, /loaded|broken/);
   const lines = out.stdout.split('\n');
+  const ids = REQUIREMENTS.map((q: any) => q.id);
+  assert.equal(lines[0], 'Environment requirements:');
+  assert.deepEqual(
+    lines.slice(1, 1 + ids.length).map((l) => l.trim().split(/\s+/)[0]),
+    ids,
+  );
   for (const [host, version] of [
     ['claude-code', '2.1.332'],
     ['opencode', '2.4.1'],
   ]) {
-    const at = lines.findIndex((l) => l.startsWith(host));
+    const at = lines.findIndex((l) => l.startsWith(`${host} adapter`));
     assert.ok(at >= 0, `${host} header`);
     assert.match(lines[at], new RegExp(`verified on ${version.replaceAll('.', '\\.')}`));
-    const rows = lines.slice(at + 1, at + 6);
+    const rows = lines.slice(at + 1, at + 1 + ids.length);
     assert.deepEqual(
       rows.map((l) => l.trim().split(/\s+/)[0]),
-      ['deny', 'contextAfterTool', 'blockTurnEnd', 'redeliverAfterCompact', 'perSubagentState'],
+      ids,
     );
-    for (const row of rows) assert.match(row, /supported$/);
+    for (const row of rows) assert.match(row, / met$/);
   }
-  assert.match(out.stdout, /need a missing capability: none/);
+  assert.match(out.stdout, /checked against the running adapter at session\.start/);
 });
 
-test('HOST_CAPABILITIES and EVENT_NEEDS are the verified table', () => {
-  const all = {
-    deny: true,
-    contextAfterTool: true,
-    blockTurnEnd: true,
-    redeliverAfterCompact: true,
-    perSubagentState: true,
-  };
-  assert.deepEqual(HOST_CAPABILITIES, {
-    'claude-code': { ...all, verified: '2.1.332' },
-    opencode: { ...all, verified: '2.4.1' },
-  });
-  assert.deepEqual(EVENT_NEEDS, {
-    'tool.before': 'deny',
-    'tool.after': 'contextAfterTool',
-    'turn.end': 'blockTurnEnd',
-    'session.start': 'redeliverAfterCompact',
-  });
-  assert.deepEqual(missingCapabilities('opencode', [{ name: 'h', events: ['turn.end', 'tool.before'] }]), []);
+test('the requirements are host-neutral and each adapter declares the ones it meets', () => {
+  assert.deepEqual(
+    REQUIREMENTS.map((q: any) => q.id),
+    [
+      'deny-tool-call',
+      'identify-tool-calls',
+      'context-after-tool',
+      'context-on-prompt',
+      'block-turn-end',
+      'report-compaction',
+      'context-at-session-start',
+      'redeliver-after-compaction',
+      'identify-subagents',
+      'track-background-work',
+    ],
+  );
+  for (const q of REQUIREMENTS) {
+    assert.match(q.description, /^[A-Z].+\.$/);
+    assert.doesNotMatch(q.description, /claude|opencode/i);
+  }
+  for (const [adapter, host] of [
+    [CLAUDE_ADAPTER, 'claude-code'],
+    [OPENCODE_ADAPTER, 'opencode'],
+  ]) {
+    assert.equal(adapter.host, host);
+    assert.deepEqual([...adapter.meets].sort(), REQUIREMENTS.map((q: any) => q.id).sort());
+    assert.deepEqual(missingRequirements(adapter, [{ name: 'h', events: ['turn.end', 'tool.before'] }]), []);
+  }
 });
 
-test('the capabilities check at session.start lists a capability that a handler needs and the host lacks', async () => {
-  const stub = {
-    ...HOST_CAPABILITIES,
-    opencode: { ...HOST_CAPABILITIES.opencode, blockTurnEnd: false },
-    'claude-code': { ...HOST_CAPABILITIES['claude-code'], contextAfterTool: false },
-  };
+test('missingRequirements names the handler events that need an unmet requirement', () => {
+  const adapter = { host: 'nohost', verified: '0', meets: ['deny-tool-call'] };
+  assert.deepEqual(missingRequirements(adapter, [{ name: 'b', events: ['tool.before'] }]), [
+    'b needs identify-tool-calls for tool.before, which nohost does not meet',
+    'b needs identify-subagents for tool.before, which nohost does not meet',
+  ]);
+  assert.deepEqual(missingRequirements(adapter, [{ name: 'e', events: [] }]), []);
+  assert.equal(
+    requirementNotice({ ...adapter, meets: REQUIREMENTS.map((q: any) => q.id) }, [{ name: 'x', events: ['compact'] }]),
+    null,
+  );
+});
+
+test('the requirement check at session.start lists a requirement that a handler needs and the adapter does not meet', async () => {
+  const without = (adapter: any, id: string) => ({ ...adapter, meets: adapter.meets.filter((m: string) => m !== id) });
+  const opencode = without(OPENCODE_ADAPTER, 'block-turn-end');
+  const claude = without(CLAUDE_ADAPTER, 'context-after-tool');
   const handler = { name: 'needy', events: ['turn.end', 'tool.after', 'session.start'], handle: () => null };
-  const lines = missingCapabilities('opencode', [handler], stub);
+  const lines = missingRequirements(opencode, [handler]);
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /needy needs blockTurnEnd for turn\.end, which opencode lacks/);
+  assert.match(lines[0], /needy needs block-turn-end for turn\.end, which opencode does not meet/);
 
   const r = await repo();
   const f = fakeOpencodeCtx(r.dir, { sessions: { s1: { id: 's1' } } });
   const plugin = createOpencodePlugin({
     runtimeFactory: async ({ repoRoot, host }: any) => createRuntime({ repoRoot, host, handlers: [handler] }),
-    capabilities: stub,
+    adapter: opencode,
   });
   cleanups.push(await plugin.setup(f.ctx));
   const input: any = { sessionID: 's1', system: [], messages: [] };
   await f.hooks['session.context'](input);
   assert.equal(input.system.length, 1);
-  assert.match(input.system[0].text, /needy needs blockTurnEnd for turn\.end, which opencode lacks/);
+  assert.match(input.system[0].text, /needy needs block-turn-end for turn\.end, which opencode does not meet/);
 
   // Claude Code: SessionStart gets the same line, from installed handlers.
   const r2 = await repo();
@@ -260,9 +293,9 @@ test('the capabilities check at session.start lists a capability that a handler 
     '.git/run-main.mjs',
     [
       `import { main } from ${JSON.stringify(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href)};`,
-      `const stub = ${JSON.stringify(stub)};`,
+      `const adapter = ${JSON.stringify(claude)};`,
       'const chunks = []; for await (const c of process.stdin) chunks.push(c);',
-      `const res = await main({ stdin: Buffer.concat(chunks).toString(), env: { CLAUDE_PROJECT_DIR: ${JSON.stringify(r2.dir)} }, capabilities: stub });`,
+      `const res = await main({ stdin: Buffer.concat(chunks).toString(), env: { CLAUDE_PROJECT_DIR: ${JSON.stringify(r2.dir)} }, adapter });`,
       'process.stdout.write(res.text, () => process.exit(0));',
     ].join('\n'),
   );
@@ -274,6 +307,6 @@ test('the capabilities check at session.start lists a capability that a handler 
   assert.equal(res.code, 0, res.stderr);
   assert.match(
     JSON.parse(res.stdout).hookSpecificOutput.additionalContext,
-    /needy needs contextAfterTool for tool\.after, which claude-code lacks/,
+    /needy needs context-after-tool for tool\.after, which claude-code does not meet/,
   );
 });

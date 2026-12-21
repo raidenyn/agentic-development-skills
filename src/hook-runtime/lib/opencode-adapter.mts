@@ -2,7 +2,6 @@
 // results and notice channels, D5 turn-end queue). A V2 plugin `{id, setup(ctx)}`: tool hooks
 // `execute.before`/`execute.after`, session hooks `prompt`/`context`, and the event stream. Handlers
 // are loaded once at setup and run in workers under the supervisor (runtime.mjs, supervisor.mjs).
-import { HOST_CAPABILITIES } from './capabilities.mts';
 import { readHarnessConfig } from '../../shared/lib/config.mts';
 import { errText, HOST, isId, isObject } from './opencode-event.mts';
 import { createDispatch } from './opencode-dispatch.mts';
@@ -14,12 +13,31 @@ import { createRuntime, failureNotice, loadHandlers } from './runtime.mts';
 import { createState } from './opencode-state.mts';
 import { showToplevel } from '../../shared/lib/state.mts';
 import type { DispatchResult } from '../../shared/lib/handler.types.mts';
+import type { AdapterDeclaration } from './requirements.types.mts';
 import type { Host, Hooks, HostObject, PluginOptions, PluginRuntime, Records, State } from './opencode.types.mts';
 
 export { eventDeadlines, HOST, toToolEvent } from './opencode-event.mts';
 export type { PluginOptions } from './opencode.types.mts';
 export const PLUGIN_ID = 'agent-harness-hook-runtime';
 export const DISPOSE_MS = 1000;
+
+// The environment requirements (requirements.mts) this adapter meets, live-verified on this version.
+export const ADAPTER: AdapterDeclaration = Object.freeze({
+  host: HOST,
+  verified: '2.4.1',
+  meets: Object.freeze([
+    'deny-tool-call', // throw from execute.before
+    'identify-tool-calls', // tool, args and callID; execute.after status
+    'context-after-tool', // execute.after result content
+    'context-on-prompt', // session hook prompt
+    'block-turn-end', // session.synthetic with resume on session.execution.succeeded
+    'report-compaction', // session.compaction.started
+    'context-at-session-start', // system text at the session's first context hook
+    'redeliver-after-compaction', // session.compaction.ended, then the next context hook
+    'identify-subagents', // session.get parentID
+    'track-background-work', // child sessions and their execution events
+  ]),
+});
 
 function findRepoRoot(ctx: HostObject): string {
   const dir = [ctx?.location?.directory, ctx?.directory, ctx?.worktree].find(isId) ?? process.cwd();
@@ -36,12 +54,12 @@ export function createOpencodePlugin({
   runtimeFactory = defaultRuntime,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
-  capabilities = HOST_CAPABILITIES,
+  adapter = ADAPTER,
   now = Date.now,
 }: PluginOptions = {}): { id: string; setup: (ctx: HostObject) => Promise<() => Promise<void>> } {
   return {
     id: PLUGIN_ID,
-    setup: (ctx: HostObject) => setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, now }),
+    setup: (ctx: HostObject) => setup(ctx, { runtimeFactory, setTimer, clearTimer, adapter, now }),
   };
 }
 
@@ -49,7 +67,7 @@ export function createOpencodePlugin({
 // the loaded handlers, the configuration deadlines and the injected clock.
 async function createHost(
   ctx: HostObject,
-  { runtimeFactory, setTimer, clearTimer, capabilities, now }: Required<PluginOptions>,
+  { runtimeFactory, setTimer, clearTimer, adapter, now }: Required<PluginOptions>,
 ): Promise<Host> {
   const repoRoot = findRepoRoot(ctx);
   // The folder OpenCode set this instance up for (design D2), never `ctx.worktree`, which is the
@@ -79,7 +97,7 @@ async function createHost(
     runtime,
     handlers,
     handlersLoadedAt,
-    capabilities,
+    adapter,
     deadlines,
     setTimer,
     clearTimer,

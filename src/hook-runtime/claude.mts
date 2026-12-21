@@ -2,16 +2,18 @@
 // stdin, dispatches it to the installed handlers and prints the host's hook JSON. It exits 0 on
 // every path: a hook never blocks the host on its own failure.
 import { spawn as spawnChild } from 'node:child_process';
+import { channel } from 'node:diagnostics_channel';
 import { existsSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { capabilityNotice, HOST_CAPABILITIES } from './lib/capabilities.mts';
-import { CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mts';
+import { ADAPTER, CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mts';
+import { requirementNotice } from './lib/requirements.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mts';
 import { startSender } from './lib/send-start.mts';
 import { reportSessionStart } from './lib/versions.mts';
 import type { Clock } from './lib/runtime.types.mts';
 import type { DispatchResult, EventPayload, Report } from '../shared/lib/handler.types.mts';
+import type { AdapterDeclaration } from './lib/requirements.types.mts';
 
 interface SpawnRun {
   code: number | null;
@@ -41,6 +43,10 @@ type MainState = {
 
 const HOST_MARGIN_MS = 7000; // work deadline = host deadline - 7 s (cleanup 6 s + output 1 s)
 const GIT_TIMEOUT_MS = 2000;
+// Published with {handler, phase} when a handler's tool.before call holds an armed deny, at its arm
+// and at its result. It costs nothing without a subscriber; the runtime itself never subscribes.
+export const ARM_CHANNEL_NAME = 'agent-harness:hook-runtime:arm';
+const ARM_CHANNEL = channel(ARM_CHANNEL_NAME);
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 type CleanupOpts = { cleanupDeadline?: number };
@@ -441,8 +447,8 @@ async function dispatchEvent(
       onArm: (handler, text, phase) => {
         if (text === null) delete slot.armed[handler];
         else slot.armed[handler] = text;
-        // Test-only: can only turn an already-armed call into a deny, never open one.
-        if (text !== null && opts.env.HOOK_RUNTIME_TEST_REJECT_AFTER_ARM === phase) Promise.reject(new Error('test'));
+        // An observation for diagnostics: the armed slot is set before any subscriber runs.
+        if (text !== null && ARM_CHANNEL.hasSubscribers) ARM_CHANNEL.publish({ handler, phase });
       },
     });
     return handlersLoadedAt;
@@ -463,7 +469,7 @@ async function toMainResult(
     env: NodeJS.ProcessEnv;
     now: () => number;
     cleanupDeadline: number;
-    capabilities: typeof HOST_CAPABILITIES;
+    adapter: AdapterDeclaration;
   },
 ): Promise<MainResult> {
   const merged = state.merged as DispatchResult;
@@ -479,9 +485,8 @@ async function toMainResult(
     },
     opts.env,
   );
-  // The capability check runs at session.start and adds a context line when something is missing.
-  const missing =
-    state.type === 'session.start' ? capabilityNotice(HOST, state.handlers ?? [], opts.capabilities) : null;
+  // The requirement check runs at session.start and adds a context line when something is missing.
+  const missing = state.type === 'session.start' ? requirementNotice(opts.adapter, state.handlers ?? []) : null;
   if (missing) state.merged = { ...merged, notices: [...(merged.notices ?? []), missing] };
   const result = state.merged as DispatchResult;
   const out = toOutput(opts.name, result);
@@ -536,7 +541,7 @@ async function failureResult(
   return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline, reports };
 }
 
-// main({stdin, cwd, env, spawn, now, capabilities}) -> {text, ack, release, cleanupDeadline}. `ack`
+// main({stdin, cwd, env, spawn, now, adapter}) -> {text, ack, release, cleanupDeadline}. `ack`
 // is called once `text` was written, `release` when it could not be; both are bounded by
 // cleanupDeadline.
 export async function main({
@@ -545,7 +550,7 @@ export async function main({
   env = process.env,
   spawn = defaultSpawn,
   now = Date.now,
-  capabilities = HOST_CAPABILITIES,
+  adapter = ADAPTER,
   resolved = false,
   processStart,
   hostDeadline: givenHostDeadline,
@@ -555,7 +560,7 @@ export async function main({
   env?: NodeJS.ProcessEnv;
   spawn?: Spawn;
   now?: () => number;
-  capabilities?: typeof HOST_CAPABILITIES;
+  adapter?: AdapterDeclaration;
   resolved?: boolean; // addition: CLAUDE_PROJECT_DIR is already the agent's checkout
   processStart?: number; // epoch ms of process start, from performance.timeOrigin in the script
   hostDeadline?: number; // epoch ms a delegating entry already computed
@@ -615,7 +620,7 @@ export async function main({
       env,
       now,
       cleanupDeadline,
-      capabilities,
+      adapter,
     });
   } catch (err) {
     return await failureResult(state, { err, empty, name, cleanupDeadline });

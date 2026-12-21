@@ -3,17 +3,22 @@
 // stdin, dispatches it to the installed handlers and prints the host's hook JSON. It exits 0 on
 // every path: a hook never blocks the host on its own failure.
 import { spawn as spawnChild } from 'node:child_process';
+import { channel } from 'node:diagnostics_channel';
 import { existsSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { capabilityNotice, HOST_CAPABILITIES } from './lib/capabilities.mjs';
-import { CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mjs';
+import { ADAPTER, CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mjs';
+import { requirementNotice } from './lib/requirements.mjs';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mjs';
 import { startSender } from './lib/send-start.mjs';
 import { reportSessionStart } from './lib/versions.mjs';
 
 const HOST_MARGIN_MS = 7000; // work deadline = host deadline - 7 s (cleanup 6 s + output 1 s)
 const GIT_TIMEOUT_MS = 2000;
+// Published with {handler, phase} when a handler's tool.before call holds an armed deny, at its arm
+// and at its result. It costs nothing without a subscriber; the runtime itself never subscribes.
+export const ARM_CHANNEL_NAME = 'agent-harness:hook-runtime:arm';
+const ARM_CHANNEL = channel(ARM_CHANNEL_NAME);
 const errText = (err) => (err instanceof Error ? err.message : String(err));
 
 // Every runtime main() created, kept until the process exits: a signal listener may still need its
@@ -345,8 +350,8 @@ async function dispatchEvent(state, opts) {
       onArm: (handler, text, phase) => {
         if (text === null) delete slot.armed[handler];
         else slot.armed[handler] = text;
-        // Test-only: can only turn an already-armed call into a deny, never open one.
-        if (text !== null && opts.env.HOOK_RUNTIME_TEST_REJECT_AFTER_ARM === phase) Promise.reject(new Error('test'));
+        // An observation for diagnostics: the armed slot is set before any subscriber runs.
+        if (text !== null && ARM_CHANNEL.hasSubscribers) ARM_CHANNEL.publish({ handler, phase });
       },
     });
     return handlersLoadedAt;
@@ -371,9 +376,8 @@ async function toMainResult(state, opts) {
     },
     opts.env,
   );
-  // The capability check runs at session.start and adds a context line when something is missing.
-  const missing =
-    state.type === 'session.start' ? capabilityNotice(HOST, state.handlers ?? [], opts.capabilities) : null;
+  // The requirement check runs at session.start and adds a context line when something is missing.
+  const missing = state.type === 'session.start' ? requirementNotice(opts.adapter, state.handlers ?? []) : null;
   if (missing) state.merged = { ...merged, notices: [...(merged.notices ?? []), missing] };
   const result = state.merged;
   const out = toOutput(opts.name, result);
@@ -425,7 +429,7 @@ async function failureResult(state, opts) {
   return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline, reports };
 }
 
-// main({stdin, cwd, env, spawn, now, capabilities}) -> {text, ack, release, cleanupDeadline}. `ack`
+// main({stdin, cwd, env, spawn, now, adapter}) -> {text, ack, release, cleanupDeadline}. `ack`
 // is called once `text` was written, `release` when it could not be; both are bounded by
 // cleanupDeadline.
 export async function main({
@@ -434,7 +438,7 @@ export async function main({
   env = process.env,
   spawn = defaultSpawn,
   now = Date.now,
-  capabilities = HOST_CAPABILITIES,
+  adapter = ADAPTER,
   resolved = false,
   processStart,
   hostDeadline: givenHostDeadline,
@@ -494,7 +498,7 @@ export async function main({
       env,
       now,
       cleanupDeadline,
-      capabilities,
+      adapter,
     });
   } catch (err) {
     return await failureResult(state, { err, empty, name, cleanupDeadline });

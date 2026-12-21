@@ -1,11 +1,32 @@
 ---
 name: agent-harness-hook-runtime
-description: "Use when wiring agent hooks for Claude Code and OpenCode into a repo, onboarding, updating or removing the agent harness hook runtime, writing a hook handler for it (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which hook events and capabilities a host supports. Also use when an agent harness hook failed and printed a notice, or before installing the verify gate."
+description: "Use when wiring agent hooks for Claude Code and OpenCode into a repo, onboarding, updating or removing the agent harness hook runtime, writing a hook handler for it (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice, or before installing the verify gate."
 ---
 
 # Agent harness hook runtime
 
-A small Node runtime that is copied into a repo, under `.agents/harness/hook-runtime/`, and wired to the hooks of Claude Code and OpenCode. It turns each host's hook calls into six host-neutral events and runs the installed handlers on them. The handlers never see a host API. The first handler is the verify gate (skill `agent-harness-verify-gate`).
+A small Node runtime that is copied into a repo, under `.agents/harness/hook-runtime/`, and wired to the hooks of an agent host through a host adapter. It turns the host's hook calls into six host-neutral events and runs the installed handlers on them. The handlers never see a host API. The first handler is the verify gate (skill `agent-harness-verify-gate`).
+
+## Environment requirements
+
+The runtime does not depend on a particular host. It states what it needs from the agent host it runs under, and each host adapter declares, in its own module, which of these it meets. The adapters that exist are Claude Code (`claude-code`, verified on 2.1.332) and OpenCode (`opencode`, verified on 2.4.1); both meet every requirement. A new adapter only declares its own list.
+
+| Id | What the host must do | Needed by handlers of |
+|---|---|---|
+| `deny-tool-call` | Refuse a tool call before it runs and give the model the reason. | `tool.before` |
+| `identify-tool-calls` | Name the tool, its input and one call id, the same before and after the call, and whether it succeeded. | `tool.before`, `tool.after` |
+| `context-after-tool` | Add text to the model context after a tool call. | `tool.after` |
+| `context-on-prompt` | Add text to the model context when a prompt is submitted. | `prompt` |
+| `block-turn-end` | Refuse a turn end and resume the agent with a reason. | `turn.end` |
+| `report-compaction` | Report that the context is about to be compacted. | `compact` |
+| `context-at-session-start` | Add text to the model context when a session starts. | `session.start` |
+| `redeliver-after-compaction` | Add text to the model context again right after a compaction. | `session.start` |
+| `identify-subagents` | Tell a subagent's events from its root session's and name the subagent. | every event |
+| `track-background-work` | Report the subagents and background tasks a tool call launched, which still run at a turn end, and when one finishes. | `tool.after`, `turn.end`, `prompt` |
+
+The runtime itself also needs Node 24.0.0 or newer to run its hook code, and a git checkout.
+
+`node .agents/harness/hook-runtime/cli.mjs capabilities` prints this list and, for each adapter, which requirements it meets and the host version it was verified on. It reads only the adapters' declarations and starts no handler. At `session.start` the running adapter's declaration is checked against the events of the installed handlers: each handler event that needs a requirement the adapter does not meet adds the context line `hook-runtime: <handler> needs <id> for <events>, which <host> does not meet. Do these steps by hand.`
 
 Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit and at every turn end.
 
@@ -13,7 +34,7 @@ Before starting an agent in a clone you do not trust, read its `.claude/settings
 
 - A repo should get agent hooks: install this runtime first, then the handlers (the verify gate refuses to install without it).
 - You are writing a handler and need the event, result and context shapes.
-- A hook printed `hook <name> failed on <event>: ...`, or you need to know whether a host can deny, block or re-deliver context.
+- A hook printed `hook <name> failed on <event>: ...`, or you need to know whether a host meets a requirement such as deny, block or re-deliver context.
 - A new runtime version should be brought into a repo, or the hooks should be removed.
 
 ## What it installs
@@ -142,7 +163,7 @@ On a block, the runtime calls `ack` once the host accepted it and `release` when
 
 **Deadlines.** A handler's deadline is `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5000 ms. Each event also has a work deadline that the handler deadline cannot pass:
 - On Claude Code, the host timeout is the smallest `timeout` the project's settings files give this runtime's hook entry, falling back to the mapped value when no settings file has a runtime entry (an entry without a valid timeout counts as 10 s at `PreToolUse`). The work deadline is the host timeout minus 7 s, which leaves about 23 s for the 30 s `PreToolUse`, about 3 s for the 10 s events and 1793 s for the 1800 s ones.
-- On OpenCode, the clock of a turn end starts when its queued entry starts running.
+- On OpenCode, the work deadline of an event is the largest budget among the handlers subscribed to it (each `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5000 ms), not their sum, even though the handlers run one after another; the host deadline adds 6 s for cleanup. The clock of a turn end starts when its queued entry starts running.
 
 A settings timeout lower than the mapped value shrinks the work deadline with it, which is a path that can pass a gated command: it usually denies at its proof cutoff, but at 10 s the handler can be skipped before it arms. `check` fails on a runtime entry whose timeout differs from the mapped value, naming the found and expected values.
 
@@ -151,7 +172,7 @@ A handler that would start after the work deadline is skipped and reported. Load
 **Fail open.** A throw, a rejection, a timeout or an invalid result skips that handler, and the host call proceeds. Where the event has a model channel, the model gets `hook <name> failed on <event>: <reason>.`, followed by the handler's `manual` text or `Do this step by hand.`.
 - A `tool.before` handler that armed with `failClosed` is the exception: every such failure becomes `{deny: armed text + "\n\n" + the failure line}`. `claude.mjs` also prints the armed text when its own process crashes or is killed after the arm and before it wrote output, so the command is denied rather than run.
 - On Claude Code, a `PreToolUse` failure of a handler that did not arm goes out as `additionalContext` with no permission decision, so the command still runs.
-- On Claude Code, a `Stop` or `SubagentStop` notice is a `systemMessage`, which only the user sees. `PreCompact` notices are dropped.
+- On Claude Code, a `Stop` notice is a `systemMessage`, which only the user sees. A `SubagentStop` notice is sent the same way, as `systemMessage` like a root `Stop` notice, so it reaches the user, not the model. Only a `block` reason reaches the model. `PreCompact` notices are dropped.
 - On OpenCode, a notice with no channel of its own, such as one at `tool.before` or after a failed tool call, is added to the system prompt at the session's next `context` hook.
 - The Claude Code entry always exits 0.
 
@@ -163,17 +184,22 @@ Before the supervisor takes the gate lock a handler requested for a directory (t
 
 On Claude Code, on the first SIGTERM, SIGHUP or SIGINT, if `main()` has returned a result that is not yet delivered, its `release` is awaited first, bounded at about 1 s. Then every runtime the run started is closed, including a delegated checkout's copy when that copy has `closeAll`, with a 4.5 s cleanup deadline. Then the process exits 0 by 5 s with empty stdout, and `ack` is never called. An older delegated copy without `closeAll` is cleaned up by the next run.
 
-## Capabilities
+## Adapters
 
-`node .agents/harness/hook-runtime/cli.mjs capabilities` prints this table, the host version each row was verified on, and every installed handler event that needs a capability the host lacks. The same check runs at `session.start` and adds a context line when something is missing.
+How each existing adapter meets the environment requirements:
 
-| Capability | Claude Code 2.1.332 | OpenCode 2.4.1 |
+| Requirement | Claude Code 2.1.332 | OpenCode 2.4.1 |
 |---|---|---|
-| deny before a command | `PreToolUse` `hookSpecificOutput.permissionDecision: "deny"` with `permissionDecisionReason` | throw `Error(text)` from the `execute.before` tool hook |
-| text after a tool call | `PostToolUse` `hookSpecificOutput.additionalContext` | in `execute.after` with `status: "completed"`, append `{type: "text", text}` to `input.result.content` |
-| block at turn end and continue | `Stop` or `SubagentStop` output `{decision: "block", reason}` | on `session.execution.succeeded`, `ctx.session.synthetic({sessionID, text, resume: true})` |
-| re-deliver after compaction | `SessionStart` with `source: "compact"`, `additionalContext` | on `session.compaction.ended`, mark the session; at the next `context` hook, append the text to `input.system` |
-| separate state per subagent | `agent_id` in the hook input | `ctx.session.get` returns `parentID` for a child session |
+| `deny-tool-call` | `PreToolUse` `hookSpecificOutput.permissionDecision: "deny"` with `permissionDecisionReason` | throw `Error(text)` from the `execute.before` tool hook |
+| `identify-tool-calls` | `tool_name`, `tool_input` and `tool_use_id`; `PostToolUse` or `PostToolUseFailure` | the tool, its arguments and `callID`; the `execute.after` status |
+| `context-after-tool` | `PostToolUse` `hookSpecificOutput.additionalContext` | in `execute.after` with `status: "completed"`, append `{type: "text", text}` to `input.result.content` |
+| `context-on-prompt` | `UserPromptSubmit` `additionalContext` | the session hook `prompt` |
+| `block-turn-end` | `Stop` or `SubagentStop` output `{decision: "block", reason}` | on `session.execution.succeeded`, `ctx.session.synthetic({sessionID, text, resume: true})` |
+| `report-compaction` | `PreCompact` | `session.compaction.started` |
+| `context-at-session-start` | `SessionStart` `additionalContext` | system text at the session's first `context` hook |
+| `redeliver-after-compaction` | `SessionStart` with `source: "compact"`, `additionalContext` | on `session.compaction.ended`, mark the session; at the next `context` hook, append the text to `input.system` |
+| `identify-subagents` | `agent_id` in the hook input | `ctx.session.get` returns `parentID` for a child session |
+| `track-background-work` | the `Agent` and backgrounded `Bash` results, the `Stop` payload's `background_tasks`, `<task-notification>` prompts | child sessions and their execution events |
 
 Event mapping:
 
@@ -219,7 +245,7 @@ Host behaviour to know when you write a handler:
 5. **Install handlers.** For example, run the `agent-harness-verify-gate` Onboard.
 6. **Verify live.** Start a new session on each host the repo uses, then:
    - make one edit and let one turn end;
-   - run `node .agents/harness/hook-runtime/cli.mjs capabilities`;
+   - run `node .agents/harness/hook-runtime/cli.mjs capabilities` and confirm the host's adapter meets every requirement;
    - confirm that the handlers' effects show up and that no `hook ... failed` or `was not loaded` notice appears.
    - For timings, set `AGENT_HARNESS_TRACE=1` and read `trace.jsonl`. `AGENT_HARNESS_SEND_BUDGET_MS` (a positive integer of ms that replaces the telemetry send windows) is for tests only; do not set it in a repo in use.
 

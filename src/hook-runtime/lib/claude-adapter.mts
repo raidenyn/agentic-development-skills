@@ -9,8 +9,27 @@ import type {
   HarnessEvent,
   ToolKind,
 } from '../../shared/lib/handler.types.mts';
+import type { AdapterDeclaration } from './requirements.types.mts';
 
 export const HOST = 'claude-code';
+
+// The environment requirements (requirements.mts) this adapter meets, live-verified on this version.
+export const ADAPTER: AdapterDeclaration = Object.freeze({
+  host: HOST,
+  verified: '2.1.332',
+  meets: Object.freeze([
+    'deny-tool-call', // PreToolUse permissionDecision "deny"
+    'identify-tool-calls', // tool_name, tool_input, tool_use_id; PostToolUse vs PostToolUseFailure
+    'context-after-tool', // PostToolUse additionalContext
+    'context-on-prompt', // UserPromptSubmit additionalContext
+    'block-turn-end', // Stop and SubagentStop decision "block"
+    'report-compaction', // PreCompact
+    'context-at-session-start', // SessionStart additionalContext
+    'redeliver-after-compaction', // SessionStart source "compact"
+    'identify-subagents', // agent_id
+    'track-background-work', // Agent and Bash results, Stop background_tasks, task-notification prompts
+  ]),
+});
 
 // Event -> host timeout in seconds, written by install into .claude/settings.json.
 export const CLAUDE_EVENTS: Readonly<Record<string, number>> = Object.freeze({

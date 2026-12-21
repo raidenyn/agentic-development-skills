@@ -11,6 +11,7 @@ import { fakeClock, untilPending } from '../../support/clock.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { installBoth, verifyRepo } from '../../support/verify.mts';
+import { rejectAfterArmEnv } from '../../support/reject-after-arm.mts';
 import { heldClockEnv, release, slowClockEnv } from '../../support/test-clock.mts';
 
 const { main, closeAll, onSignal } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
@@ -353,7 +354,7 @@ test('delegated crash after arming prints the deny', async () => {
   assert.equal(installTool({ sourceDir: ASSETS.hookRuntime, repoRoot: wt.dir }).code, 0);
   installHandler(wt.dir, ARMED_STUCK);
   const entry = spawnEntry(r.dir, {
-    env: { HOOK_RUNTIME_TEST_REJECT_AFTER_ARM: 'arm' },
+    env: rejectAfterArmEnv('arm', slowClockEnv()),
     payload: armedPayload(wt.dir),
   });
   const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
