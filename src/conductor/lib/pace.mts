@@ -7,12 +7,24 @@ import type { BoardRef, Deps, Store, StoreFailure } from './conductor.types.mts'
 export const PASS_PREFIX = 'project-conductor/pass/';
 
 const MINUTE = 60_000;
+/** The tick timer's period, as `conductor.mts` registers it. */
+export const TIMER_PERIOD_MS = 10 * MINUTE;
 /**
- * Half the tick timer's 10-minute period. Two ticks reach a board at different offsets from their timer (discovery,
- * the lock wait, boards conducted before it), so a pass that is due within this slack counts as due: the board is then
- * conducted at the first timer after the gap, not one period later.
+ * Half the timer period. Two ticks reach a board at different offsets from their timer (discovery, the lock wait,
+ * boards conducted before it), so a pass that is due within this slack counts as due: unless the two offsets differ by
+ * more than the slack, the board is conducted at the first timer after the gap, neither a period early nor late.
  */
-export const PACE_SLACK_MS = 5 * MINUTE;
+export const PACE_SLACK_MS = TIMER_PERIOD_MS / 2;
+
+/**
+ * The shortest age at which a timer tick conducts the board: the gap rounded up to whole timer periods, at least one,
+ * less the slack. Rounding first keeps the threshold half a period away from every timer, so no value flips between two
+ * periods, and a tick queued right behind a pass is always skipped.
+ */
+export function paceThresholdMs(minutes: number): number {
+  const periods = Math.max(1, Math.ceil((minutes * MINUTE) / TIMER_PERIOD_MS));
+  return periods * TIMER_PERIOD_MS - PACE_SLACK_MS;
+}
 
 /** The store key of a board's last full pass. */
 export function passKey(url: string): string {
@@ -28,14 +40,14 @@ function passTime(value: unknown): number | null {
 }
 
 /**
- * Why a timer tick skips the board, or null when it conducts it: the board's last full pass is less than `minutes` ago,
- * less the slack of `PACE_SLACK_MS`. No record, an unreadable one or one in the future conducts the board.
+ * Why a timer tick skips the board, or null when it conducts it: the board's last full pass is younger than
+ * `paceThresholdMs(minutes)`. No record, an unreadable one or one in the future conducts the board.
  */
 export function paceReason(record: unknown, minutes: number | null, now: Date): string | null {
   const last = passTime(record);
   if (last === null || minutes === null) return null;
   const age = now.getTime() - last;
-  if (age < 0 || age >= minutes * MINUTE - PACE_SLACK_MS) return null;
+  if (age < 0 || age >= paceThresholdMs(minutes)) return null;
   const ago = Math.floor(age / MINUTE);
   return `the last full pass was ${ago} minutes ago, under reconcileMinutes ${minutes}`;
 }

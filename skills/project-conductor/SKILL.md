@@ -52,7 +52,7 @@ These are frozen. Write them verbatim.
 
 | What | Name and value |
 |---|---|
-| Settings block | the line `<!-- project-conductor -->` in the board readme, followed by one fenced `text` block with the keys `conductor` (`held`, then `server:<environment id>`), `boardThread`, `maxParallel` (2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440: a timer tick conducts the board only once this many minutes have passed since its last full pass, at least the timer's 10 in effect; webhook and hand ticks always conduct it), `maxAttempts` (2), `model.plan`, `model.review`, `model.implement`, `model.switch` |
+| Settings block | the line `<!-- project-conductor -->` in the board readme, followed by one fenced `text` block with the keys `conductor` (`held`, then `server:<environment id>`), `boardThread`, `maxParallel` (2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440: a timer tick conducts the board only once this many minutes, rounded up to a multiple of the timer's 10, have passed since its last full pass; webhook and hand ticks always conduct it), `maxAttempts` (2), `model.plan`, `model.review`, `model.implement`, `model.switch` |
 | Board fields | "Run phase" (single select: `plan`, `implement`, `closeout`, `care`), "Attempt" (number), "Run thread" (text) |
 | Task key | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`, the first line of the issue body |
 | Server records | the workflow files and the store entry `project-conductor/keeper`, both through `cli.mjs install --project <folder>` |
