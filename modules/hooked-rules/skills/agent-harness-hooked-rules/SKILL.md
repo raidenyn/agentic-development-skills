@@ -82,6 +82,19 @@ To give a repository a notice of its function limits before code is written, use
 unchanged, the hooked-rule and path-scoped forms, and how to choose between them. Read it when creating
 that rule; it assumes the limit already fails the repository's verify command.
 
+## Shipped rules
+
+The tool ships rules for common cases: `commit-types`, `push-verified`, `search-first`,
+`harness-read-only`, `superspec-finalize`, `conductor-run` and `head-review-ready`. A repository turns one
+on with the `rules` key (beside `stops`) without copying it:
+
+```json
+"hooked-rules": {"rules": ["commit-types", "push-verified"], "stops": ["conductor-phase-open"]}
+```
+
+A repository file with the same file name wins. What each rule does and needs (a tool, a proof, a `stops`
+entry) is in [references/shipped-rules.md](references/shipped-rules.md); read it before enabling one.
+
 ## The moments
 
 A rule is delivered once it matches a moment, with one trigger per match. The stop moment is the
@@ -390,9 +403,9 @@ generated heading in the root `AGENTS.md`:
 
 ## Config
 
-The section is `hooked-rules` in `.agents/harness.json`. Its only key is `stops`, the list of stop
-predicates it switches on; any other key, a duplicate entry, and a value that is not a list of known
-predicates are errors for `install`, `update` and `check`:
+The section is `hooked-rules` in `.agents/harness.json`. Its keys are `rules` (shipped rules) and `stops`,
+the stop predicates it switches on; any other key, a duplicate entry, and a value that is not a list of
+known names are errors for `install`, `update` and `check`:
 
 ```json
 "hooked-rules": {"stops": ["conductor-phase-open", "superspec-finalize-pending"]}
