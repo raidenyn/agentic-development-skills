@@ -46,7 +46,7 @@ The tree does not pass its checks between 2.2 and 3.8; the outcomes of these tas
   - `onboarding`, target `execution`: `superspec-setup`'s `references/decision-policy.md`, marker "In a conductor run".
   Outcome: the misplaced rule passes.
 - [x] 4.3 Run `node scripts/modules.mts check --write-crossings`, fill `removedBy` of each entry with the later change that removes it (D9), and compare the list with the survey in design D5; investigate any entry the survey did not expect and remove it by fixing the cause when it is not a real crossing. Outcome: the check reports no finding of the import, skill-name, link, crossings or misplaced rules. (evidence: 27 crossings, all within the D5 survey, each with removedBy; modules check prints no import, api, skill-name, link, crossings or misplaced finding, at a355405)
-- [ ] 4.4 Run `node scripts/modules.mts map`. Outcome: `docs/modules.md` and every module's generated `AGENTS.md` block exist, and both `node scripts/modules.mts map --check` and `node scripts/modules.mts check` exit zero.
+- [x] 4.4 Run `node scripts/modules.mts map`. Outcome: `docs/modules.md` and every module's generated `AGENTS.md` block exist, and both `node scripts/modules.mts map --check` and `node scripts/modules.mts check` exit zero. (evidence: map --check and check exit 0, at cb605d5)
 - [ ] 4.5 Add `check:modules` to the `check` script of `package.json` after the build check and before the type check. Outcome: `pnpm run test:unit`, `pnpm run test:integration` and `pnpm run check` pass.
 
 ## 5. Documentation

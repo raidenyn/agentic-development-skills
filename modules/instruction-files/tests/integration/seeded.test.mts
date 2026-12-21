@@ -45,10 +45,19 @@ function pad(text: string, lines: number): string {
   return `${padded.join('\n')}\n`;
 }
 
-/** A temp repo holding the real config and CLAUDE.md with the given root file. */
+/** The nested node files the root file's node map lists, each with its `CLAUDE.md`, as this repository holds them. */
+function nodeFiles(): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const [, dir] of real(ROOT_FILE).matchAll(/^- `([^`]+)\/`/gm)) {
+    for (const name of ['AGENTS.md', 'CLAUDE.md']) files[`${dir}/${name}`] = real(`${dir}/${name}`);
+  }
+  return files;
+}
+
+/** A temp repo holding the real config, CLAUDE.md and node files with the given root file. */
 async function seed(agents: string) {
   const r = await tempRepo({
-    files: { [CONFIG]: real(CONFIG), 'CLAUDE.md': real('CLAUDE.md'), [ROOT_FILE]: agents },
+    files: { [CONFIG]: real(CONFIG), 'CLAUDE.md': real('CLAUDE.md'), ...nodeFiles(), [ROOT_FILE]: agents },
   });
   cleanups.push(r.cleanup);
   return r;

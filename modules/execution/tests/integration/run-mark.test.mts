@@ -9,6 +9,8 @@ import { fenceStartingWith, runFence } from '../support/doc-fence.mts';
 
 const REFERENCE = path.join(
   fileURLToPath(new URL('../../../..', import.meta.url)),
+  'modules',
+  'execution',
   'skills',
   'task-run',
   'references',

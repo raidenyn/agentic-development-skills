@@ -112,9 +112,20 @@ function anchors(text: string): Set<string> {
   );
 }
 
+/** A path in the published layout, where every skill is a sibling, mapped to the module that holds the skill. */
+async function inCheckout(published: string): Promise<string> {
+  const [skill, ...rest] = path.relative(SKILLS, published).split(path.sep);
+  for (const module of await readdir(path.join(ROOT, 'modules'))) {
+    const folder = path.join(ROOT, 'modules', module, 'skills', skill!);
+    const found = await stat(folder).catch(() => null);
+    if (found?.isDirectory()) return path.join(folder, ...rest);
+  }
+  return published;
+}
+
 async function assertLink(from: string, target: string): Promise<void> {
   const [file, anchor] = target.split('#');
-  const resolved = file ? path.resolve(path.dirname(from), file) : from;
+  const resolved = file ? await inCheckout(path.resolve(path.dirname(from), file)) : from;
   assert.ok((await stat(resolved)).isFile(), `${from}: ${target}`);
   if (anchor) assert.ok(anchors(await read(resolved)).has(anchor), `${from}: ${target}`);
 }
