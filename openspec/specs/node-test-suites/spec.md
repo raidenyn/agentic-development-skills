@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How this repository's Node tests are placed, typed and run: unit tests next to their source that start no outside program, integration tests under `tests/integrations/`, the commands that run them, and the rules that keep tests out of shipped files and away from the user's home folder.
+How this repository's Node tests are placed, typed and run: unit tests next to their source or in a module's `tests/unit/` that start no outside program, integration tests in a module's `tests/integration/` or, when they span modules, under `tests/integrations/`, the commands that run them, and the rules that keep tests out of shipped files and away from the user's home folder.
 
 ## Requirements
 
