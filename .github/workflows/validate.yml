@@ -76,6 +76,13 @@ jobs:
       - name: Check the commits install
         run: node .agents/harness/commits/cli.mjs check
 
+      # Both read the release tags; the checkout above fetches them with fetch-depth: 0.
+      - name: Check the installed tools against their release
+        run: node scripts/harness-pin.mts --check --allow-unpinned
+
+      - name: Report the pinned and newest release
+        run: node scripts/harness-pin.mts --status
+
       - name: Validate Claude Code marketplace manifest
         run: pnpm dlx @anthropic-ai/claude-code@2.1.330 plugin validate .
 

@@ -38,3 +38,13 @@ test('harness-node24 job downloads the build and runs test:tools without pnpm', 
   assert.match(node24, /run: node --run test:tools$/m);
   assert.doesNotMatch(node24, /pnpm/);
 });
+
+test('validate job checks the installed tools against their release, with tags fetched', () => {
+  const validate = job('validate');
+  assert.match(validate, /fetch-depth: 0$/m);
+  const install = validate.indexOf('node .agents/harness/commits/cli.mjs check');
+  const check = validate.indexOf('run: node scripts/harness-pin.mts --check --allow-unpinned');
+  const status = validate.indexOf('run: node scripts/harness-pin.mts --status');
+  assert.ok(install >= 0 && check > install, 'the pin check follows the install checks');
+  assert.ok(status > check, 'the status report follows the pin check');
+});
