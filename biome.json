@@ -11,6 +11,7 @@
       "**",
       "!dist",
       "!modules/*/skills/**/*.md",
+      "!modules/*/rules",
       "!.agents/harness",
       "!openspec",
       "!tests/**/fixtures",
