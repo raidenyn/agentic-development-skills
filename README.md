@@ -88,11 +88,11 @@ npx skills add raidenyn/agentic-development-skills --skill harness-audit
 npx skills add raidenyn/agentic-development-skills --skill harness-audit -a codex -g   # one agent, global
 ```
 
-This copies the skill from `main`; it does not follow releases and never updates itself. Run it again to pick up changes.
+This copies the skill from `main`, where a skill that ships a tool has its source but no built tool, so that skill does not work from there. It does not follow releases and never updates itself. For a skill with a tool, install from the release instead (the marketplace above, or the built tag described under Releasing).
 
 ### Manually (no auto-update)
 
-Copy `modules/<module>/skills/<name>/` into the folder your agent reads (the Skills table links each skill's folder):
+Copy the skill folder into the folder your agent reads. Skills without a tool can be copied from `modules/<module>/skills/<name>/` (the Skills table links each folder); a skill with a tool must be copied from a release's built tag, `skills/<name>/` in `dist-v<version>`, because `main` holds no built files:
 
 | Agent | Project | User |
 | --- | --- | --- |
@@ -186,7 +186,7 @@ node scripts/skills.mts install-hooks
 1. Merge your PRs to `main` and wait for the Validate workflow to pass.
 2. In GitHub, go to Actions → Release → Run workflow, on `main`.
 
-The run works out the version and notes, refuses to tag unless the skills validate and the catalogs build, then publishes the GitHub release and deploys that release's catalogs to GitHub Pages. Runs never overlap; if `main` moved while a run was starting, it skips the release, so start a new run.
+The run works out the version and notes, refuses to tag unless the skills validate and the catalogs build, then publishes the GitHub release. It then pushes `dist-v<version>`, a commit on no branch that holds the complete built skills under `skills/<name>/`, and deploys that release's catalogs to GitHub Pages. The built skills are never committed to `main`: the built tag is how a release carries them. The generated Claude Code marketplace installs each plugin from that tag, and Pages checks that every tag it names exists before it uploads, so tool skills are installed from a release and never from `main`. The built tag is made only when the release tag's commit has a published GitHub release, and an existing tag is never moved. Runs never overlap; if `main` moved while a run was starting, it skips the release, so start a new run.
 
 ### Previewing locally
 
@@ -199,6 +199,7 @@ The dry run shows the next version and notes; it needs a token with push access 
 
 ### Recovery
 
+- **The run failed after the release tag and before the built tag.** Run the Release workflow again. On the same commit it publishes the built tag; after new merges it releases a new version instead. The built tag step fails with `See README → Releasing → Recovery` when the release is missing or an existing built tag holds a different tree: in the first case use the orphan-tag recovery below, in the second do not move the tag, release a new version.
 - **The Pages deploy failed.** Start a new release run. Do not re-run the old job, which can reuse an old artifact; with no new commits the run redeploys the latest published release.
 - **The tag exists but the GitHub release does not.** The next run fails and prints `See README → Releasing → Recovery`. Delete the orphan tag and start a new run, which makes the same version again with proper notes:
 
