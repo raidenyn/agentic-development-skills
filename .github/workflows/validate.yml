@@ -29,9 +29,9 @@ jobs:
       - name: Validate SKILL.md frontmatter and marketplace entries
         run: node scripts/skills.mts validate
 
-      # The skill assets are built from modules/*/src/; a stale or hand-edited asset fails here.
-      - name: Check the build output is current
-        run: pnpm run build:check
+      # The skills and their tools are built into dist/ from modules/*/src/; a build error fails here.
+      - name: Build the skills
+        run: pnpm run build
 
       - name: Type-check
         run: pnpm run typecheck
@@ -79,15 +79,45 @@ jobs:
       - name: Validate Claude Code marketplace manifest
         run: pnpm dlx @anthropic-ai/claude-code@2.1.330 plugin validate .
 
-  # The copied harness tools require Node 24.0.0; run their tests on that floor. No install: they have
+  # Build once; the Node 24 job tests the built skills without installing or building anything.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the skills
+        run: pnpm run build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-skills
+          path: dist/skills
+          if-no-files-found: error
+
+  # The built harness tools require Node 24.0.0; run their tests on that floor. No install: they have
   # no dependencies. The globs are quoted so node expands them, since 24.0 does not expand a bare
   # directory. NODE_OPTIONS covers grandchildren started through `sh -c` and fs.globSync's own warning.
   harness-node24:
+    needs: build
     runs-on: ubuntu-latest
     env:
       NODE_OPTIONS: --disable-warning=ExperimentalWarning
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-skills
+          path: dist/skills
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
