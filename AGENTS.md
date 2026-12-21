@@ -15,6 +15,7 @@ For any where/why/which question, run `repo-search -- "<the words the code uses>
 - `modules/superspec-guards/` — Guards the Superspec workflow in an agent session: the OpenSpec stop reminder and the writable-child guard.
 - `modules/planning/` — Turns a feature into an RFC, milestones and PR-sized tasks, and publishes those tasks to a tracker.
 - `modules/execution/` — Runs board tasks unattended: the project conductor, its tool and the task-run protocol around OpenSpec.
+- `modules/skill-authoring/` — Creates skills from a template and checks skill folders against the Agent Skills conventions, in any repository.
 - `modules/onboarding/` — Audits a repository's agent harness and sets up Superspec, so it may name and install every other module.
 
 ## Conventions
@@ -37,8 +38,7 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 ## Node code
 
 - **Shipped tools** are strict TypeScript in `modules/<module>/src/<tool>/`; a module offers shared code in its `api/`, and each tool's entry in `module.json` lists the `api/` files copied into it. `pnpm run build` writes the committed `.mjs` under `modules/<module>/skills/<skill>/assets/<tool>/`. Never edit `modules/*/skills/*/assets/` or `.agents/harness/` by hand.
-- After changing a tool: bump `version` in `modules/<module>/src/<tool>/tool.json` once per pull request; `pnpm run build` writes it to `dist/`, and `.agents/harness/` changes only with a release pin.
-- Source uses erasable syntax only. Put type-only declarations in `*.types.mts` or inside a type; a comment above a type ships orphaned.
+- After changing a tool: bump `version` in `modules/<module>/src/<tool>/tool.json` once per pull request; `pnpm run build` writes it to `dist/`, and `.agents/harness/` changes only with a release pin. Source uses erasable syntax only. Put type-only declarations in `*.types.mts` or inside a type; a comment above a type ships orphaned.
 - **Repo scripts** are `.mts` in `scripts/`, run by Node 26 without a build. Unit tests are `*.test.mts` next to their source (a module's `src/` and `api/`, `scripts/`, `tests/support/`) or in a module's `tests/unit/`; they start no outside program (the `--import` preload blocks it) and run with `pnpm run test:unit`. Integration tests live in `modules/<module>/tests/integration/`, or in `tests/integrations/` when they span modules, and run with `pnpm run test:integration`. Every test is a strict `.mts`; the shipped tools' tests use only Node built-ins and run on Node 24.0.0 in CI.
 - Tests never assert on wall-clock time: inject the clock (`tests/support/clock.mts`), or, for a spawned hook no test can hand one, preload `tests/support/test-clock.mts`; a per-test timeout or `until` is a hang guard only.
 - Biome lints and formats; `noNonNullAssertion` is off because `!` keeps the typed build byte-identical, and `noExplicitAny` is off because `any` marks host and JSON boundaries on purpose (strict `tsc` still rejects implicit `any`). Use `any` only there. Biome fails a function over a cognitive complexity of 15 or 80 lines; a file with a higher limit under `overrides` in `biome.json` is legacy, and its limit only goes down; an override is at most 20, and there is no length override.

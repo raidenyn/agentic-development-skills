@@ -1,0 +1,20 @@
+{
+  "name": "skill-authoring",
+  "description": "Creates skills from a template and checks skill folders against the Agent Skills conventions, in any repository.",
+  "layer": "checks",
+  "uses": [],
+  "external": [],
+  "offers": {
+    "api": ["lib/conventions.mts", "lib/conventions.types.mts", "lib/template.mts"],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": ["skill-authoring"],
+  "tools": {
+    "skill-authoring": {
+      "skill": "skill-authoring",
+      "copy": ["skill-authoring/api/lib/conventions.mts", "skill-authoring/api/lib/template.mts"]
+    }
+  },
+  "misplaced": []
+}

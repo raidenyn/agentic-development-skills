@@ -187,7 +187,7 @@ Runs board tasks unattended: the project conductor, its tool and the task-run pr
 Audits a repository's agent harness and sets up Superspec, so it may name and install every other module.
 
 - Layer: onboarding
-- Uses: `telemetry`, `hook-runtime`, `verify-gate`, `hooked-rules`, `commits`, `instruction-files`, `superspec-guards`, `planning`, `execution`
+- Uses: `telemetry`, `hook-runtime`, `verify-gate`, `hooked-rules`, `commits`, `instruction-files`, `superspec-guards`, `planning`, `execution`, `skill-authoring`
 - External: none
 - Offers api: none
 - Offers contracts: none
@@ -199,8 +199,24 @@ Audits a repository's agent harness and sets up Superspec, so it may name and in
   - `modules/onboarding/skills/superspec-setup/references/decision-policy.md` (the part marked `In a conductor run`) belongs to `execution`: The decision rows for a conductor run, which execution owns.
 - Known crossings: 0
 
+## skill-authoring
+
+Creates skills from a template and checks skill folders against the Agent Skills conventions, in any repository.
+
+- Layer: checks
+- Uses: none
+- External: none
+- Offers api: `lib/conventions.mts`, `lib/conventions.types.mts`, `lib/template.mts`
+- Offers contracts: none
+- Extension points: none
+- Skills: `skill-authoring`
+- Tools: `skill-authoring` (skill `skill-authoring`)
+- Specs: `skill-authoring`
+- Misplaced: none
+- Known crossings: 0
+
 ## Repo group
 
-- Specs: `code-quality-checks`, `harness-source-build`, `node-package-management`, `node-test-suites`, `repo-script-tooling`, `skill-distribution-catalogs`, `skill-release-pipeline`, `commit-message-convention`, `board-ready-sync`, `unattended-run-setup`, `superspec-ship-proof`, `superspec-migration-proof`, `module-structure`, `module-boundary-checks`
+- Specs: `code-quality-checks`, `harness-source-build`, `node-package-management`, `node-test-suites`, `repo-script-tooling`, `skill-distribution-catalogs`, `skill-release-pipeline`, `commit-message-convention`, `board-ready-sync`, `unattended-run-setup`, `superspec-ship-proof`, `superspec-migration-proof`, `module-structure`, `module-boundary-checks`, `harness-release-pin`
 
 The features each module implements are listed in [features.md](features.md).

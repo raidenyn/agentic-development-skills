@@ -23,6 +23,7 @@ The skills cover three jobs: keeping a coding agent inside a repository's rules 
 | [`task-publishing`](modules/planning/skills/task-publishing/SKILL.md) | Puts the planned tasks on a tracker (a GitHub Project) and keeps the tracker in step with the plan. |
 | [`project-conductor`](modules/execution/skills/project-conductor/SKILL.md) | Lets a GitHub Project board run itself: Ready tasks are started, watched, restarted when stuck and settled when merged, while the owner keeps control from the board. |
 | [`task-run`](modules/execution/skills/task-run/SKILL.md) | What a task thread must do inside a conductor run so the conductor can follow it: report each step, ask the owner instead of guessing, and deliver one pull request per task. |
+| [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md) | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, and check a skills folder against those conventions in any repository. |
 | [`superspec-setup`](modules/onboarding/skills/superspec-setup/SKILL.md) | Gives a repository spec-driven development with OpenSpec and the Superspec schema, and keeps that setup current with its upstream. |
 
 What each skill does step by step is in its `SKILL.md`; what the repository implements, and how, is in [docs/features.md](docs/features.md).
