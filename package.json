@@ -14,6 +14,7 @@
     "format": "biome check --write src scripts tests",
     "test": "pnpm run test:unit && pnpm run test:integration",
     "check": "pnpm run build:check && pnpm run typecheck && pnpm run lint && pnpm test && pnpm run contract:check",
+    "check:modules": "node scripts/modules.mts check",
     "contract:check": "node scripts/harness-contract.mts check",
     "harness:update": "pnpm run build && node skills/agent-harness-hook-runtime/assets/hook-runtime/cli.mjs update && node skills/agent-harness-verify-gate/assets/verify-gate/cli.mjs update && node skills/agent-harness-hooked-rules/assets/hooked-rules/cli.mjs update && node skills/agent-harness-instruction-files/assets/instruction-files/cli.mjs update && node skills/agent-harness-commits/assets/commits/cli.mjs update",
     "test:unit": "node scripts/unit-tests.mts \"src/**/*.test.mts\" \"scripts/**/*.test.mts\" \"tests/support/**/*.test.mts\"",
