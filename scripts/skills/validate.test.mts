@@ -140,7 +140,7 @@ test('description missing', async () => {
 });
 
 test('a 1025 code point description with an emoji is too long', async () => {
-  const description = `${'a'.repeat(1024)}😀`;
+  const description = `Use when ${'a'.repeat(1015)}😀`;
   const repo = await make({ a: { 'SKILL.md': skill(['name: a', `description: ${description}`]) } });
   assert.deepEqual(await run(repo), {
     code: 1,
@@ -148,6 +148,14 @@ test('a 1025 code point description with an emoji is too long', async () => {
       'error: skills/a/SKILL.md: description is 1025 characters (max 1024)',
       '1 skill(s), 1 error(s), 0 warning(s)',
     ],
+  });
+});
+
+test('a description that does not start with "Use when" is reported', async () => {
+  const repo = await make({ a: { 'SKILL.md': skill(['name: a', 'description: Validates things.']) } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: ['error: skills/a/SKILL.md: description must start with "Use when"', '1 skill(s), 1 error(s), 0 warning(s)'],
   });
 });
 
@@ -224,6 +232,20 @@ test('an unreadable marketplace reports the prefix and continues', async () => {
     'error: skills/a/: not listed in .claude-plugin/marketplace.json (add an entry, or create skills with: node scripts/skills.mts new)',
     '1 skill(s), 2 error(s), 0 warning(s)',
   ]);
+});
+
+test('a version in a marketplace entry is reported', async () => {
+  const repo = await make({ a: validSkill('a') });
+  await writeMarketplace(repo, [
+    { name: 'a', source: './skills/a', description: 'a test skill.', category: 'development', version: '1.0.0' },
+  ]);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: .claude-plugin/marketplace.json plugins[0]: remove 'version'; release versions exist only in the generated Pages marketplace",
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
 });
 
 test('a wrong source path is reported', async () => {

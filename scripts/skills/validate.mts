@@ -75,6 +75,7 @@ function checkDescription(desc: unknown, where: string, errors: string[]): void 
   if (desc.includes('<') || desc.includes('>')) {
     errors.push(`${where}: description must not contain '<' or '>'`);
   }
+  if (!desc.startsWith('Use when')) errors.push(`${where}: description must start with "Use when"`);
 }
 
 function checkMetadata(meta: unknown, where: string, errors: string[]): void {
@@ -176,6 +177,9 @@ function checkEntry(
     errors.push(`${where}: no skill directory ${SKILLS_REL}/${pyStr(name)}/`);
   }
   if (!truthy(entry.description)) errors.push(`${where}: description is required`);
+  if (Object.hasOwn(entry, 'version')) {
+    errors.push(`${where}: remove 'version'; release versions exist only in the generated Pages marketplace`);
+  }
 }
 
 function checkMarketplace(market: any, skillNames: Set<string>, errors: string[]): void {
