@@ -1,4 +1,5 @@
-// Builds the shipped harness tools: src/<tool>/*.mts → skills/<skill>/assets/<tool>/*.mjs.
+// Builds the shipped harness tools: modules/<module>/src/<tool>/*.mts → modules/<module>/skills/<skill>/assets/<tool>/*.mjs,
+// with the tools listed in each modules/<module>/module.json.
 // Each module is type-stripped, has its relative .mts specifiers rewritten to .mjs, is formatted
 // with Biome and gets a "generated" header. The output is committed; `--check` fails when it
 // differs from a fresh build. See openspec/changes/archive/2026-11-25-add-typescript-build-system/design.md (D2, D3).
@@ -10,13 +11,17 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, st
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadModules } from './modules/manifest.mts';
+import type { ModuleSet } from './modules/manifest.types.mts';
 
-export interface ToolEntry {
+/** One tool of one module: where its source is, which api/ files it copies and where it is emitted. */
+export interface ToolPlan {
+  module: string;
+  tool: string;
   skill: string;
-  shared: string[];
-}
-export interface Manifest {
-  tools: Record<string, ToolEntry>;
+  copy: string[];
+  sourceDir: string;
+  assetsDir: string;
 }
 export type ProblemKind = 'differs' | 'missing' | 'stale';
 // path is relative to root, with POSIX separators.
@@ -32,7 +37,9 @@ export class BuildError extends Error {}
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_BIOME = join(REPO, 'node_modules', '.bin', 'biome');
-const SHARED = 'shared';
+const MODULES = 'modules';
+const API = /^modules\/([^/]+)\/api\/(.+)$/;
+const TOOL_SRC = /^modules\/([^/]+)\/src\/([^/]+)\/(.+)$/;
 const RELATIVE = /^\.\.?\//;
 
 const header = (sourcePath: string) => `// Generated from ${sourcePath} by scripts/build.mts. Do not edit.\n`;
@@ -50,39 +57,48 @@ function relativeSpecifier(fromDir: string, target: string): string {
   return rel.startsWith('.') ? rel : `./${rel}`;
 }
 
+// Where a source file sits inside its tool's output: a tool file at its path under the tool folder,
+// a copied api/ file at its path under api/.
+function outRel(sourcePath: string): string {
+  const tool = TOOL_SRC.exec(sourcePath);
+  if (tool) return tool[3]!;
+  return API.exec(sourcePath)?.[2] ?? sourcePath;
+}
+
+// The output path inside the tool of an import's target, or null when the target is not emitted into it.
+function emittedRel(target: string, sourcePath: string, spec: string, copied: readonly string[]): string | null {
+  const tool = TOOL_SRC.exec(sourcePath);
+  const api = API.exec(target);
+  if (api) {
+    const key = `${api[1]}/api/${api[2]}`;
+    if (tool && !copied.includes(key)) {
+      throw new BuildError(`${sourcePath} imports ${spec}, but its tool does not list ${key} in copy`);
+    }
+    return api[2]!;
+  }
+  const own = tool ? `${MODULES}/${tool[1]}/src/${tool[2]}/` : null;
+  return own && target.startsWith(own) ? target.slice(own.length) : null;
+}
+
 /**
- * Rewrites relative specifiers ending in .mts to .mjs, and a shared file's real path to the copy
- * emitted into the same tool. Throws BuildError on a shared import the tool does not list, or on a
- * relative dynamic import that is not a string literal.
+ * Rewrites relative specifiers ending in .mts to .mjs, and an api/ file's real path to the copy emitted
+ * into the same tool (`copied` holds `<module>/api/<rel>` paths). Throws BuildError on an api/ import the
+ * tool does not copy, or on a relative dynamic import that is not a string literal.
  */
-export function rewriteSpecifiers(js: string, sourcePath: string, shared: readonly string[] = []): string {
+export function rewriteSpecifiers(js: string, sourcePath: string, copied: readonly string[] = []): string {
   const template = TEMPLATE_IMPORT.exec(js);
   if (template) {
     throw new BuildError(
       `${sourcePath}: dynamic import of a template literal (\`${template[1]}\`) cannot be rewritten; use a string literal`,
     );
   }
-  const local = sourcePath.startsWith('src/') ? sourcePath.slice('src/'.length) : sourcePath;
-  const slash = local.indexOf('/');
-  const dir = slash === -1 ? local : local.slice(0, slash);
-  const own = slash === -1 ? '' : local.slice(slash + 1);
+  const fromDir = posix.dirname(outRel(sourcePath));
   const sourceDir = posix.dirname(sourcePath);
   return js.replace(SPECIFIER, (whole, lead: string, quote: string, spec: string) => {
     if (!RELATIVE.test(spec) || !spec.endsWith('.mts')) return whole;
-    const target = posix.normalize(posix.join(sourceDir, spec));
-    if (target.startsWith(`src/${SHARED}/`)) {
-      const rel = target.slice(`src/${SHARED}/`.length);
-      if (dir !== SHARED && !shared.includes(rel)) {
-        throw new BuildError(`${sourcePath} imports ${spec}, but its tool does not list ${rel} as shared`);
-      }
-      const from = posix.dirname(own);
-      return `${lead}${quote}${relativeSpecifier(from, rel).slice(0, -4)}.mjs${quote}`;
-    }
-    if (dir !== SHARED && target.startsWith(`src/${dir}/`)) {
-      const rel = target.slice(`src/${dir}/`.length);
-      return `${lead}${quote}${relativeSpecifier(posix.dirname(own), rel).slice(0, -4)}.mjs${quote}`;
-    }
-    return `${lead}${quote}${spec.slice(0, -4)}.mjs${quote}`;
+    const rel = emittedRel(posix.normalize(posix.join(sourceDir, spec)), sourcePath, spec, copied);
+    const out = rel === null ? spec : relativeSpecifier(fromDir, rel);
+    return `${lead}${quote}${out.slice(0, -4)}.mjs${quote}`;
   });
 }
 
@@ -184,30 +200,78 @@ export function emitModule(
   sourcePath: string,
   biomeBin: string,
   biomeConfigDir: string,
-  shared: readonly string[] = [],
+  copied: readonly string[] = [],
 ): string {
   const lf = source.replace(/\r\n/g, '\n');
-  const js = rewriteSpecifiers(dropTypeOnlyLines(lf, strip(lf, sourcePath)), sourcePath, shared);
+  const js = rewriteSpecifiers(dropTypeOnlyLines(lf, strip(lf, sourcePath)), sourcePath, copied);
   return header(sourcePath) + cachedFormat(js, sourcePath, biomeBin, biomeConfigDir);
 }
 
-function readManifest(root: string): Manifest {
-  const path = join(root, 'src', 'build.json');
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(path, 'utf8'));
-  } catch (err) {
-    throw new BuildError(`cannot read src/build.json: ${errText(err)}`);
+/** The module and every module it reaches through `uses`. */
+export function reachable(set: ModuleSet, from: string): Set<string> {
+  const seen = new Set<string>();
+  const queue = [from];
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    queue.push(...(set.modules.get(name)?.uses ?? []));
   }
-  if (!isObject(value) || !isObject(value.tools)) throw new BuildError('src/build.json: expected {"tools": {...}}');
-  for (const [name, entry] of Object.entries(value.tools)) {
-    if (!isObject(entry) || typeof entry.skill !== 'string' || !Array.isArray(entry.shared)) {
-      throw new BuildError(`src/build.json: tool ${name} needs "skill" (string) and "shared" (array)`);
+  return seen;
+}
+
+const isDir = (path: string) => existsSync(path) && statSync(path).isDirectory();
+
+// Every folder under modules/<module>/src/ must be a tool of that module's manifest.
+function checkToolFolders(root: string, set: ModuleSet, module: string): void {
+  const src = join(root, MODULES, module, 'src');
+  if (!isDir(src)) return;
+  const tools = set.modules.get(module)!.tools;
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    if (entry.isDirectory() && !entry.name.startsWith('.') && !(entry.name in tools)) {
+      throw new BuildError(`${MODULES}/${module}/src/${entry.name} is not listed in ${MODULES}/${module}/module.json`);
     }
-    if (!entry.shared.every((s) => typeof s === 'string'))
-      throw new BuildError(`src/build.json: ${name}.shared must hold strings`);
   }
-  return value as unknown as Manifest;
+}
+
+// Each copied file comes from a module the tool's module reaches, and exists.
+function checkCopy(root: string, set: ModuleSet, module: string, tool: string, copy: string[]): void {
+  const reached = reachable(set, module);
+  for (const entry of copy) {
+    const from = /^([^/]+)\/api\/.+$/.exec(entry)?.[1];
+    if (from === undefined || !reached.has(from)) {
+      throw new BuildError(`${tool} lists ${entry}, but ${module} does not reach ${from ?? entry} through uses`);
+    }
+    if (!existsSync(join(root, MODULES, entry))) {
+      throw new BuildError(`${tool} lists ${entry}, but ${MODULES}/${entry} does not exist`);
+    }
+  }
+}
+
+function toolPlan(root: string, set: ModuleSet, module: string, tool: string): ToolPlan {
+  const entry = set.modules.get(module)!.tools[tool]!;
+  const sourceDir = `${MODULES}/${module}/src/${tool}`;
+  if (!isDir(join(root, sourceDir))) throw new BuildError(`${sourceDir} not found`);
+  if (!existsSync(join(root, MODULES, module, 'skills', entry.skill, 'SKILL.md'))) {
+    throw new BuildError(`tool ${tool} names skill ${entry.skill}, which ${MODULES}/${module}/skills/ does not hold`);
+  }
+  checkCopy(root, set, module, tool, entry.copy);
+  const assetsDir = `${MODULES}/${module}/skills/${entry.skill}/assets/${tool}`;
+  return { module, tool, skill: entry.skill, copy: [...entry.copy], sourceDir, assetsDir };
+}
+
+/** Every tool of every module, from the manifests. Throws BuildError on an invalid manifest or tool entry. */
+export function readTools(root: string): ToolPlan[] {
+  const set = loadModules(root);
+  const bad = set.findings.find((f) => f.file.endsWith('module.json'));
+  if (bad) throw new BuildError(`${bad.file}: invalid manifest (${bad.target})`);
+  const plans: ToolPlan[] = [];
+  for (const module of [...set.modules.keys()].sort()) {
+    checkToolFolders(root, set, module);
+    for (const tool of Object.keys(set.modules.get(module)!.tools).sort())
+      plans.push(toolPlan(root, set, module, tool));
+  }
+  return plans;
 }
 
 // Files under dir, as sorted POSIX paths relative to dir. Dotfiles are skipped.
@@ -225,7 +289,6 @@ function listFiles(dir: string): string[] {
   return out.sort();
 }
 
-const assetsDir = (skill: string, tool: string) => posix.join('skills', skill, 'assets', tool);
 // Only .mts modules are emitted and only .json data is copied: any other file (a .ts, a hand-written
 // .mjs, a declaration file) would ship unchecked, so it is an error. *.types.mts is never emitted.
 export function buildable(rel: string, source: string): boolean {
@@ -234,7 +297,9 @@ export function buildable(rel: string, source: string): boolean {
   if (rel.endsWith('.test.mts')) return false;
   if (rel.endsWith('.mts') && !rel.endsWith('.d.mts')) return true;
   if (rel.endsWith('.json')) return true;
-  throw new BuildError(`${source}: only .mts modules and .json data can be built; rename it or move it out of src/`);
+  throw new BuildError(
+    `${source}: only .mts modules and .json data can be built; rename it or move it out of the tool`,
+  );
 }
 
 const outName = (rel: string) => (rel.endsWith('.mts') ? `${rel.slice(0, -4)}.mjs` : rel);
@@ -261,93 +326,63 @@ function checkSpecifiers(tool: string, dir: string, files: Map<string, { text: s
   }
 }
 
-// Every directory under src/ must be shared/ or a tool in the manifest.
-function checkToolFolders(srcDir: string, manifest: Manifest): void {
-  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
-    if (
-      entry.isDirectory() &&
-      entry.name !== SHARED &&
-      !entry.name.startsWith('.') &&
-      !(entry.name in manifest.tools)
-    ) {
-      throw new BuildError(`src/${entry.name} is not listed in src/build.json`);
-    }
-  }
-}
-
 // output path relative to the tool's assets folder -> source path relative to root
-function toolSources(root: string, tool: string, entry: ToolEntry): Map<string, string> {
-  const srcDir = join(root, 'src');
-  const toolDir = join(srcDir, tool);
-  if (!existsSync(toolDir) || !statSync(toolDir).isDirectory()) throw new BuildError(`src/${tool} not found`);
-
+function toolSources(root: string, plan: ToolPlan): Map<string, string> {
   const sources = new Map<string, string>();
   const add = (rel: string, source: string) => {
     const out = outName(rel);
     if (sources.has(out)) {
       throw new BuildError(
-        `${posix.join(assetsDir(entry.skill, tool), out)} would be written from both ${sources.get(out)} and ${source}`,
+        `${posix.join(plan.assetsDir, out)} would be written from both ${sources.get(out)} and ${source}`,
       );
     }
     sources.set(out, source);
   };
-  for (const rel of listFiles(toolDir)) {
-    const source = posix.join('src', tool, rel);
+  for (const rel of listFiles(join(root, plan.sourceDir))) {
+    const source = posix.join(plan.sourceDir, rel);
     if (buildable(rel, source)) add(rel, source);
   }
-  for (const rel of [...entry.shared].sort()) {
-    if (!existsSync(join(srcDir, SHARED, rel)))
-      throw new BuildError(`${tool} lists shared ${rel}, but src/shared/${rel} does not exist`);
-    const source = posix.join('src', SHARED, rel);
+  for (const entry of [...plan.copy].sort()) {
+    const rel = entry.slice(entry.indexOf('/api/') + '/api/'.length);
+    const source = posix.join(MODULES, entry);
     if (buildable(rel, source)) add(rel, source);
   }
   return sources;
 }
 
-// Emits one tool's sources into the plan, then checks every specifier against what it emitted.
+// Emits one tool's sources into the output map, then checks every specifier against what it emitted.
 function emitTool(
-  plan: Map<string, Buffer>,
+  out: Map<string, Buffer>,
   root: string,
-  tool: string,
-  entry: ToolEntry,
-  sources: Map<string, string>,
+  plan: ToolPlan,
   biomeBin: string,
   biomeConfigDir: string,
 ): void {
   const files = new Map<string, { text: string; source: string }>();
-  for (const [out, source] of [...sources].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  for (const [rel, source] of [...toolSources(root, plan)].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const bytes = readFileSync(join(root, source));
     const text = source.endsWith('.mts')
-      ? emitModule(bytes.toString('utf8'), source, biomeBin, biomeConfigDir, entry.shared)
+      ? emitModule(bytes.toString('utf8'), source, biomeBin, biomeConfigDir, plan.copy)
       : null;
-    files.set(out, { text: text ?? '', source });
-    plan.set(posix.join(assetsDir(entry.skill, tool), out), text === null ? bytes : Buffer.from(text));
+    files.set(rel, { text: text ?? '', source });
+    out.set(posix.join(plan.assetsDir, rel), text === null ? bytes : Buffer.from(text));
   }
-  checkSpecifiers(tool, assetsDir(entry.skill, tool), files);
+  checkSpecifiers(plan.tool, plan.assetsDir, files);
 }
 
 /** Every output file of the build: path relative to root -> bytes. Throws BuildError. */
 export function planBuild(root: string, opts: BuildOptions = {}): Map<string, Buffer> {
   const biomeBin = opts.biomeBin ?? DEFAULT_BIOME;
   const biomeConfigDir = opts.biomeConfigDir ?? REPO;
-  const manifest = readManifest(root);
-  const srcDir = join(root, 'src');
-  checkToolFolders(srcDir, manifest);
-
   const plan = new Map<string, Buffer>();
-  for (const tool of Object.keys(manifest.tools).sort()) {
-    const entry = manifest.tools[tool] as ToolEntry;
-    emitTool(plan, root, tool, entry, toolSources(root, tool, entry), biomeBin, biomeConfigDir);
-  }
+  for (const tool of readTools(root)) emitTool(plan, root, tool, biomeBin, biomeConfigDir);
   return plan;
 }
 
 function existingOutputs(root: string): string[] {
-  const manifest = readManifest(root);
   const out: string[] = [];
-  for (const [tool, { skill }] of Object.entries(manifest.tools)) {
-    const dir = assetsDir(skill, tool);
-    for (const rel of listFiles(join(root, dir))) out.push(posix.join(dir, rel));
+  for (const { assetsDir } of readTools(root)) {
+    for (const rel of listFiles(join(root, assetsDir))) out.push(posix.join(assetsDir, rel));
   }
   return out.sort();
 }
@@ -387,7 +422,7 @@ export function writeBuild(root: string, opts: BuildOptions = {}): string[] {
     if (plan.has(path)) continue;
     const abs = join(root, path);
     rmSync(abs);
-    pruneEmpty(dirname(abs), join(root, 'skills'));
+    pruneEmpty(dirname(abs), join(root, MODULES));
     touched.push(path);
   }
   return touched.sort();

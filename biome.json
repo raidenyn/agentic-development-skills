@@ -9,10 +9,11 @@
     "ignoreUnknown": true,
     "includes": [
       "**",
-      "!skills/*/assets",
+      "!modules/*/skills",
       "!.agents/harness",
       "!openspec",
       "!tests/**/fixtures",
+      "!modules/*/tests/**/fixtures",
       "!pnpm-lock.yaml",
       "!node_modules"
     ]
@@ -60,7 +61,7 @@
       }
     },
     {
-      "includes": ["src/hook-runtime/lib/claude-adapter.mts"],
+      "includes": ["modules/hook-runtime/src/hook-runtime/lib/claude-adapter.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -70,7 +71,7 @@
       }
     },
     {
-      "includes": ["src/hook-runtime/lib/runtime.mts"],
+      "includes": ["modules/hook-runtime/src/hook-runtime/lib/runtime.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -80,7 +81,7 @@
       }
     },
     {
-      "includes": ["src/hook-runtime/lib/supervisor.mts"],
+      "includes": ["modules/hook-runtime/src/hook-runtime/lib/supervisor.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -90,7 +91,7 @@
       }
     },
     {
-      "includes": ["src/hooked-rules/cli.mts"],
+      "includes": ["modules/hooked-rules/src/hooked-rules/cli.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -100,7 +101,7 @@
       }
     },
     {
-      "includes": ["src/hooked-rules/lib/pointers.mts"],
+      "includes": ["modules/hooked-rules/src/hooked-rules/lib/pointers.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -110,7 +111,7 @@
       }
     },
     {
-      "includes": ["src/hooked-rules/lib/rules.mts"],
+      "includes": ["modules/hooked-rules/src/hooked-rules/lib/rules.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -120,7 +121,7 @@
       }
     },
     {
-      "includes": ["src/hooked-rules/lib/stops.mts"],
+      "includes": ["modules/hooked-rules/src/hooked-rules/lib/stops.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -130,7 +131,7 @@
       }
     },
     {
-      "includes": ["src/shared/lib/install.mts"],
+      "includes": ["modules/hook-runtime/api/lib/install.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -140,7 +141,7 @@
       }
     },
     {
-      "includes": ["src/verify-gate/handler.mts"],
+      "includes": ["modules/verify-gate/src/verify-gate/handler.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -150,7 +151,7 @@
       }
     },
     {
-      "includes": ["src/verify-gate/lib/gate.mts"],
+      "includes": ["modules/verify-gate/src/verify-gate/lib/gate.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -160,7 +161,7 @@
       }
     },
     {
-      "includes": ["src/verify-gate/lib/tree.mts"],
+      "includes": ["modules/verify-gate/src/verify-gate/lib/tree.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -170,7 +171,7 @@
       }
     },
     {
-      "includes": ["src/verify-gate/lib/triggers.mts"],
+      "includes": ["modules/verify-gate/src/verify-gate/lib/triggers.mts"],
       "linter": {
         "rules": {
           "complexity": {
