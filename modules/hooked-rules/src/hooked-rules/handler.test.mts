@@ -261,6 +261,7 @@ test('the exported stop line and text cap are the spec values', () => {
 test('nothing fits under the cap', async () => {
   const rule = {
     name: 'big.md',
+    path: '.agents/hooked-rules/big.md',
     sha256: '0'.repeat(64),
     pointer: 'see AGENTS.md',
     skills: [],

@@ -5,9 +5,13 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { STOP_PREDICATES } from './stops-config.mts';
-import type { FrontmatterParse, Pattern, Rule, RuleIssue, RuleLoad, RuleOptions } from './rules.types.mts';
+import type { FrontmatterParse, Pattern, Rule, RuleIssue, RuleLoad, RuleOptions, RuleSource } from './rules.types.mts';
 
 export const RULES_DIR = '.agents/hooked-rules';
+/** The folder of the tool's shipped rules, next to its own files. */
+export const SHIPPED_DIR = 'rules';
+// Where an installed tool's shipped rules are, as the pointer block and errors show them.
+const SHIPPED_PATH = `.agents/harness/hooked-rules/${SHIPPED_DIR}`;
 export const BODY_LIMIT = 4096;
 // The most bytes read from one rule file; a larger file is an error. A valid rule is far smaller
 // (the body cap plus its frontmatter), so the cap only bounds what a damaged file can cost.
@@ -234,8 +238,8 @@ function opsxError(name: string): RuleError {
   return new RuleError(`\`${name}\` cannot be a skill: OpenSpec 2 removed the /opsx:* commands; ${instead}`);
 }
 
-/** Parse one hooked rule file's text into a Rule, or throw RuleError. */
-export function parseRule(name: string, text: string, options: RuleOptions = {}): Rule {
+/** Parse one hooked rule file's text into a Rule shown at `path`, or throw RuleError. */
+export function parseRule(name: string, text: string, options: RuleOptions = {}, path = `${RULES_DIR}/${name}`): Rule {
   const { values, body, originalBody } = split(text);
   const pointer = values.get('pointer');
   if (pointer === undefined) throw new RuleError('`pointer` is required');
@@ -271,6 +275,7 @@ export function parseRule(name: string, text: string, options: RuleOptions = {})
   if (!ruleText(body)) throw new RuleError('the body is empty; a rule needs text to show at its moments and gates');
   return {
     name,
+    path,
     sha256: createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex'),
     pointer: pointer as string,
     skills,
@@ -326,52 +331,95 @@ function readRuleFile(path: string): Buffer {
   }
 }
 
-/** The rules of repoRoot's hooked-rules folder, sorted by name, with one error per invalid file. */
-export function loadRules(repoRoot: string, options: RuleOptions = {}): RuleLoad {
+// The entries of the repository rules folder, or the folder failure that stops the whole load. A
+// missing folder holds no rules.
+function repositoryNames(repoRoot: string): { names: string[]; failure: RuleIssue | null } {
   const directory = join(repoRoot, RULES_DIR);
+  try {
+    // A regular file where the folder belongs is a folder failure, not an empty rules set; `check`
+    // and `install` must reject it, and the handler must surface it through the fail-open notice.
+    if (!statSync(directory).isDirectory())
+      return { names: [], failure: { path: RULES_DIR, message: 'is not a directory', directory: true } };
+    return { names: readdirSync(directory), failure: null };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { names: [], failure: null };
+    return {
+      names: [],
+      failure: { path: RULES_DIR, message: `cannot be read: ${messageOf(error)}`, directory: true },
+    };
+  }
+}
+
+// The enabled shipped rules no repository file of the same name replaces.
+function shippedSources(options: RuleOptions, taken: Set<string>): RuleSource[] {
+  const { shippedDir } = options;
+  if (shippedDir === undefined) return [];
+  return (options.enabled ?? [])
+    .map((enabled) => `${enabled}.md`)
+    .filter((name) => !taken.has(name))
+    .map((name) => ({ name, file: join(shippedDir, name), path: `${SHIPPED_PATH}/${name}` }));
+}
+
+// One rule file read and parsed, or the issue that names it by its shown path.
+function loadSource(source: RuleSource, options: RuleOptions): Rule | RuleIssue {
+  const { name, path } = source;
+  // A name with a line break cannot be one pointer-block line; reject it like any invalid rule.
+  if (name.includes('\n') || name.includes('\r'))
+    return { path, message: 'its file name contains a line break, which the AGENTS.md pointer block cannot represent' };
+  try {
+    const raw = readRuleFile(source.file);
+    let text: string;
+    try {
+      text = decoder.decode(raw);
+    } catch (error) {
+      return { path, message: `is not valid UTF-8: ${messageOf(error)}` };
+    }
+    return parseRule(name, text, options, path);
+  } catch (error) {
+    if (error instanceof RuleError) return { path, message: error.message };
+    return { path, message: `cannot be read: ${messageOf(error)}` };
+  }
+}
+
+/** The `.md` files of `<toolDir>/rules` without the extension, sorted; none when the folder is missing. */
+export function shippedNames(toolDir: string): string[] {
+  try {
+    return readdirSync(join(toolDir, SHIPPED_DIR))
+      .filter((name) => name.endsWith('.md'))
+      .map((name) => name.slice(0, -'.md'.length))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** The loader options of a parsed config section and the folder of the tool that reads it. */
+export function ruleOptions(
+  config: { stops: readonly string[]; rules: readonly string[] },
+  toolDir: string,
+): RuleOptions {
+  return { stops: config.stops, shippedDir: join(toolDir, SHIPPED_DIR), enabled: config.rules };
+}
+
+/**
+ * The rules of repoRoot's hooked-rules folder merged with the enabled shipped rules, a repository
+ * file winning over a shipped rule of the same file name, sorted by name, with one error per invalid
+ * file. A failure to read the folder itself is the only error then.
+ */
+export function loadRules(repoRoot: string, options: RuleOptions = {}): RuleLoad {
+  const { names, failure } = repositoryNames(repoRoot);
+  if (failure !== null) return { rules: [], errors: [failure] };
+  const local = names.filter((name) => name.endsWith('.md'));
+  const sources: RuleSource[] = [
+    ...local.map((name) => ({ name, file: join(repoRoot, RULES_DIR, name), path: `${RULES_DIR}/${name}` })),
+    ...shippedSources(options, new Set(local)),
+  ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const rules: Rule[] = [];
   const errors: RuleIssue[] = [];
-  let names: string[];
-  try {
-    if (!statSync(directory).isDirectory()) {
-      // A regular file where the folder belongs is a folder failure, not an empty rules set; `check`
-      // and `install` must reject it, and the handler must surface it through the fail-open notice.
-      errors.push({ path: RULES_DIR, message: 'is not a directory', directory: true });
-      return { rules, errors };
-    }
-    names = readdirSync(directory);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return { rules, errors };
-    errors.push({ path: RULES_DIR, message: `cannot be read: ${messageOf(error)}`, directory: true });
-    return { rules, errors };
-  }
-  names.sort();
-  for (const name of names) {
-    if (!name.endsWith('.md')) continue;
-    const relative = `${RULES_DIR}/${name}`;
-    // A name with a line break cannot be one pointer-block line; reject it like any invalid rule.
-    if (name.includes('\n') || name.includes('\r')) {
-      errors.push({
-        path: relative,
-        message: 'its file name contains a line break, which the AGENTS.md pointer block cannot represent',
-      });
-      continue;
-    }
-    try {
-      const raw = readRuleFile(join(directory, name));
-      let text: string;
-      try {
-        text = decoder.decode(raw);
-      } catch (error) {
-        errors.push({ path: relative, message: `is not valid UTF-8: ${messageOf(error)}` });
-        continue;
-      }
-      rules.push(parseRule(name, text, options));
-    } catch (error) {
-      if (error instanceof RuleError) errors.push({ path: relative, message: error.message });
-      else errors.push({ path: relative, message: `cannot be read: ${messageOf(error)}` });
-    }
+  for (const source of sources) {
+    const loaded = loadSource(source, options);
+    if ('sha256' in loaded) rules.push(loaded);
+    else errors.push(loaded);
   }
   return { rules, errors };
 }

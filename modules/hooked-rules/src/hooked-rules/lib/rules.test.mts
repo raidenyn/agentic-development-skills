@@ -8,7 +8,18 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeRepo } from '../../../../../tests/support/temp.mts';
 
-import { parseRule, loadRules, ruleText, RuleError, RULES_DIR, BODY_LIMIT, RULE_FILE_LIMIT } from './rules.mts';
+import {
+  parseRule,
+  loadRules,
+  ruleText,
+  RuleError,
+  RULES_DIR,
+  BODY_LIMIT,
+  RULE_FILE_LIMIT,
+  SHIPPED_DIR,
+  shippedNames,
+  ruleOptions,
+} from './rules.mts';
 
 const rule = (frontmatter: any, body = 'Rule body.\n') => `---\n${frontmatter}\n---\n${body}`;
 
@@ -395,4 +406,149 @@ test('loadRules reports a file over 65536 bytes and one that is not UTF-8', asyn
 test('ruleText removes only leading and trailing blank lines', () => {
   assert.equal(ruleText('\n \nBody\n  indented  \n\n'), 'Body\n  indented  ');
   assert.equal(ruleText('\n\n'), '');
+});
+
+// ---- shipped rules (design D4) -------------------------------------------------------------------
+
+const TOOL = 'tool';
+const INSTALLED = '.agents/harness/hooked-rules/rules';
+const C_RULE = '---\npointer: "Read c"\ncommands: ["^echo c"]\n---\nRule c.\n';
+// A tool folder in the fixture with shipped `a.md` and `b.md`, plus the given repository files.
+async function shippedRepo(files: Record<string, string> = {}) {
+  return fakeRepo({
+    files: {
+      [`${TOOL}/${SHIPPED_DIR}/a.md`]: rule('pointer: "Read a"\nskills: ["a"]', 'Shipped a.\n'),
+      [`${TOOL}/${SHIPPED_DIR}/b.md`]: rule('pointer: "Read b"\nskills: ["b"]', 'Shipped b.\n'),
+      [`${TOOL}/${SHIPPED_DIR}/notes.txt`]: 'not a rule\n',
+      ...files,
+    },
+  });
+}
+const shippedOptions = (dir: string, enabled: string[], stops: string[] = []) => ({
+  stops,
+  shippedDir: join(dir, TOOL, SHIPPED_DIR),
+  enabled,
+});
+
+test('shippedNames lists the .md files of the tool rules folder, sorted, without the extension', async () => {
+  const r = await shippedRepo();
+  try {
+    assert.equal(SHIPPED_DIR, 'rules');
+    assert.deepEqual(shippedNames(join(r.dir, TOOL)), ['a', 'b']);
+    assert.deepEqual(shippedNames(join(r.dir, 'missing')), []);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('an enabled shipped rule is merged with the repository rules by file name', async () => {
+  const r = await shippedRepo({ [`${RULES_DIR}/c.md`]: C_RULE });
+  try {
+    const { rules, errors } = loadRules(r.dir, shippedOptions(r.dir, ['b']));
+    assert.deepEqual(errors, []);
+    assert.deepEqual(
+      rules.map((item) => [item.name, item.path]),
+      [
+        ['b.md', `${INSTALLED}/b.md`],
+        ['c.md', `${RULES_DIR}/c.md`],
+      ],
+    );
+    assert.equal(rules[0].body, 'Shipped b.\n');
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a repository file wins over the shipped rule of the same name', async () => {
+  const local = rule('pointer: "Mine"\nskills: ["b"]', 'Repository b.\n');
+  const r = await shippedRepo({ [`${RULES_DIR}/b.md`]: local });
+  try {
+    const { rules, errors } = loadRules(r.dir, shippedOptions(r.dir, ['b']));
+    assert.deepEqual(errors, []);
+    assert.equal(rules.length, 1);
+    assert.equal(rules[0].name, 'b.md');
+    assert.equal(rules[0].path, `${RULES_DIR}/b.md`);
+    assert.equal(rules[0].sha256, createHash('sha256').update(local).digest('hex'));
+    assert.equal(rules[0].body, 'Repository b.\n');
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('with nothing enabled the result is the repository folder alone', async () => {
+  const r = await shippedRepo({ [`${RULES_DIR}/c.md`]: C_RULE, [`${RULES_DIR}/d.md`]: rule('when: "x"') });
+  try {
+    assert.deepEqual(loadRules(r.dir, shippedOptions(r.dir, [])), loadRules(r.dir));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('an enabled shipped rule loads without a repository rules folder', async () => {
+  const r = await shippedRepo();
+  try {
+    const { rules, errors } = loadRules(r.dir, shippedOptions(r.dir, ['b']));
+    assert.deepEqual(errors, []);
+    assert.deepEqual(
+      rules.map((item) => item.name),
+      ['b.md'],
+    );
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a repository rule keeps the name and hash it had before shipped rules', async () => {
+  const r = await shippedRepo({ [`${RULES_DIR}/c.md`]: C_RULE });
+  try {
+    const [loaded] = loadRules(r.dir, shippedOptions(r.dir, ['a'])).rules.filter((item) => item.name === 'c.md');
+    assert.ok(loaded);
+    assert.equal(loaded.name, 'c.md');
+    assert.equal(loaded.sha256, 'a077072b6de62b1ededdf1eaa48b75da7222ef6abb4b918f082340cf2060f790');
+    assert.equal(loaded.pointer, 'Read c');
+    assert.deepEqual(loaded.skills, []);
+    assert.deepEqual(
+      loaded.commands.map((pattern) => pattern.source),
+      ['^echo c'],
+    );
+    assert.deepEqual(loaded.gates, []);
+    assert.deepEqual(loaded.stops, []);
+    assert.deepEqual(loaded.requires, []);
+    assert.deepEqual(loaded.exempt, []);
+    assert.equal(loaded.body, 'Rule c.\n');
+    assert.equal(loaded.path, `${RULES_DIR}/c.md`);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a shipped rule naming a predicate that is not switched on is an error at its installed path', async () => {
+  const stopRule = rule('pointer: "Run"\nstops: ["conductor-phase-open"]', 'Hand off.\n');
+  const r = await shippedRepo({ [`${TOOL}/${SHIPPED_DIR}/run.md`]: stopRule });
+  try {
+    const off = loadRules(r.dir, shippedOptions(r.dir, ['run']));
+    assert.deepEqual(off.rules, []);
+    assert.equal(off.errors.length, 1);
+    assert.equal(off.errors[0].path, `${INSTALLED}/run.md`);
+    assert.ok(
+      off.errors[0].message.includes('"hooked-rules": {"stops": ["conductor-phase-open"]}'),
+      off.errors[0].message,
+    );
+    const on = loadRules(r.dir, shippedOptions(r.dir, ['run'], ['conductor-phase-open']));
+    assert.deepEqual(on.errors, []);
+    assert.deepEqual(
+      on.rules.map((item) => item.name),
+      ['run.md'],
+    );
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("ruleOptions reads the tool folder's rules for the enabled names and keeps the switched-on stops", () => {
+  assert.deepEqual(ruleOptions({ stops: ['conductor-phase-open'], rules: ['a'] }, join('x', 'tool')), {
+    stops: ['conductor-phase-open'],
+    shippedDir: join('x', 'tool', 'rules'),
+    enabled: ['a'],
+  });
 });

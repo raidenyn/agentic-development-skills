@@ -1,7 +1,7 @@
 // The AGENTS.md pointer block (design D7), ported line by line from veles's scripts/agent_rules.py:
 // render_pointer_block, _locate_block, _apply_block and _line_ending, with heading_ok folded into
 // locateBlock.
-import { RuleError, RULES_DIR } from './rules.mts';
+import { RuleError } from './rules.mts';
 import type { BlockLocation } from './pointers.types.mts';
 import type { Rule } from './rules.types.mts';
 
@@ -17,9 +17,9 @@ export function renderBlock(rules: Rule[]): string {
   for (const rule of [...rules].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     if (rule.name.includes('\n') || rule.name.includes('\r'))
       throw new RuleError(
-        `the rule file name ${JSON.stringify(`${RULES_DIR}/${rule.name}`)} contains a line break, which the pointer block cannot represent`,
+        `the rule file name ${JSON.stringify(rule.path)} contains a line break, which the pointer block cannot represent`,
       );
-    lines.push(`- ${rule.pointer} \u2014 ${RULES_DIR}/${rule.name}`);
+    lines.push(`- ${rule.pointer} \u2014 ${rule.path}`);
   }
   lines.push(POINTER_END);
   for (const line of lines.slice(1, -1)) {

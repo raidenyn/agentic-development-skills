@@ -32,6 +32,7 @@ const VERIFY_TEXT = 'verify-pass: verify failed';
 function rule(requires: string[] = ['head-review'], name = 'repo-head-review-ready.md'): Rule {
   return {
     name,
+    path: `.agents/hooked-rules/${name}`,
     sha256: '0'.repeat(64),
     pointer: 'see AGENTS.md',
     skills: [],

@@ -20,7 +20,7 @@ import { HEAD_REVIEW } from './lib/head-review.mts';
 import { proofRunner, resolveHeadReview } from './lib/head-review-proof.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
 import { ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from './lib/run-mark.mts';
-import { loadRules, ruleText } from './lib/rules.mts';
+import { loadRules, ruleOptions, ruleText, shippedNames } from './lib/rules.mts';
 import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writeSession } from './lib/session.mts';
 import { changeRoots, finalizePending } from './lib/stops.mts';
 import { CONDUCTOR_PHASE_OPEN, stopsConfig } from './lib/stops-config.mts';
@@ -46,6 +46,8 @@ const EVENTS: Handler['events'] = ['tool.before', 'tool.after', 'prompt', 'turn.
 const MANUAL = 'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.';
 const LOST = 'the ledger lock could not be won in time';
 const CONFIG = '.agents/harness.json';
+// The tool's own folder, whose `rules/` holds its shipped rules in `dist/` and in the installed copy.
+const TOOL_DIR = import.meta.dirname;
 // The finalize predicate's name, the newest record kept in each stop list, and the release's own
 // window from the moment it is called.
 const FINALIZE_PENDING = 'superspec-finalize-pending';
@@ -499,7 +501,7 @@ function report(
     (ledger, locked) => {
       if (!locked) return null;
       if (expired(env, ctx)) return null;
-      const { errors } = loadChecked(env.load, ctx, { stops: config.stops });
+      const { errors } = loadChecked(env.load, ctx, ruleOptions(config, TOOL_DIR));
       const issues = [...errors, ...config.errors.map((message) => ({ path: CONFIG, message }))];
       const fresh = issues.filter((issue) => !ledger.reported.includes(issueKey(issue)));
       if (fresh.length === 0) return { ledger, value: null };
@@ -587,10 +589,10 @@ async function sessionStart(
 async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<HandlerResult | null> {
   const stateDir = ctx?.stateDir;
   if (typeof stateDir !== 'string' || stateDir === '') return null;
-  // The config section is read once per event: an invalid one switches nothing on, and the
-  // session-start report names its errors.
-  const config = stopsConfig(ctx.config);
-  const options: RuleOptions = { stops: config.stops };
+  // The config section is read once per event: an invalid one switches nothing on and enables no
+  // shipped rule, and the session-start report names its errors.
+  const config = stopsConfig(ctx.config, shippedNames(TOOL_DIR));
+  const options = ruleOptions(config, TOOL_DIR);
   switch (event?.type) {
     case 'compact':
       await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline, clock: env.clock });

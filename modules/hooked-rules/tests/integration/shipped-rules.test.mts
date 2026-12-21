@@ -1,0 +1,113 @@
+// Shipped rules in the installed tool (spec "Shipped rules"; design D4): a rule under the tool's own
+// `rules/` folder is read only when `.agents/harness.json` enables it by name, the installed copy's
+// lock covers it, and an unknown name is an error for `check` and the session-start report. Until the
+// build ships real rules, each test copies the built tool, adds its own rule to the copy and installs
+// from there, so the lock is taken over a tool that holds the rule.
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { installTool } from '../../../hook-runtime/api/lib/install.mts';
+import { ASSETS } from '../../../../tests/support/assets.mts';
+import { claudePayload } from '../../../../tests/support/claude-payloads.mts';
+import { guardDeadlines, runNode } from '../../../../tests/support/process.mts';
+import { tempRepo } from '../../../../tests/support/temp.mts';
+import type { TempRepo } from '../../../../tests/support/temp.mts';
+import { slowClockEnv } from '../../../../tests/support/test-clock.mts';
+
+const SHIPPED_BODY = 'Shipped rule x: HARNESS_DENY needs a reason.';
+const SHIPPED = `---\npointer: "Read x"\ngates: ["HARNESS_DENY"]\n---\n${SHIPPED_BODY}\n`;
+const LOCAL_BODY = 'Local rule: echo hi is delivered once.';
+const LOCAL = `---\npointer: "Read local"\ncommands: ["^echo hi"]\n---\n${LOCAL_BODY}\n`;
+const INSTALLED_RULE = '.agents/harness/hooked-rules/rules/x.md';
+
+const cleanups: (() => unknown)[] = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+});
+
+// The built tool with the shipped rule `x` added to its `rules/` folder.
+function toolWithRule(): string {
+  const parent = mkdtempSync(join(tmpdir(), 'agent-harness-shipped-'));
+  cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
+  const source = join(parent, 'hooked-rules');
+  cpSync(ASSETS.hookedRules, source, { recursive: true });
+  mkdirSync(join(source, 'rules'), { recursive: true });
+  writeFileSync(join(source, 'rules', 'x.md'), SHIPPED);
+  return source;
+}
+
+// A repository with the runtime and the copied hooked-rules tool installed and the given settings.
+async function installed(section: Record<string, unknown>, files: Record<string, string> = {}) {
+  const r = await tempRepo({ files });
+  cleanups.push(r.cleanup);
+  for (const sourceDir of [ASSETS.hookRuntime, toolWithRule()]) {
+    const res = installTool({ sourceDir, repoRoot: r.dir, mode: 'install' });
+    assert.equal(res.code, 0, res.messages.join('\n'));
+  }
+  await settings(r, section);
+  guardDeadlines(r.dir);
+  return r;
+}
+
+const settings = (r: TempRepo, section: Record<string, unknown>) =>
+  r.write('.agents/harness.json', JSON.stringify({ 'hooked-rules': section }));
+
+// One Claude Code hook event through the installed runtime entry.
+async function hook(r: TempRepo, name: string) {
+  const payload = claudePayload(name, r.dir);
+  const out = await runNode(join(r.dir, '.agents', 'harness', 'hook-runtime', 'claude.mjs'), [], {
+    cwd: r.dir,
+    input: JSON.stringify(payload),
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
+  });
+  assert.equal(out.code, 0, out.stderr);
+  return out.stdout;
+}
+
+const check = (r: TempRepo) =>
+  runNode(join(r.dir, '.agents', 'harness', 'hooked-rules', 'cli.mjs'), ['check', '--repo', r.dir], { cwd: r.dir });
+
+test('an enabled shipped rule denies its gated command with its body', async () => {
+  const r = await installed({ rules: ['x'] });
+  const out = JSON.parse(await hook(r, 'PreToolUse-Bash'));
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  assert.ok(out.hookSpecificOutput.permissionDecisionReason.includes(SHIPPED_BODY), JSON.stringify(out));
+});
+
+test('a shipped rule that is not enabled denies nothing', async () => {
+  const r = await installed({});
+  assert.equal(await hook(r, 'PreToolUse-Bash'), '');
+});
+
+test('check fails naming an enabled rule the tool does not ship', async () => {
+  const r = await installed({ rules: ['no-such-rule'] });
+  const out = await check(r);
+  assert.equal(out.code, 1, out.stdout);
+  assert.ok(out.stderr.includes('no-such-rule'), out.stderr);
+});
+
+test('check fails naming a shipped rule file edited in the installed copy', async () => {
+  const r = await installed({ rules: ['x'] });
+  const clean = await check(r);
+  assert.equal(clean.code, 0, clean.stderr);
+  await r.write(INSTALLED_RULE, SHIPPED.replace(SHIPPED_BODY, 'Tampered.'));
+  const out = await check(r);
+  assert.equal(out.code, 1, out.stdout);
+  assert.ok(out.stderr.includes('rules/x.md'), out.stderr);
+});
+
+test('a session start reports an unknown enabled rule as a .agents/harness.json error', async () => {
+  const r = await installed({ rules: ['no-such-rule'] });
+  const out = await hook(r, 'SessionStart-startup');
+  assert.ok(out.includes('.agents/harness.json'), out);
+  assert.ok(out.includes('no-such-rule'), out);
+});
+
+test('a repository rule delivered before the settings enabled shipped rules is not delivered again', async () => {
+  const r = await installed({}, { '.agents/hooked-rules/local.md': LOCAL });
+  assert.ok((await hook(r, 'PostToolUse-Bash')).includes(LOCAL_BODY), 'the first delivery');
+  await settings(r, { rules: ['x'] });
+  assert.equal(await hook(r, 'PostToolUse-Bash'), '', 'the ledger entry still matches');
+});

@@ -14,6 +14,7 @@ const CONTINUED = 'the command continues on the next line; write gh pr ready/mer
 function rule(exempt: string[] = []): Rule {
   return {
     name: 'head-review.md',
+    path: '.agents/hooked-rules/head-review.md',
     sha256: '0'.repeat(64),
     pointer: '',
     skills: [],
