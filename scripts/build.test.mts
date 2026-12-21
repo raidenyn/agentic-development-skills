@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from '../tests/support/temp.mts';
-import { BuildError, buildable, reachable, readTools, rewriteSpecifiers } from './build.mts';
+import { BuildError, buildable, main, outputSources, reachable, readTools, rewriteSpecifiers } from './build.mts';
 import { loadModules } from './modules/manifest.mts';
 import { manifest, tree } from './modules/test-fixtures.mts';
 
@@ -57,7 +57,7 @@ test('readTools maps a tool to its module paths', async () => {
       skill: 'agent-harness-commits',
       copy: COPY,
       sourceDir: 'modules/commits/src/commits',
-      assetsDir: 'modules/commits/skills/agent-harness-commits/assets/commits',
+      assetsDir: 'dist/skills/agent-harness-commits/assets/commits',
     },
   ]);
 });
@@ -169,4 +169,76 @@ test('rootDirs is gone, src/build.json is gone and every copied file exists', ()
   const tsconfig = JSON.parse(readFileSync(join(repo, 'tsconfig.json'), 'utf8'));
   assert.equal(tsconfig.compilerOptions.rootDirs, undefined);
   assert.ok(readTools(repo).length >= 6);
+});
+
+const commitsTool = (copy: string[] = COPY) => commits({ commits: { skill: 'agent-harness-commits', copy } });
+const SKILL = 'dist/skills/agent-harness-commits';
+const SKILL_SRC = 'modules/commits/skills/agent-harness-commits';
+const sourcesIn = (extra: Record<string, string>, copy?: string[], opts?: { tolerant?: boolean }) =>
+  inTree([...base, commitsTool(copy)], extra, (root) => outputSources(root, opts));
+
+test('outputSources maps a tool file to its source', async () => {
+  const map = await sourcesIn({ 'modules/commits/src/commits/tool.json': '{}' });
+  assert.equal(map.get(`${SKILL}/assets/commits/cli.mjs`), 'modules/commits/src/commits/cli.mts');
+  assert.equal(map.get(`${SKILL}/assets/commits/tool.json`), 'modules/commits/src/commits/tool.json');
+});
+
+test('outputSources maps a copied api file to the api source', async () => {
+  const map = await sourcesIn({});
+  assert.equal(map.get(`${SKILL}/assets/commits/lib/config.mjs`), 'modules/hook-runtime/api/lib/config.mts');
+  assert.equal(map.get(`${SKILL}/assets/commits/lib/telemetry.mjs`), 'modules/telemetry/api/lib/telemetry.mts');
+});
+
+test('outputSources maps skill files to themselves under dist/skills', async () => {
+  const map = await sourcesIn({ 'modules/commits/skills/agent-harness-commits/references/a.md': 'a\n' });
+  assert.equal(map.get(`${SKILL}/SKILL.md`), `${SKILL_SRC}/SKILL.md`);
+  assert.equal(map.get(`${SKILL}/references/a.md`), `${SKILL_SRC}/references/a.md`);
+});
+
+test('outputSources leaves out dotfiles, tests and type files', async () => {
+  const map = await sourcesIn({
+    'modules/commits/src/commits/.hidden.mts': 'export {};\n',
+    'modules/commits/src/commits/cli.test.mts': 'export {};\n',
+    'modules/commits/src/commits/t.types.mts': 'export {};\n',
+    'modules/commits/skills/agent-harness-commits/.DS_Store': 'x',
+    'modules/commits/skills/agent-harness-commits/references/a.test.mts': 'export {};\n',
+    'modules/commits/skills/agent-harness-commits/references/a.types.mts': 'export {};\n',
+  });
+  const keys = [...map.keys()];
+  assert.ok(!keys.some((k) => /\.hidden|\.test\.|\.types\.|DS_Store/.test(k)), keys.join('\n'));
+});
+
+test('outputSources has a skill without a tool and no key under modules/', async () => {
+  const map = await sourcesIn({});
+  assert.equal(
+    map.get('dist/skills/agent-harness-verify-gate/SKILL.md'),
+    'modules/verify-gate/skills/agent-harness-verify-gate/SKILL.md',
+  );
+  assert.ok([...map.keys()].every((k) => k.startsWith('dist/skills/')));
+});
+
+test('outputSources throws on a missing copy entry and skips it when tolerant', async () => {
+  const copy = [...COPY, 'hook-runtime/api/lib/absent.mts'];
+  await inTree([...base, commitsTool(copy)], {}, (root) => throwsBuild(() => outputSources(root), 'absent.mts'));
+  const map = await sourcesIn({}, copy, { tolerant: true });
+  assert.equal(map.get(`${SKILL}/assets/commits/lib/config.mjs`), 'modules/hook-runtime/api/lib/config.mts');
+  assert.equal(map.get(`${SKILL}/SKILL.md`), `${SKILL_SRC}/SKILL.md`);
+});
+
+test('outputSources skips a tool it cannot resolve when tolerant', async () => {
+  const mods = [...base, commits({ gone: { skill: 'agent-harness-commits', copy: [] } })];
+  await inTree(mods, {}, (root) => {
+    throwsBuild(() => outputSources(root), 'is not listed');
+    assert.equal(outputSources(root, { tolerant: true }).get(`${SKILL}/SKILL.md`), `${SKILL_SRC}/SKILL.md`);
+  });
+});
+
+test('main rejects --check', (t) => {
+  const errors: string[] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args.join(' ')));
+  assert.equal(main(['--check'], repo), 2);
+  assert.ok(
+    errors.some((e) => e.includes('--check was removed: run node scripts/build.mts')),
+    errors.join('\n'),
+  );
 });
