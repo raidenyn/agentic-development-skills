@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { BoardField, CallResult, Caller } from '../../../src/conductor/lib/conductor.types.mts';
+import type { BoardField, CallResult, Caller } from '../../../modules/execution/src/conductor/lib/conductor.types.mts';
 
 /** One pull request as the fake keeps it; `closes` says it closes the issue, the rest is what `gh pr` prints. */
 export interface FakePr {

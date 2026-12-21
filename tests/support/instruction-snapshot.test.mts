@@ -5,8 +5,8 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
-import { GitError, gitSnapshot, normalizeText } from '../../src/instruction-files/lib/snapshot.mts';
-import type { GitRunner, Snapshot } from '../../src/instruction-files/lib/snapshot.types.mts';
+import { GitError, gitSnapshot, normalizeText } from '../../modules/instruction-files/src/instruction-files/lib/snapshot.mts';
+import type { GitRunner, Snapshot } from '../../modules/instruction-files/src/instruction-files/lib/snapshot.types.mts';
 import { memorySnapshot } from './instruction-snapshot.mts';
 import { tempDir } from './temp.mts';
 

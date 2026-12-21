@@ -17,9 +17,9 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { installTool } from '../../../src/shared/lib/install.mts';
-import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
-import { killGroups, resolveCommand, SPAWN_BARRIER, startWorker } from '../../../src/hook-runtime/lib/supervisor.mts';
+import { installTool } from '../../../modules/hook-runtime/api/lib/install.mts';
+import { createRuntime, loadHandlers } from '../../../modules/hook-runtime/src/hook-runtime/lib/runtime.mts';
+import { killGroups, resolveCommand, SPAWN_BARRIER, startWorker } from '../../../modules/hook-runtime/src/hook-runtime/lib/supervisor.mts';
 import { fakeClock } from '../../support/clock.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';

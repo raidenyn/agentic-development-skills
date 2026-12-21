@@ -17,7 +17,7 @@ const TOOL = '.agents/harness/commits';
 const LOCK = '.agents/harness/lock.json';
 const CONFIG = '.agents/harness.json';
 
-const { checkTool } = await importAsset<typeof import('../../../src/shared/lib/install.mts')>(
+const { checkTool } = await importAsset<typeof import('../../../modules/hook-runtime/api/lib/install.mts')>(
   join(ASSETS.commits, 'lib', 'install.mjs'),
 );
 

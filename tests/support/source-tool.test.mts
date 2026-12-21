@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createRuntime } from '../../src/hook-runtime/lib/runtime.mts';
-import { startWorker } from '../../src/hook-runtime/lib/supervisor.mts';
+import { createRuntime } from '../../modules/hook-runtime/src/hook-runtime/lib/runtime.mts';
+import { startWorker } from '../../modules/hook-runtime/src/hook-runtime/lib/supervisor.mts';
 import { sourceTool } from './source-tool.mts';
 import { tempDir } from './temp.mts';
 

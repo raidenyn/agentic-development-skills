@@ -6,8 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
-import h from '../../../src/hooked-rules/handler.mts';
+import { createRuntime } from '../../../modules/hook-runtime/src/hook-runtime/lib/runtime.mts';
+import h from '../../../modules/hooked-rules/src/hooked-rules/handler.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 
 const STOPPED = 'superspec-finalize-pending';

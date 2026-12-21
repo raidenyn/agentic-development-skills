@@ -3,7 +3,7 @@
 // worktree (its `.git` is a file) is integration territory.
 import { realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { GitLookup } from '../../src/shared/lib/state.mts';
+import type { GitLookup } from '../../modules/hook-runtime/api/lib/state.mts';
 
 function findRoot(dir: string): string | null {
   let current = dir;

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { installTool } from '../../../src/shared/lib/install.mts';
+import { installTool } from '../../../modules/hook-runtime/api/lib/install.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { claudePayload } from '../../support/claude-payloads.mts';
 import { runNode, guardDeadlines } from '../../support/process.mts';

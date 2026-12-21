@@ -1,4 +1,4 @@
-import { emptyLedger } from '../../../src/conductor/lib/ledger.mts';
+import { emptyLedger } from '../../../modules/execution/src/conductor/lib/ledger.mts';
 import type {
   CallOptions,
   CallResult,
@@ -6,7 +6,7 @@ import type {
   Ledger,
   LedgerStore,
   Store,
-} from '../../../src/conductor/lib/conductor.types.mts';
+} from '../../../modules/execution/src/conductor/lib/conductor.types.mts';
 
 type Reply = Partial<CallResult> | ((args: string[], opts?: CallOptions) => Partial<CallResult>);
 

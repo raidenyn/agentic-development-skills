@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HANG_GUARD_MS, until } from '../../support/process.mts';
-import { acquireGateLock, writeJsonAtomic } from '../../../src/shared/lib/state.mts';
+import { acquireGateLock, writeJsonAtomic } from '../../../modules/hook-runtime/api/lib/state.mts';
 
 const dir = (): string => mkdtempSync(join(tmpdir(), 'gate-'));
 

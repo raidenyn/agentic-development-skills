@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readHarnessConfig } from '../../../src/shared/lib/config.mts';
+import { readHarnessConfig } from '../../../modules/hook-runtime/api/lib/config.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx, fakeOpencodeServer } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';

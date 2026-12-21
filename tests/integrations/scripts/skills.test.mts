@@ -19,7 +19,7 @@ import { delimiter, join, resolve } from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { checkCommitMsg, gitCommentChar } from '../../../src/commits/lib/message.mts';
+import { checkCommitMsg, gitCommentChar } from '../../../modules/commits/src/commits/lib/message.mts';
 import { buildPages } from '../../../scripts/skills/pages.mts';
 import { runNode } from '../../support/process.mts';
 import { makeRepo } from '../../support/skills-repo.mts';

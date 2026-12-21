@@ -2,8 +2,8 @@
 // block never fires, and every kind of entry the brief names answers the accessors the check
 // groups use. It lives in `tests/support/` because the build ships every non-test `.mts` under
 // `src/<tool>/`.
-import { normalizeText } from '../../src/instruction-files/lib/snapshot.mts';
-import type { IndexEntry, Snapshot } from '../../src/instruction-files/lib/snapshot.types.mts';
+import { normalizeText } from '../../modules/instruction-files/src/instruction-files/lib/snapshot.mts';
+import type { IndexEntry, Snapshot } from '../../modules/instruction-files/src/instruction-files/lib/snapshot.types.mts';
 
 export interface MemorySnapshotSpec {
   /** Worktree regular files, tracked unless listed in `untracked`. */

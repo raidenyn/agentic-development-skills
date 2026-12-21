@@ -4,10 +4,10 @@
 // `verify.sleep` (seconds), `verify.touch` (a repo-relative path the command writes).
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readHarnessConfig } from '../../src/shared/lib/config.mts';
+import { readHarnessConfig } from '../../modules/hook-runtime/api/lib/config.mts';
 import { ASSETS } from './assets.mts';
-import { sessionStateDir, toolStateDir } from '../../src/shared/lib/state.mts';
-import type { EventPayload, Handler, WorkerContext } from '../../src/shared/lib/handler.types.mts';
+import { sessionStateDir, toolStateDir } from '../../modules/hook-runtime/api/lib/state.mts';
+import type { EventPayload, Handler, WorkerContext } from '../../modules/hook-runtime/api/lib/handler.types.mts';
 import { HANG_GUARD_MS, directSpawn, runNode, guardDeadlines } from './process.mts';
 import { tempDir, tempRepo, type TempDir, type TempRepo } from './temp.mts';
 

@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installTool } from '../../../src/shared/lib/install.mts';
+import { installTool } from '../../../modules/hook-runtime/api/lib/install.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { claudePayload } from '../../support/claude-payloads.mts';
 import { runNode } from '../../support/process.mts';

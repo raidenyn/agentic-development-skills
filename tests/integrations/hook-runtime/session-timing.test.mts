@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeClock, untilPending } from '../../support/clock.mts';
 import { tempRepo } from '../../support/temp.mts';
-import { holdLock, WAIT_MS } from '../../../src/hooked-rules/lib/ledger.mts';
-import { sessionDir, SESSION_FILE, withSession } from '../../../src/hooked-rules/lib/session.mts';
+import { holdLock, WAIT_MS } from '../../../modules/hooked-rules/src/hooked-rules/lib/ledger.mts';
+import { sessionDir, SESSION_FILE, withSession } from '../../../modules/hooked-rules/src/hooked-rules/lib/session.mts';
 
 const empty = (): any => ({ version: 1, changes: [], applied: false, stops: [] });
 const stateDirOf = (r: any, agent = 'main'): string => join(r.dir, '.state', agent);

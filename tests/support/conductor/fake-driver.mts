@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { finishRun } from '../../../src/conductor/engine.mts';
-import { runOwned } from '../../../src/conductor/lib/claim.mts';
+import { finishRun } from '../../../modules/execution/src/conductor/engine.mts';
+import { runOwned } from '../../../modules/execution/src/conductor/lib/claim.mts';
 import type {
   AgentOutcome,
   AskAnswer,
@@ -16,10 +16,10 @@ import type {
   Standing,
   StateWriter,
   Store,
-} from '../../../src/conductor/lib/conductor.types.mts';
-import { decodeLedger, emptyLedger, ledgerKey } from '../../../src/conductor/lib/ledger.mts';
-import { patchRecord, recordOf } from '../../../src/conductor/lib/run-record.mts';
-import { taskRun } from '../../../src/conductor/task-run.mts';
+} from '../../../modules/execution/src/conductor/lib/conductor.types.mts';
+import { decodeLedger, emptyLedger, ledgerKey } from '../../../modules/execution/src/conductor/lib/ledger.mts';
+import { patchRecord, recordOf } from '../../../modules/execution/src/conductor/lib/run-record.mts';
+import { taskRun } from '../../../modules/execution/src/conductor/task-run.mts';
 import { boardState, type FakeBoardState, type FakePr, fakeGitHub } from './fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore } from './fakes.mts';
 

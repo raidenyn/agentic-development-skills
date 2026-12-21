@@ -9,9 +9,9 @@ import { fakeOpencodeCtx } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 import { slowClockEnv, withStretchedTimers, stretchChildTimeouts } from '../../support/test-clock.mts';
-import { installTool } from '../../../src/shared/lib/install.mts';
-import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
-import { sessionStateDir } from '../../../src/shared/lib/state.mts';
+import { installTool } from '../../../modules/hook-runtime/api/lib/install.mts';
+import { createOpencodePlugin } from '../../../modules/hook-runtime/src/hook-runtime/lib/opencode-adapter.mts';
+import { sessionStateDir } from '../../../modules/hook-runtime/api/lib/state.mts';
 
 // This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
 stretchChildTimeouts();

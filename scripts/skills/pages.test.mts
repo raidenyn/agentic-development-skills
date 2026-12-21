@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import test, { after } from 'node:test';
 
-import { opencodeSkillRelease } from '../../src/hook-runtime/lib/opencode-release.mts';
-import { MAX_RELEASE_LENGTH } from '../../src/hook-runtime/lib/release.mts';
+import { opencodeSkillRelease } from '../../modules/hook-runtime/src/hook-runtime/lib/opencode-release.mts';
+import { MAX_RELEASE_LENGTH } from '../../modules/hook-runtime/src/hook-runtime/lib/release.mts';
 import { makeRepo } from '../../tests/support/skills-repo.mts';
 import { loadYaml, readFrontmatter } from './frontmatter.mts';
 import {

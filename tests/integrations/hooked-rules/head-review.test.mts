@@ -7,14 +7,14 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import type { RunResult, Runner } from '../../../src/hooked-rules/lib/head-review.types.mts';
+import type { RunResult, Runner } from '../../../modules/hooked-rules/src/hooked-rules/lib/head-review.types.mts';
 import { ASSETS, importAsset } from '../../support/assets.mts';
 import { stretchChildTimeouts } from '../../support/test-clock.mts';
 
 // This file runs shipped code itself: load must not cut off the 500 ms ref cleanup.
 stretchChildTimeouts();
 
-type Module = typeof import('../../../src/hooked-rules/lib/head-review.mts');
+type Module = typeof import('../../../modules/hooked-rules/src/hooked-rules/lib/head-review.mts');
 const mod = await importAsset<Module>(join(ASSETS.hookedRules, 'lib', 'head-review.mjs'));
 const { checkHeadReview, RECOVERY } = mod;
 

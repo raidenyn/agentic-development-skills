@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Op, RunEnd } from '../../../src/conductor/lib/conductor.types.mts';
-import { within } from '../../../src/conductor/lib/ops.mts';
-import { threadsTitled, threadShow } from '../../../src/conductor/lib/server.mts';
-import { readSecret } from '../../../src/conductor/lib/webhook.mts';
+import type { Op, RunEnd } from '../../../modules/execution/src/conductor/lib/conductor.types.mts';
+import { within } from '../../../modules/execution/src/conductor/lib/ops.mts';
+import { threadsTitled, threadShow } from '../../../modules/execution/src/conductor/lib/server.mts';
+import { readSecret } from '../../../modules/execution/src/conductor/lib/webhook.mts';
 import { boardWorld, driveBoard, driveOps, fakeThread } from './fake-driver.mts';
 import { fakeStore } from './fakes.mts';
 

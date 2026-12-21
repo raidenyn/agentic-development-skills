@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { openSecretFile, readSecret, secretPath } from '../../../src/conductor/lib/webhook.mts';
+import { openSecretFile, readSecret, secretPath } from '../../../modules/execution/src/conductor/lib/webhook.mts';
 import { tempDir } from '../../support/temp.mts';
 
 const run = promisify(execFile);

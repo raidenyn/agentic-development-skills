@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { covered } from '../../../src/conductor/lib/coverage.mts';
-import { gitCaller } from '../../../src/conductor/lib/github.mts';
+import { covered } from '../../../modules/execution/src/conductor/lib/coverage.mts';
+import { gitCaller } from '../../../modules/execution/src/conductor/lib/github.mts';
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Test',

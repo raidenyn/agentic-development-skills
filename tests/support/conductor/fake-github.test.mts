@@ -11,8 +11,8 @@ import {
   readRepo,
   rereadIssue,
   setOption,
-} from '../../../src/conductor/lib/board.mts';
-import type { Caller, Deps } from '../../../src/conductor/lib/conductor.types.mts';
+} from '../../../modules/execution/src/conductor/lib/board.mts';
+import type { Caller, Deps } from '../../../modules/execution/src/conductor/lib/conductor.types.mts';
 import { boardState, competing, fakeGitHub, fakeItem, issueKey, type FakeBoard, type FakePr } from './fake-github.mts';
 
 const REPO = 'raidenyn-shadow/conductor-workflow-scratch';

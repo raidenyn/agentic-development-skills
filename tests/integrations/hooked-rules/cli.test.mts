@@ -739,7 +739,7 @@ test('arguments that do not fit the command exit 1 with the usage text', async (
 });
 
 // execRunner: the CLI's process runner, loaded from the built copy.
-const { execRunner } = await importAsset<typeof import('../../../src/hooked-rules/lib/exec-runner.mts')>(
+const { execRunner } = await importAsset<typeof import('../../../modules/hooked-rules/src/hooked-rules/lib/exec-runner.mts')>(
   join(ASSETS.hookedRules, 'lib', 'exec-runner.mjs'),
 );
 

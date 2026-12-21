@@ -19,7 +19,7 @@ const CONFIG = '.agents/harness.json';
 // Ten lines: under the default 40-line cap, with no required line configured.
 const AGENTS = '# AGENTS.md\n\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n';
 
-const { checkTool } = await importAsset<typeof import('../../../src/shared/lib/install.mts')>(
+const { checkTool } = await importAsset<typeof import('../../../modules/hook-runtime/api/lib/install.mts')>(
   join(ASSETS.instructionFiles, 'lib', 'install.mjs'),
 );
 

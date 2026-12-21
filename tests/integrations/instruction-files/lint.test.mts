@@ -22,7 +22,7 @@ const STAND_IN =
   'is not a symlink in this checkout; set `core.symlinks=true` and enable Developer Mode on Windows so git checks the link out';
 const AS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 
-const { gitSnapshot } = await importAsset<typeof import('../../../src/instruction-files/lib/snapshot.mts')>(SNAPSHOT);
+const { gitSnapshot } = await importAsset<typeof import('../../../modules/instruction-files/src/instruction-files/lib/snapshot.mts')>(SNAPSHOT);
 
 type Cleanup = () => Promise<void> | void;
 const cleanups: Cleanup[] = [];
