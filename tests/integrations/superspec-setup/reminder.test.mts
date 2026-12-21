@@ -165,6 +165,7 @@ test('policy template has the required rows', () => {
   const text = readFileSync(POLICY, 'utf8');
   for (const phrase of [
     'No row fits',
+    'a task file from an accepted feature RFC',
     'Any other new dependency',
     'every option completes the change',
     'wins over "An open design choice"',
@@ -194,7 +195,7 @@ test('policy template has the required rows', () => {
     assert.ok(!text.includes(schemaText), `the policy does not restate ${schemaText}`);
   }
   const rows = text.split('\n').filter((line) => line.startsWith('|'));
-  assert.equal(rows.length - 2, 20, 'the twenty decision rows, plus a header and separator');
+  assert.equal(rows.length - 2, 21, 'the twenty-one decision rows, plus a header and separator');
   assert.ok(rows.at(-1)!.includes('No row fits'), 'the last row is "No row fits"');
   const conductorRows = text.split('\n').filter((line) => line.startsWith('| In a conductor run'));
   assert.equal(conductorRows.length, 9, 'nine conductor-run rows');
