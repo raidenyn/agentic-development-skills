@@ -86,6 +86,12 @@ Batched review: 5 rounds, owner cleared
 - Reviewer: openai/gpt-6.3-astra for all reviews (owner instruction: "Review with Astra after creating all openspec artifacts.")
 - Reviewer: opus (claude-opus-5-5, effort medium) for apply reviews (owner instruction: "use Opus medium for review")
 - Apply workspace: the session's own T3 worktree on `refactor/split-onboarding-skills`; no second worktree.
+- Apply, task 2.2: `install` and `update` read the merged rule set as the spec requires; an error in an enabled shipped rule fails them, while errors in repository rule files keep today's non-failing treatment, so existing repositories see no change.
+- Apply, task 2.3: `biome.json` skips `modules/*/rules`, because Biome would reformat the rule Markdown and break the byte copies of this repository's rules.
+- Apply, task 1.2: `biome.json` now skips only skill Markdown under `modules/*/skills`, so non-Markdown skill files are linted.
+- Apply, low review findings fixed rather than deferred where they protect a stated guarantee: the built tag holds every built file and writes no local tag (task 3.2); `--check` skips dotfiles as the tools' own file list does (task 4.2); the tool's frontmatter reader treats an empty block as the repository reader does (task 5.1); a failed copy in the pin reports the path and the recovery command (whole-branch review).
+- Apply, whole-branch review: 2 rounds, reviewer opus at medium effort, clean at round 2 (round 1: 0 critical, 0 high, 5 low, all fixed).
+- Apply, deferred low findings, none blocking: the tolerant build still throws on an output collision (the planner catches it); two release tags on one commit print "nothing to publish"; the pin leaves empty folders after a deleted path; the tool's missing-frontmatter message differs in wording from the repository validator's.
 - Tests are not moved: the tests left under `tests/` are cross-module by the existing rule in `node-test-suites`.
 - `scripts/harness-contract.mts` and `scripts/project-ready.mts` stay in `scripts/`: both are repository checks owned by the repo group.
 - The onboarding and day-to-day skill split, marketplace grouping, the Superspec guards' code and the known crossings are left to a later change.
