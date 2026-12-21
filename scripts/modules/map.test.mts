@@ -1,19 +1,11 @@
 // Unit tests for the generated module map and the generated block of each module's AGENTS.md.
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from '../../tests/support/temp.mts';
-import type { Crossing, CrossingList } from './crossings.types.mts';
 import { loadModules } from './manifest.mts';
-import {
-  applyBlock,
-  BLOCK_END,
-  BLOCK_START,
-  checkMap,
-  MODULE_ORDER,
-  renderBlock,
-  renderMap,
-  writeMap,
-} from './map.mts';
+import { applyBlock, BLOCK_END, BLOCK_START, checkMap, MODULE_ORDER, renderBlock, writeMap } from './map.mts';
 import { type Json, manifest, tree } from './test-fixtures.mts';
 
 const mods: Json[] = [
@@ -22,7 +14,6 @@ const mods: Json[] = [
   manifest('telemetry', { layer: 'foundation' }),
   manifest('execution', { layer: 'workflow', uses: ['hook-runtime'] }),
 ];
-const empty: CrossingList = { crossings: [] };
 
 async function withSet<T>(extra: Record<string, string>, fn: (set: ReturnType<typeof loadModules>) => T): Promise<T> {
   const t = await tempDir({ files: { ...tree(mods), ...extra } });
@@ -36,37 +27,6 @@ async function withSet<T>(extra: Record<string, string>, fn: (set: ReturnType<ty
 test('MODULE_ORDER starts with the fixed order', () => {
   assert.deepEqual(MODULE_ORDER.slice(0, 3), ['telemetry', 'hook-runtime', 'verify-gate']);
   assert.equal(MODULE_ORDER.at(-1), 'onboarding');
-});
-
-test('renders modules in the fixed order', async () => {
-  const map = await withSet({}, (set) => renderMap(set, empty));
-  const at = (name: string) => map.indexOf(`\n## ${name}\n`);
-  assert.ok(at('telemetry') > 0);
-  assert.ok(at('telemetry') < at('hook-runtime'));
-  assert.ok(at('hook-runtime') < at('execution'));
-  assert.ok(at('execution') < at('zeta'));
-  assert.ok(at('zeta') < at('Repo group'));
-  assert.match(map, /^<!-- .*node scripts\/modules\.mts map.* -->\n/);
-  assert.match(map, /\(features\.md\)/);
-});
-
-test('shows the layer, uses and skills', async () => {
-  const map = await withSet({ 'modules/execution/skills/task-run/SKILL.md': '# t\n' }, (set) => renderMap(set, empty));
-  const section = map.slice(map.indexOf('\n## execution\n'), map.indexOf('\n## zeta\n'));
-  assert.match(section, /- Layer: workflow/);
-  assert.match(section, /- Uses: `hook-runtime`/);
-  assert.match(section, /- Skills: `task-run`/);
-});
-
-test('counts crossings per module', async () => {
-  const c = (file: string, module: string): Crossing => ({ rule: 'link', file, target: 'x', module, removedBy: 'y' });
-  const list = {
-    crossings: [c('modules/execution/skills/a/SKILL.md', 'planning'), c('modules/execution/src/b.mts', 'telemetry')],
-  };
-  const map = await withSet({}, (set) => renderMap(set, list));
-  const section = map.slice(map.indexOf('\n## execution\n'), map.indexOf('\n## zeta\n'));
-  assert.match(section, /- Known crossings: 2/);
-  assert.match(map.slice(map.indexOf('\n## telemetry\n'), map.indexOf('\n## hook-runtime\n')), /- Known crossings: 0/);
 });
 
 test('keeps hand-written text', () => {
@@ -92,50 +52,41 @@ function agentsFor(set: ReturnType<typeof loadModules>): Record<string, string> 
   return files;
 }
 
-async function fresh(): Promise<Record<string, string>> {
-  return withSet({}, (set) => ({ ...agentsFor(set), 'docs/modules.md': renderMap(set, empty) }));
+function readZeta(root: string): string {
+  return readFileSync(join(root, 'modules/zeta/AGENTS.md'), 'utf8');
 }
 
-test('a current map and blocks pass', async () => {
-  assert.deepEqual(await withSet(await fresh(), (set) => checkMap(set, empty)), []);
-});
+async function fresh(): Promise<Record<string, string>> {
+  return withSet({}, (set) => agentsFor(set));
+}
 
-test('reports a stale map', async () => {
-  const files = await fresh();
-  const found = await withSet({ ...files, 'modules/execution/skills/new/SKILL.md': '# n\n' }, (set) =>
-    checkMap(set, empty),
-  );
-  assert.deepEqual(found, [{ rule: 'map', file: 'docs/modules.md', target: 'stale' }]);
+test('current blocks pass', async () => {
+  assert.deepEqual(await withSet(await fresh(), (set) => checkMap(set)), []);
 });
 
 test('reports a stale block', async () => {
   const files = await fresh();
   files['modules/zeta/AGENTS.md'] = `# zeta\n\n${BLOCK_START}\nold\n${BLOCK_END}\n`;
-  const found = await withSet(files, (set) => checkMap(set, empty));
+  const found = await withSet(files, (set) => checkMap(set));
   assert.deepEqual(found, [{ rule: 'map', file: 'modules/zeta/AGENTS.md', target: 'stale' }]);
-});
-
-test('reports a missing map', async () => {
-  const files = await fresh();
-  delete files['docs/modules.md'];
-  const found = await withSet(files, (set) => checkMap(set, empty));
-  assert.deepEqual(found, [{ rule: 'map', file: 'docs/modules.md', target: 'missing' }]);
 });
 
 test('reports a block without markers', async () => {
   const files = await fresh();
   files['modules/zeta/AGENTS.md'] = '# zeta\n';
-  const found = await withSet(files, (set) => checkMap(set, empty));
+  const found = await withSet(files, (set) => checkMap(set));
   assert.deepEqual(found, [{ rule: 'map', file: 'modules/zeta/AGENTS.md', target: 'markers' }]);
 });
 
-test('writeMap makes a stale tree current and keeps hand-written text', async () => {
+test('writeMap changes only the AGENTS.md blocks and keeps hand-written text', async () => {
   const files = await fresh();
   files['modules/zeta/AGENTS.md'] = `# zeta\n\nScope.\n\n${BLOCK_START}\nold\n${BLOCK_END}\n`;
-  delete files['docs/modules.md'];
-  const after = await withSet(files, (set) => {
-    assert.deepEqual(writeMap(set, empty), []);
-    return checkMap(set, empty);
+  const out = await withSet(files, (set) => {
+    const written = writeMap(set);
+    return { written, after: checkMap(set), docs: existsSync(join(set.root, 'docs')), zeta: readZeta(set.root) };
   });
-  assert.deepEqual(after, []);
+  assert.deepEqual(out.written, []);
+  assert.deepEqual(out.after, []);
+  assert.equal(out.docs, false);
+  assert.match(out.zeta, /^# zeta\n\nScope\.\n\n/);
 });

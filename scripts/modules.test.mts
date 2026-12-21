@@ -51,11 +51,7 @@ test('two findings print two lines', async () => {
 test('map writes then map --check passes', async () => {
   const r = await cli(fixture(), ['map', '--check'], ['map'], ['map', '--check']);
   assert.deepEqual(r.codes, [1, 0, 0]);
-  assert.deepEqual(r.lines, [
-    'map: docs/modules.md -> missing',
-    'map: modules/planning/AGENTS.md -> stale',
-    'map: modules/execution/AGENTS.md -> stale',
-  ]);
+  assert.deepEqual(r.lines, ['map: modules/planning/AGENTS.md -> stale', 'map: modules/execution/AGENTS.md -> stale']);
 });
 
 test('write-crossings fails on its new empty removedBy', async () => {
@@ -68,7 +64,6 @@ test('write-crossings fails on its new empty removedBy', async () => {
     assert.equal(await main(['check', '--write-crossings'], deps), 1);
     assert.deepEqual(lines, [
       'crossings: modules/execution/skills/task-run/SKILL.md -> removedBy: skill-name rfc-breakdown (planning)',
-      'map: docs/modules.md -> stale',
     ]);
     const list = JSON.parse(readFileSync(join(t.dir, 'modules/crossings.json'), 'utf8'));
     assert.equal(list.crossings[0].removedBy, '');
