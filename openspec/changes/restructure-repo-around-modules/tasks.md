@@ -37,7 +37,7 @@
 
 ## 7. Instructions and final checks
 
-- [ ] 7.1 Update the root `AGENTS.md` (source in `modules/`, built form in `dist/`, `.agents/harness/` is an installed release), each touched module's `AGENTS.md` scope text, and `README.md`; run `node scripts/modules.mts map`. Outcome: the instruction-file check and `map --check` pass, and no doc names a count or a tool version.
-- [ ] 7.2 Run `pnpm run check`, `node scripts/skills.mts validate`, `claude plugin validate .` and `node scripts/harness-pin.mts --check --allow-unpinned` on the finished tree. Outcome: all pass, and the last prints `not pinned to a release`.
+- [x] 7.1 Update the root `AGENTS.md` (source in `modules/`, built form in `dist/`, `.agents/harness/` is an installed release), each touched module's `AGENTS.md` scope text, and `README.md`; run `node scripts/modules.mts map`. Outcome: the instruction-file check and `map --check` pass, and no doc names a count or a tool version. (evidence: `instruction-files lint` ok, `map --check` exit 0, `hooked-rules pointers --check` ok at 111b49ad)
+- [x] 7.2 Run `pnpm run check`, `node scripts/skills.mts validate`, `claude plugin validate .` and `node scripts/harness-pin.mts --check --allow-unpinned` on the finished tree. Outcome: all pass, and the last prints `not pinned to a release`. (evidence: `rm -rf dist && pnpm run check` exit 0 (1216/1216), `skills validate` 0 errors, `claude plugin validate .` passed, `harness-pin --check --allow-unpinned` prints `not pinned to a release`, no built file tracked, `.agents/harness` unchanged vs origin/main at 111b49ad)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
