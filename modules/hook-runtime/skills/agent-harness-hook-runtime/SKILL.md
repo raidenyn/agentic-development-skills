@@ -99,7 +99,7 @@ A field whose source cannot be read is left out and the record is still sent. Th
 
 ## Handler interface
 
-A handler is its own tool folder `.agents/harness/<name>/` with a lock entry, a `tool.json` of `{"name", "version", "handler": true, "tools"?}` and a `handler.mjs` whose default export is the handler object. The verify gate (`modules/verify-gate/skills/agent-harness-verify-gate/assets/verify-gate/`) is the reference: its `cli.mjs` installs it with the shared `lib/install.mjs`. A tool without `"handler": true` is not loaded. A copy that differs from its lock is not loaded, and a `hook <tool> was not loaded` notice says why: on Claude Code at every event that has a channel and reaches handler loading, on OpenCode at `session.start`. On Claude Code, a tool call whose kind every installed handler's `tools` list provably excludes returns before handlers load and prints nothing.
+A handler is its own tool folder `.agents/harness/<name>/` with a lock entry, a `tool.json` of `{"name", "version", "handler": true, "tools"?}` and a `handler.mjs` whose default export is the handler object. The verify gate (the `agent-harness-verify-gate` skill's `assets/verify-gate/`) is the reference: its `cli.mjs` installs it with the shared `lib/install.mjs`. A tool without `"handler": true` is not loaded. A copy that differs from its lock is not loaded, and a `hook <tool> was not loaded` notice says why: on Claude Code at every event that has a channel and reaches handler loading, on OpenCode at `session.start`. On Claude Code, a tool call whose kind every installed handler's `tools` list provably excludes returns before handlers load and prints nothing.
 
 ```
 handler: { name, events, handle(event, context) -> result | null,

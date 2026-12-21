@@ -11,7 +11,9 @@ import { realRun } from './git.mts';
 import type { Run } from './git.types.mts';
 
 const COPY = resolve(import.meta.dirname, '../../.agents/harness/commits/cli.mjs');
-const MISSING_COPY = 'error: .agents/harness/commits/cli.mjs is missing; run pnpm run harness:update';
+// The copy is an installed release that changes only with a pin, so a missing one is restored from git.
+const MISSING_COPY =
+  'error: .agents/harness/commits/cli.mjs is missing; restore .agents/harness from a commit that has it';
 
 /** The copied validator's one export this wrapper needs (design D8). */
 interface CommitsCli {
@@ -19,22 +21,23 @@ interface CommitsCli {
 }
 
 /** The copied validator, or null when the copy is not installed. */
-async function loadCopy(): Promise<CommitsCli | null> {
-  if (!existsSync(COPY)) return null;
-  return (await import(pathToFileURL(COPY).href)) as CommitsCli;
+async function loadCopy(copy: string): Promise<CommitsCli | null> {
+  if (!existsSync(copy)) return null;
+  return (await import(pathToFileURL(copy).href)) as CommitsCli;
 }
 
-/** Runs check-commit-msg; exactly one of path and text must be given. */
+/** Runs check-commit-msg; exactly one of path and text must be given. `copy` is the validator to load. */
 export async function checkCommitMsgCli(
   path: string | undefined,
   text: string | undefined,
   run: Run = realRun,
+  copy: string = COPY,
 ): Promise<number> {
   if ((path === undefined) === (text === undefined)) {
     console.error('error: pass exactly one of PATH or --text');
     return 1;
   }
-  const cli = await loadCopy();
+  const cli = await loadCopy(copy);
   if (cli === null) {
     console.error(MISSING_COPY);
     return 1;

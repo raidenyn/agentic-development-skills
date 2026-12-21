@@ -313,8 +313,8 @@ Other problems are printed as an `error:` line and exit 1:
 
 In the skill's own source repo, `assets/commits/` is generated from TypeScript under `modules/commits/src/commits/`;
 edit the source, never the assets. When you change the tool, bump `version` in `modules/commits/src/commits/tool.json`
-by hand once per pull request, then `pnpm run harness:update`, which rebuilds the assets and refreshes
-this repository's installed copy and lock.
+by hand once per pull request; `pnpm run build` writes the assets, and the tool's own `update` refreshes an
+installed copy and its lock.
 
 ## Remove
 
@@ -327,10 +327,10 @@ this repository's installed copy and lock.
 3. Delete the PR-title workflow's `lint --title` step, or its `if` branch, and the CI range and `check`
    steps.
 4. Delete local references too: any `commits` `check`, `lint` or `update` call in the repository's own
-   verify command, scripts or `harness:update`-style script. In the skill's source repo that is
-   `scripts/affected.mts` (the install check and the runtime edges), `scripts/skills/commit-msg.mts` (the
-   `check-commit-msg` wrapper that imports the copy) and `package.json` (`harness:update`). Left behind,
-   the first two call a deleted CLI and the last reinstalls the tool.
+   verify command, scripts or update script. In the skill's source repo that is
+   `scripts/affected.mts` (the install check and the runtime edges) and `scripts/skills/commit-msg.mts` (the
+   `check-commit-msg` wrapper that imports the copy). Left behind, they call a deleted CLI, and an update
+   script reinstalls the tool.
 5. Keep the commit messages, PR titles and workflows themselves: the tool owns none of their content, and
    removing it only stops checking them.
 

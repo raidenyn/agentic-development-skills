@@ -37,7 +37,7 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 ## Node code
 
 - **Shipped tools** are strict TypeScript in `modules/<module>/src/<tool>/`; a module offers shared code in its `api/`, and each tool's entry in `module.json` lists the `api/` files copied into it. `pnpm run build` writes the committed `.mjs` under `modules/<module>/skills/<skill>/assets/<tool>/`. Never edit `modules/*/skills/*/assets/` or `.agents/harness/` by hand.
-- After changing a tool: bump `version` in `modules/<module>/src/<tool>/tool.json` once per pull request, then `pnpm run harness:update`, which rebuilds and refreshes this repo's installed copy and lock.
+- After changing a tool: bump `version` in `modules/<module>/src/<tool>/tool.json` once per pull request; `pnpm run build` writes it to `dist/`, and `.agents/harness/` changes only with a release pin.
 - Source uses erasable syntax only. Put type-only declarations in `*.types.mts` or inside a type; a comment above a type ships orphaned.
 - **Repo scripts** are `.mts` in `scripts/`, run by Node 26 without a build. Unit tests are `*.test.mts` next to their source (a module's `src/` and `api/`, `scripts/`, `tests/support/`) or in a module's `tests/unit/`; they start no outside program (the `--import` preload blocks it) and run with `pnpm run test:unit`. Integration tests live in `modules/<module>/tests/integration/`, or in `tests/integrations/` when they span modules, and run with `pnpm run test:integration`. Every test is a strict `.mts`; the shipped tools' tests use only Node built-ins and run on Node 24.0.0 in CI.
 - Tests never assert on wall-clock time: inject the clock (`tests/support/clock.mts`), or, for a spawned hook no test can hand one, preload `tests/support/test-clock.mts`; a per-test timeout or `until` is a hang guard only.
@@ -51,7 +51,7 @@ Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`
 - In a conductor run, hand off the phase before you stop; see task-run. — .agents/hooked-rules/repo-conductor-run.md
 - Functions have lint-enforced complexity and length limits: write small single-purpose functions, never suppress or raise a limit — .agents/hooked-rules/repo-function-size.md
 - Harness event contract: tell the user what a change may break before acknowledging; non-additive changes raise event.version — .agents/hooked-rules/repo-harness-event-contract.md
-- Harness tools: bump tool.json, never edit assets, run harness:update — .agents/hooked-rules/repo-harness-tools.md
+- Harness tools: source in modules/, bump tool.json, never edit dist/ or .agents/harness/ — .agents/hooked-rules/repo-harness-tools.md
 - Ready and merge need a Head review line that covers the PR head — .agents/hooked-rules/repo-head-review-ready.md
 - Push only after verify passed for the current tree — .agents/hooked-rules/repo-push-verified.md
 - Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/hooked-rules/repo-search-first.md

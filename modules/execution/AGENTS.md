@@ -1,7 +1,7 @@
 # execution
 
 Owns the `project-conductor` and `task-run` skills and the conductor tool (`src/conductor/`).
-The conductor is not a harness tool: it has no `tool.json`, gets no version bump and no `harness:update`, and is installed into T3 by `node modules/execution/skills/project-conductor/assets/conductor/cli.mjs install`.
+The conductor is not a harness tool: it has no `tool.json`, gets no version bump and is not installed under `.agents/harness/`; it is installed into T3 by `node <skill>/assets/conductor/cli.mjs install`, where `<skill>` is `dist/skills/project-conductor` in this checkout after `pnpm run build`.
 
 <!-- modules:generated -->
 - Uses: `superspec-guards`, `hooked-rules`, `hook-runtime`

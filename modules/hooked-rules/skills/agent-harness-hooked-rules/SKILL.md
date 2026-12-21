@@ -474,8 +474,8 @@ In the skill's own source repo, `assets/hooked-rules/` is generated from TypeScr
 2. Delete `.agents/hooked-rules/` and the `## Hook-delivered rules` block in `AGENTS.md`.
 3. Delete both `check` steps from CI.
 4. Delete local references too: any `hooked-rules` `check` or `pointers --check` call in the repo's own
-   verify command or scripts (for example `scripts/verify.mts`), and any `hooked-rules` step in a
-   `harness:update`-style script. Left behind, the first calls a deleted CLI and the second reinstalls
+   verify command or scripts (for example `scripts/verify.mts`), and any `hooked-rules` `update` step in
+   an update script. Left behind, the first calls a deleted CLI and the second reinstalls
    the tool.
 5. Restart OpenCode after the removal, since it loads the plugin and its handlers once per process.
 6. Optionally, delete the `agent-harness/hooked-rules/` folders: the session folder in the repository's

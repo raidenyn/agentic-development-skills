@@ -5,6 +5,7 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { BuildError, writeBuild } from './build.mts';
 import { checkCommitMsgCli } from './skills/commit-msg.mts';
 import { MissingYamlError } from './skills/frontmatter.mts';
 import { installHooksCli } from './skills/hooks.mts';
@@ -363,8 +364,20 @@ export const commands = {
     newSkill(name, description, category, root, module),
   checkCommitMsg: (path: string | undefined, text: string | undefined) => checkCommitMsgCli(path, text),
   installHooks: (force: boolean) => installHooksCli(force),
-  buildPages: (version: string, out: string, slug: string) => buildPages(version, out, slug, ROOT),
+  buildPages: (version: string, out: string, slug: string) => buildThenPages(version, out, slug, ROOT),
 };
+
+/** Builds the skills into dist/skills/, then writes the catalogs from that build. */
+async function buildThenPages(version: string, out: string, slug: string, root: string): Promise<number> {
+  try {
+    writeBuild(root);
+  } catch (error) {
+    if (!(error instanceof BuildError)) throw error;
+    console.error(`build: ${error.message}`);
+    return 1;
+  }
+  return buildPages(version, out, slug, root);
+}
 
 /**
  * Runs the CLI, returning the process exit code; help goes to stdout, errors to stderr. `new` writes

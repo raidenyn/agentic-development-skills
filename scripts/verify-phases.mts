@@ -6,7 +6,7 @@
 // disables the log.
 import { appendFileSync } from 'node:fs';
 
-import { BIOME, BUILD, BUILD_CHECK, TYPECHECK } from './affected.mts';
+import { BIOME, BUILD, TYPECHECK } from './affected.mts';
 import { isTestArgv } from './verify-cache.mts';
 
 export type Phase = 'build' | 'test' | 'lint' | 'typecheck' | 'other';
@@ -29,7 +29,7 @@ const sameArgv = (argv: readonly string[], other: readonly string[]): boolean =>
 export function phaseOf(argv: readonly string[]): Phase {
   if (argv[0] === BIOME) return 'lint';
   if (sameArgv(argv, TYPECHECK)) return 'typecheck';
-  if (sameArgv(argv, BUILD) || sameArgv(argv, BUILD_CHECK)) return 'build';
+  if (sameArgv(argv, BUILD)) return 'build';
   return isTestArgv(argv) ? 'test' : 'other';
 }
 

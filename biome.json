@@ -9,7 +9,8 @@
     "ignoreUnknown": true,
     "includes": [
       "**",
-      "!modules/*/skills",
+      "!dist",
+      "!modules/*/skills/**/*.md",
       "!.agents/harness",
       "!openspec",
       "!tests/**/fixtures",

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { cpSync, existsSync, symlinkSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -16,6 +16,23 @@ import { linkedWorktree, tempDir, tempRepo, type TempRepo } from '../../support/
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const script = resolve(repoRoot, 'scripts', 'verify.mts');
 
+// Module m's manifest: one tool, `tool`, built into skill `s`. The synthetic repos have no dist/.
+const M_MANIFEST = `${JSON.stringify({
+  name: 'm',
+  description: 'x',
+  layer: 'checks',
+  uses: [],
+  external: [],
+  offers: { api: [], contracts: [], extensionPoints: [] },
+  specs: [],
+  tools: { tool: { skill: 's', copy: [] } },
+  misplaced: [],
+})}\n`;
+const M_TOOL: Record<string, string> = {
+  'modules/m/module.json': M_MANIFEST,
+  'modules/m/skills/s/SKILL.md': '---\nname: s\n---\n',
+};
+
 test('an invalid .json file fails the edit run', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
   try {
@@ -24,7 +41,7 @@ test('an invalid .json file fails the edit run', async () => {
     const env = { VERIFY_TRIGGER: 'edit', VERIFY_CHANGED_FILES: '', VERIFY_PHASES_FILE: undefined };
     const bad = await runNode(script, [], { cwd: dir, env: { ...env, VERIFY_FILE: 'bad.json' } });
     assert.notEqual(bad.code, 0);
-    assert.match(bad.stderr, /bad\.json/);
+    assert.match(bad.stderr, /verify: invalid JSON in bad\.json/);
     const good = await runNode(script, [], { cwd: dir, env: { ...env, VERIFY_FILE: 'good.json' } });
     assert.equal(good.code, 0, good.stderr);
   } finally {
@@ -77,14 +94,12 @@ async function stub(dir: string, relPath: string, text: string): Promise<void> {
 
 async function syntheticRepo(): Promise<{ dir: string; changed: string; log: string }> {
   const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
-  const generated = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
   const files: Record<string, string> = {
+    ...M_TOOL,
     'modules/m/src/tool/a.mts': 'export const a = 1;\n',
     'modules/m/src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
     'modules/m/src/tool/b.mts': 'export const b = 1;\n',
     'modules/m/src/tool/b.test.mts': "import { b } from './b.mts';\nexport const y = b;\n",
-    'modules/m/skills/s/assets/tool/a.mjs': generated('modules/m/src/tool/a.mts'),
-    'modules/m/skills/s/assets/tool/b.mjs': generated('modules/m/src/tool/b.mts'),
     'modules/m/tests/integration/a.test.mts': "join(ASSETS.tool, 'a.mjs');\n",
   };
   for (const [relPath, text] of Object.entries(files)) await put(dir, relPath, text);
@@ -115,7 +130,7 @@ test('a one-file code turn end runs only the checks that depend on it', async ()
     assert.deepEqual(log, [
       'biome check modules/m/src/tool/a.mts',
       'node scripts/modules.mts check',
-      'node scripts/build.mts --check',
+      'node scripts/build.mts',
       'pnpm run typecheck',
       'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts',
     ]);
@@ -277,16 +292,14 @@ async function writeChangedList(changed: string[], cwd: string): Promise<string>
 }
 
 async function recordedRepo() {
-  const generated = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
   const r = await tempRepo({
     files: {
-      '.gitignore': 'bin/\nnode_modules/\ncache/\ncommands.log\nbase.log\nchanged.txt\n',
+      '.gitignore': 'bin/\nnode_modules/\ndist/\ncache/\ncommands.log\nbase.log\nchanged.txt\n',
+      ...M_TOOL,
       'modules/m/src/tool/a.mts': 'export const a = 1;\n',
       'modules/m/src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
       'modules/m/src/tool/b.mts': 'export const b = 1;\n',
       'modules/m/src/tool/b.test.mts': "import { b } from './b.mts';\nexport const y = b;\n",
-      'modules/m/skills/s/assets/tool/a.mjs': generated('modules/m/src/tool/a.mts'),
-      'modules/m/skills/s/assets/tool/b.mjs': generated('modules/m/src/tool/b.mts'),
       'modules/m/tests/integration/a.test.mts': "join(ASSETS.tool, 'a.mjs');\n",
     },
   });
@@ -347,7 +360,7 @@ test('a turn end skips every check that passed on content that would not select 
       'node scripts/modules.mts check',
       'biome check --error-on-warnings modules scripts tests',
       'pnpm run typecheck',
-      'node scripts/build.mts --check',
+      'node scripts/build.mts',
       'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts',
     ]);
     assert.deepEqual(
@@ -360,7 +373,7 @@ test('a turn end skips every check that passed on content that would not select 
       'node scripts/modules.mts check',
       'biome check --error-on-warnings modules scripts tests',
       'pnpm run typecheck',
-      'node scripts/build.mts --check',
+      'node scripts/build.mts',
       'node scripts/unit-tests.mts modules/m/src/tool/b.test.mts',
     ]);
   } finally {
@@ -511,7 +524,7 @@ test('a changed list with one file and a fresh record runs only what it selects'
       'node scripts/modules.mts check',
       'biome check --error-on-warnings modules scripts tests',
       'pnpm run typecheck',
-      'node scripts/build.mts --check',
+      'node scripts/build.mts',
       'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts',
     ]);
   } finally {
@@ -656,13 +669,13 @@ test('a recorded boundary check is reused with the same base and runs again with
   }
 });
 
-test('a deleted module path runs the boundary check, the build check and the type check, and lints nothing', async () => {
+test('a deleted module path runs the boundary check, the build and the type check, and lints nothing', async () => {
   const r = await recordedRepo();
   try {
     await rm(join(r.dir, 'modules/m/src/tool/b.mts'));
     for (const noCache of [false, true]) {
       const log = await r.turnEnd(['modules/m/src/tool/b.mts'], { noCache });
-      for (const check of [MODULES, 'node scripts/build.mts --check', 'pnpm run typecheck'])
+      for (const check of [MODULES, 'node scripts/build.mts', 'pnpm run typecheck'])
         assert.ok(log.includes(check), `${check} (noCache=${noCache}):\n${log.join('\n')}`);
       assert.ok(!log.some((line) => line.startsWith('biome check modules/m/src/tool/b.mts')), log.join('\n'));
     }
@@ -697,34 +710,75 @@ test('a module fixture runs the full checks on task and turn end', async () => {
   }
 });
 
-const ASSET = 'modules/m/skills/s/assets/tool/a.mjs';
-const ASSET_ORDER = ['node scripts/skills.mts validate', MODULES, 'node scripts/build.mts --check'];
+const BUILT = 'dist/skills/s/assets/tool/a.mjs';
 
-test('an edited generated asset runs validation, the boundary check and the build check, in order, unlinted', async () => {
+test('an edited built file runs exactly the build, unlinted, with or without a record', async () => {
   const r = await recordedRepo();
   try {
+    await r.write(BUILT, 'export const a = 2;\n');
     for (const noCache of [false, true]) {
-      const log = await r.edit(ASSET, { noCache, cache: join(r.dir, `cache-${noCache}`) });
-      assert.deepEqual(log.slice(0, 3), ASSET_ORDER, `noCache=${noCache}`);
-      assert.ok(!log.some((line) => line.startsWith('biome')), log.join('\n'));
+      // Twice each: an edit that plans the build always runs it, whatever the pass record holds.
+      for (const round of [1, 2]) {
+        const log = await r.edit(BUILT, { noCache, cache: join(r.dir, `cache-${noCache}`) });
+        assert.deepEqual(log, ['node scripts/build.mts'], `noCache=${noCache} round=${round}`);
+      }
     }
   } finally {
     await r.cleanup();
   }
 });
 
-test('a failing build check on an edited asset still runs validation and the boundary check first', async () => {
+test('a failing build on an edited built file fails the edit run', async () => {
   const r = await recordedRepo();
   try {
+    await r.write(BUILT, 'export const a = 2;\n');
     for (const noCache of [false, true]) {
-      const log = await r.edit(ASSET, {
+      const log = await r.edit(BUILT, {
         noCache,
         code: 1,
-        failCheck: 'scripts/build.mts --check',
+        failCheck: 'scripts/build.mts',
         cache: join(r.dir, `cache-${noCache}`),
       });
-      assert.deepEqual(log, ASSET_ORDER, `noCache=${noCache}`);
+      assert.deepEqual(log, ['node scripts/build.mts'], `noCache=${noCache}`);
     }
+  } finally {
+    await r.cleanup();
+  }
+});
+
+// A temporary copy of this repository's sources, built there: the test rewrites a built file, which
+// the shared dist/ must never see while other tests read it.
+async function builtRepoCopy(): Promise<TempRepo> {
+  const r = await tempRepo({ files: { '.gitignore': 'node_modules\ndist/\ncache/\n' } });
+  for (const rel of ['modules', 'scripts', 'package.json', 'biome.json', 'tsconfig.json']) {
+    cpSync(join(repoRoot, rel), join(r.dir, rel), { recursive: true });
+  }
+  symlinkSync(join(repoRoot, 'node_modules'), join(r.dir, 'node_modules'), 'dir');
+  const build = await runNode(join(r.dir, 'scripts', 'build.mts'), [], { cwd: r.dir });
+  assert.equal(build.code, 0, build.stderr);
+  return r;
+}
+
+test('an edit that breaks a built tool.json is written again by the build and passes', async () => {
+  const r = await builtRepoCopy();
+  try {
+    const file = 'dist/skills/agent-harness-verify-gate/assets/verify-gate/tool.json';
+    const source = await readFile(join(r.dir, 'modules/verify-gate/src/verify-gate/tool.json'), 'utf8');
+    await writeFile(join(r.dir, file), '{');
+    const out = await runNode(script, [], {
+      cwd: r.dir,
+      env: {
+        VERIFY_TRIGGER: 'edit',
+        VERIFY_FILE: file,
+        VERIFY_CHANGED_FILES: undefined,
+        VERIFY_PHASES_FILE: undefined,
+        VERIFY_BASE: undefined,
+        VERIFY_NO_CACHE: undefined,
+        VERIFY_CACHE_DIR: join(r.dir, 'cache'),
+      },
+    });
+    assert.equal(out.code, 0, out.stdout + out.stderr);
+    assert.equal(await readFile(join(r.dir, file), 'utf8'), source);
   } finally {
     await r.cleanup();
   }
@@ -900,7 +954,7 @@ test('a check that runs the verify command again leaves the outer phase file alo
     assert.equal(out.code, 0, out.stderr);
     assert.equal(out.stdout + out.stderr, '');
     const commands = (await readFile(join(r.dir, 'commands.log'), 'utf8')).split('\n').filter(Boolean);
-    assert.ok(commands.includes('node scripts/build.mts --check'), 'the check ran the verify command again');
+    assert.ok(commands.includes('node scripts/build.mts'), 'the check ran the verify command again');
     assert.ok(
       !commands.includes('node scripts/harness-contract.mts check'),
       'neither run selected the guard, so it did not run',

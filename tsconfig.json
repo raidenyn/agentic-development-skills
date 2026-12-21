@@ -13,5 +13,6 @@
     "allowJs": false,
     "checkJs": false
   },
-  "include": ["modules/**/*.mts", "scripts/**/*.mts", "scripts/**/*.d.ts", "tests/**/*.mts"]
+  "include": ["modules/**/*.mts", "scripts/**/*.mts", "scripts/**/*.d.ts", "tests/**/*.mts"],
+  "exclude": ["dist"]
 }

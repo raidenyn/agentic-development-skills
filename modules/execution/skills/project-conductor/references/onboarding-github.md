@@ -6,7 +6,7 @@ Each section gives the read command first, then the condition for writing, then 
 
 Onboarding no longer sets the repository variable `PROJECT_URL`, writes `.agents/harness.json` or `.agents/hooked-rules/repo-run-models.md`, or opens a `chore/project-conductor-onboarding` pull request. What an earlier onboarding left there is not read and not changed; the owner closes an open onboarding pull request by hand. `repo-review-models.md` is left alone for sessions started by hand.
 
-`cli.mjs <command>` stands for `node <skill>/assets/conductor/cli.mjs <command>`, where `<skill>` is this skill's folder in the checkout the server's workflows were installed from, such as `modules/execution/skills/project-conductor`. Onboarding runs only `cli.mjs check`, `install`, `smoke` and `status`. The commands that touch the secret or a hook URL belong to the owner's terminal: see [Webhook secret](#webhook-secret) and [Hooks](#hooks).
+`cli.mjs <command>` stands for `node <skill>/assets/conductor/cli.mjs <command>`, where `<skill>` is this skill's folder as installed from a release (the plugin's folder), or `dist/skills/project-conductor` in a checkout of this repository after `pnpm run build`. Onboarding runs only `cli.mjs check`, `install`, `smoke` and `status`. The commands that touch the secret or a hook URL belong to the owner's terminal: see [Webhook secret](#webhook-secret) and [Hooks](#hooks).
 
 Placeholders:
 

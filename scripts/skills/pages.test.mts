@@ -11,7 +11,7 @@ import test, { after } from 'node:test';
 
 import { opencodeSkillRelease } from '../../modules/hook-runtime/src/hook-runtime/lib/opencode-release.mts';
 import { MAX_RELEASE_LENGTH } from '../../modules/hook-runtime/src/hook-runtime/lib/release.mts';
-import { makeRepo, skillRel } from '../../tests/support/skills-repo.mts';
+import { makeRepo, skillRel, writeDist } from '../../tests/support/skills-repo.mts';
 import { loadYaml, readFrontmatter } from './frontmatter.mts';
 import {
   BuildError,
@@ -24,9 +24,7 @@ import {
   stampSkill,
 } from './pages.mts';
 import { pyRepr } from './pyformat.mts';
-import { validate } from './validate.mts';
 
-const ROOT = resolve(import.meta.dirname, '..', '..');
 const DEMO_SKILL_MD = '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n';
 const yaml = await loadYaml();
 
@@ -38,8 +36,18 @@ after(async () => {
 
 type Built = { code: number; stdout: string; stderr: string; output: string };
 
-/** Runs buildPages with console.log and console.error replaced, then restores them. */
-async function build(version: string, out: string, slug: string, repo: string): Promise<Built> {
+/**
+ * Runs buildPages with console.log and console.error replaced, then restores them. It first writes the
+ * fixture's dist/skills/ from its skill folders, as the build would; `dist: false` leaves dist/ as it is.
+ */
+async function build(
+  version: string,
+  out: string,
+  slug: string,
+  repo: string,
+  { dist = true }: { dist?: boolean } = {},
+): Promise<Built> {
+  if (dist) writeDist(repo);
   const stdout: string[] = [];
   const stderr: string[] = [];
   const originalLog = console.log;
@@ -136,6 +144,38 @@ test('skips hidden files and __pycache__', async () => {
   assert.equal(readdirSync(join(out, 'opencode', 'demo-skill')).includes('__pycache__'), false);
 });
 
+test('publishes the built tool files the fixture dist/ holds', async () => {
+  const repo = await demoRepo();
+  writeDist(repo);
+  const cli = join(repo, 'dist', 'skills', 'demo-skill', 'assets', 'tool', 'cli.mjs');
+  mkdirSync(join(cli, '..'), { recursive: true });
+  writeFileSync(cli, 'export {};\n');
+  const out = await outDir();
+  const result = await build('0.2.0', out, 'o/r', repo, { dist: false });
+  assert.equal(result.code, 0, result.output);
+  assert.deepEqual(readFileSync(join(out, 'opencode', 'demo-skill', 'assets', 'tool', 'cli.mjs')), readFileSync(cli));
+  const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
+  assert.ok(index.skills[0].files.includes('assets/tool/cli.mjs'), JSON.stringify(index));
+});
+
+test('fails naming pnpm run build when the fixture has no dist/', async () => {
+  const repo = await demoRepo();
+  const out = await outDir();
+  const result = await build('0.2.0', out, 'o/r', repo, { dist: false });
+  assert.equal(result.code, 1, result.output);
+  assert.ok(result.stderr.includes('pnpm run build'), result.output);
+  assert.equal(statSync(out, { throwIfNoEntry: false }), undefined);
+});
+
+test('the stamped SKILL.md differs from the built one only by the stamp', async () => {
+  const repo = await demoRepo();
+  const out = await outDir();
+  assert.equal((await build('0.9.0', out, 'o/r', repo)).code, 0);
+  const built = readFileSync(join(repo, 'dist', 'skills', 'demo-skill', 'SKILL.md'), 'utf8');
+  const stamped = readFileSync(join(out, 'opencode', 'demo-skill', 'SKILL.md'), 'utf8');
+  assert.equal(stamped.replace(`metadata:\n  ${STAMP_KEY}: "0.9.0"\n`, ''), built);
+});
+
 // -- the release stamp -----------------------------------------------------------------------
 
 /** Builds a one-skill repo whose SKILL.md is source at 0.9.0, returning the catalog SKILL.md. */
@@ -182,18 +222,6 @@ function stampedFrontmatter(output: string): unknown {
 function metadataKeys(output: string): string[] {
   const { metadata } = stampedFrontmatter(output) as { metadata: Record<string, string> };
   return Object.keys(metadata);
-}
-
-/** Asserts that every <dir>/<skill>/SKILL.md parses with the release stamp in its metadata. */
-async function assertStampedCatalog(dir: string, version: string): Promise<void> {
-  const skills = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
-  assert.ok(skills.length > 0, `${dir} has no skill directories`);
-  for (const skill of skills) {
-    const frontmatter = await readFrontmatter(join(dir, skill.name, 'SKILL.md'));
-    assert.deepEqual(frontmatter.error, null, skill.name);
-    const { metadata } = frontmatter.data as { metadata?: Record<string, unknown> };
-    assert.equal(metadata?.[STAMP_KEY], version, skill.name);
-  }
 }
 
 test('stamps a skill without metadata', async () => {
@@ -721,58 +749,6 @@ test('writes the Claude marketplace with every field', async () => {
   });
 });
 
-test('leaves the committed marketplace unchanged', async () => {
-  const path = join(ROOT, '.claude-plugin', 'marketplace.json');
-  const before = readFileSync(path);
-  const result = await build('0.2.0', await outDir(), 'o/r', ROOT);
-  assert.equal(result.code, 0, result.output);
-  assert.deepEqual(readFileSync(path), before);
-});
-
-test('publishes the harness assets from the real repo', async () => {
-  const version = '0.0.1';
-  const out = await outDir();
-  const result = await build(version, out, 'raidenyn/agentic-development-skills', ROOT);
-  assert.equal(result.code, 0, result.output);
-  const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
-  const files = new Map<string, string[]>(
-    index.skills.map((entry: any): [string, string[]] => [entry.name, entry.files]),
-  );
-  for (const [skill, module] of [
-    ['agent-harness-commits', 'commits'],
-    ['agent-harness-hook-runtime', 'hook-runtime'],
-    ['agent-harness-hooked-rules', 'hooked-rules'],
-    ['agent-harness-instruction-files', 'instruction-files'],
-    ['agent-harness-verify-gate', 'verify-gate'],
-  ]) {
-    const skillDir = join(ROOT, skillRel(skill, module));
-    const assets = relativeFiles(join(skillDir, 'assets')).map((rel) => `assets/${rel}`);
-    assert.ok(assets.length > 0, skill);
-    for (const rel of assets) {
-      assert.ok(files.get(skill)?.includes(rel), `${skill}: ${rel} is missing from the catalog`);
-      assert.ok(statSync(join(out, 'opencode', skill, rel)).isFile(), `${skill}: ${rel} was not copied`);
-    }
-  }
-  await assertStampedCatalog(join(out, 'opencode'), version);
-});
-
-test('stamped catalog skills pass validate', async () => {
-  const version = '0.9.0';
-  const out = await outDir();
-  const result = await build(version, out, 'o/r', ROOT);
-  assert.equal(result.code, 0, result.output);
-  // validate() checks the source before the build; this proves the stamped catalog validates too.
-  const repo = await mkdtemp(join(root, 'validate-'));
-  // The catalog is flat; each copy goes back to the module folder its marketplace source names.
-  const market = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
-  for (const entry of market.plugins) {
-    cpSync(join(out, 'opencode', entry.name), join(repo, entry.source), { recursive: true });
-  }
-  cpSync(join(ROOT, '.claude-plugin', 'marketplace.json'), join(repo, '.claude-plugin', 'marketplace.json'));
-  assert.equal(await validate(repo, () => {}), 0);
-  await assertStampedCatalog(join(out, 'opencode'), version);
-});
-
 test('index lists the skills and the install snippets', async () => {
   const repo = await demoRepo();
   const out = await outDir();
@@ -999,9 +975,10 @@ test('leaves no catalog after a symlink or hash failure', async () => {
 
 test('leaves no build directory after a chmod 0 failure', { skip: process.getuid?.() === 0 }, async () => {
   const repo = await demoRepo();
-  chmodSync(join(repo, skillRel('demo-skill'), 'references', 'a.md'), 0o000);
+  writeDist(repo);
+  chmodSync(join(repo, 'dist', 'skills', 'demo-skill', 'references', 'a.md'), 0o000);
   const out = await outDir();
-  const result = await build('0.2.0', out, 'o/r', repo);
+  const result = await build('0.2.0', out, 'o/r', repo, { dist: false });
   assert.equal(result.code, 1);
   assert.ok(result.stderr.startsWith('error: '), result.output);
   assert.equal(statSync(out, { throwIfNoEntry: false }), undefined);

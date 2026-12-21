@@ -279,8 +279,8 @@ section included. CI needs both commands.
 
 In the skill's own source repo, `assets/instruction-files/` is generated from TypeScript under
 `modules/instruction-files/src/instruction-files/`; edit the source, never the assets. When you change the tool, bump `version` in
-`modules/instruction-files/src/instruction-files/tool.json` by hand once per pull request, then `pnpm run harness:update`, which
-rebuilds the assets and refreshes this repository's installed copy and lock.
+`modules/instruction-files/src/instruction-files/tool.json` by hand once per pull request; `pnpm run build`
+writes the assets, and the tool's own `update` refreshes an installed copy and its lock.
 
 ## Remove
 
@@ -289,7 +289,7 @@ rebuilds the assets and refreshes this repository's installed copy and lock.
 2. Delete both `check` and `lint` steps from CI.
 3. Delete local references too: any `instruction-files` `check` or `lint` call in the repository's own
    verify command or scripts (in the skill's source repo, `scripts/affected.mts` and `scripts/verify.mts`), and any
-   `instruction-files` step in a `harness:update`-style script. Left behind, the first calls a deleted CLI
+   `instruction-files` `update` step in an update script. Left behind, the first calls a deleted CLI
    and the second reinstalls the tool.
 4. Keep the files it checked: `AGENTS.md`, the node files, the `CLAUDE.md` files, `.agents/rules/` and the
    `.claude/` links belong to the repository, not to this tool. Removing the check only stops checking

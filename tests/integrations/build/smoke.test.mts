@@ -29,11 +29,22 @@ function filesUnder(dir: string): string[] {
 // tests, so it is imported in a child. The worker entry runs only inside a worker.
 const RUNS_ON_IMPORT = ['send.mjs', 'worker-entry.mjs'];
 
+/** Every dist/skills/<skill>/assets/<tool>/ folder the build wrote, listed from dist/skills/ itself. */
+function builtToolDirs(): string[] {
+  const dirsOf = (dir: string): string[] =>
+    existsSync(dir)
+      ? readdirSync(dir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => join(dir, entry.name))
+      : [];
+  return dirsOf(join(root, 'dist', 'skills')).flatMap((skill) => dirsOf(join(skill, 'assets')));
+}
+
 test('every shipped .mjs is an importable module', async () => {
-  const skillDirs = readdirSync(join(root, 'modules'))
-    .map((m) => join(root, 'modules', m, 'skills'))
-    .filter((d) => existsSync(d));
-  const shipped = [...skillDirs.flatMap(filesUnder), ...filesUnder(join(root, '.agents', 'harness'))];
+  const toolDirs = builtToolDirs();
+  assert.ok(toolDirs.length > 0, 'no dist/skills/*/assets/*/ folder: run pnpm run build');
+  assert.ok(toolDirs.map((dir) => basename(dir)).includes('conductor'), toolDirs.join(', '));
+  const shipped = [...toolDirs.flatMap(filesUnder), ...filesUnder(join(root, '.agents', 'harness'))];
   for (const path of shipped.filter((p) => p.endsWith('.mjs') && !RUNS_ON_IMPORT.includes(basename(p)))) {
     await import(pathToFileURL(path).href);
   }

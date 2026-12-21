@@ -3,13 +3,12 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import test, { after } from 'node:test';
 
 import {
   BIOME,
   BUILD,
-  BUILD_CHECK,
   CONTRACT_CHECK,
   editChecks,
   INSTALL_CHECKS,
@@ -22,24 +21,50 @@ import {
   VALIDATE,
 } from './affected.mts';
 
-// The planner over this repository, for the cases whose graph the fixture does not model.
-const ROOT = resolve(import.meta.dirname, '..');
+// Two fixture repositories: `root` for most cases, `root2` for the commits, shipped-rule and module-chain
+// cases. Neither has a dist/ folder unless a test writes a stale one, and none reads the real dist/.
 const root = await mkdtemp(join(tmpdir(), 'affected-'));
+const root2 = await mkdtemp(join(tmpdir(), 'affected-'));
 
 after(async () => {
   await rm(root, { recursive: true, force: true });
+  await rm(root2, { recursive: true, force: true });
 });
 
-async function put(relPath: string, text: string): Promise<void> {
-  await mkdir(dirname(join(root, relPath)), { recursive: true });
-  await writeFile(join(root, relPath), text);
+async function putIn(dir: string, relPath: string, text: string): Promise<void> {
+  await mkdir(dirname(join(dir, relPath)), { recursive: true });
+  await writeFile(join(dir, relPath), text);
 }
+
+const put = (relPath: string, text: string): Promise<void> => putIn(root, relPath, text);
 
 const GENERATED = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
 const DOLLAR = '$';
 
+/** A valid module.json with these uses and tools. */
+const manifest = (name: string, uses: string[], tools: Record<string, { skill: string; copy: string[] }>): string =>
+  `${JSON.stringify({
+    name,
+    description: 'x',
+    layer: 'checks',
+    uses,
+    external: [],
+    offers: { api: [], contracts: [], extensionPoints: [] },
+    specs: [],
+    tools,
+    misplaced: [],
+  })}\n`;
+const M_MANIFEST = (copy: string[]) => manifest('m', [], { tool: { skill: 's', copy } });
+
 const fixture: Record<string, string> = {
-  'modules/m/module.json': '{"name":"m"}\n',
+  'modules/m/module.json': M_MANIFEST(['m/api/lib/shared.mts']),
+  'modules/m/src/tool/tool.json': '{"name":"tool","version":"1.0.0"}\n',
+  'modules/m/src/tool/lib/deep.mts': 'export const deep = 1;\n',
+  'modules/n/module.json': manifest('n', ['m'], { ntool: { skill: 'ns', copy: ['m/api/lib/shared.mts'] } }),
+  'modules/n/src/ntool/cli.mts': 'export const cli = 1;\n',
+  'modules/n/skills/ns/SKILL.md': '---\nname: ns\n---\n',
+  'modules/n/tests/integration/n.test.mts': 'installTool({ sourceDir: ASSETS.ntool });\n',
+  'modules/m/tests/integration/deep.test.mts': "const D = join(ASSETS.tool, 'lib', 'deep.mjs');\n",
   'modules/m/src/tool/a.mts': 'export const a = 1;\n',
   'modules/m/src/tool/a.test.mts':
     "import test from 'node:test';\nimport { a } from './a.mts';\ntest('a', () => {});\n",
@@ -55,10 +80,6 @@ const fixture: Record<string, string> = {
     "import { supervisor } from './supervisor.mts';\nexport const x = supervisor;\n",
   'modules/hooked-rules/src/hooked-rules/handler.mts': 'export default 1;\n',
   'modules/verify-gate/src/verify-gate/handler.mts': 'export default 1;\n',
-  'modules/m/skills/s/assets/tool/a.mjs': `${GENERATED('modules/m/src/tool/a.mts')}export const a = 1;\n`,
-  'modules/m/skills/s/assets/tool/b.mjs': `${GENERATED('modules/m/src/tool/b.mts')}export const b = 1;\n`,
-  'modules/m/skills/s/assets/tool/cli.mjs': `${GENERATED('modules/m/src/tool/cli.mts')}export const cli = 1;\n`,
-  'modules/m/skills/s/assets/tool/tool.json': '{"name":"tool"}\n',
   'modules/m/skills/s/SKILL.md': '---\nname: s\n---\n',
   'modules/m/skills/s/scripts/x.mjs': 'export {};\n',
   'modules/m/tests/support/helper.mts': "import { b } from '../../src/tool/b.mts';\nexport const helper = b;\n",
@@ -115,9 +136,15 @@ const INTEGRATION = (files: string[]): string[] => [
   '--test',
   ...files,
 ];
-const BUILD_GUARDS = [
-  'tests/integrations/build/no-tests-shipped.test.mts',
-  'tests/integrations/build/vendored.test.mts',
+const BUILD_GUARDS = ['tests/integrations/build/no-tests-shipped.test.mts'];
+// Every integration test that loads the tool of module m.
+const M_TOOL_TESTS = [
+  'modules/m/tests/integration/a.test.mts',
+  'modules/m/tests/integration/b.test.mts',
+  'modules/m/tests/integration/cli.test.mts',
+  'modules/m/tests/integration/deep.test.mts',
+  'modules/m/tests/integration/install.test.mts',
+  'modules/m/tests/integration/template.test.mts',
 ];
 const ALL_UNIT = [
   'modules/hook-runtime/src/hook-runtime/lib/supervisor.test.mts',
@@ -135,9 +162,11 @@ const ALL_INTEGRATION = [
   'modules/m/tests/integration/a.test.mts',
   'modules/m/tests/integration/b.test.mts',
   'modules/m/tests/integration/cli.test.mts',
+  'modules/m/tests/integration/deep.test.mts',
   'modules/m/tests/integration/helper.test.mts',
   'modules/m/tests/integration/install.test.mts',
   'modules/m/tests/integration/template.test.mts',
+  'modules/n/tests/integration/n.test.mts',
   'tests/integrations/build/no-tests-shipped.test.mts',
   'tests/integrations/build/vendored.test.mts',
   'tests/integrations/build/x.test.mts',
@@ -195,9 +224,9 @@ test('the boundary check is selected by module, module map and spec paths', () =
 test('a manifest or the crossings list selects the boundary check', () => {
   assert.deepEqual(planChecks(['modules/repo.json'], 'full', root), [MODULES_CHECK]);
   assert.deepEqual(planChecks(['modules/crossings.json'], 'full', root), [MODULES_CHECK]);
-  const manifest = planChecks(['modules/m/module.json'], 'full', root);
-  assert.ok(hasCheck(manifest, MODULES_CHECK));
-  assert.ok(hasCheck(manifest, BUILD_CHECK), 'a module manifest lists the tools the build makes');
+  const plan = planChecks(['modules/m/module.json'], 'full', root);
+  assert.ok(hasCheck(plan, MODULES_CHECK));
+  assert.ok(hasCheck(plan, BUILD), 'a module manifest lists the tools the build makes');
 });
 
 test('a spec path selects the boundary check and no test, whether added, edited or deleted', () => {
@@ -233,7 +262,7 @@ test('a source selects its own unit test and the tests that load its generated c
   assert.deepEqual(planChecks(['modules/m/src/tool/a.mts'], 'full', root), [
     [BIOME, 'check', 'modules/m/src/tool/a.mts'],
     MODULES_CHECK,
-    BUILD_CHECK,
+    BUILD,
     TYPECHECK,
     UNIT(['modules/m/src/tool/a.test.mts']),
     INTEGRATION([
@@ -246,13 +275,18 @@ test('a source selects its own unit test and the tests that load its generated c
   ]);
 });
 
-test('a module api file is a build input', () => {
+test('a module api file is a build input, and selects the tests that load a tool copying it', () => {
   assert.deepEqual(planChecks(['modules/m/api/lib/shared.mts'], 'full', root), [
     [BIOME, 'check', 'modules/m/api/lib/shared.mts'],
     MODULES_CHECK,
-    BUILD_CHECK,
+    BUILD,
     TYPECHECK,
-    INTEGRATION(BUILD_GUARDS),
+    INTEGRATION([
+      'modules/m/tests/integration/cli.test.mts',
+      'modules/m/tests/integration/install.test.mts',
+      'modules/n/tests/integration/n.test.mts',
+      ...BUILD_GUARDS,
+    ]),
   ]);
   assert.ok(hasCheck(editChecks('modules/m/api/lib/shared.mts', root), BUILD));
   assert.ok(hasCheck(editChecks('modules/m/module.json', root), BUILD));
@@ -268,13 +302,97 @@ test('an ASSETS path inside a template interpolation is a dependency', () => {
   assert.ok(plan.some((argv) => argv.includes('modules/m/tests/integration/template.test.mts')));
 });
 
-test('a deleted path is not passed to a command that cannot accept it', () => {
-  assert.deepEqual(planChecks(['modules/m/src/tool/gone.mts', 'scripts/skills/gone.mts'], 'full', root), [
+test('a deleted tool source is not linted and selects every test of its module tools', () => {
+  assert.deepEqual(planChecks(['modules/m/src/tool/gone.mts'], 'full', root), [
     MODULES_CHECK,
-    BUILD_CHECK,
+    BUILD,
     TYPECHECK,
-    INTEGRATION(BUILD_GUARDS),
+    INTEGRATION([...M_TOOL_TESTS, ...BUILD_GUARDS]),
   ]);
+  assert.deepEqual(planChecks(['modules/m/src/tool/lib/gone.mts'], 'full', root), [
+    MODULES_CHECK,
+    BUILD,
+    TYPECHECK,
+    INTEGRATION([...M_TOOL_TESTS, ...BUILD_GUARDS]),
+  ]);
+});
+
+test('a deleted script is not linted and plans the type check and no build', () => {
+  assert.deepEqual(planChecks(['scripts/skills/gone.mts'], 'full', root), [TYPECHECK]);
+});
+
+test('a deleted api file selects the tests of its module and of the modules that use it, copy entry or not', async () => {
+  const expected = [
+    MODULES_CHECK,
+    BUILD,
+    TYPECHECK,
+    INTEGRATION([...M_TOOL_TESTS, 'modules/n/tests/integration/n.test.mts', ...BUILD_GUARDS]),
+  ];
+  await put('modules/m/module.json', M_MANIFEST(['m/api/lib/shared.mts', 'm/api/lib/gone.mts']));
+  try {
+    assert.deepEqual(planChecks(['modules/m/api/lib/gone.mts'], 'full', root), expected, 'copy entry present');
+  } finally {
+    await put('modules/m/module.json', M_MANIFEST(['m/api/lib/shared.mts']));
+  }
+  assert.deepEqual(planChecks(['modules/m/api/lib/gone.mts'], 'full', root), expected, 'copy entry removed');
+});
+
+test('a source under lib/ selects the test naming its built file and not one naming another', () => {
+  const plan = planChecks(['modules/m/src/tool/lib/deep.mts'], 'full', root) ?? [];
+  assert.ok(hasTest(plan));
+  assert.ok(plan.some((argv) => argv.includes('modules/m/tests/integration/deep.test.mts')));
+  assert.ok(!plan.some((argv) => argv.includes('modules/m/tests/integration/b.test.mts')));
+});
+
+test('the plan is the same with no dist/ and with a stale one', async () => {
+  const paths = ['modules/m/src/tool/lib/deep.mts', 'modules/m/src/tool/a.mts', 'modules/m/api/lib/shared.mts'];
+  const before = paths.map((path) => planChecks([path], 'full', root));
+  await put('dist/skills/s/assets/tool/lib/deep.mjs', `${GENERATED('modules/m/src/tool/b.mts')}import './a.mjs';\n`);
+  await put('dist/skills/s/assets/tool/extra.mjs', `${GENERATED('modules/m/src/tool/a.mts')}\n`);
+  await put('dist/skills/old/assets/tool/cli.mjs', `${GENERATED('modules/m/src/tool/cli.mts')}\n`);
+  try {
+    assert.deepEqual(
+      paths.map((path) => planChecks([path], 'full', root)),
+      before,
+    );
+  } finally {
+    await rm(join(root, 'dist'), { recursive: true, force: true });
+  }
+});
+
+test('a whole-tool reference depends on every source of the tool, its tool.json and its copied api files', () => {
+  for (const file of [
+    'modules/m/src/tool/a.mts',
+    'modules/m/src/tool/b.mts',
+    'modules/m/src/tool/cli.mts',
+    'modules/m/src/tool/lib/deep.mts',
+    'modules/m/src/tool/tool.json',
+    'modules/m/api/lib/shared.mts',
+  ]) {
+    const plan = planChecks([file], 'full', root) ?? [];
+    assert.ok(
+      plan.some((argv) => argv.includes('modules/m/tests/integration/install.test.mts')),
+      `${file} does not select the whole-tool test`,
+    );
+  }
+});
+
+test('an edited or listed built file plans only the build', () => {
+  for (const file of [
+    'dist/skills/s/assets/tool/a.mjs',
+    'dist/skills/s/assets/tool/tool.json',
+    'dist/skills/s/SKILL.md',
+  ]) {
+    assert.deepEqual(planChecks([file], 'edit', root), [BUILD], file);
+    assert.deepEqual(planChecks([file], 'full', root), [BUILD], file);
+  }
+});
+
+test('a build input does not select the removed vendored test', () => {
+  for (const file of ['modules/m/src/tool/a.mts', 'modules/m/api/lib/shared.mts', 'modules/m/module.json']) {
+    const plan = planChecks([file], 'full', root) ?? [];
+    assert.ok(!plan.some((argv) => argv.includes('tests/integrations/build/vendored.test.mts')), file);
+  }
 });
 
 test('a changed script selects the integration test of the script that imports it', () => {
@@ -323,7 +441,7 @@ test('a runtime-loaded worker selects its source-mode test', () => {
   assert.deepEqual(planChecks(['modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts'], 'full', root), [
     [BIOME, 'check', 'modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts'],
     MODULES_CHECK,
-    BUILD_CHECK,
+    BUILD,
     TYPECHECK,
     UNIT(['modules/hook-runtime/src/hook-runtime/lib/supervisor.test.mts']),
     INTEGRATION(BUILD_GUARDS),
@@ -334,51 +452,106 @@ test('a handler loaded by the source-tool helper selects its test', () => {
   assert.deepEqual(planChecks(['modules/hooked-rules/src/hooked-rules/handler.mts'], 'full', root), [
     [BIOME, 'check', 'modules/hooked-rules/src/hooked-rules/handler.mts'],
     MODULES_CHECK,
-    BUILD_CHECK,
+    BUILD,
     TYPECHECK,
     UNIT(['tests/support/source-tool.test.mts']),
     INTEGRATION(BUILD_GUARDS),
   ]);
 });
 
-test('a commits source selects the wrapper tests and the skills integration test', () => {
-  const plan = planChecks(['modules/commits/src/commits/lib/lint.mts'], 'full', ROOT) ?? [];
-  for (const testFile of [
+const fixture2: Record<string, string> = {
+  'modules/commits/module.json': manifest('commits', [], { commits: { skill: 'agent-harness-commits', copy: [] } }),
+  'modules/commits/src/commits/cli.mts': "import { lint } from './lib/lint.mts';\nexport const cli = lint;\n",
+  'modules/commits/src/commits/lib/lint.mts': 'export const lint = 1;\n',
+  'modules/commits/skills/agent-harness-commits/SKILL.md': '---\nname: agent-harness-commits\n---\n',
+  'scripts/skills/commit-msg.mts': 'export const wrapper = 1;\n',
+  'scripts/skills/commit-msg.test.mts': "import { wrapper } from './commit-msg.mts';\nexport const x = wrapper;\n",
+  'scripts/skills.mts': "import { wrapper } from './skills/commit-msg.mts';\nexport const skills = wrapper;\n",
+  'scripts/skills.test.mts': "import { skills } from './skills.mts';\nexport const y = skills;\n",
+  'tests/integrations/scripts/skills.test.mts': '// skills integration test\n',
+  'modules/hooked-rules/module.json': manifest('hooked-rules', [], {
+    'hooked-rules': { skill: 'agent-harness-hooked-rules', copy: [] },
+  }),
+  'modules/hooked-rules/src/hooked-rules/cli.mts': 'export const cli = 1;\n',
+  'modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md': '---\nname: agent-harness-hooked-rules\n---\n',
+  'modules/hooked-rules/tests/integration/shipped-rules.test.mts': "const R = join(ASSETS.hookedRules, 'cli.mjs');\n",
+  'modules/hooked-rules/tests/integration/other.test.mts': '// loads no tool\n',
+  'tests/unit/shipped-rules.test.mts': 'export {};\n',
+  'modules/execution/rules/conductor-run.md': '# rule\n',
+  'modules/a/module.json': manifest('a', [], {}),
+  'modules/a/api/lib/kept.mts': 'export const kept = 1;\n',
+  'modules/b/module.json': manifest('b', ['a'], {}),
+  'modules/c/module.json': manifest('c', ['b'], { ctool: { skill: 'cs', copy: ['a/api/lib/gone.mts'] } }),
+  'modules/c/src/ctool/cli.mts': 'export const cli = 1;\n',
+  'modules/c/skills/cs/SKILL.md': '---\nname: cs\n---\n',
+  'modules/c/tests/integration/c.test.mts': 'installTool({ sourceDir: ASSETS.ctool });\n',
+};
+for (const [relPath, text] of Object.entries(fixture2)) await putIn(root2, relPath, text);
+
+test('a commits source selects the wrapper tests and the skills integration test, with no dist/ or a stale one', async () => {
+  const wanted = [
     'scripts/skills/commit-msg.test.mts',
     'scripts/skills.test.mts',
     'tests/integrations/scripts/skills.test.mts',
-  ])
-    assert.ok(
-      plan.some((argv) => argv.includes(testFile)),
-      `${testFile} is not in the plan`,
-    );
+  ];
+  const check = (label: string): void => {
+    const plan = planChecks(['modules/commits/src/commits/lib/lint.mts'], 'full', root2) ?? [];
+    for (const testFile of wanted)
+      assert.ok(
+        plan.some((argv) => argv.includes(testFile)),
+        `${label}: ${testFile}`,
+      );
+  };
+  check('no dist/');
+  await putIn(root2, 'dist/skills/agent-harness-commits/assets/commits/cli.mjs', '// stale\nexport {};\n');
+  try {
+    check('stale dist/');
+  } finally {
+    await rm(join(root2, 'dist'), { recursive: true, force: true });
+  }
+});
+
+test('a shipped rule selects the build, the shipped-rules test and the tests of the hooked-rules tool', () => {
+  const plan = planChecks(['modules/execution/rules/conductor-run.md'], 'full', root2) ?? [];
+  assert.ok(hasCheck(plan, BUILD), plan.map((argv) => argv.join(' ')).join('\n'));
+  assert.ok(hasCheck(plan, UNIT(['tests/unit/shipped-rules.test.mts'])));
+  assert.ok(hasCheck(plan, INTEGRATION(['modules/hooked-rules/tests/integration/shipped-rules.test.mts'])));
+  assert.ok(hasCheck(editChecks('modules/execution/rules/conductor-run.md', root2), BUILD));
+});
+
+test('a deleted api file selects the tests of a module that reaches it through another, copy entry or not', async () => {
+  const pick = (): string[][] => planChecks(['modules/a/api/lib/gone.mts'], 'full', root2) ?? [];
+  assert.ok(hasCheck(pick(), INTEGRATION(['modules/c/tests/integration/c.test.mts'])), 'copy entry present');
+  await putIn(root2, 'modules/c/module.json', manifest('c', ['b'], { ctool: { skill: 'cs', copy: [] } }));
+  try {
+    assert.ok(hasCheck(pick(), INTEGRATION(['modules/c/tests/integration/c.test.mts'])), 'copy entry removed');
+  } finally {
+    await putIn(root2, 'modules/c/module.json', fixture2['modules/c/module.json']!);
+  }
 });
 
 test('the build check comes before every test command', () => {
   const plan = planChecks(['modules/m/src/tool/a.mts'], 'full', root) ?? [];
-  const build = plan.findIndex((argv) => argv.join(' ') === BUILD_CHECK.join(' '));
+  const build = plan.findIndex((argv) => argv.join(' ') === BUILD.join(' '));
   const firstTest = plan.findIndex((argv) => argv.includes('--test'));
   assert.ok(build >= 0);
   assert.ok(firstTest > build);
 });
 
-test('a changed generated file selects the same tests as its source', () => {
-  const fromSource = planChecks(['modules/m/src/tool/a.mts'], 'full', root) ?? [];
-  const fromAsset = planChecks(['modules/m/skills/s/assets/tool/a.mjs'], 'full', root) ?? [];
-  const sourceTests = fromSource.filter((argv) => argv.includes('--test'));
-  const assetTests = fromAsset.filter((argv) => argv.includes('--test'));
-  assert.deepEqual(assetTests, sourceTests);
-  assert.deepEqual(fromAsset.slice(0, 3), [VALIDATE, MODULES_CHECK, BUILD_CHECK]);
+test('an edited built file whose source has unit tests plans only the build, unlinted', () => {
+  assert.deepEqual(editChecks('dist/skills/s/assets/tool/a.mjs', root), [BUILD]);
+  assert.deepEqual(editChecks('dist/skills/s/assets/tool/lib/deep.mjs', root), [BUILD]);
 });
 
-test('an edited generated file runs validation, the boundary check and the build check, in order, unlinted', () => {
-  const checks = editChecks('modules/m/skills/s/assets/tool/a.mjs', root);
-  assert.deepEqual(checks.slice(0, 3), [VALIDATE, MODULES_CHECK, BUILD_CHECK]);
-  assert.ok(!checks.some((argv) => argv[0] === BIOME));
-});
-
-test('a file under a module skill is not linted', () => {
-  assert.ok(!planChecks(['modules/m/skills/s/scripts/x.mjs'], 'full', root)?.some((argv) => argv[0] === BIOME));
+test('a script under a module skill is linted like other code, and its Markdown is not', () => {
+  assert.ok(
+    hasCheck(planChecks(['modules/m/skills/s/scripts/x.mjs'], 'full', root), [
+      BIOME,
+      'check',
+      'modules/m/skills/s/scripts/x.mjs',
+    ]),
+  );
+  assert.ok(!planChecks(['modules/m/skills/s/SKILL.md'], 'full', root)?.some((argv) => argv[0] === BIOME));
 });
 
 test('an edit selects lint, the boundary check, the build and only the related unit tests', () => {
@@ -402,7 +575,7 @@ test('an edited module integration test is linted and boundary-checked, and only
 test('a script selects its named integration test and the build tests', () => {
   assert.deepEqual(planChecks(['scripts/build.mts'], 'full', root), [
     [BIOME, 'check', 'scripts/build.mts'],
-    BUILD_CHECK,
+    BUILD,
     TYPECHECK,
     UNIT(['scripts/build.test.mts']),
     INTEGRATION([
@@ -431,10 +604,7 @@ test('a skill file selects its content test in its module', () => {
   ]);
 });
 
-test('a skill asset or a skill without a content test selects none', () => {
-  const asset = planChecks(['modules/m/skills/demo/assets/t/a.mjs'], 'full', root);
-  assert.ok(asset !== null, 'an asset path selects a plan, not every check');
-  assert.ok(!asset.some((argv) => argv.some((arg) => arg.includes('tests/unit/demo'))));
+test('a skill without a content test selects none', () => {
   assert.deepEqual(planChecks(['modules/m/skills/s/SKILL.md'], 'full', root), [VALIDATE, MODULES_CHECK]);
 });
 

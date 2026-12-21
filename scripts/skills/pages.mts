@@ -1,7 +1,8 @@
-// Builds the static release catalogs: the OpenCode index plus a copy of every skill file (byte for
-// byte except the release stamp in SKILL.md), a URL-based Claude marketplace and the Pages index. A
-// port of Python's skills.build_pages, which builds into a temporary directory and renames it into
-// place so a failure leaves no catalog.
+// Builds the static release catalogs: the OpenCode index plus a copy of every file of each built skill
+// under dist/skills/<name>/ (byte for byte except the release stamp in SKILL.md), a URL-based Claude
+// marketplace and the Pages index. It reads the build's output and does not build: the caller runs
+// scripts/build.mts first. A port of Python's skills.build_pages, which builds into a temporary
+// directory and renames it into place so a failure leaves no catalog.
 import {
   chmodSync,
   existsSync,
@@ -19,6 +20,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 
 import type { Document, Pair, YAMLMap } from 'yaml';
 
+import { DIST } from '../build.mts';
 import { loadYaml, pyYamlTags, readFrontmatter } from './frontmatter.mts';
 import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
 import { skillDirs, skillFolder, validate } from './validate.mts';
@@ -210,6 +212,13 @@ function isDirectory(path: string): boolean {
 function outUsable(out: string): boolean {
   if (!existsSync(out)) return true;
   return isDirectory(out) && readdirSync(out).length === 0;
+}
+
+/** A skill's built folder, dist/skills/<name>; throws BuildError naming the build when it is missing. */
+function builtSkill(root: string, skill: SkillDir): SkillFiles {
+  const dir = join(root, DIST, skill.name);
+  if (!isDirectory(dir)) throw new BuildError(`${DIST}/${skill.name} is missing: run pnpm run build`);
+  return { ...skill, dir, files: skillFiles(dir) };
 }
 
 /** Python's sort by name: code-unit order, never locale order. */
@@ -507,7 +516,7 @@ export async function buildPages(version: string, out: string, slug: string, roo
   }
   let filesBySkill: SkillFiles[];
   try {
-    filesBySkill = dirs.map((skill) => ({ ...skill, files: skillFiles(skill.dir) }));
+    filesBySkill = dirs.map((skill) => builtSkill(root, skill));
   } catch (error) {
     if (!(error instanceof BuildError)) throw error;
     console.error(`error: ${error.message}`);
