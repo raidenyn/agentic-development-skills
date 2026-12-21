@@ -107,7 +107,7 @@ RFC: <full URL of the RFC file in the repository>
 ## How to read the board
 
 - **Status.** Ready: nothing blocks the task, it can be started. Backlog: something still blocks it.
-- **Phase.** The kind of work: Spike, Refactor, Foundation, Feature, Migration, Hardening. Outline marks a placeholder for a milestone that is not broken down yet. Planning marks the one item per such milestone that says "break this milestone down". When it is Ready, the milestones before it are closed and the breakdown is due. An outline is never implemented.
+- **Phase.** The kind of work: Spike, Refactor, Foundation, Feature, Migration, Hardening. Outline marks a placeholder for a milestone that is not broken down yet. Planning marks the one item per such milestone that says "break this milestone down". When it is Ready, the milestones before it are closed and the breakdown is due. An outline is never implemented: a conductor's outline run only finishes its part of Replace outlines, or asks the owner.
 - **Plan issues.** Each milestone has one issue named "Plan: <milestone>". Its sub-issues are the milestone's tasks. It becomes Ready when all of them are closed, which means the milestone is due to be checked and closed. It is closed when that check is done, and only then does the next milestone's planning item become Ready.
 ```
 

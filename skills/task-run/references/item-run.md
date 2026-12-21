@@ -1,10 +1,10 @@
 # Item run
 
-A thread that receives the close instruction runs [close-run.md](close-run.md) instead.
+A thread that receives the close instruction runs [close-run.md](close-run.md) instead, and one that receives the outline instruction [outline-run.md](outline-run.md).
 
 A thread that receives the **planning instruction** runs its planning item as an **item run** by this reference, in place of the rest of Hand-offs › Start. It runs the planning item's Steps by `rfc-breakdown` Continue, with each breakdown skill's "In a conductor run" section: it ends with `done`, phase `item`, when its planning item is closed.
 
-A planning item runs as this item run and a plan item as [close-run.md](close-run.md), with the mark in phase `plan` ([workflow-run.md](workflow-run.md#item-runs)). Every stop or question for the owner is returned as `question`, and every plain stop as `stopped`. The thread posts no question or answer comment and changes no label; the question and answer records in the milestone's `00-plan.md` stay the thread's.
+A planning item runs as this item run, a plan item as [close-run.md](close-run.md) and an outline item as [outline-run.md](outline-run.md), with the mark in phase `plan` ([workflow-run.md](workflow-run.md#item-runs)). Every stop or question for the owner is returned as `question`, and every plain stop as `stopped`. The thread posts no question or answer comment and changes no label; the question and answer records in the milestone's `00-plan.md` stay the thread's.
 
 1. **Branch.** `git branch --show-current` must print `Branch`; otherwise return `stopped` with the reason, before the mark. A failed worktree check writes no mark.
 

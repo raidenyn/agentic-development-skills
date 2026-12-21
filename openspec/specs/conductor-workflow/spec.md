@@ -96,7 +96,6 @@ A model cell SHALL be split at the first `/` and the last `#` into instance, mod
 ### Requirement: Look before claiming
 Before its first write, the run SHALL re-read the issue, its board item with the Status value's `updatedAt`, and the readme. It SHALL write nothing unless every check of conductor-rules' "Look before claiming" passes, the issue's repository has exactly one T3 project, a default branch and the agent's push permission, and also:
 - the item is not archived;
-- the item is not Outline;
 - Status is Ready with the key's ready stamp;
 - the project folder's `origin` names `github.com/<repo>`;
 - the plan, implement and switch models resolve;
@@ -111,7 +110,7 @@ On success, the run SHALL keep the claim facts:
 - the branch name;
 - the issue revision;
 - every claim field's value before the claim;
-- the kind of item run, `planning` for Phase Planning and `close` for a plan item; none for an ordinary task, and facts without a kind are an ordinary task's.
+- the kind of item run by conductor-rules' "Run kind table", `planning` for Phase Planning, `outline` for Phase Outline and `close` for a plan item; none for an ordinary task, and facts without a kind are an ordinary task's.
 
 #### Scenario: Untrusted edit
 - **WHEN** the issue body was edited by an account that is neither the agent nor the repository's owner
@@ -126,8 +125,8 @@ On success, the run SHALL keep the claim facts:
 - **THEN** the run claims it like a task, on a `chore/` branch, and its facts hold the kind `planning`
 
 #### Scenario: Outline
-- **WHEN** the Ready item has Phase Outline
-- **THEN** the run makes no write and ends stopped
+- **WHEN** the Ready item has Phase Outline and every other check passes
+- **THEN** the run claims it like a task, on a `chore/` branch, and its facts hold the kind `outline`
 
 #### Scenario: Switch model missing
 - **WHEN** the settings block has no `model.switch`
@@ -516,7 +515,7 @@ A read error SHALL fail the cleanup and keep the ledger. The ledger SHALL be del
 - **THEN** the cancel has no purpose, and the takeover record is posted for work that is not empty
 
 ### Requirement: Message templates
-The message templates SHALL be files in `skills/project-conductor/templates/`: the instructions, the messages of a run, the briefs of the helper, switch and smoke turns (`smoke.md`, `smoke-again.md`), the question comment, the answer comment, the takeover comment and the restart comments, with `board-notice.md` covering every notice reason. The run SHALL send `care.md` for a care turn, `planning.md` and `close.md` as the first message of an item run, with `restart-planning.md` or `restart-close.md` as its restart paragraph, and the tick SHALL send `refresh.md`. The answer message SHALL hold the line `Answered on the Workflows page: yes` when the engine recorded an `answeredBySession` with the answer, and `Answered on the Workflows page: no` otherwise. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value. It SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders. The restart comments SHALL have the form of conductor-rules' "Restart a task: write order" and "Restart a task: thread launch", which its "once per attempt", "resume" and "finish" read.
+The message templates SHALL be files in `skills/project-conductor/templates/`: the instructions, the messages of a run, the briefs of the helper, switch and smoke turns (`smoke.md`, `smoke-again.md`), the question comment, the answer comment, the takeover comment and the restart comments, with `board-notice.md` covering every notice reason. The run SHALL send `care.md` for a care turn, `planning.md`, `close.md` and `outline.md` as the first message of an item run, with `restart-planning.md`, `restart-close.md` or `restart-outline.md` as its restart paragraph, as conductor-rules' "Run kind table" pairs them, and the tick SHALL send `refresh.md`. The answer message SHALL hold the line `Answered on the Workflows page: yes` when the engine recorded an `answeredBySession` with the answer, and `Answered on the Workflows page: no` otherwise. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value. It SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders. The restart comments SHALL have the form of conductor-rules' "Restart a task: write order" and "Restart a task: thread launch", which its "once per attempt", "resume" and "finish" read.
 
 #### Scenario: Missing value
 - **WHEN** a template names `{{head}}` and no value is given
@@ -1096,7 +1095,7 @@ A care turn SHALL be given to the run's task thread in the phase `care`, after a
 - **THEN** no turn is given and the run ends stopped with `guard`
 
 ### Requirement: Item run
-A run of a planning item or a plan item SHALL use the claim, the guard, the question, the wait, the takeover and the restart of a task, with these differences: its first message is the planning or the close instruction, on the plan model; every turn is in the phase `item`; Run phase stays `plan`; it makes no switch, expects no pull request and runs no care; and its `done` is checked by "Checks of a done result".
+A run of a planning item, an outline item or a plan item SHALL use the claim, the guard, the question, the wait, the takeover and the restart of a task, with these differences: its first message is the planning, the outline or the close instruction, on the plan model; every turn is in the phase `item`; Run phase stays `plan`; it makes no switch, expects no pull request and runs no care; and its `done` is checked by "Checks of a done result".
 
 #### Scenario: Planning item from claim to close
 - **WHEN** a run of a planning item gets `done` from its first turn and the issue is closed as completed
@@ -1105,6 +1104,10 @@ A run of a planning item or a plan item SHALL use the claim, the guard, the ques
 #### Scenario: Plan item
 - **WHEN** a run of a plan item starts
 - **THEN** its thread runs on `model.plan` and its first message is the close instruction, with no review sentence
+
+#### Scenario: Outline item
+- **WHEN** a run of an outline item gets `done` from its first turn and the outline is closed as not planned
+- **THEN** the run ends completed, its first message was the outline instruction on `model.plan`, and no switcher thread was started
 
 #### Scenario: Question in an item run
 - **WHEN** an item run's thread returns a question and the owner answers it

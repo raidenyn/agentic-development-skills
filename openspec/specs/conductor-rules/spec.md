@@ -103,7 +103,7 @@ When any nested list holds more entries than it returned, the item MUST NOT be s
 
 ### Requirement: Ready rule
 An item SHALL be Ready when, and only when, all three of these hold:
-- it is a task in the monitored project: an open issue of any repository, on the conductor's board, whose whole first line is a task key `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` or a plan marker `<!-- plan: <rfc-slug>/<milestone-slug> -->`, and whose Phase is not Outline (a Phase Planning item counts, as a planning item; an issue with a plan marker counts, as a plan item; any other Phase, an empty or unknown one included, counts as an ordinary task);
+- it is a task in the monitored project: an open issue of any repository, on the conductor's board, whose whole first line is a task key `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` or a plan marker `<!-- plan: <rfc-slug>/<milestone-slug> -->`, whatever its Phase (a Phase Planning item counts, as a planning item; a Phase Outline item counts, as an outline item; an issue with a plan marker counts, as a plan item; any other Phase, an empty or unknown one included, counts as an ordinary task);
 - it has no blockers: no issue it is blocked by is open;
 - its Status is "Ready".
 
@@ -125,9 +125,28 @@ Readiness MUST NOT depend on any other fact. Every file and verdict of the tick 
 - **WHEN** a plan item with Status "Ready" is blocked only by its children, all closed as completed
 - **THEN** it is Ready
 
+### Requirement: Run kind table
+The conductor SHALL decide how an item is run in one table, read by Start and by every restart, from the item's first line and Phase:
+
+| Item | Run kind | Run | First instruction | Restart paragraph | Branch type |
+|---|---|---|---|---|---|
+| first line is a plan marker, whatever its Phase | close | item run | `close.md` | `restart-close.md` | `chore` |
+| Phase Planning | planning | item run | `planning.md` | `restart-planning.md` | `chore` |
+| Phase Outline | outline | item run | `outline.md` | `restart-outline.md` | `chore` |
+| any other Phase, empty or unknown | task | plan, switch, apply, care | `start.md` | `restart-start.md` | by "Claim order" |
+
+No Phase value keeps an item from starting. An item run is one thread on the plan model: "Run phase" stays `plan`, there is no model switch, no pull request and no care, and it is done only when a fresh read shows its issue closed.
+
+#### Scenario: Outline item
+- **WHEN** a keyed issue with Phase Outline is Ready and passes the start guards
+- **THEN** it is started as an outline run on a `chore/<n>-<slug>` branch, its thread on `model.plan` with the outline instruction
+
+#### Scenario: Plan marker in Phase Outline
+- **WHEN** an issue whose first line is a plan marker has Phase Outline
+- **THEN** it is run as a close run
+
 ### Requirement: Items that are not tasks
 These SHALL be reported as not handled and MUST be left alone:
-- items with Phase Outline, which are placeholders and never implemented; Outline is the only Phase value that keeps an item from starting;
 - keyless issues (no task key and no plan marker);
 - pull requests;
 - draft items.
@@ -141,10 +160,6 @@ A Ready item whose repository has no T3 project SHALL be reported as `no-project
 #### Scenario: Plan item
 - **WHEN** an issue whose first line is `<!-- plan: scratch-rfc/m1-scratch -->` has Status "Ready", no open blocker, and passes the start guards
 - **THEN** it is started as an item run with the close instruction
-
-#### Scenario: Outline
-- **WHEN** a keyed issue with Status "Ready" has Phase "Outline"
-- **THEN** it is not started, and the report says an outline is never started
 
 #### Scenario: Unknown or empty Phase
 - **WHEN** a keyed issue with Status "Ready", no open blocker, and passing the start guards has the Phase "Research", which the conductor does not know, or no Phase
@@ -217,7 +232,7 @@ The conductor SHALL write the claim in this order, reading each write back:
 2. set Status "In progress";
 3. set "Attempt" to 1;
 4. set "Run phase" to plan;
-5. create and link the branch `<type>/<n>-<slug>` with `gh issue develop`. `<type>` is `chore` for a plan item whatever its Phase, and otherwise `refactor` for Refactor, `fix` for Hardening, `chore` for Spike or Planning, and `feat` for every other Phase: Feature, Foundation, Migration, an empty Phase and a value the conductor does not know.
+5. create and link the branch `<type>/<n>-<slug>` with `gh issue develop`. `<type>` is `chore` for a plan item whatever its Phase, and for an outline item or a planning item ("Run kind table"), and otherwise `refactor` for Refactor, `fix` for Hardening, `chore` for Spike, and `feat` for every other Phase: Feature, Foundation, Migration, an empty Phase and a value the conductor does not know.
 
 The thread launch, the instruction it gets and the write of "Run thread" come after these and before the agent's work, as `conductor-workflow`'s "Claim writes" says. A failed step MUST stop that item's claim and be reported; completed writes stay.
 
@@ -226,8 +241,8 @@ The thread launch, the instruction it gets and the write of "Run thread" come af
 - **THEN** it shows the agent as assignee, Status "In progress", "Run phase" plan, "Attempt" 1, the thread id and a linked branch. The thread's title is the launch key, and its project is the repository's T3 project
 
 #### Scenario: Branch types
-- **WHEN** the branch rule runs on items with Phase Planning, Spike and Feature, on a plan item with no Phase, on an item with an empty body and Phase Feature, and on an item with the unknown Phase "Research"
-- **THEN** it gives `chore/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>` and `feat/<n>-<slug>`
+- **WHEN** the branch rule runs on items with Phase Planning, Spike and Feature, on a plan item with no Phase, on an item with an empty body and Phase Feature, on an item with the unknown Phase "Research", and on an item with Phase Outline
+- **THEN** it gives `chore/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>`, `feat/<n>-<slug>` and `chore/<n>-<slug>`
 
 ### Requirement: Repair half-made claims
 Repair SHALL run first in every tick that finds the board naming this server, even when the settings block has a gap. It covers each open board issue that:
@@ -653,10 +668,10 @@ The launch-only checks are: the model of the resume phase resolves, the conditio
 
 ### Requirement: Restart a task: resume phase
 Every restart, the owner's command and the tick's alike, SHALL resume in the item's "Run phase". A thread it launches SHALL get:
-- `plan` or empty: the plan model and the start instruction for attempt `<n>`, the planning instruction for a Phase Planning item, or the close instruction for a plan item;
+- `plan` or empty: the plan model and the first instruction of the item's run kind for attempt `<n>` ("Run kind table"): the start instruction, the planning instruction for a Phase Planning item, the outline instruction for a Phase Outline item, or the close instruction for a plan item;
 - `implement` or `care`: the implement model and the apply instruction, with `Launch key:` for attempt `<n>`, `Head:` the remote head of the claimed branch, and the branch's one change folder.
 
-In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. A Phase Planning item and a plan item SHALL resume only in `plan`, as "Restart an item run" says. These conditions SHALL NOT be checked on a finish, or when a resume at `<n>` reuses its replacement thread.
+In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. A Phase Planning item, a Phase Outline item and a plan item SHALL resume only in `plan`, as "Restart an item run" says. These conditions SHALL NOT be checked on a finish, or when a resume at `<n>` reuses its replacement thread.
 
 #### Scenario: Restart in plan
 - **WHEN** a task in "Run phase" plan is restarted as attempt 2
@@ -690,7 +705,7 @@ In `implement` and `care` the branch's change folder SHALL be the one folder dir
 - **THEN** the restart stops and names both
 
 ### Requirement: Restart an item run
-A restart of a planning item or a plan item SHALL resume only in "Run phase" `plan` (an empty "Run phase" counts as `plan`), on the plan model with the planning instruction, or the close instruction for a plan item. Any other "Run phase" MUST stop the restart before any write with the reason "an item run resumes only in plan, not <phase>". The Ready filter's verdict for a claimed planning or plan item MUST NOT stop the restart as not a task: the forbidden verdicts are `not-task`, `closed` and `outline`. Automatic restart from Repair and Stuck SHALL follow the same rule.
+A restart of a planning item, an outline item or a plan item SHALL resume only in "Run phase" `plan` (an empty "Run phase" counts as `plan`), on the plan model with the planning instruction, the outline instruction for an outline item, or the close instruction for a plan item. Any other "Run phase" MUST stop the restart before any write with the reason "an item run resumes only in plan, not <phase>". The Ready filter's verdict for a claimed planning, outline or plan item MUST NOT stop the restart as not a task: the forbidden verdicts are `not-task` and `closed`. Automatic restart from Repair and Stuck SHALL follow the same rule.
 
 #### Scenario: Stuck item run
 - **WHEN** a planning item's run in "Run phase" plan is judged stuck and the gate starts its restart to attempt 2
@@ -751,18 +766,18 @@ Every tick that read the board whole SHALL find the parked items. An item is par
 - **THEN** the item is not parked
 
 ### Requirement: Planning items are started as item runs
-A Ready planning item (an open keyed issue with Phase Planning) SHALL be started like a task: the same Ready conditions, the same start guards (overflow, taken, trust), the same slot count and claim order, on the plan model, with the launch key `<repo>#<issue> attempt <n>`. Its thread is an item run: "Run phase" MUST stay `plan` for the whole run, the conductor MUST NOT switch it to the implement model, and it MUST receive the planning instruction in place of the start instruction, from Claim and from Restart. An outline MUST NOT be started. A plan item is an item run too, started by "Plan items are started as close runs".
+A Ready planning item (an open keyed issue with Phase Planning) SHALL be started like a task: the same Ready conditions, the same start guards (overflow, taken, trust), the same slot count and claim order, on the plan model, with the launch key `<repo>#<issue> attempt <n>`. Its thread is an item run: "Run phase" MUST stay `plan` for the whole run, the conductor MUST NOT switch it to the implement model, and it MUST receive the planning instruction in place of the start instruction, from Claim and from Restart. An outline item is an item run too, started by "Outline items are started as outline runs", and a plan item by "Plan items are started as close runs".
 
 #### Scenario: Ready filter on a mixed board
 - **WHEN** the board holds a Ready, trusted, untaken keyed issue with Phase Planning, a Ready keyed issue with Phase Outline, a Ready, trusted, untaken plan item and a Ready planning item whose body was edited by an account that is neither the agent nor the owner
-- **THEN** the Ready filter's verdicts are `start` for the first, `skip outline` for the second, `start` for the plan item and `skip untrusted` for the last
+- **THEN** the Ready filter's verdicts are `start` for the first, `start` for the second, `start` for the plan item and `skip untrusted` for the last
 
 #### Scenario: Claimed planning item
 - **WHEN** a Ready planning item `o/r#47` titled "Run a Ready planning item" is claimed
 - **THEN** its writes are those of a task, its linked branch is `chore/47-run-a-ready-planning-item`, and its thread runs on `model.plan` with the planning instruction
 
 ### Requirement: Plan items are started as close runs
-A Ready plan item (an open issue whose whole first line is a plan marker `<!-- plan: <rfc-slug>/<milestone-slug> -->`) SHALL be started as an item run, like a planning item: the same Ready conditions, the same start guards (overflow, taken, trust), the same slot count and claim order, on the plan model, with the launch key `<repo>#<issue> attempt <n>` and a `chore/` branch. Its thread MUST receive the close instruction in place of the start instruction, from Claim and from Restart. "Run phase" MUST stay `plan` for the whole run, and the conductor MUST NOT switch it to the implement model. A plan item is recognised by its first line, whatever its Phase (a plan item has none); the first line is the body up to the first newline with one trailing carriage return removed, and an empty or missing body is not a plan marker. In the Ready filter alone, an item with Phase Outline still gets `skip outline`.
+A Ready plan item (an open issue whose whole first line is a plan marker `<!-- plan: <rfc-slug>/<milestone-slug> -->`) SHALL be started as an item run, like a planning item: the same Ready conditions, the same start guards (overflow, taken, trust), the same slot count and claim order, on the plan model, with the launch key `<repo>#<issue> attempt <n>` and a `chore/` branch. Its thread MUST receive the close instruction in place of the start instruction, from Claim and from Restart. "Run phase" MUST stay `plan` for the whole run, and the conductor MUST NOT switch it to the implement model. A plan item is recognised by its first line, whatever its Phase (a plan item has none); the first line is the body up to the first newline with one trailing carriage return removed, and an empty or missing body is not a plan marker, so a plan marker in Phase Outline is a close run.
 
 #### Scenario: Ready filter on plan items
 - **WHEN** the board holds a Ready, trusted, untaken plan item, a Ready plan item whose body was edited by an account that is neither the agent nor the owner, a plan item in Backlog, a Ready plan item with an open child that blocks it, and a keyless issue
@@ -772,22 +787,33 @@ A Ready plan item (an open issue whose whole first line is a plan marker `<!-- p
 - **WHEN** a Ready plan item `o/r#30` titled "Plan: M3 PR care and recovery", with no Phase, is claimed
 - **THEN** its writes are those of a task, its linked branch is `chore/30-plan-m3-pr-care-and-recovery`, and its thread runs on `model.plan` with the close instruction
 
+### Requirement: Outline items are started as outline runs
+A Ready outline item (an open keyed issue with Phase Outline) SHALL be started as an item run, like a planning item: the same Ready conditions, the same start guards (overflow, taken, trust), the same slot count and claim order, on the plan model, with the launch key `<repo>#<issue> attempt <n>` and a `chore/` branch. Its thread MUST receive the outline instruction in place of the start instruction, from Claim and from Restart. "Run phase" MUST stay `plan` for the whole run, and the conductor MUST NOT switch it to the implement model. An outline is a placeholder for a milestone that was not broken down yet and is never implemented: its run finishes the outline's part of `task-publishing` › Replace outlines from the milestone plan's replacement table, or asks the owner, and changes no code.
+
+#### Scenario: Claimed outline item
+- **WHEN** a Ready outline item `o/r#52` titled "Outline: M4 webhooks" is claimed
+- **THEN** its writes are those of a task, its linked branch is `chore/52-outline-m4-webhooks`, and its thread runs on `model.plan` with the outline instruction
+
+#### Scenario: Outline run done
+- **WHEN** the outline run's thread returns `done` and a fresh read shows the outline closed as not planned
+- **THEN** the run ends completed with no pull request
+
 ### Requirement: Instruction command character
-The start, planning, close and apply instructions SHALL begin with `<c>`, the command character of the host the receiving turn runs on, as `conductor-workflow`'s "Model resolution" gives it for that turn's model: the plan model for the start, planning and close instructions, the implement model for the apply instruction.
+The start, planning, close, outline and apply instructions SHALL begin with `<c>`, the command character of the host the receiving turn runs on, as `conductor-workflow`'s "Model resolution" gives it for that turn's model: the plan model for the start, planning, close and outline instructions, the implement model for the apply instruction.
 
 #### Scenario: Plan on Claude Code, implement on OpenCode
 - **WHEN** the settings block holds `model.plan: claudeAgent/claude-opus-5-5#medium` and `model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high`
 - **THEN** the start instruction's first line starts with `/openspec-ff-change` and the apply instruction's first line starts with `$openspec-apply-change`
 
 ### Requirement: Instructions load task-run first
-The body of the start, planning, close and apply instructions SHALL each hold the sentence "Load the task-run skill before the first write: it checks the worktree and writes the run mark." and SHALL end with the rules of the step result (`templates/result.md`).
+The body of the start, planning, close, outline and apply instructions SHALL each hold the sentence "Load the task-run skill before the first write: it checks the worktree and writes the run mark." and SHALL end with the rules of the step result (`templates/result.md`).
 
 #### Scenario: Body sentence
-- **WHEN** a start, planning, close or apply instruction is sent
+- **WHEN** a start, planning, close, outline or apply instruction is sent
 - **THEN** its body holds that sentence and the result rules
 
 ### Requirement: Instruction reviewer sentence
-The first line of the start, the planning and the apply instruction SHALL end with the reviewer sentence `Use <cell> for review.` when the board has a review cell. The review cell is the settings block's `model.review` value as written. A block with no `model.review` line, or with the value `none`, has no review cell, and the sentence MUST then be left out. The conductor MUST NOT resolve the cell. The close instruction MUST carry no reviewer sentence.
+The first line of the start, the planning and the apply instruction SHALL end with the reviewer sentence `Use <cell> for review.` when the board has a review cell. The review cell is the settings block's `model.review` value as written. A block with no `model.review` line, or with the value `none`, has no review cell, and the sentence MUST then be left out. The conductor MUST NOT resolve the cell. The close and outline instructions MUST carry no reviewer sentence.
 
 #### Scenario: Start instruction names the reviewer
 - **WHEN** the settings block holds `model.review: opencode/openai/gpt-6.2-sol#medium`
@@ -840,6 +866,17 @@ The planning instruction SHALL begin with `<c>rfc-breakdown within <c>task-run: 
 #### Scenario: Restarted item run
 - **WHEN** an item run is restarted as attempt 2
 - **THEN** its planning instruction holds `Attempt: 2` and the restart paragraph
+
+### Requirement: Outline instruction
+The outline instruction SHALL begin with `<c>task-publishing within <c>task-run: run the outline item of the issue below as an outline run, in a conductor run: finish its part of Replace outlines from its milestone's replacement table, or ask the owner; an outline is never implemented.` and MUST carry no reviewer sentence. Its field lines MUST be exactly the start instruction's, in the same order. Its body MUST say that the run changes no code and commits and pushes nothing, that it moves the outline's blocker links to the replacing tasks, detaches the outline from the plan item and closes it as not planned with a comment linking them when the plan's replacement table names them, that it asks the owner as a question result when the milestone is not broken down yet or the table leaves the outline out, and that it is done when it has closed the outline. For attempt 2 or more it SHALL hold, before the load sentence, the paragraph "This is attempt <attempt>; the tracker holds the earlier attempts' work. Read the outline's blocker links, its parent and its state again, and continue at the first step of the outline's part of Replace outlines that is not yet true."
+
+#### Scenario: Field lines match the start instruction
+- **WHEN** the outline instruction and the start instruction are filled for the same item, attempt, board and settings
+- **THEN** their field lines are identical, the outline instruction's first line starts with `/task-publishing within /task-run` for a `claudeAgent` plan model, and for attempt 1 it holds no restart paragraph
+
+#### Scenario: Restarted outline run
+- **WHEN** an outline run is restarted as attempt 2
+- **THEN** its outline instruction holds `Attempt: 2` and the restart paragraph
 
 ### Requirement: Close instruction
 The close instruction SHALL begin with `<c>milestone-breakdown within <c>task-run: prepare the close of the milestone of the plan item below by its Close step, in a conductor run; close nothing before the owner's yes.` and MUST carry no reviewer sentence. Its field lines MUST be exactly the start instruction's, in the same order. Its body MUST say that the run commits and pushes nothing, that the owner's yes is asked for as a question result holding the exact closing entry, and that the run is done when it has closed its plan item as completed after that yes. For attempt 2 or more it SHALL hold, before the load sentence, the paragraph "This is attempt <attempt>; the worktree's tasks folder and the tracker hold the earlier attempts' work. Continue from the folder when it is there and restore it only when it is gone. A closing entry already in the plan item's body counts as the owner's yes only as task-run says."

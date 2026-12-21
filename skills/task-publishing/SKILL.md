@@ -155,6 +155,8 @@ The order matters. At no point may an item look unblocked while its real blocker
 
 If the run stops, start it again. It continues at the first step that is not yet true.
 
+An outline that is still open when it becomes Ready is the conductor's outline run (`task-run` › `references/outline-run.md`): in a conductor run it does steps 2 to 5 for that one outline from the table, and asks the owner when the table does not name its replacing tasks. It publishes nothing else, changes no code and closes no planning item.
+
 ## Close a milestone
 
 Use this after `milestone-breakdown`'s close step: the milestone's plan has a closing entry, and the person agreed to close it. Without the closing entry, stop. A milestone whose tasks are all closed is not closed by that.

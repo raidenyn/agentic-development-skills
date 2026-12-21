@@ -208,7 +208,7 @@ Continue covers this one case. Stop and ask the person, with what you found, whe
 ## Rules that always hold
 
 - Never invent facts about the code or the RFC. Cite file paths and RFC sections.
-- An outline is never implemented. It is refined into tasks first.
+- An outline is never implemented. It is refined into tasks first. When a conductor starts a Ready outline, its outline run only finishes the replacement this breakdown planned (`task-publishing` › Replace outlines) or asks the owner; it never changes code.
 - A milestone is never broken down while a milestone it depends on is still open. No wording of the request and no finished subagent report changes that.
 - A task or outline that is already started is never edited silently. Tell the person.
 

@@ -52,7 +52,7 @@ One file per outline, `NN-<name>.md`:
 
 **Blocked by:** <the planning item of this milestone, then the key and name of the producer of each contract this outline consumes, each with what it provides>
 
-**Refine first.** This is not a task, and it is never started. The planning item of its milestone, <key and title>, says when and how the milestone is broken down (`rfc-breakdown`, Continue mode). The tasks that come out of it replace this outline.
+**Refine first.** This is not a task, and it is never implemented: a conductor that starts it only retires it in favour of the tasks that replace it, or asks the owner. The planning item of its milestone, <key and title>, says when and how the milestone is broken down (`rfc-breakdown`, Continue mode). The tasks that come out of it replace this outline.
 
 ### Design constraints
 

@@ -885,7 +885,7 @@ The tick SHALL keep this release's progress in the run record, as the ledger doe
 - **THEN** nothing is written and the status lists the claim as kept for the owner
 
 ### Requirement: Planning items and plan items
-The tick SHALL apply conductor-rules' "Planning items are started as item runs" and "Plan items are started as close runs" to Start, by the same admission rule, slot count and start order as for a task. The task run sends the instruction of the item's kind (conductor-workflow, "Item run"). An Outline SHALL NOT be started. Repair, "Ended and paused runs", "Stuck threads" and "Restart" SHALL judge a claimed planning item or plan item as they judge a task, with conductor-rules' "Restart an item run": it resumes only in Run phase `plan`, and an empty Run phase counts as `plan`. Any other Run phase SHALL refuse the restart, automatic or by the owner's command, before any write, with "an item run resumes only in plan, not <phase>".
+The tick SHALL apply conductor-rules' "Planning items are started as item runs", "Outline items are started as outline runs" and "Plan items are started as close runs" to Start, by the same admission rule, slot count and start order as for a task. The task run sends the instruction of the item's kind by conductor-rules' "Run kind table" (conductor-workflow, "Item run"). Repair, Settle, "Ended and paused runs", "Stuck threads" and "Restart" SHALL judge a claimed planning item, outline item or plan item as they judge a task, with conductor-rules' "Restart an item run": it resumes only in Run phase `plan`, and an empty Run phase counts as `plan`. Any other Run phase SHALL refuse the restart, automatic or by the owner's command, before any write, with "an item run resumes only in plan, not <phase>".
 
 #### Scenario: Ready plan item
 - **WHEN** a trusted plan item is Ready and a slot is free
@@ -896,8 +896,8 @@ The tick SHALL apply conductor-rules' "Planning items are started as item runs" 
 - **THEN** one of them is started, by the start order, and the other waits
 
 #### Scenario: Ready outline
-- **WHEN** an item with Phase Outline is Ready
-- **THEN** no run is started for it
+- **WHEN** a trusted item with Phase Outline is Ready and a slot is free
+- **THEN** a run is started for it as an outline run, on the same terms as a task
 
 #### Scenario: Dead item run
 - **WHEN** a planning item's thread is dead in Run phase `plan` and the gate passes
@@ -908,15 +908,15 @@ The tick SHALL apply conductor-rules' "Planning items are started as item runs" 
 - **THEN** nothing is written and the report says an item run resumes only in plan, not implement
 
 ### Requirement: Models and branch types a start needs
-Every Ready task SHALL have a branch type: a Phase the branch rule of conductor-rules' "Claim order" does not name, and an empty Phase, give `feat`, so no Phase value refuses a start except Outline, by the same admission rule the task run's look uses. Starting an item needs `model.plan` and `model.implement`, not `model.switch`; a gap in `model.plan` or `model.implement` is a whole-board preflight gap, while `model.switch` is needed only by later steps.
+Every Ready task SHALL have a branch type: a Phase the branch rule of conductor-rules' "Claim order" does not name, and an empty Phase, give `feat`, and an item run (planning, outline or plan item) gives `chore`, so no Phase value refuses a start, by the same admission rule the task run's look uses. Starting an item needs `model.plan` and `model.implement`, not `model.switch`; a gap in `model.plan` or `model.implement` is a whole-board preflight gap, while `model.switch` is needed only by later steps.
 
 #### Scenario: Phase the branch rule does not name
 - **WHEN** a Ready task's Phase is "Research", which the branch rule does not name, and the task passes every start guard
 - **THEN** a run is started for it on a `feat/<n>-<slug>` branch
 
 #### Scenario: Phase Outline
-- **WHEN** a Ready task's Phase is Outline
-- **THEN** no run is started and the status reports it as an outline
+- **WHEN** a Ready item's Phase is Outline
+- **THEN** a run is started for it as an outline run on a `chore/<n>-<slug>` branch
 
 ### Requirement: Care signal
 On every tick, timer and webhook ones alike, Reconcile SHALL signal the channel `<run id>/care` of every unfinished run of the board whose record shows the wait `care`, which is `running` or `waiting` and not queued for a pool, and that the owner table does not cancel. A paused run SHALL get no signal. The signal SHALL be sent in its own step, after a fresh read that the board names this server, the run is still in one of these states and its record still shows that wait. The tick SHALL NOT read the pull request for it. A failed signal SHALL be reported and not fail the tick.
