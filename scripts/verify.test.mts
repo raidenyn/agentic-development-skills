@@ -90,6 +90,7 @@ test('edit of the build script lints it, builds, and runs its unit test', () => 
     UNIT([
       'scripts/affected.test.mts',
       'scripts/build.test.mts',
+      'scripts/publish-built.test.mts',
       'scripts/skills.test.mts',
       'scripts/skills/pages.test.mts',
       'scripts/verify-cache.test.mts',
