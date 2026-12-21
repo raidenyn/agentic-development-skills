@@ -1,7 +1,7 @@
 # board-ready-sync Specification
 
 ## Purpose
-The `Project ready` workflow runs `scripts/project-ready.mts` on issue close and reopen, nightly and by hand. The script keeps the Status of board items in step with their blockers: it moves open items between Backlog and Ready as their blocking issues close or reopen, holds back items with a start condition, and holds an item whose blocker the token cannot read in Backlog with a warning instead of failing the run.
+The `Project ready` workflow runs `scripts/project-ready.mts` on issue close and reopen, nightly and by hand. The script keeps the Status of board items in step with their blockers: it moves open items between Backlog and Ready as their blocking issues close or reopen, holds back items with a start condition, and holds an item whose blocker the token cannot read in Backlog with a warning instead of failing the run. It reads boards owned by a user account only (`user.projectV2`); organization boards are not supported yet.
 
 ## Requirements
 

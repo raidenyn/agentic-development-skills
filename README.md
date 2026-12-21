@@ -213,7 +213,7 @@ The dry run shows the next version and notes; it needs a token with push access 
 - Pull requests allow **squash merging only**, with the PR title and body as the squash commit.
 - Branch protection requires the **PR title** and **Head review** checks.
 - The **`v0.0.0` seed tag** exists on `main`, so the first release has a starting point.
-- To use the board's Ready sync, create the `project-actions` environment with the secret `PROJECT_TOKEN` and the variable `PROJECT_NUMBERS`.
+- To use the board's Ready sync, create the `project-actions` environment with the secret `PROJECT_TOKEN` and the variable `PROJECT_NUMBERS`. The sync supports boards owned by a user account only; organization boards are not supported yet.
 
 ## License
 

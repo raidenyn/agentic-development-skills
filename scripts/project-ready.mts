@@ -10,6 +10,7 @@
 // Items in any other Status, and items whose issue is closed, are left alone.
 //
 // Usage: PROJECT_OWNER=<login> PROJECT_NUMBERS=5,6 GH_TOKEN=<token> node scripts/project-ready.mts [--dry-run]
+// Only boards owned by a user account are supported: the query reads `user.projectV2`. Organization boards are not supported yet.
 
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';

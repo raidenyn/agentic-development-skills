@@ -109,7 +109,7 @@ All harness tools share one install model and one config file:
 | Settings block | Read from the board readme: `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts` and the `model.*` roles (`lib/settings.mts`). |
 | Smoke test | Checks the settings, the models, the keeper folder, and the board fields and options the preflight needs (Status `Ready` and `In progress`, the run fields), using the same check as the preflight. Then a store round-trip, and two turns in one thread that must return the same random word. A board that passes smoke can start tasks. |
 | Onboarding | Agent-run steps in SKILL.md and `references/onboarding-github.md`: fields, repositories, workflow files, settings block, secret, smoke, webhooks, activation. |
-| Backlog/Ready sync | `scripts/project-ready.mts`, run by `project-ready.yml` on issue close or reopen, nightly and by hand, moves items between Backlog and Ready depending on whether their blockers are closed as completed. |
+| Backlog/Ready sync | `scripts/project-ready.mts`, run by `project-ready.yml` on issue close or reopen, nightly and by hand, moves items between Backlog and Ready depending on whether their blockers are closed as completed. It reads user-owned boards only: organization boards are not supported yet, even though the conductor itself supports them. |
 
 ### 3.2 Task-run protocol (`task-run`, instruction skill)
 
@@ -182,5 +182,5 @@ Status after this branch: **fixed**, **open** (not addressed yet) or **answered*
 | 21 | The care loop asks `go on` / `stop`, but `board-thread.md` does not list `go on`. | Open. |
 | 22 | `secret --stdin` is said to read "without echo"; it only reads stdin. | Open. |
 | 23 | A plain `install` stores the current folder as the keeper; the docs mention only `--project`. | Open. |
-| 24 | `scripts/project-ready.mts` reads only user boards, so organization boards are not synced, though the conductor supports them. | Open. |
+| 24 | `scripts/project-ready.mts` reads only user boards, so organization boards are not synced, though the conductor supports them. | Deferred: documented as not supported yet (here, in the README, in task-publishing and in the `board-ready-sync` spec). |
 | 25 | task-run thread rules (fix ledger, Head review guard, follow-up writes) are not checked by the conductor. | Expected: the conductor checks only the plan and implement facts and runs its own care loop. |
