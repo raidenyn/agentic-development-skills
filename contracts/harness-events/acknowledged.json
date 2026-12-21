@@ -1,7 +1,7 @@
 {
-  "fingerprint": "f947e1ed92617ab62cc5cd7362efa85fc782ad45961a48518a5431aa3b4522f1",
+  "fingerprint": "5ce22d73cf9a23f36e74c4b48fdeb6251a56547648ebca03ba876d51505aabe5",
   "files": {
-    "contracts/harness-events/contract.json": "8b3a9f487da65d106a31f5c2fb9622527a06941bb01ac8e5413525699759ef84",
+    "contracts/harness-events/contract.json": "7db33ae33027d7fe3b44517dafb787b595ca5de8f83a6a77017058d08b76a2b1",
     "tests/unit/harness-contract.test.mts": "3ea77225e8835c88134fed690de3bdf8048cc0265fbd8b2d81d8ede282ffbf61",
     "modules/verify-gate/tests/integration/contract.test.mts": "24f921ff73888e66f8a5741ac3a2b90fa1409a1f4d3ce8da03a842c7dac949c1",
     "modules/hook-runtime/tests/integration/contract.test.mts": "03eb79e992cc945788114feda9b3d6e5d228bc5b345676f8f1097b914a74f49d",
@@ -37,5 +37,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Told the user: the move changes the paths of the three harness contract tests; no event, attribute or example changes, so stored events and the agent-stats parser are unaffected. The user agreed on 2026-12-21."
+  "note": "The module move changes the test path named in the harness.tools rule (src/hook-runtime/lib/versions.test.mts to modules/hook-runtime/src/hook-runtime/lib/versions.test.mts); prose only, no event, attribute, type or value changes, so stored events and the agent-stats parser are unaffected. Covered by the user's agreement of 2026-12-21 to acknowledge the move's path changes."
 }

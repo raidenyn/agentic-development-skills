@@ -1,7 +1,7 @@
 // The in-memory `Snapshot` the unit tests build: no git runs, so the unit preload's child-process
 // block never fires, and every kind of entry the brief names answers the accessors the check
-// groups use. It lives in `tests/support/` because the build ships every non-test `.mts` under
-// `src/<tool>/`.
+// groups use. It lives in the module's `tests/support/` because the build ships every non-test `.mts`
+// under `src/<tool>/`.
 import { normalizeText } from '../../src/instruction-files/lib/snapshot.mts';
 import type { IndexEntry, Snapshot } from '../../src/instruction-files/lib/snapshot.types.mts';
 

@@ -152,7 +152,7 @@ To repeat one test under load, run it in a loop while every core is busy:
   for i in $(seq "$(node -p 'os.availableParallelism()')"); do node -e 'for(;;);' & pids="$pids $!"; done
   for i in $(seq 10); do
     node --import ./tests/support/isolate-home.mts --test --test-name-pattern 'three-file patch' \
-      tests/integrations/verify-gate/telemetry.test.mts || exit 1
+      modules/verify-gate/tests/integration/telemetry.test.mts || exit 1
   done
 )
 ```
