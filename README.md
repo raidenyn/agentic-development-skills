@@ -6,22 +6,26 @@ Each release publishes versioned catalogs to [GitHub Pages](https://raidenyn.git
 
 ## Skills
 
-| Skill | What it does |
+The skills cover three jobs: keeping a coding agent inside a repository's rules (the `agent-harness-*` tools and `harness-audit`), planning large work so agents can take it in reviewable pieces (`feature-rfc` to `task-publishing`), and running that work unattended from a project board (`project-conductor`, `task-run`).
+
+| Skill | What it is for |
 | --- | --- |
-| [`agent-harness-hook-runtime`](skills/agent-harness-hook-runtime/SKILL.md) | Copy a small Node hook runtime into a repo and wire it to Claude Code and OpenCode hooks. |
-| [`agent-harness-hooked-rules`](skills/agent-harness-hooked-rules/SKILL.md) | Deliver repo rules to an agent at a skill, after a matching command and before a gated command, with a generated pointer block in `AGENTS.md`. |
-| [`agent-harness-instruction-files`](skills/agent-harness-instruction-files/SKILL.md) | Check AGENTS.md caps and required lines, the node map, CLAUDE.md, scoped rules and .claude links from each repo's own settings. |
-| [`agent-harness-commits`](skills/agent-harness-commits/SKILL.md) | Validate commit messages, PR titles and commit ranges with one copied Conventional Commits checker and per-repo settings. |
-| [`agent-harness-telemetry`](skills/agent-harness-telemetry/SKILL.md) | Explain how harness telemetry is sent: host wiring, the settings file, the harness events and their fields, the verify phase report, and what each metric means and where `agent-stats` shows it. |
-| [`agent-harness-verify-gate`](skills/agent-harness-verify-gate/SKILL.md) | Run the repo's verify command on edit, ticked task and turn end, and block the agent while it fails. |
-| [`feature-rfc`](skills/feature-rfc/SKILL.md) | Write and review a feature RFC: a system-level design with milestones and shared contracts, approved before the work is split into tasks, OpenSpec changes and PRs. An accepted RFC is frozen and archived, and a later change is a new RFC. |
-| [`harness-audit`](skills/harness-audit/SKILL.md) | Read-only audit of a repo's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals). Walks a 58-item checklist, researches tool options for that repo, and returns a prioritized TODO table in phases. |
-| [`milestone-breakdown`](skills/milestone-breakdown/SKILL.md) | Split one milestone of an accepted feature RFC into PR-sized tasks for coding agents: slice vertically, size for review, handle gaps in the RFC, check dependencies and coverage, then reconcile every task with the merged code before it starts, keep the remaining tasks current and close the milestone. |
-| [`project-conductor`](skills/project-conductor/SKILL.md) | Prepare a GitHub Project board and its repositories for unattended runs from any thread (run fields, settings block, issue keys, repository checks, a smoke run, activation, with a dry run and owner steps), after which this server's workflows conduct the board: they repair half-made claims, restart dead and stuck threads, settle merged work and start Ready tasks. Also checks the triggers, registers a repository's webhook, and takes the owner's commands from a board thread: status, tick, start, answer, cancel, resume and restart. |
-| [`rfc-breakdown`](skills/rfc-breakdown/SKILL.md) | Turn an accepted feature RFC into a backlog that covers all its milestones: sort the milestones into ready and later, run `milestone-breakdown` only for the ready ones (usually the first), write outline tasks and a planning item for the rest, and check contracts and blockers across milestones. |
-| [`superspec-setup`](skills/superspec-setup/SKILL.md) | Onboard a repository to OpenSpec with the Superspec schema from the `raidenyn/superspec` fork (install stamp, decision policy file and reminder), and update a stamped copy by a three-way merge or migrate an unstamped, older or hand-edited one onto the fork. |
-| [`task-publishing`](skills/task-publishing/SKILL.md) | Publish the task files of a breakdown to a tracker and keep it in step. First target: a GitHub Project with issues, milestones, blocked-by links, sub-issues and Status, Phase and Area fields. |
-| [`task-run`](skills/task-run/SKILL.md) | The conductor protocol around the OpenSpec skill a task thread starts with: run mark, step results, a review model changed during planning, asking the owner, parking a task that needs a device, one pull request per task, follow-up tasks, the item run of a planning item, and closing a milestone with the owner's yes. |
+| [`agent-harness-hook-runtime`](skills/agent-harness-hook-runtime/SKILL.md) | Lets a repository react to what its agent does, without depending on one agent product: any host that meets the listed environment requirements can run the repo's hook handlers. |
+| [`agent-harness-verify-gate`](skills/agent-harness-verify-gate/SKILL.md) | Keeps an agent from finishing a turn on a broken tree: the repo's own verify command runs as the agent works and blocks it while it fails. |
+| [`agent-harness-hooked-rules`](skills/agent-harness-hooked-rules/SKILL.md) | Puts a repo rule in front of the agent at the moment it matters (a skill, a command, a push or merge), instead of hoping it was read in `AGENTS.md`. |
+| [`agent-harness-instruction-files`](skills/agent-harness-instruction-files/SKILL.md) | Keeps agent instruction files short, consistent and correctly linked, using each repository's own limits. |
+| [`agent-harness-commits`](skills/agent-harness-commits/SKILL.md) | Keeps commit messages and PR titles in Conventional Commits form, so releases and changelogs can be derived from them. |
+| [`agent-harness-telemetry`](skills/agent-harness-telemetry/SKILL.md) | Shows whether the harness is helping: how its events reach a telemetry receiver and what each metric says about the agent's work. |
+| [`harness-audit`](skills/harness-audit/SKILL.md) | Tells a team what to improve first in a repository's agent setup, as a prioritized list with evidence and tool options, without changing anything. |
+| [`feature-rfc`](skills/feature-rfc/SKILL.md) | Gets a system-level design agreed before a large feature is split into tasks, so the pieces fit together. An accepted RFC is frozen; a later change is a new RFC. |
+| [`rfc-breakdown`](skills/rfc-breakdown/SKILL.md) | Turns an accepted RFC into a backlog for all its milestones, splitting in detail only what can be planned now. |
+| [`milestone-breakdown`](skills/milestone-breakdown/SKILL.md) | Splits one milestone into PR-sized tasks an agent can finish and a person can review, and keeps them true to the merged code as work lands. |
+| [`task-publishing`](skills/task-publishing/SKILL.md) | Puts the planned tasks on a tracker (a GitHub Project) and keeps the tracker in step with the plan. |
+| [`project-conductor`](skills/project-conductor/SKILL.md) | Lets a GitHub Project board run itself: Ready tasks are started, watched, restarted when stuck and settled when merged, while the owner keeps control from the board. |
+| [`task-run`](skills/task-run/SKILL.md) | What a task thread must do inside a conductor run so the conductor can follow it: report each step, ask the owner instead of guessing, and deliver one pull request per task. |
+| [`superspec-setup`](skills/superspec-setup/SKILL.md) | Gives a repository spec-driven development with OpenSpec and the Superspec schema, and keeps that setup current with its upstream. |
+
+What each skill does step by step is in its `SKILL.md`; what the repository implements, and how, is in [docs/features.md](docs/features.md).
 
 ## Install
 
@@ -100,101 +104,67 @@ Copies do not update themselves. For claude.ai, zip the skill folder and upload 
 
 ## Repository layout
 
-```text
-.claude-plugin/marketplace.json    # Claude Code marketplace: one plugin entry per skill
-skills/<name>/SKILL.md             # one folder per skill (name == folder name)
-skills/<name>/references/          # optional: long reference docs, loaded on demand
-skills/<name>/scripts/             # optional: helper scripts the skill runs
-skills/<name>/assets/<tool>/       # harness tools: .mjs generated from src/, never edited by hand
-src/<tool>/, src/shared/           # TypeScript source of the harness tools; src/build.json maps them to skills
-template/SKILL.md                  # starting point for new skills
-scripts/skills.mts                 # CLI: `new` scaffolds; `validate`, `build-pages`, `check-commit-msg`, `install-hooks`
-scripts/skills/                    # its modules and their unit tests
-scripts/pages-release.mts          # picks the published release the Pages job deploys
-scripts/pages-release.test.mts     # tests for the release picker
-scripts/release-rules.test.mts     # Node tests: bump rules and release notes
-tests/integrations/scripts/release-lifecycle.test.mts # Node tests: semantic-release runs against a scratch bare remote
-scripts/build.mts                  # builds src/ into the skill assets; `--check` reports drift
-scripts/verify.mts                 # the verify command the agent hooks run
-src/**/*.test.mts, scripts/*.test.mts, tests/support/, tests/integrations/ # unit and integration tests
-biome.json, tsconfig*.json         # lint and format, strict type check
-.githooks/commit-msg               # local commit-msg hook (`install-hooks` enables it)
-.releaserc.json                    # semantic-release: bump rules, notes sections, catalog check
-.nvmrc                             # Node version for the release toolchain
-package.json                       # pinned dev tools and the pnpm version; `pnpm run check`
-pnpm-lock.yaml                     # pnpm lockfile
-.github/workflows/validate.yml     # CI: validators and Node tests on every push and PR
-.github/workflows/pr-title.yml     # CI: PR titles must follow Conventional Commits
-.github/workflows/release.yml      # manual release: tag, GitHub release, Pages deploy
-_release-check/                    # generated by the release's catalog check; ignored
-```
+| Path | Why it is there |
+| --- | --- |
+| `skills/<name>/` | One folder per skill, in the open Agent Skills format, so any agent can load it and each one installs as its own plugin. |
+| `.claude-plugin/marketplace.json` | Makes this repository a Claude Code marketplace with one plugin per skill. |
+| `src/` | TypeScript source of the tools some skills ship, built into each skill's `assets/`, so the published skill carries plain Node with no build step. |
+| `scripts/` | Repository tooling: scaffolding and validating skills, building the tools and the release catalogs, and the verify command the agent hooks run. |
+| `tests/` | Unit and integration tests for the tools and scripts. |
+| `contracts/` | The harness telemetry event contract, which receivers rely on, guarded against unannounced breaking changes. |
+| `openspec/` | Specs and change history for this repository's own behaviour, with its decision policy. |
+| `.agents/`, `.claude/`, `opencode.json` | This repository runs its own harness: the installed tools, their settings and its hook-delivered rules. |
+| `.github/workflows/` | CI checks, the PR title and head review checks, the board's Ready sync and the release. |
+| `template/` | The starting point for a new skill. |
 
 ## Adding a skill
 
-The Node tooling uses [pnpm](https://pnpm.io), at the version pinned in `package.json` (`packageManager`). Install it with `npm install -g pnpm@12.18.0` or the installer from pnpm.io, then run `pnpm install --frozen-lockfile` once per clone or worktree. `pnpm run check` runs the build check, the type check, lint and the Node tests; `pnpm run test:unit` is the fast loop, `pnpm run test:integration` runs the real-tool tests, and `pnpm run format` fixes formatting. Changing a harness tool is covered in [AGENTS.md](AGENTS.md#node-code).
+The Node tooling uses [pnpm](https://pnpm.io) at the version pinned in `package.json`. Run `pnpm install --frozen-lockfile` once per clone or worktree.
 
 ```bash
 node scripts/skills.mts new my-skill "Use when ... (what triggers it, what it produces)."
-# edit skills/my-skill/SKILL.md, add a row to the Skills table above
+# write skills/my-skill/SKILL.md and add a row to the Skills table above
 node scripts/skills.mts validate
 claude plugin validate .
+pnpm run check
 ```
 
-`new` creates the folder from the template and adds the marketplace entry. See [AGENTS.md](AGENTS.md) for the conventions that CI enforces.
+`new` creates the folder and its marketplace entry. `validate` holds every skill to the conventions in [AGENTS.md](AGENTS.md), so that the skill loads in every agent and on claude.ai, and so that an agent can tell from the description when to use it. `pnpm run check` runs everything CI runs; `pnpm run test:unit` is the fast loop. Changing a shipped tool is covered in [AGENTS.md](AGENTS.md#node-code).
 
 ## Timing tests
 
-Some integration tests wait for real time, so a slow or loaded machine can fail them. Run the commands from the repository root. Run one test file alone:
-
-```bash
-dir=tests/integrations/verify-gate
-node --import \
-  ./tests/support/isolate-home.mts \
-  --test "$dir/telemetry.test.mts"
-```
-
-Repeat one test of that file 10 times with every core busy. It stops at the first failure and takes about 40 seconds when it passes. Each run prints `ℹ pass 1` and `ℹ fail 0` in 3 to 4 seconds under the load; a failure stops the loop at once and prints the test's output.
-
-```bash
-(
-  pids=
-  trap 'echo "$pids" | xargs kill' EXIT
-  dir=tests/integrations/verify-gate
-  n=$(node -p \
-    'os.availableParallelism()')
-  for i in $(seq "$n"); do
-    node -e 'for(;;);' &
-    pids="$pids $!"
-  done
-  for i in $(seq 10); do
-    node --import \
-      ./tests/support/isolate-home.mts \
-      --test --test-name-pattern \
-      'three-file patch' \
-      "$dir/telemetry.test.mts" \
-      || exit 1
-  done
-)
-```
-
-Change `dir`, the file name and the pattern for another test. Without `--test-name-pattern` and its value, the whole file repeats.
+A test that waits for real time can fail on a slow or loaded machine. Fix such a test by removing its dependence on the clock; never skip it or add a blanket retry.
 
 | Failing check | Do |
 | --- | --- |
 | Your change broke it | Fix it, no retry |
 | Unrelated | Retry, at most twice |
 | Still fails after that | Fix it or report it in the PR |
-| Fails in the loop above | Fix the test |
+| Fails when repeated under load | Fix the test |
 
-Fix a timing test by removing its dependence on the clock. Never skip it or add a blanket retry. The rule for an unrelated failing check is in the [decision policy](openspec/decision-policy.md).
+To repeat one test under load, run it in a loop while every core is busy:
+
+```bash
+(
+  pids=
+  trap 'echo "$pids" | xargs kill' EXIT
+  for i in $(seq "$(node -p 'os.availableParallelism()')"); do node -e 'for(;;);' & pids="$pids $!"; done
+  for i in $(seq 10); do
+    node --import ./tests/support/isolate-home.mts --test --test-name-pattern 'three-file patch' \
+      tests/integrations/verify-gate/telemetry.test.mts || exit 1
+  done
+)
+```
+
+The rule for an unrelated failing check is in the [decision policy](openspec/decision-policy.md).
 
 ## Releasing
 
-Releases are made by hand from `main`. A release run works out the version from the commits since the last release, tags it, publishes a GitHub release with generated notes, and deploys the versioned catalogs to GitHub Pages. Installed users see a new version only when that GitHub release is published; merges to `main` and stray tags change nothing for them.
+Installed users only ever get a published release: merging to `main` changes nothing for them. A release is made by hand, so the owner decides when users get new behaviour.
 
 ### Commit and PR titles
 
-Every commit and PR title follows [Conventional Commits](https://www.conventionalcommits.org/): `type(optional scope): summary`, at most 92 characters in a PR title.
+The version and the release notes come from the commit history, so every commit and PR title follows [Conventional Commits](https://www.conventionalcommits.org/): `type(optional scope): summary`.
 
 | Change | Bump |
 | --- | --- |
@@ -202,13 +172,9 @@ Every commit and PR title follows [Conventional Commits](https://www.conventiona
 | `feat` | minor |
 | anything else | patch |
 
-Allowed types: `feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `build`, `refactor`, `test`, `style`, `revert`.
+GitHub squashes each PR with its title as the subject and its body as the message, so the title picks the bump. Keep GitHub's default squash message. A PR body that only discusses `BREAKING CHANGE:` at the start of a line still triggers a major bump, so reword it.
 
-GitHub squashes with the PR title as the commit subject and the PR body as the commit body, so the title picks the bump, and a `BREAKING CHANGE:` line in the description makes it major. Keep GitHub's default squash message (`<PR title> (#<number>)`) rather than writing your own. The parser matches `BREAKING CHANGE:` or `BREAKING-CHANGE:` at the start of a line, case-insensitively, including inside code fences, so a PR body that merely discusses the convention can still trigger a major bump.
-
-A commit whose header does not parse still gets a patch bump, but it appears in no notes section, so a release made only of such commits has empty notes.
-
-A local hook rejects a bad commit header before the commit exists, and the "PR title" check does the same for PR titles in CI. Set the hook up once per clone:
+Set up the local check once per clone, so a bad header is refused before the commit exists (CI checks PR titles the same way):
 
 ```bash
 node scripts/skills.mts install-hooks
@@ -218,10 +184,8 @@ node scripts/skills.mts install-hooks
 
 1. Merge your PRs to `main` and wait for the Validate workflow to pass.
 2. In GitHub, go to Actions → Release → Run workflow, on `main`.
-3. The release job works out the version and the notes, validates the skills, builds the catalog, then pushes the tag and creates the GitHub release.
-4. The Pages job then checks out the newest published release, builds the catalogs for its version and deploys them.
 
-The Release workflow runs one at a time. A newer dispatch replaces a pending one, and a dispatch never interrupts a run already in progress. The run that goes ahead releases every unreleased commit on `main` as of the start of its release job, including ones merged while it waited. A merge after that checkout still makes semantic-release skip the release with "the local branch main is behind the remote one" and exit successfully; start a new run in that case.
+The run works out the version and notes, refuses to tag unless the skills validate and the catalogs build, then publishes the GitHub release and deploys that release's catalogs to GitHub Pages. Runs never overlap; if `main` moved while a run was starting, it skips the release, so start a new run.
 
 ### Previewing locally
 
@@ -230,27 +194,26 @@ GITHUB_TOKEN=<token with push access> pnpm exec semantic-release --dry-run --no-
 node scripts/skills.mts build-pages --version 0.0.0-dev --out "$(mktemp -d)/site"
 ```
 
-The dry run prints the next version and the notes. It still needs a `GITHUB_TOKEN` with push access, because semantic-release checks that it can push the tag, and it skips the `prepare` step, so it does not test the catalog build; the `build-pages` command does that. It also needs a local `main` that is up to date with `origin/main`, because semantic-release publishes nothing from a branch that is behind the remote.
+The dry run shows the next version and notes; it needs a token with push access and a local `main` that is up to date with `origin/main`. `build-pages` checks that the catalogs build.
 
 ### Recovery
 
-- **Pages builds from the release tag's scripts.** The Pages job checks out the newest published release and builds with that tag's `scripts/`, so a tag from before the Node port cannot build. Release once after this change — and once after a revert — before the next Release run's Pages job.
-- **The Pages deploy failed.** Start a new release run (Actions → Release → Run workflow on `main`); do not re-run the old run's job, which can reuse an old artifact. No new commits means no new release, and the Pages job redeploys the latest published release.
-- **The tag exists but the GitHub release does not.** The run failed between pushing the tag and creating the release. Its Pages job never started, because it needs the release job, so the previous deployment stays in place; the next run's Pages job fails the orphan check and prints `See README → Releasing → Recovery`. Delete the orphan tag and start a new run:
+- **The Pages deploy failed.** Start a new release run. Do not re-run the old job, which can reuse an old artifact; with no new commits the run redeploys the latest published release.
+- **The tag exists but the GitHub release does not.** The next run fails and prints `See README → Releasing → Recovery`. Delete the orphan tag and start a new run, which makes the same version again with proper notes:
 
   ```bash
   git push origin :refs/tags/vX.Y.Z
   ```
 
-  semantic-release then makes the same version again, with properly generated notes. Never fill the gap with `gh release create --notes-from-tag`: semantic-release pushes lightweight tags, so `gh` would use the squash commit message as the notes.
+  Never fill the gap with `gh release create --notes-from-tag`: the tag is lightweight, so the notes would be the squash commit message.
 
 ### Settings for forks
 
-- The repository is public.
-- Settings → Pages → Source is **GitHub Actions**.
-- Settings → General → Pull Requests allows **squash merging only**, with the PR title as the squash commit title and the PR body as the squash commit message.
-- Branch protection requires the **PR title** check.
-- The **`v0.0.0` seed tag** exists on `main`, so the first release has a starting point; the catalogs and the Pages job ignore it.
+- The repository is public, and Settings → Pages → Source is **GitHub Actions**.
+- Pull requests allow **squash merging only**, with the PR title and body as the squash commit.
+- Branch protection requires the **PR title** and **Head review** checks.
+- The **`v0.0.0` seed tag** exists on `main`, so the first release has a starting point.
+- To use the board's Ready sync, create the `project-actions` environment with the secret `PROJECT_TOKEN` and the variable `PROJECT_NUMBERS`.
 
 ## License
 

@@ -14,7 +14,7 @@
     {
       "name": "agent-harness-hook-runtime",
       "source": "./skills/agent-harness-hook-runtime",
-      "description": "Use when wiring agent hooks for Claude Code or OpenCode into a repo, writing a hook handler, or checking which hook events and capabilities the host supports.",
+      "description": "Use when wiring agent hooks into a repo through a host adapter (Claude Code and OpenCode adapters exist), writing a hook handler, or checking which environment requirements an agent host must meet.",
       "category": "development"
     },
     {
@@ -44,7 +44,7 @@
     {
       "name": "feature-rfc",
       "source": "./skills/feature-rfc",
-      "description": "Write, review and amend a feature RFC: a system-level design with milestones and shared contracts, approved before the work is split into tasks, OpenSpec changes and PRs.",
+      "description": "Write and review a feature RFC: a system-level design with milestones and shared contracts, approved before the work is split into tasks, OpenSpec changes and PRs. An accepted RFC is frozen; a later change is a new RFC.",
       "category": "development",
       "tags": [
         "rfc",

@@ -4,14 +4,16 @@ This repo publishes Agent Skills. Each skill lives in `skills/<name>/` and is li
 
 For any where/why/which question, run `repo-search -- "<the words the code uses>"` first; use `grep` for exact identifiers and strings, YAML/CI workflows, and extensionless files, or when repo-search is missing or prints the weak-query warning.
 
-## Conventions (enforced by `node scripts/skills.mts validate` in CI)
+## Conventions
 
-- Folder name, frontmatter `name` and marketplace plugin `name` are identical: lowercase `a-z`, `0-9` and single hyphens, at most 64 characters, not starting with `claude-` or `anthropic-`.
+They keep every skill loadable by any agent, by claude.ai and by the Skills API, and let an agent tell from the description alone when to load it. `node scripts/skills.mts validate` enforces them in CI; the two marked "warns" are reported but do not fail.
+
+- Folder name, frontmatter `name` and marketplace plugin `name` are identical: lowercase `a-z`, `0-9` and single hyphens, at most 64 characters, and not a name Claude Code reserves for plugins (such as a `claude-` or `anthropic-` prefix; `RESERVED_*` in `scripts/skills/validate.mts` has the full list).
 - Marketplace entry `source` is `./skills/<name>`. Every skill has exactly one entry, and every entry has a skill.
 - `description` is required, at most 1024 characters, no `<` or `>`. Start it with "Use when" and name the triggers, because it decides when an agent loads the skill.
-- Keep frontmatter to spec keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`). Claude Code-only keys work there but are rejected by claude.ai and the Skills API; the validator warns about them.
-- Keep `SKILL.md` under about 500 lines. Move long material to `references/` and link it.
-- Never add `version` to `.claude-plugin/marketplace.json`; release versions exist only in the generated Pages marketplace.
+- Keep frontmatter to spec keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`). Claude Code-only keys work there but are rejected by claude.ai and the Skills API (warns).
+- Keep `SKILL.md` under about 500 lines, so it fits an agent's context; move long material to `references/` and link it (warns).
+- Never add `version` to `.claude-plugin/marketplace.json`: users get versions only from published releases, through the generated Pages marketplace.
 
 ## Workflow
 
@@ -31,7 +33,7 @@ For any where/why/which question, run `repo-search -- "<the words the code uses>
 - Biome lints and formats; `noNonNullAssertion` is off because `!` keeps the typed build byte-identical, and `noExplicitAny` is off because `any` marks host and JSON boundaries on purpose (strict `tsc` still rejects implicit `any`). Use `any` only there.
 - Biome fails a function over a cognitive complexity of 15 or 80 lines; a file with a higher limit under `overrides` in `biome.json` is legacy, and its limit only goes down; an override is at most 20, and there is no length override.
 
-Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`.agents/harness/`). It runs no integration test: CI runs them on the pull request, and `pnpm run test:integration` or `pnpm run check` runs them here; run it by hand with `node .agents/harness/verify-gate/cli.mjs run`, which follows the gate's changed list, so a worktree with no changes against `origin/main` runs nothing, while `node scripts/verify.mts` without `VERIFY_CHANGED_FILES` runs the full list. `scripts/verify.mts` skips each test file and check that already passed on content the changes since would not select again; each worktree keeps its record in `<git dir>/verify-cache/`, and `VERIFY_NO_CACHE=1` turns it off.
+Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`.agents/harness/`), so a broken tree is caught while the agent still has the context to fix it. It runs only the checks the changed files can affect and skips what already passed on unchanged content (`VERIFY_NO_CACHE=1` turns that off). It runs no integration test: CI runs them on the pull request, and `pnpm run test:integration` or `pnpm run check` runs them here. Run the gate by hand with `node .agents/harness/verify-gate/cli.mjs run`.
 
 ## Hook-delivered rules
 <!-- hooked-rules:begin -->
