@@ -1,6 +1,6 @@
 // Type-only declarations for the OpenCode adapter split. This file is never emitted by the build.
 import type { DispatchResult, EventPayload, Handler } from '../../shared/lib/handler.types.mts';
-import type { HOST_CAPABILITIES } from './capabilities.mts';
+import type { AdapterDeclaration } from './requirements.types.mts';
 import type { Runtime } from './runtime.mts';
 
 export type HostObject = any;
@@ -29,7 +29,7 @@ export type PluginOptions = {
   runtimeFactory?: (opts: { repoRoot: string; host: string }) => Promise<PluginRuntime>;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: any) => void;
-  capabilities?: typeof HOST_CAPABILITIES;
+  adapter?: AdapterDeclaration;
   now?: () => number;
 };
 
@@ -41,7 +41,7 @@ export type Host = {
   runtime: PluginRuntime;
   handlers: (Handler & Record<string, any>)[];
   handlersLoadedAt: number;
-  capabilities: typeof HOST_CAPABILITIES;
+  adapter: AdapterDeclaration;
   deadlines: Record<string, unknown>;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (t: any) => void;

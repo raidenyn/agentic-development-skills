@@ -4,7 +4,8 @@ name: Project ready
 # Reads the secret PROJECT_TOKEN and the variable PROJECT_NUMBERS from the
 # environment `project-actions`. The token is a classic personal access token with
 # the `project` and `repo` scopes; GITHUB_TOKEN cannot write a user-owned project.
-# PROJECT_NUMBERS lists the boards, for example "5,6".
+# PROJECT_NUMBERS lists the boards, for example "5,6". Only boards owned by a user
+# account are supported; organization boards are not supported yet.
 
 on:
   issues:

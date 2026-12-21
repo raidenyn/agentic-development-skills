@@ -1,7 +1,7 @@
+import { RUN_KINDS, runKind } from './run-kind.mts';
 import type { CanonicalBoard, OrdinaryInput, RunInput } from './conductor.types.mts';
 
 const BOARD = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/i;
-const PLAN_ITEM = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 const POOL_PREFIX = 'project-conductor/board/';
 const SLUG_LENGTH = 40;
 
@@ -54,24 +54,22 @@ export function runNaming(i: RunInput): { title: string; subject: string; tags: 
   };
 }
 
-function branchType(phase: string | null, body: string): string | null {
-  const firstLine = (body.split('\n')[0] ?? '').replace(/\r$/, '');
-  if (PLAN_ITEM.test(firstLine)) return 'chore';
+/**
+ * The branch type of an item: an item run's comes from the run kind table (`chore`); a task's from its Phase, and a
+ * Phase the table does not name, empty or unknown, falls back to `feat`.
+ */
+function branchType(phase: string | null, body: string): string {
+  const kind = RUN_KINDS[runKind(phase, body)];
+  if (kind.branch !== 'by-phase') return kind.branch;
   switch (phase ?? '') {
     case 'Refactor':
       return 'refactor';
     case 'Hardening':
       return 'fix';
     case 'Spike':
-    case 'Planning':
       return 'chore';
-    case '':
-    case 'Feature':
-    case 'Foundation':
-    case 'Migration':
-      return 'feat';
     default:
-      return null;
+      return 'feat';
   }
 }
 
@@ -83,9 +81,8 @@ function slugOf(title: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-export function branchName(item: { number: number; title: string; phase: string | null; body: string }): string | null {
+export function branchName(item: { number: number; title: string; phase: string | null; body: string }): string {
   const type = branchType(item.phase, item.body);
-  if (type === null) return null;
   const slug = slugOf(item.title);
   return slug === '' ? `${type}/${item.number}` : `${type}/${item.number}-${slug}`;
 }

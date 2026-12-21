@@ -1,4 +1,4 @@
-import { readBoardHead } from './lib/board.mts';
+import { readBoard } from './lib/board.mts';
 import type { Deps, EngineModel, Op, SmokeCheck, SmokeResult, SmokeStage } from './lib/conductor.types.mts';
 import { keeperFolder } from './lib/keeper.mts';
 import { loadTemplates, render } from './lib/messages.mts';
@@ -23,9 +23,12 @@ function failed<T>(name: SmokeCheck['name'], detail: string): SmokeStage<T> {
   return { check: check(name, false, detail), carry: null };
 }
 
-/** The board's settings gaps and the switch model's engine; the review cell is not read, so it is never a failure. */
+/**
+ * The board's settings gaps, its whole-board field gaps with the preflight's wording, and the switch model's engine; the
+ * review cell is not read, so it is never a failure.
+ */
 async function readSettings(deps: Deps, board: string): Promise<{ gaps: string[]; engine: EngineModel | null }> {
-  const { readme } = await readBoardHead(deps.gh, board);
+  const { readme, fields } = await readBoard(deps.gh, board);
   const parsed = parseSettings(readme);
   const { model } = parsed.settings;
   const cells = await Promise.all(
@@ -33,12 +36,16 @@ async function readSettings(deps: Deps, board: string): Promise<{ gaps: string[]
       resolveCell(role, model[role], deps.readFile, deps.t3Home),
     ),
   );
-  const gaps = [...parsed.gaps.map(gapMessage), ...cells.flatMap((cell) => (cell.ok ? [] : [cell.gap]))];
+  const gaps = [
+    ...parsed.gaps.map(gapMessage),
+    ...('gap' in fields ? [fields.gap] : []),
+    ...cells.flatMap((cell) => (cell.ok ? [] : [cell.gap])),
+  ];
   const last = cells[2];
   return { gaps, engine: last?.ok ? last.value.engine : null };
 }
 
-/** The settings check: the readme, the three models and the keeper folder. */
+/** The settings check: the readme, the board's run fields, the three models and the keeper folder. */
 function* settingsStage(deps: Deps, board: string): Gen<SmokeStage<{ folder: string; engine: EngineModel }>> {
   const read = yield* attempt('smoke settings', () => readSettings(deps, board));
   if (isFailure(read)) return failed('settings', read.failed);

@@ -1,5 +1,6 @@
+import { RUN_KINDS } from './run-kind.mts';
 import { launchKey } from './run-key.mts';
-import type { BriefBase, Phase, Resolved, Settings, TemplateName, TemplateSet } from './conductor.types.mts';
+import type { BriefBase, ItemKind, Phase, Resolved, Settings, TemplateName, TemplateSet } from './conductor.types.mts';
 
 export const TEMPLATE_NAMES = [
   'answer',
@@ -11,12 +12,14 @@ export const TEMPLATE_NAMES = [
   'continue',
   'fresh-session',
   'keeper',
+  'outline',
   'planning',
   'question',
   'refresh',
   'restart-close',
   'restart-comment',
   'restart-done',
+  'restart-outline',
   'restart-planning',
   'restart-start',
   'result',
@@ -108,13 +111,24 @@ function restartParagraph(t: TemplateSet, name: TemplateName, attempt: number): 
   return attempt <= 1 ? '' : render(t[name], { attempt: String(attempt) });
 }
 
-export function startBrief(t: TemplateSet, b: BriefBase, plan: Resolved, s: Settings): string {
-  return render(t.start, {
-    ...common(t, b, 'plan'),
+/** The first instruction of a run of `kind`, by the run kind table: its template, and from attempt 2 its restart paragraph. */
+function firstBrief(t: TemplateSet, b: BriefBase, plan: Resolved, s: Settings, kind: ItemKind | 'task'): string {
+  const row = RUN_KINDS[kind];
+  return render(t[row.template], {
+    ...common(t, b, row.run === 'task' ? 'plan' : 'item'),
     ...reviewOf(s),
     c: plan.c,
-    restartParagraph: restartParagraph(t, 'restart-start', b.attempt),
+    restartParagraph: restartParagraph(t, row.restart, b.attempt),
   });
+}
+
+export function startBrief(t: TemplateSet, b: BriefBase, plan: Resolved, s: Settings): string {
+  return firstBrief(t, b, plan, s, 'task');
+}
+
+/** The first instruction of an item run: the planning, close or outline instruction. */
+export function itemBrief(t: TemplateSet, b: BriefBase, plan: Resolved, s: Settings, item: ItemKind): string {
+  return firstBrief(t, b, plan, s, item);
 }
 
 export function applyBrief(
@@ -148,24 +162,6 @@ export function careBrief(
     head: v.head,
     pullRequestUrl: v.pullRequest,
     reasonQuoted: v.reasons,
-  });
-}
-
-export function planningBrief(t: TemplateSet, b: BriefBase, plan: Resolved, s: Settings): string {
-  return render(t.planning, {
-    ...common(t, b, 'item'),
-    ...reviewOf(s),
-    c: plan.c,
-    restartParagraph: restartParagraph(t, 'restart-planning', b.attempt),
-  });
-}
-
-export function closeBrief(t: TemplateSet, b: BriefBase, plan: Resolved, s: Settings): string {
-  return render(t.close, {
-    ...common(t, b, 'item'),
-    ...reviewOf(s),
-    c: plan.c,
-    restartParagraph: restartParagraph(t, 'restart-close', b.attempt),
   });
 }
 

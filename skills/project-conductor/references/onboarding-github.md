@@ -498,7 +498,7 @@ model.switch: claudeAgent/claude-sonnet-5-5#low
 
 - `conductor` is `held` while no conductor may act on the board, and `server:<env id>` once the board is active.
 - `boardThread` is one thread id without spaces: the thread that gets the board's notices and takes the owner's commands, as [board-thread.md](board-thread.md) says.
-- `reconcileMinutes` (from 1 to 1440) is parsed, and has no effect on a board a server conducts.
+- `reconcileMinutes` (from 1 to 1440) is the gap between the board's full passes on timer ticks: a timer tick skips the board, with no read beyond its readme and no write, until that many minutes have passed since the board's last full pass, which the store keeps in `project-conductor/pass/<canonical board URL>`. Webhook ticks and `cli.mjs tick` or `start` always conduct the board, and their full pass counts too. The timer fires every 10 minutes, so the gap is rounded up to a multiple of 10 (1 to 10 act like 10, 11 to 20 like 20), and a board is conducted at the first timer tick after its gap ends. A pass due within 5 minutes counts as due, so the varying time a tick takes to reach the board does not move it by a period unless two ticks differ by more than 5 minutes in that time.
 - `model.<role>` is `<providerInstanceId>/<model id>#<effort>`, resolved as [Model resolution](#model-resolution) says.
 
 ### The parser
@@ -720,7 +720,7 @@ When the owner says it is done, run the `stat` again. The agent never runs `cli.
 
 ## Smoke run
 
-The smoke run proves on this server what a task run needs before the board is active: the settings, the workflow store, an agent turn with a checked result and a second turn in the same thread. It writes nothing on GitHub, and runs on a held board. (Spec: Smoke run before the activation.) Anchor: `#smoke-run`.
+The smoke run proves on this server what a task run needs before the board is active: the settings and the board's run fields, the workflow store, an agent turn with a checked result and a second turn in the same thread. It writes nothing on GitHub, and runs on a held board. (Spec: Smoke run before the activation.) Anchor: `#smoke-run`.
 
 ```bash
 node <skill>/assets/conductor/cli.mjs smoke --board <board URL>; echo "exit $?"
@@ -729,7 +729,7 @@ node <skill>/assets/conductor/cli.mjs smoke --board <board URL>; echo "exit $?"
 It prints one line per check, in this order, stopping at the first that fails: `settings`, `store`, `turn`, `same thread`, each as `<name>: ok` or `<name>: failed - <detail>`. It exits 0 only when all four passed; it may wait up to 15 minutes.
 
 - **Exit 0:** go on to the hooks. The report holds the four lines.
-- **A failed check:** the board stays held, no hook is asked for, and the report holds the failed line and the command to repeat. A `settings` failure names the model line or the keeper folder to fix.
+- **A failed check:** the board stays held, no hook is asked for, and the report holds the failed line and the command to repeat. A `settings` failure names the settings line, the model line, the keeper folder or the board field to fix. Its field check is the tick's preflight: Status needs the options `Ready` and `In progress` (an owner step: onboarding does not add Status options), "Run phase" the options `plan`, `implement` and `care`, and the board the fields "Attempt" and "Run thread"; each gap is worded as the preflight words it, such as "Add the option `Ready` to the board's Status field, spelled exactly so. (missing option Status / Ready)". A board without a "Phase" field passes: every item then counts as one with an empty Phase.
 - **The wait ran out:** it prints the run id and that the smoke run has not finished, and cancels nothing. The board stays held; the report names the run id, which `t3 workflow show <run id>` reads.
 - **Not installed:** it starts nothing and names the install: go back to [Workflow files](#workflow-files).
 
@@ -774,7 +774,7 @@ A repeat run whose secret file is right and whose read-only check finds every re
 
 The last write on a held board: `conductor: held` becomes `conductor: server:<env id>`, and nothing else in the readme changes. (Spec: Activation.) Anchor: `#activation`.
 
-Make it only when every one of these holds in this run: the run fields exist; the block has no gap; the discovery lists the board; `model.plan`, `model.implement` and `model.switch` resolve; the smoke run passed with the files now installed; and the hooks step is done.
+Make it only when every one of these holds in this run: the run fields exist, with the Status options `Ready` and `In progress`, which the smoke run's `settings` check proves; the block has no gap; the discovery lists the board; `model.plan`, `model.implement` and `model.switch` resolve; the smoke run passed with the files now installed; and the hooks step is done.
 
 ```bash
 set -o pipefail

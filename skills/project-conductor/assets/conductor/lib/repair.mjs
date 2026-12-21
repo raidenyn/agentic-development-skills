@@ -12,6 +12,7 @@ import {
   setOption,
   setText,
 } from './board.mjs';
+import { itemKind } from './admission.mjs';
 import { classify, threadMissing } from './classify.mjs';
 import { judgeEnded, judgedRun } from './ended.mjs';
 import { fail } from './github.mjs';
@@ -73,14 +74,9 @@ export function keyed(item) {
   return TASK_KEY.test(line) || PLAN_KEY.test(line);
 }
 
-/** Whether the item is a plan item: its whole first line is a plan marker. */
-export function isPlanItem(item) {
-  return PLAN_KEY.test((item.content.body.split('\n')[0] ?? '').replace(/\r$/, ''));
-}
-
-/** Whether the item is an item run: a plan item, or an item whose Phase is Planning. */
+/** Whether the item is an item run by the run kind table: a plan item, a Phase Planning item or a Phase Outline item. */
 export function isPlanningItem(item) {
-  return isPlanItem(item) || item.phase?.name === 'Planning';
+  return itemKind(item) !== null;
 }
 
 /** Whether the item carries the label `blocked`, whatever its case. */

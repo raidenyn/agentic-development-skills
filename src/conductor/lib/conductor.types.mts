@@ -168,8 +168,23 @@ export interface FieldIds {
   runThread: string;
 }
 
-/** The kind of item run a claim belongs to: a planning item or a close run. */
-export type ItemKind = 'planning' | 'close';
+/** The kind of item run a claim belongs to: a planning item, a close run or an outline run. */
+export type ItemKind = 'planning' | 'close' | 'outline';
+
+/** How an item is run: an ordinary task, or one of the item runs. */
+export type RunKind = 'task' | ItemKind;
+
+/** One row of the run kind table: the run type, the first instruction, its restart paragraph and the branch type. */
+export interface RunKindSpec {
+  /** `task` goes plan, switch, apply and care; `item` is one thread on the plan model that ends with the issue closed. */
+  run: 'task' | 'item';
+  /** The template of the first instruction. */
+  template: TemplateName;
+  /** The template of the paragraph the first instruction of attempt 2 or later holds. */
+  restart: TemplateName;
+  /** The branch type, or `by-phase` for the Phase table of the branch rule. */
+  branch: 'chore' | 'by-phase';
+}
 
 /** Everything the claim read once and the later writes rely on. */
 export interface ClaimFacts {
@@ -460,6 +475,8 @@ export interface BoardResult {
   notes: string[];
   /** The failure that ended this board's part; absent when it went on. */
   failed?: string;
+  /** Why a timer tick skipped the board before any read or write: its last full pass is under `reconcileMinutes` ago. */
+  skipped?: string;
   /** Start's report, the hand tick's hint first; absent when Start was skipped. */
   start?: StartReport;
   /** The restart the hand tick's hint named, when it named one; absent otherwise. */

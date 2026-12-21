@@ -62,7 +62,7 @@ The project questions of [references/github-project.md](references/github-projec
 
 ### Board automation
 
-Status's "Ask the person once whether the board has automation" is not asked. It is read from the planning item's own repository: yes when a workflow under `.github/workflows/` runs `scripts/project-ready.mts`, the `PROJECT_NUMBERS` variable of the environment that workflow names (`gh api repos/<repo>/environments/<env>/variables/PROJECT_NUMBERS --jq .value`), or the repository variable when the workflow has no `environment:` (`repos/<repo>/actions/variables/PROJECT_NUMBERS`), lists this board's number, and the board's owner is the repository's owner (the workflow passes `PROJECT_OWNER: github.repository_owner`); no when a workflow or its variable is missing or unreadable, when the repository has no `scripts/project-ready.mts`, or when the owners differ. With no, the offered refresh is declined, not made, and the dry run says so. With yes, a conditioned item in Ready counts as confirmed, as the run's own item does.
+Status's "Ask the person once whether the board has automation" is not asked. It is read from the planning item's own repository: yes when a workflow under `.github/workflows/` runs `scripts/project-ready.mts`, the `PROJECT_NUMBERS` variable of the environment that workflow names (`gh api repos/<repo>/environments/<env>/variables/PROJECT_NUMBERS --jq .value`), or the repository variable when the workflow has no `environment:` (`repos/<repo>/actions/variables/PROJECT_NUMBERS`), lists this board's number, and the board's owner is the repository's owner (the workflow passes `PROJECT_OWNER: github.repository_owner`); no when a workflow or its variable is missing or unreadable, when the repository has no `scripts/project-ready.mts`, or when the owners differ, or when the board belongs to an organization, because `scripts/project-ready.mts` does not support organization boards yet. With no, the offered refresh is declined, not made, and the dry run says so. With yes, a conditioned item in Ready counts as confirmed, as the run's own item does.
 
 ### Status moves
 
@@ -154,6 +154,8 @@ The order matters. At no point may an item look unblocked while its real blocker
 7. Close the milestone's planning item as completed, with a comment that links the plan item. Do this last: the breakdown is done only when the tasks are published.
 
 If the run stops, start it again. It continues at the first step that is not yet true.
+
+An outline that is still open when it becomes Ready is the conductor's outline run (`task-run` › `references/outline-run.md`): in a conductor run it does steps 2 to 5 for that one outline from the table, and asks the owner when the table does not name its replacing tasks. It publishes nothing else, changes no code and closes no planning item.
 
 ## Close a milestone
 

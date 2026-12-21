@@ -402,6 +402,7 @@ export function planDone(head: string = HEAD): AgentOutcome<unknown> {
 export function itemWorld(kind: ItemKind = 'planning'): RunWorld {
   const w = runWorld();
   if (kind === 'planning') w.state.item.fields.phase = { name: 'Planning' };
+  else if (kind === 'outline') w.state.item.fields.phase = { name: 'Outline' };
   else w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
   w.thread.branch = ITEM_BRANCH;
   return w;

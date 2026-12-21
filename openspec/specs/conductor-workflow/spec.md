@@ -60,7 +60,7 @@ A run SHALL be started with the key `<owner>/<repo>#<issue> attempt <n> ready <s
 - **THEN** the new run has the key `… restart 123 try 2`
 
 ### Requirement: Board registration
-The run and the tick SHALL read their settings from the board readme's settings block (`board-onboarding`, "Settings block in the board readme"; what makes it invalid: conductor-rules, "Settings and board preflight: invalid settings block"). Its keys are `conductor`, `boardThread` (optional), `maxParallel`, `maxAttempts`, `reconcileMinutes`, `reviewRounds`, `model.plan`, `model.implement`, `model.review` and `model.switch`. The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it names the thread that gets the board's notices. A board is held when its `conductor` value is exactly `held`: no run and no tick conducts it, and for every check that asks whether the board names this server it is a board of another server. Only `register-hook` accepts it beside a board that names this server. `reconcileMinutes` SHALL still be parsed and SHALL have no effect on a board that names a server. Nothing that registers a board, sets it up or decides who conducts it SHALL be stored on the server; the server keeps only its own records per run and per repository (`conductor-tick`, "Server records only").
+The run and the tick SHALL read their settings from the board readme's settings block (`board-onboarding`, "Settings block in the board readme"; what makes it invalid: conductor-rules, "Settings and board preflight: invalid settings block"). Its keys are `conductor`, `boardThread` (optional), `maxParallel`, `maxAttempts`, `reconcileMinutes`, `reviewRounds`, `model.plan`, `model.implement`, `model.review` and `model.switch`. The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it names the thread that gets the board's notices. A board is held when its `conductor` value is exactly `held`: no run and no tick conducts it, and for every check that asks whether the board names this server it is a board of another server. Only `register-hook` accepts it beside a board that names this server. `reconcileMinutes` SHALL set the gap between a board's full passes on timer ticks (`conductor-tick`, "Timer pace by reconcileMinutes"); webhook and hand ticks ignore it. Nothing that registers a board, sets it up or decides who conducts it SHALL be stored on the server; the server keeps only its own records per run and per repository (`conductor-tick`, "Server records only").
 
 #### Scenario: Board names another server
 - **WHEN** the settings block reads `conductor: server:other` or a thread id
@@ -96,7 +96,6 @@ A model cell SHALL be split at the first `/` and the last `#` into instance, mod
 ### Requirement: Look before claiming
 Before its first write, the run SHALL re-read the issue, its board item with the Status value's `updatedAt`, and the readme. It SHALL write nothing unless every check of conductor-rules' "Look before claiming" passes, the issue's repository has exactly one T3 project, a default branch and the agent's push permission, and also:
 - the item is not archived;
-- the item is not Outline;
 - Status is Ready with the key's ready stamp;
 - the project folder's `origin` names `github.com/<repo>`;
 - the plan, implement and switch models resolve;
@@ -111,7 +110,7 @@ On success, the run SHALL keep the claim facts:
 - the branch name;
 - the issue revision;
 - every claim field's value before the claim;
-- the kind of item run, `planning` for Phase Planning and `close` for a plan item; none for an ordinary task, and facts without a kind are an ordinary task's.
+- the kind of item run by conductor-rules' "Run kind table", `planning` for Phase Planning, `outline` for Phase Outline and `close` for a plan item; none for an ordinary task, and facts without a kind are an ordinary task's.
 
 #### Scenario: Untrusted edit
 - **WHEN** the issue body was edited by an account that is neither the agent nor the repository's owner
@@ -126,8 +125,8 @@ On success, the run SHALL keep the claim facts:
 - **THEN** the run claims it like a task, on a `chore/` branch, and its facts hold the kind `planning`
 
 #### Scenario: Outline
-- **WHEN** the Ready item has Phase Outline
-- **THEN** the run makes no write and ends stopped
+- **WHEN** the Ready item has Phase Outline and every other check passes
+- **THEN** the run claims it like a task, on a `chore/` branch, and its facts hold the kind `outline`
 
 #### Scenario: Switch model missing
 - **WHEN** the settings block has no `model.switch`
@@ -516,7 +515,7 @@ A read error SHALL fail the cleanup and keep the ledger. The ledger SHALL be del
 - **THEN** the cancel has no purpose, and the takeover record is posted for work that is not empty
 
 ### Requirement: Message templates
-The message templates SHALL be files in `skills/project-conductor/templates/`: the instructions, the messages of a run, the briefs of the helper, switch and smoke turns (`smoke.md`, `smoke-again.md`), the question comment, the answer comment, the takeover comment and the restart comments, with `board-notice.md` covering every notice reason. The run SHALL send `care.md` for a care turn, `planning.md` and `close.md` as the first message of an item run, with `restart-planning.md` or `restart-close.md` as its restart paragraph, and the tick SHALL send `refresh.md`. The answer message SHALL hold the line `Answered on the Workflows page: yes` when the engine recorded an `answeredBySession` with the answer, and `Answered on the Workflows page: no` otherwise. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value. It SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders. The restart comments SHALL have the form of conductor-rules' "Restart a task: write order" and "Restart a task: thread launch", which its "once per attempt", "resume" and "finish" read.
+The message templates SHALL be files in `skills/project-conductor/templates/`: the instructions, the messages of a run, the briefs of the helper, switch and smoke turns (`smoke.md`, `smoke-again.md`), the question comment, the answer comment, the takeover comment and the restart comments, with `board-notice.md` covering every notice reason. The run SHALL send `care.md` for a care turn, `planning.md`, `close.md` and `outline.md` as the first message of an item run, with `restart-planning.md`, `restart-close.md` or `restart-outline.md` as its restart paragraph, as conductor-rules' "Run kind table" pairs them, and the tick SHALL send `refresh.md`. The answer message SHALL hold the line `Answered on the Workflows page: yes` when the engine recorded an `answeredBySession` with the answer, and `Answered on the Workflows page: no` otherwise. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value. It SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders. The restart comments SHALL have the form of conductor-rules' "Restart a task: write order" and "Restart a task: thread launch", which its "once per attempt", "resume" and "finish" read.
 
 #### Scenario: Missing value
 - **WHEN** a template names `{{head}}` and no value is given
@@ -1096,7 +1095,7 @@ A care turn SHALL be given to the run's task thread in the phase `care`, after a
 - **THEN** no turn is given and the run ends stopped with `guard`
 
 ### Requirement: Item run
-A run of a planning item or a plan item SHALL use the claim, the guard, the question, the wait, the takeover and the restart of a task, with these differences: its first message is the planning or the close instruction, on the plan model; every turn is in the phase `item`; Run phase stays `plan`; it makes no switch, expects no pull request and runs no care; and its `done` is checked by "Checks of a done result".
+A run of a planning item, an outline item or a plan item SHALL use the claim, the guard, the question, the wait, the takeover and the restart of a task, with these differences: its first message is the planning, the outline or the close instruction, on the plan model; every turn is in the phase `item`; Run phase stays `plan`; it makes no switch, expects no pull request and runs no care; and its `done` is checked by "Checks of a done result".
 
 #### Scenario: Planning item from claim to close
 - **WHEN** a run of a planning item gets `done` from its first turn and the issue is closed as completed
@@ -1105,6 +1104,10 @@ A run of a planning item or a plan item SHALL use the claim, the guard, the ques
 #### Scenario: Plan item
 - **WHEN** a run of a plan item starts
 - **THEN** its thread runs on `model.plan` and its first message is the close instruction, with no review sentence
+
+#### Scenario: Outline item
+- **WHEN** a run of an outline item gets `done` from its first turn and the outline is closed as not planned
+- **THEN** the run ends completed, its first message was the outline instruction on `model.plan`, and no switcher thread was started
 
 #### Scenario: Question in an item run
 - **WHEN** an item run's thread returns a question and the owner answers it
@@ -1131,7 +1134,7 @@ A question of a close run whose text starts with `Close question:` SHALL be a co
 
 ### Requirement: Smoke run
 The tool `conductor` SHALL define a third T3 workflow, `project-conductor-smoke`, with no trigger and no `onEnd`, that proves on this server the platform parts a task run needs, before a board is made active. Its payload SHALL be the board URL. It SHALL run for a board with any `conductor` value, `held` included, and SHALL write nothing to GitHub. It SHALL make these checks in this order and stop at the first that fails:
-1. `settings`: the board's settings block is read, `model.plan`, `model.implement` and `model.switch` resolve, and the keeper folder is verified;
+1. `settings`: the board's settings block is read, the board's fields have no gap of the whole board by the preflight's field check (`conductor-rules`, "Settings and board preflight": Status with "Ready" and "In progress", "Run phase" with plan, implement and care, "Attempt" and "Run thread"), `model.plan`, `model.implement` and `model.switch` resolve, and the keeper folder is verified;
 2. `store`: the store entry `project-conductor/smoke/<run id>` is written, read back with the same value and deleted;
 3. `turn`: one agent turn in a new thread on `model.switch` in the keeper folder, with a limit of 5 minutes, is given a random word and returns it as its result;
 4. `same thread`: a second agent turn in that same thread, with the same limit, is asked for the word of its first message, which its own brief does not hold, returns it, and settles the thread.
@@ -1145,6 +1148,14 @@ Code SHALL compare the words; the model's own statement of success SHALL NOT cou
 #### Scenario: Switch model does not resolve
 - **WHEN** the board's `model.switch` names a model the server does not offer
 - **THEN** the check `settings` fails with that gap and no agent turn starts
+
+#### Scenario: Board without a run field
+- **WHEN** the board's Status field has no option "Ready" and the board has no field "Attempt"
+- **THEN** the check `settings` fails, its detail holds the preflight's gap message for each, and no agent turn starts
+
+#### Scenario: Board without a Phase field
+- **WHEN** the board has every run field and option and no field "Phase"
+- **THEN** the check `settings` passes
 
 #### Scenario: Second turn lost the session
 - **WHEN** the second turn returns another word

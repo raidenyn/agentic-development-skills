@@ -142,6 +142,37 @@ test('Plan item', async () => {
   assert.ok(!t1.brief.includes('for review'));
 });
 
+test('Outline item from claim to close as not planned, with no model switch, commit or pull request', async () => {
+  const w = closedInTurn(itemWorld('outline'), 'NOT_PLANNED');
+  const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });
+  assert.deepEqual(d.names, [...CLAIM, 'guard-1-1', 'turn-1', 'run-thread', 'item-check-1']);
+  assert.deepEqual(d.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: '' });
+  assert.equal(w.state.item.fields.runPhase?.name, 'plan');
+  assert.deepEqual(w.state.item.issue.linkedBranches, [ITEM_BRANCH]);
+  const t1 = opNamed(d, 'turn-1');
+  assert.ok(t1?.op === 'agent');
+  assert.equal(t1.model?.model, 'claude-opus-5-5');
+  assert.equal(t1.workspace?.type === 'worktree' && t1.workspace.branch, ITEM_BRANCH);
+  assert.ok(t1.brief.startsWith('/task-publishing within /task-run: run the outline item of the issue below'));
+  assert.ok(t1.brief.includes('This run changes no code, and commits and pushes nothing.'));
+  assert.ok(t1.brief.includes('{"kind":"done","phase":"item"}'));
+  assert.equal(
+    d.ops.some((o) => o.op === 'agent' && o.kind === 'switch'),
+    false,
+  );
+  assert.equal(
+    d.names.some((name) => name.startsWith('switch-') || name.startsWith('phase-') || name === 'check-1'),
+    false,
+  );
+});
+
+test('Outline item done with the issue open stops with check-failed', async () => {
+  const w = itemWorld('outline');
+  const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });
+  assert.deepEqual(d.end, { outcome: 'stopped', reason: 'the issue is still open' });
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'check-failed');
+});
+
 test('Question in an item run', async () => {
   const w = noted(itemWorld('planning'));
   const d = await driveWorld(w, {

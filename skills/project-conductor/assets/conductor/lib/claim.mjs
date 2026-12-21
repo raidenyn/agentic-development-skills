@@ -16,7 +16,7 @@ import {
   setOption,
   setText,
 } from './board.mjs';
-import { ADMISSION_ROLES, itemKind, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mjs';
+import { ADMISSION_ROLES, itemKind, overflowNames, takenReasons, trustReason } from './admission.mjs';
 import { CommandError, fail } from './github.mjs';
 import { acquired, emptyLedger } from './ledger.mjs';
 import { readTakeovers } from './owner.mjs';
@@ -27,10 +27,9 @@ import {
   applyBrief,
   careBrief,
   cellOf,
-  closeBrief,
   continueBrief,
   loadTemplates,
-  planningBrief,
+  itemBrief,
   startBrief,
 } from './messages.mjs';
 import { resolveCell } from './models.mjs';
@@ -156,11 +155,6 @@ function checkItemKind(r) {
   return null;
 }
 
-function checkPhase(r) {
-  const phase = phaseAdmission(itemOf(r));
-  return phase.ok ? null : phase.reason;
-}
-
 function checkBlockers(r) {
   const open = itemOf(r).content.blockedBy.nodes.filter((b) => b.state === 'OPEN');
   return open.length > 0 ? `blocker open: ${open.map((b) => `#${b.number}`).join(', ')}` : null;
@@ -205,7 +199,6 @@ function checkOrigin(r, input) {
 const BASE_CHECKS = [
   checkSettings,
   checkItemKind,
-  checkPhase,
   checkBlockers,
   checkReady,
   checkOverflow,
@@ -219,7 +212,6 @@ const BASE_CHECKS = [
 const RESTART_CHECKS = [
   checkSettings,
   checkItemKind,
-  checkPhase,
   checkBlockers,
   checkOverflow,
   checkTrust,
@@ -537,7 +529,7 @@ function briefOf(t, base, model, s, turn) {
     case 'care':
       return careBrief(t, base, model, turn);
     case 'item':
-      return turn.item === 'planning' ? planningBrief(t, base, model, s) : closeBrief(t, base, model, s);
+      return itemBrief(t, base, model, s, turn.item);
     case 'answer':
       return answerBrief(t, base, turn.phase, turn);
     case 'continue':

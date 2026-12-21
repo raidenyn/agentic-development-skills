@@ -19,6 +19,7 @@ import type { BoardResult, Op, RunEnd, TickInput } from './lib/conductor.types.m
 import { ORIGIN_KEY, TRIGGERS_PREFIX } from './lib/hooks.mts';
 import { emptyLedger, ledgerKey } from './lib/ledger.mts';
 import { isFailure, listRuns, within } from './lib/ops.mts';
+import { passKey } from './lib/pace.mts';
 import { boardPool, runKey } from './lib/run-key.mts';
 import { TASK_WORKFLOW } from './lib/server.mts';
 import { NOT_LISTED, handTickKey, tick, tickInput } from './tick.mts';
@@ -73,6 +74,11 @@ async function driveOne(w: BoardWorld, input: TickInput): Promise<BoardResult[]>
 }
 
 const agentOps = (ops: Op[]): Op[] => ops.filter((op) => op.op === 'agent');
+
+/** Forgets the board's last full pass, as if `reconcileMinutes` had passed: the next timer tick conducts the board. */
+function gapPassed(w: BoardWorld): void {
+  w.store.values.delete(passKey(boardUrl(w)));
+}
 
 test('handTickKey names the canonical board and differs with the nonce', () => {
   const now = new Date('2026-12-14T09:30:00.000Z');
@@ -129,6 +135,7 @@ test('Idle board: a timer tick writes nothing, sends no notice and starts no run
     'parked',
     'missed-event',
     'sweep',
+    'pass',
   ]);
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(w.runs.size, 0);
@@ -143,7 +150,7 @@ test('Hand tick for one board: nothing is read or started on the other', async (
   w.state.boards.push(second);
   const results = await driveOne(w, { trigger: 'hand', board: boardUrl(w) });
   assert.equal(results.length, 1);
-  assert.deepEqual(results[0]?.phases.slice(-2), ['listed', 'sweep']);
+  assert.deepEqual(results[0]?.phases.slice(-3), ['listed', 'sweep', 'pass']);
   // A hand tick runs no discovery: none of the enumeration queries of design D4 is sent, and the other board is
   // neither read nor started.
   for (const enumeration of DISCOVERY_QUERIES) {
@@ -154,11 +161,11 @@ test('Hand tick for one board: nothing is read or started on the other', async (
   assert.equal(second.items[0]?.fields.attempt, null);
 });
 
-test('Board names a conductor thread: nothing more of it is read and nothing is written', async () => {
+test('Board names a thread id of an earlier version: it is not this server, nothing more is read or written', async () => {
   const w = world();
   w.state.readme = README.replace('server:env-1', 'thread-1');
   const results = await driveOne(w, { trigger: 'timer' });
-  assert.equal(results[0]?.phases.length, 1);
+  assert.deepEqual(results[0]?.phases, ['preflight']);
   assert.ok((results[0]?.notes.join('\n') ?? '').includes('does not name this server'));
   assert.ok(!w.gh.calls.some((call) => call.includes('items(first:')));
   assert.deepEqual(w.gh.writes(), []);
@@ -235,8 +242,115 @@ test('Two ticks of one board run one after the other inside the lock', async () 
     driven.scripts.map((s) => (s.end as RunEnd).outcome),
     ['completed', 'completed'],
   );
-  assert.deepEqual(boardCalls(w.gh.calls), [...once, ...once]);
+  // The second tick takes the lock only after the first one's full pass, so it finds that pass and is paced: it reads
+  // the readme for `reconcileMinutes` and nothing else.
+  const second = (driven.scripts[1]!.end as Extract<RunEnd, { results: BoardResult[] }>).results[0];
+  assert.deepEqual(second?.phases, ['pace']);
+  assert.match(second?.skipped ?? '', /under reconcileMinutes 30/);
+  const after = boardCalls(w.gh.calls).slice(once.length);
+  assert.deepEqual(boardCalls(w.gh.calls).slice(0, once.length), once);
+  assert.equal(after.length, 1);
+  assert.match(after[0] ?? '', /node\(id: \$project\) \{ \.\.\. on ProjectV2 \{ readme \} \}/);
   assert.deepEqual(w.gh.writes(), []);
+});
+
+// ---- reconcileMinutes: the per-board gap of timer ticks ----
+
+const PASS_AT = '2026-12-13T07:00:00.000Z';
+
+/** A world whose board had a full pass `minutesAgo` before the clock, with `reconcileMinutes` set to `minutes`. */
+function pacedWorld(minutesAgo: number, minutes = 30): BoardWorld {
+  const w = world();
+  w.state.readme = README.replace('conductor: server:env-1', `conductor: server:env-1\nreconcileMinutes: ${minutes}`);
+  const at = new Date(Date.parse(PASS_AT) - minutesAgo * 60_000).toISOString();
+  w.store.values.set(passKey(boardUrl(w)), { at });
+  return w;
+}
+
+test('reconcileMinutes: a timer tick inside the gap skips the board with no write, no start and no record', async () => {
+  const w = pacedWorld(24);
+  w.state.boards[0]!.items.push(readyItem(2));
+  const before = w.store.values.get(passKey(boardUrl(w)));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.deepEqual(results[0]?.phases, ['pace']);
+  assert.equal(results[0]?.skipped, 'the last full pass was 24 minutes ago, under reconcileMinutes 30');
+  assert.equal(results[0]?.start, undefined);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.runs.size, 0);
+  assert.deepEqual(w.store.values.get(passKey(boardUrl(w))), before);
+});
+
+test('reconcileMinutes: a timer tick once the gap has passed conducts the board and records the pass', async () => {
+  const w = pacedWorld(30);
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(results[0]?.skipped, undefined);
+  assert.equal(results[0]?.phases[0], 'preflight');
+  assert.equal(results[0]?.phases.at(-1), 'pass');
+  assert.deepEqual(w.store.values.get(passKey(boardUrl(w))), { at: PASS_AT });
+});
+
+test('reconcileMinutes: the pass is stamped when it started, so the timer tick a gap later conducts it', async () => {
+  const w = world();
+  const start = Date.parse(PASS_AT);
+  let reads = 0;
+  // The first read is the start of the board's part; every later read is four minutes on, as in a slow pass.
+  w.deps.now = () => new Date(start + (reads++ === 0 ? 0 : 4 * 60_000));
+  await driveOne(w, { trigger: 'timer' });
+  assert.deepEqual(w.store.values.get(passKey(boardUrl(w))), { at: PASS_AT });
+});
+
+test('reconcileMinutes: a timer tick that reaches the board seconds sooner than the last pass still conducts it', async () => {
+  // The pass started 29 minutes 54 seconds before this tick reached the board: due, not one timer period away.
+  const w = pacedWorld(29.9);
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(results[0]?.skipped, undefined);
+  assert.equal(results[0]?.phases.at(-1), 'pass');
+});
+
+test('reconcileMinutes: the readme value decides the gap', async () => {
+  const w = pacedWorld(14, 20);
+  assert.match(
+    (await driveOne(w, { trigger: 'timer' }))[0]?.skipped ?? '',
+    /14 minutes ago, under reconcileMinutes 20/,
+  );
+  const late = pacedWorld(14, 10);
+  assert.equal((await driveOne(late, { trigger: 'timer' }))[0]?.skipped, undefined);
+});
+
+test('reconcileMinutes: a hand tick inside the gap conducts the board and records its pass', async () => {
+  const w = pacedWorld(1);
+  const results = await driveOne(w, { trigger: 'hand', board: boardUrl(w) });
+  assert.equal(results[0]?.skipped, undefined);
+  assert.ok(results[0]?.phases.includes('start'));
+  assert.deepEqual(w.store.values.get(passKey(boardUrl(w))), { at: PASS_AT });
+});
+
+test('reconcileMinutes: a board with no pass record is conducted by a timer tick without a readme read for the pace', async () => {
+  const w = world();
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(results[0]?.skipped, undefined);
+  assert.ok(!w.gh.calls.some((call) => call.includes('node(id: $project)')));
+  assert.deepEqual(w.store.values.get(passKey(boardUrl(w))), { at: PASS_AT });
+});
+
+test('reconcileMinutes: a pace read that fails conducts the board and says so', async () => {
+  const w = pacedWorld(1);
+  const gh = w.deps.gh;
+  w.deps.gh = async (args) =>
+    args.some((arg) => arg.includes('node(id: $project)'))
+      ? { code: 1, stdout: '', stderr: 'gh: Server Error (HTTP 500)', timedOut: false }
+      : gh(args);
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(results[0]?.skipped, undefined);
+  assert.ok(results[0]?.notes.some((note) => note.startsWith('the pace read failed, the board is conducted:')));
+  assert.equal(results[0]?.phases.at(-1), 'pass');
+});
+
+test('reconcileMinutes: a board part that stops early records no pass', async () => {
+  const w = world();
+  w.state.readme = README.replace('server:env-1', 'server:env-2');
+  await driveOne(w, { trigger: 'timer' });
+  assert.equal(w.store.values.has(passKey(boardUrl(w))), false);
 });
 
 test('Two forms of one board URL use the same pool', async () => {
@@ -618,13 +732,14 @@ test('Ready planning item with one slot: one starts by start order and the other
   assert.equal(results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#3`)?.reason, 'no free slot');
 });
 
-test('Ready outline is not started', async () => {
+test('Ready outline is started as a run', async () => {
   const w = world();
   oneSlot(w);
   w.state.boards[0]!.items.push(readyItem(2, { fields: { phase: { name: 'Outline' } } }));
   const results = await driveOne(w, { trigger: 'timer' });
-  assert.equal(w.runs.size, 0);
-  assert.equal(results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#2`)?.reason, 'outline');
+  assert.equal(w.runs.size, 1);
+  assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
+  assert.ok(results[0]?.start?.started.some((line) => line.issue === `${repo(w)}#2`));
 });
 
 test('a hand tick reports the hinted issue first in the board result', async () => {
@@ -694,6 +809,7 @@ test('an ended board skips Start, and a reopened milestone starts its Ready task
 
   item.issue.milestone = { number: 1, state: 'OPEN' };
   w.state.milestones[repo(w)] = [{ number: 1, title: 'M1', state: 'open' }];
+  gapPassed(w);
   const reopened = await driveOne(w, { trigger: 'timer' });
   assert.ok(reopened[0]?.phases.includes('start'));
   assert.equal(w.runs.size, 1);
@@ -826,7 +942,7 @@ test('Run saw the unassignment first: the tick releases the empty claim through 
   assert.equal(item.fields.runPhase, null);
   assert.deepEqual(item.issue.assignees, []);
   // The release finished, so the sweep at the end of the board's part deleted the record it no longer needs.
-  assert.deepEqual(results[0]?.phases.slice(-2), ['missed-event', 'sweep']);
+  assert.deepEqual(results[0]?.phases.slice(-3), ['missed-event', 'sweep', 'pass']);
   assert.equal(w.store.values.get('project-conductor/run/run-old'), undefined);
   // The release made the item Ready on the read after Repair, so Start launched it under the new stamp.
   assert.equal(w.runs.size, 2);
@@ -885,7 +1001,7 @@ test('Tick waits for a cancelled run: the cancel ends inside the lock and the bo
   // The cancel entry went with the sweep, and the board's part was not paused inside the lock.
   assert.equal(w.store.values.get('project-conductor/cancel/run-open'), undefined);
   assert.equal(w.cos.get('script-1')?.done, true);
-  assert.deepEqual(end.results[0]?.phases.slice(-2), ['missed-event', 'sweep']);
+  assert.deepEqual(end.results[0]?.phases.slice(-3), ['missed-event', 'sweep', 'pass']);
 });
 
 test('Important 16: a delayed end runs its cleanup under the board lock, which it never takes', async () => {
@@ -1552,6 +1668,7 @@ test('one tick over a board that needs every phase yields them in the spec order
     'missed-event',
     'trigger',
     'sweep',
+    'pass',
   ]);
   // The phases really did their work: a restart was made and a Ready task was started.
   assert.equal(results[0]?.restarts?.[0]?.outcome, 'restarted');
@@ -2028,6 +2145,7 @@ test('Important 2: a released pause with no record starts under the next try acr
     [`${readyKeyOf(w, 2)} try 2`],
   );
   // The second tick leaves that unfinished try alone instead of refusing it as the owner's cancel.
+  gapPassed(w);
   const second = (await driveOne(w, { trigger: 'timer' }))[0]!;
   assert.equal(
     second.start?.report.some((line) => line.reason === 'the owner cancelled or stopped it'),

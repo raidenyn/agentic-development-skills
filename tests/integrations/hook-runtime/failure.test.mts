@@ -8,6 +8,7 @@ import { fakeClock } from '../../support/clock.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { advance, heldClockEnv, slowClockEnv } from '../../support/test-clock.mts';
+import { rejectAfterArmEnv } from '../../support/reject-after-arm.mts';
 
 const runtimeUrl = pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href;
 const { createRuntime } = await import(runtimeUrl);
@@ -596,7 +597,7 @@ test('crash after a valid deny before output writes the armed deny once', async 
   `,
     'b',
   );
-  const out = await run(r, fixture('PreToolUse-Bash', r.dir), { HOOK_RUNTIME_TEST_REJECT_AFTER_ARM: 'result' });
+  const out = await run(r, fixture('PreToolUse-Bash', r.dir), rejectAfterArmEnv('result', slowClockEnv()));
   assert.equal(out.code, 0, out.stderr);
   const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
   assert.match(reason, /^D\n\nhook-runtime failed on tool\.before: test/);

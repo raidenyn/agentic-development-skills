@@ -342,12 +342,16 @@ A handler SHALL be able to register named proofs, each a `check(context)` return
 - **WHEN** a handler calls `context.proof("nope")`
 - **THEN** it receives a failure text naming `nope` as not registered
 
-### Requirement: Capability report
-`node .agents/harness/hook-runtime/cli.mjs capabilities` SHALL print, per host adapter, the five capabilities, each marked supported or missing with the host version it was verified on. It SHALL list every installed handler event that needs a missing capability, and that SHALL also be added to the model context at `session.start`.
+### Requirement: Environment requirements report
+The runtime SHALL state one host-neutral list of environment requirements, each with a stable id and a one-line description, and each host adapter SHALL declare in its own module which requirement ids it meets and the host version it was verified on. `node .agents/harness/hook-runtime/cli.mjs capabilities` SHALL print the list and, per adapter, each requirement marked met or not met, without starting a handler worker. At `session.start` every installed handler event that needs a requirement the running adapter does not meet SHALL be added to the model context.
 
-#### Scenario: Report lists both hosts
+#### Scenario: Report lists the requirements and both adapters
 - **WHEN** `capabilities` runs in an onboarded repo
-- **THEN** it prints a table for `claude-code` and `opencode` with all five capabilities and a verified host version for each
+- **THEN** it prints every requirement, then for `claude-code` and `opencode` each requirement as met or not met with a verified host version, and loads no handler
+
+#### Scenario: Unmet requirement at session start
+- **WHEN** a handler subscribes to `turn.end` and the running adapter does not declare `block-turn-end`
+- **THEN** the `session.start` context names the handler, `block-turn-end` and `turn.end`
 
 ### Requirement: Claude Code follows the agent's checkout
 When the payload's `cwd` is in a different worktree of the same repository as `CLAUDE_PROJECT_DIR` (equal git common directory and a different git top level, compared as real paths), the Claude Code entry SHALL hand the event to that worktree's own `.agents/harness/hook-runtime/claude.mjs`, so its handlers, `.agents/harness.json`, state and `context.repoRoot` are used. Without a `cwd`, with `cwd` equal to `CLAUDE_PROJECT_DIR`, or without `CLAUDE_PROJECT_DIR`, the entry SHALL behave as before.

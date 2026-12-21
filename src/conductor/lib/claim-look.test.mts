@@ -162,8 +162,6 @@ const failures: [string, LookRead, string | RegExp][] = [
   ['archived', withItem({ isArchived: true }), 'item archived'],
   ['closed', withItem({}, { state: 'CLOSED' }), 'issue is closed'],
   ['no task key', withItem({}, { body: 'Goal: greet.' }), 'no task key on the first line'],
-  ['Phase Outline', withItem({ phase: { name: 'Outline' } }), 'Phase Outline'],
-  ['Phase Other', withItem({ phase: { name: 'Other' } }), 'no branch type for Phase Other'],
   [
     'an open blocker',
     withItem({}, { blockedBy: list([{ number: 3, state: 'OPEN', stateReason: null }]) }),
@@ -292,11 +290,27 @@ test('Planning item', () => {
   assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
 });
 
-test('Outline', () => {
-  assert.equal(reason(withItem({ phase: { name: 'Outline' } })), 'Phase Outline');
-  const plan = withItem({ phase: { name: 'Outline' } }, { body: '<!-- plan: o/rfc -->\nPlan.' });
-  assert.equal(reason(plan), 'Phase Outline');
+test('an Outline item is admitted as an outline run on a chore branch', () => {
+  const out = judgeLook(withItem({ phase: { name: 'Outline' } }), INPUT);
+  assert.ok(out.ok, out.ok ? '' : out.reason);
+  assert.equal(out.facts.item, 'outline');
+  assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
 });
+
+test('a plan marker in Phase Outline is a close item', () => {
+  const out = judgeLook(withItem({ phase: { name: 'Outline' } }, { body: '<!-- plan: o/rfc -->\nPlan.' }), INPUT);
+  assert.ok(out.ok, out.ok ? '' : out.reason);
+  assert.equal(out.facts.item, 'close');
+});
+
+for (const phase of [{ name: 'Other' }, null]) {
+  test(`a task in Phase ${phase?.name ?? 'unset'} is admitted as an ordinary task on a feat branch`, () => {
+    const out = judgeLook(withItem({ phase }), INPUT);
+    assert.ok(out.ok, out.ok ? '' : out.reason);
+    assert.equal(out.facts.item, undefined);
+    assert.equal(out.facts.branch, 'feat/7-add-a-greet-function');
+  });
+}
 
 test('a plan item with no Phase is admitted with item close', () => {
   const out = judgeLook(withItem({ phase: null }, { body: '<!-- plan: o/rfc -->\nPlan.' }), INPUT);

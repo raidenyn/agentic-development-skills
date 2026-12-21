@@ -20,7 +20,8 @@ import type {
 } from './lib/conductor.types.mts';
 import { readItems } from './lib/classify.mts';
 import { reconcile, sweepRecords } from './lib/reconcile.mts';
-import { attempt, isFailure, skip, within } from './lib/ops.mts';
+import { attempt, isFailure, skip, step, within } from './lib/ops.mts';
+import { recordPass, timerPace } from './lib/pace.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { repair } from './lib/repair.mts';
 import { refresh } from './lib/refresh.mts';
@@ -398,8 +399,36 @@ export function* conductBoard(
   return yield* within(boardPool(board.url), () => boardWork(board, input, runId, deps));
 }
 
+/**
+ * The pace of a timer tick: true when the board's last full pass is under `reconcileMinutes` ago, and the board is
+ * skipped with the reason. A webhook or hand tick always conducts the board, and a failed pace read conducts it too.
+ */
+function* paced(board: BoardRef, input: TickInput, deps: Deps, result: BoardResult): Generator<Op, boolean, unknown> {
+  if (input.trigger !== 'timer') return false;
+  const reason = yield* attempt(phaseName(board.url, 'pace'), (io) => timerPace(deps, io.store, board));
+  if (isFailure(reason)) {
+    result.notes.push(`the pace read failed, the board is conducted: ${reason.failed}`);
+    return false;
+  }
+  if (reason === null) return false;
+  // Only a skipped board lists the pace among its phases: a conducted board's phases start with the preflight.
+  result.phases.push('pace');
+  result.skipped = reason;
+  return true;
+}
+
+/** Records the board's full pass, by any trigger; a failed write is a note, and the next timer tick conducts the board. */
+function* passPhase(board: BoardRef, startedAt: string, result: BoardResult): Generator<Op, void, unknown> {
+  const written = yield* attempt(phaseName(board.url, 'pass'), (io) => recordPass(io.store, board.url, startedAt));
+  if (written !== null) result.notes.push(`the pass record was not written: ${written.failed}`);
+  else result.phases.push('pass');
+}
+
 function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps): Generator<Op, BoardResult, unknown> {
   const result: BoardResult = { board: board.url, phases: [], gaps: [], notes: [] };
+  // Recorded, so a replay keeps the time; the pass is stamped with it when the part runs through the sweep.
+  const startedAt = yield* step(phaseName(board.url, 'started'), async () => deps.now().toISOString());
+  if (yield* paced(board, input, deps, result)) return result;
   const opened = yield* openBoard(board, deps, result);
   if (opened === null) return result;
   const ctx: TickCtx = {
@@ -427,6 +456,7 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
   if (end === 'stopped') return result;
   yield* sweepRecords(ctx);
   result.phases.push('sweep');
+  yield* passPhase(board, startedAt, result);
   return result;
 }
 

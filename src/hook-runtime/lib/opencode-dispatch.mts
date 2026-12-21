@@ -1,7 +1,7 @@
 // Dispatching: the ownership gate, handler runs and their trace, session.start, the detached
 // turn-end queue and compaction, and the synthetic-message system queue. Async ordering is
 // behaviour: every helper awaits where the original inline code did.
-import { capabilityNotice } from './capabilities.mts';
+import { requirementNotice } from './requirements.mts';
 import { CALLBACK_MS, errText, eventDeadlines, HOST, JOIN, LOOKUP_MS, unique } from './opencode-event.mts';
 import { afterRootEvent, attachFinished, settle } from './opencode-children.mts';
 import { isSettledRoot } from './opencode-identity.mts';
@@ -166,14 +166,7 @@ export async function sessionStart(
     });
   }
   const problems = Array.isArray(host.runtime.problems) ? host.runtime.problems : [];
-  queueSystem(
-    state,
-    sid,
-    merged.context,
-    merged.notices,
-    problems,
-    capabilityNotice(HOST, host.handlers, host.capabilities),
-  );
+  queueSystem(state, sid, merged.context, merged.notices, problems, requirementNotice(host.adapter, host.handlers));
 }
 
 // session.start runs once per session id, from the first accepted path: a hook that passed the

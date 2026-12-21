@@ -6,7 +6,7 @@ The tick workflow conducts every registered board on the server: it checks the b
 ## Requirements
 
 ### Requirement: Tick workflow
-The tool `conductor` SHALL define a second T3 workflow, `project-conductor-tick`, with two triggers: a timer every 10 minutes and a webhook named `github`. A tick SHALL conduct every board whose settings block names this server, in code. Apart from the helper turns of "Project of a repository" and "Threads are archived and settled by a helper turn", the tick SHALL have no agent step, so a tick that finds nothing to do, has a verified project entry for every repository and sends no notice starts no model; a notice costs the board thread one turn. A timer or webhook tick conducts every such board. A tick started by hand SHALL run no discovery: it reads and conducts only the board it names, which is required, optionally with an issue hint or a restart request; a board that does not name this server is refused before any write. The tick's order SHALL be a generator of operations driven by the same adapter as the task run, so its tests start no outside program. The tick SHALL never write to a board that does not name this server.
+The tool `conductor` SHALL define a second T3 workflow, `project-conductor-tick`, with two triggers: a timer every 10 minutes and a webhook named `github`; a timer tick conducts a board only once its `reconcileMinutes` gap has passed ("Timer pace by reconcileMinutes"). A tick SHALL conduct every board whose settings block names this server, in code. Apart from the helper turns of "Project of a repository" and "Threads are archived and settled by a helper turn", the tick SHALL have no agent step, so a tick that finds nothing to do, has a verified project entry for every repository and sends no notice starts no model; a notice costs the board thread one turn. A timer or webhook tick conducts every such board. A tick started by hand SHALL run no discovery: it reads and conducts only the board it names, which is required, optionally with an issue hint or a restart request; a board that does not name this server is refused before any write. The tick's order SHALL be a generator of operations driven by the same adapter as the task run, so its tests start no outside program. The tick SHALL never write to a board that does not name this server.
 
 #### Scenario: Idle board
 - **WHEN** a timer tick finds a board with no Ready task, no claim to repair, nothing to settle and no open run
@@ -16,9 +16,9 @@ The tool `conductor` SHALL define a second T3 workflow, `project-conductor-tick`
 - **WHEN** two boards name this server and `cli.mjs tick --board <url>` names one
 - **THEN** nothing is read or started on the other
 
-#### Scenario: Board names a conductor thread
-- **WHEN** a board's `conductor` value is a thread id of an earlier version, `held` or another server
-- **THEN** the tick reads nothing more of that board and writes nothing
+#### Scenario: Board does not name this server
+- **WHEN** a board's `conductor` value is `held`, another server, or a value that is not `server:<id>`, such as the thread id an earlier version wrote there
+- **THEN** the tick reads nothing more of that board after its readme, writes nothing, and the result notes that the board does not name this server
 
 ### Requirement: Webhook verification
 A webhook tick SHALL, before any GitHub read and in this order: refuse a request whose method is not `POST` (the hook starts a run for a GET too); read the secret file; verify `x-hub-signature-256` against the raw body with HMAC SHA-256 and a constant-time comparison of equal-length buffers; accept only the events `issues` and `pull_request` with `action` `closed`; and refuse a payload whose `closed_at` (of the issue or the pull request, by the event) is missing, not a valid time, or older than 10 minutes on the injected clock. Any refusal SHALL end the run `skipped` with the reason and no board processing. The payload SHALL be only a hint: every decision SHALL come from fresh reads. The secret SHALL never leave the verifying step, so it appears in no journaled value, log, notice or thread. A refusal of the secret or the signature SHALL be counted in the store entry `project-conductor/webhook/refused/<time>`, and an accepted delivery SHALL record its time in `project-conductor/webhook/repo/<repo>`.
@@ -97,7 +97,7 @@ On every timer or webhook tick the tool SHALL list the candidate boards from the
 - **THEN** the other board is conducted and the failure is reported
 
 ### Requirement: Preflight fails closed
-For each board the tick SHALL run the checks of conductor-rules' "Settings and board preflight" (with its parts "invalid settings block" and "gaps"), "Models are resolved, never substituted", "Board read in one query" and "Board read in one query: truncated lists", read inside the board's lock. When `conductor` cannot be read or does not name this server, nothing SHALL run for that board. A gap of the whole board SHALL skip Start and every restart, while Repair, Settle and reconcile's cancels still run. A gap of one repository, including a repository whose T3 project is not exactly one, SHALL skip only that repository's Ready items and restarts. A repository whose gap is `no keeper project` or `no switch model` has a gap of that repository, mapped like `none` and `several`: it skips that repository's Ready items and its restarts, as gate step 1 says. The restart gap of "Restart" covers only a repository whose project entry is verified. Every gap SHALL appear in the status.
+For each board the tick SHALL run the checks of conductor-rules' "Settings and board preflight" (with its parts "invalid settings block" and "gaps"), "Models are resolved, never substituted", "Board read" and "Board read: truncated lists", read inside the board's lock. When `conductor` cannot be read or does not name this server, nothing SHALL run for that board. A gap of the whole board SHALL skip Start and every restart, while Repair, Settle and reconcile's cancels still run. A gap of one repository, including a repository whose T3 project is not exactly one, SHALL skip only that repository's Ready items and restarts. A repository whose gap is `no keeper project` or `no switch model` has a gap of that repository, mapped like `none` and `several`: it skips that repository's Ready items and its restarts, as gate step 1 says. The restart gap of "Restart" covers only a repository whose project entry is verified. Every gap SHALL appear in the status.
 
 #### Scenario: A board field is missing
 - **WHEN** the board has no "Run thread" field
@@ -112,7 +112,7 @@ For each board the tick SHALL run the checks of conductor-rules' "Settings and b
 - **THEN** that repository's Ready tasks are not started and the gap names both
 
 ### Requirement: Board lock and tick order
-Everything a tick does for one board SHALL run inside the pool `project-conductor/board/<canonical board URL>` with limit 1, so ticks of one board never overlap. The canonical URL SHALL be built from the parsed board: `https://github.com/users/<login>/projects/<number>` or `https://github.com/orgs/<login>/projects/<number>`, the login lowercased and the number a plain whole number, so a view suffix, a trailing slash, another letter case or leading zeroes give the same pool and tag. Inside the lock the order SHALL be: preflight; Repair; Settle; the board read again; the end-of-board check; reconcile, with the care signals; Stuck with restarts; Refresh; Start; Parked; and, on timer ticks only and only on a missed event, the automatic trigger check. A run's `onEnd` SHALL never enter a board's pool. A paused run leaves its pool, so every step of the tick inside the lock SHALL return a failure as a value: the tick then ends that board's part, reports the failure in the status, and does not pause.
+Everything a tick does for one board SHALL run inside the pool `project-conductor/board/<canonical board URL>` with limit 1, so ticks of one board never overlap. The canonical URL SHALL be built from the parsed board: `https://github.com/users/<login>/projects/<number>` or `https://github.com/orgs/<login>/projects/<number>`, the login lowercased and the number a plain whole number, so a view suffix, a trailing slash, another letter case or leading zeroes give the same pool and tag. Inside the lock the order SHALL be: on timer ticks only, the pace of "Timer pace by reconcileMinutes"; preflight; Repair; Settle; the board read again; the end-of-board check; reconcile, with the care signals; Stuck with restarts; Refresh; Start; Parked; on timer ticks only and only on a missed event, the automatic trigger check; the sweep of the run records; and the record of the full pass. A run's `onEnd` SHALL never enter a board's pool. A paused run leaves its pool, so every step of the tick inside the lock SHALL return a failure as a value: the tick then ends that board's part, reports the failure in the status, and does not pause.
 
 #### Scenario: Two ticks of one board
 - **WHEN** a webhook tick and a timer tick of one board run at once
@@ -121,6 +121,39 @@ Everything a tick does for one board SHALL run inside the pool `project-conducto
 #### Scenario: A step of the tick fails inside the lock
 - **WHEN** a GitHub read of the tick fails inside a board's lock
 - **THEN** the tick ends that board's part with the failure in the status, the run is not paused, and the next tick starts the board from fresh reads
+
+### Requirement: Timer pace by reconcileMinutes
+A timer tick SHALL skip a board while its last full pass is younger than the threshold: `reconcileMinutes` (the settings block's value, default 30, from 1 to 1440) rounded up to whole 10-minute timer periods, at least one, less a slack of 5 minutes (half the period). The slack absorbs the different offsets at which two ticks reach a board (discovery, the lock wait, boards conducted before it), and rounding first keeps the threshold half a period from every timer, so no value flips between two periods. Unless two ticks reach the board more than 5 minutes apart in offset, the board is conducted at the first timer after its gap, neither a period early nor late. A full pass is a board's part of a tick, by any trigger, that ran every phase to the sweep; it SHALL record the time the part started, read once by the injected clock in a recorded step before the pace, in the store entry `project-conductor/pass/<canonical board URL>` as `{ at }`. Stamping the start, not the end, keeps the cadence: the timer tick `reconcileMinutes` after a pass started finds the gap passed, however long that pass took. A part that stops early, fails, or finds a board that does not name this server records nothing.
+
+- The pace SHALL be the first step inside the board's lock after the recorded read of the part's start time. With no pass record it SHALL read nothing more and conduct the board; with one, it SHALL read the board's readme by its node id for `reconcileMinutes`.
+- A skipped board SHALL get no other read and no write and start nothing; its result SHALL list only the phase `pace` and give the reason in `skipped`, such as `the last full pass was 12 minutes ago, under reconcileMinutes 30`.
+- A pass record that cannot be read, holds no valid time or lies in the future, and a `reconcileMinutes` value that is invalid, SHALL conduct the board. A pace read that fails SHALL conduct the board and add a note.
+- Webhook and hand ticks SHALL always conduct the board and SHALL still record their full pass.
+- The timer fires every 10 minutes, so the effective gap is the value rounded up to a multiple of 10: 1 to 10 act like 10, 11 to 20 like 20, and so on. A second timer tick queued on the lock right behind a full pass is always skipped.
+
+#### Scenario: Timer tick inside the gap
+- **WHEN** `reconcileMinutes` is 30, the board's last full pass was 24 minutes ago, and a timer tick runs with a Ready task on the board
+- **THEN** the board is skipped with the reason, nothing is written, no run is started, and the pass record is unchanged
+
+#### Scenario: Timer tick after the gap
+- **WHEN** `reconcileMinutes` is 30 and the board's last full pass was 30 minutes ago
+- **THEN** the timer tick conducts the board and records the new pass time
+
+#### Scenario: Hand tick inside the gap
+- **WHEN** the board's last full pass was 1 minute ago and `cli.mjs tick --board <url>` runs
+- **THEN** the board is conducted and the pass time is recorded
+
+#### Scenario: A slow pass keeps the cadence
+- **WHEN** a full pass starts at T, takes four minutes, and `reconcileMinutes` is 10
+- **THEN** the pass record holds T, and the timer tick at T+10 conducts the board
+
+#### Scenario: A tick reaches the board sooner than the last one did
+- **WHEN** `reconcileMinutes` is 30 and the board's last full pass started 29 minutes 54 seconds before a timer tick reaches the board
+- **THEN** the board is conducted
+
+#### Scenario: Two ticks queue on one board's lock
+- **WHEN** two timer ticks of one board queue on its lock and the first makes a full pass
+- **THEN** the second reads only the readme and skips the board
 
 #### Scenario: Two forms of one board URL
 - **WHEN** one tick is started with `…/projects/6/views/1/` and another with `…/Projects/006` of the same owner
@@ -687,11 +720,11 @@ This is the one list of the tick's writes; each has a test of the write after it
 - **THEN** no refresh is sent
 
 ### Requirement: Server records only
-The store entries under `project-conductor/` (`cancel/`, `claim/`, `keeper`, `notice/`, `project/<repo>`, `run/`, `restart/`, `smoke/`, `webhook/`, `triggers/`) SHALL hold only this server's own records per run, per repository or per server. No entry SHALL hold a board's registration, a setting or any state that decides who conducts a board. `remove` SHALL delete `keeper`, `notice/`, `project/`, `smoke/`, `webhook/` and `triggers/`, which are this server's caches, SHALL keep the `run/` and `restart/` records, which hold the owner's cancels, stops and takeovers, and say so, and SHALL refuse while a `claim/` or `cancel/` entry exists.
+The store entries under `project-conductor/` (`cancel/`, `claim/`, `keeper`, `notice/`, `pass/<canonical board URL>`, `project/<repo>`, `run/`, `restart/`, `smoke/`, `webhook/`, `triggers/`) SHALL hold only this server's own records per run, per repository, per board or per server. No entry SHALL hold a board's registration, a setting or any state that decides who conducts a board; `pass/` holds only the time of the board's last full pass. `remove` SHALL delete `keeper`, `notice/`, `pass/`, `project/`, `smoke/`, `webhook/` and `triggers/`, which are this server's caches, SHALL keep the `run/` and `restart/` records, which hold the owner's cancels, stops and takeovers, and say so, and SHALL refuse while a `claim/` or `cancel/` entry exists.
 
 #### Scenario: Store wiped
-- **WHEN** every `notice/`, `webhook/` and `triggers/` entry is deleted
-- **THEN** the next tick conducts the same boards, and at most repeats a notice or delays a missed-event diagnosis
+- **WHEN** every `notice/`, `pass/`, `webhook/` and `triggers/` entry is deleted
+- **THEN** the next tick conducts the same boards, and at most repeats a notice, conducts a board before its `reconcileMinutes` gap ends, or delays a missed-event diagnosis
 
 ### Requirement: Protections come before Repair, Stuck and restarts
 Before Repair, Stuck or any restart decision judges a claimed item, the tick SHALL classify the item's current attempt, and the first that holds decides:
@@ -860,7 +893,7 @@ The tick SHALL keep this release's progress in the run record, as the ledger doe
 - **THEN** nothing is written and the status lists the claim as kept for the owner
 
 ### Requirement: Planning items and plan items
-The tick SHALL apply conductor-rules' "Planning items are started as item runs" and "Plan items are started as close runs" to Start, by the same admission rule, slot count and start order as for a task. The task run sends the instruction of the item's kind (conductor-workflow, "Item run"). An Outline SHALL NOT be started. Repair, "Ended and paused runs", "Stuck threads" and "Restart" SHALL judge a claimed planning item or plan item as they judge a task, with conductor-rules' "Restart an item run": it resumes only in Run phase `plan`, and an empty Run phase counts as `plan`. Any other Run phase SHALL refuse the restart, automatic or by the owner's command, before any write, with "an item run resumes only in plan, not <phase>".
+The tick SHALL apply conductor-rules' "Planning items are started as item runs", "Outline items are started as outline runs" and "Plan items are started as close runs" to Start, by the same admission rule, slot count and start order as for a task. The task run sends the instruction of the item's kind by conductor-rules' "Run kind table" (conductor-workflow, "Item run"). Repair, Settle, "Ended and paused runs", "Stuck threads" and "Restart" SHALL judge a claimed planning item, outline item or plan item as they judge a task, with conductor-rules' "Restart an item run": it resumes only in Run phase `plan`, and an empty Run phase counts as `plan`. Any other Run phase SHALL refuse the restart, automatic or by the owner's command, before any write, with "an item run resumes only in plan, not <phase>".
 
 #### Scenario: Ready plan item
 - **WHEN** a trusted plan item is Ready and a slot is free
@@ -871,8 +904,8 @@ The tick SHALL apply conductor-rules' "Planning items are started as item runs" 
 - **THEN** one of them is started, by the start order, and the other waits
 
 #### Scenario: Ready outline
-- **WHEN** an item with Phase Outline is Ready
-- **THEN** no run is started for it
+- **WHEN** a trusted item with Phase Outline is Ready and a slot is free
+- **THEN** a run is started for it as an outline run, on the same terms as a task
 
 #### Scenario: Dead item run
 - **WHEN** a planning item's thread is dead in Run phase `plan` and the gate passes
@@ -883,11 +916,15 @@ The tick SHALL apply conductor-rules' "Planning items are started as item runs" 
 - **THEN** nothing is written and the report says an item run resumes only in plan, not implement
 
 ### Requirement: Models and branch types a start needs
-A Ready task whose Phase has no branch type SHALL NOT be started and SHALL be reported with that reason, by the same admission rule the task run's look uses. Starting an item needs `model.plan` and `model.implement`, not `model.switch`; a gap in `model.plan` or `model.implement` is a whole-board preflight gap, while `model.switch` is needed only by later steps.
+Every Ready task SHALL have a branch type: a Phase the branch rule of conductor-rules' "Claim order" does not name, and an empty Phase, give `feat`, and an item run (planning, outline or plan item) gives `chore`, so no Phase value refuses a start, by the same admission rule the task run's look uses. Starting an item needs `model.plan` and `model.implement`, not `model.switch`; a gap in `model.plan` or `model.implement` is a whole-board preflight gap, while `model.switch` is needed only by later steps.
 
-#### Scenario: Phase without a branch type
-- **WHEN** a Ready task's Phase has no branch type
-- **THEN** no run is started and the status names the reason
+#### Scenario: Phase the branch rule does not name
+- **WHEN** a Ready task's Phase is "Research", which the branch rule does not name, and the task passes every start guard
+- **THEN** a run is started for it on a `feat/<n>-<slug>` branch
+
+#### Scenario: Phase Outline
+- **WHEN** a Ready item's Phase is Outline
+- **THEN** a run is started for it as an outline run on a `chore/<n>-<slug>` branch
 
 ### Requirement: Care signal
 On every tick, timer and webhook ones alike, Reconcile SHALL signal the channel `<run id>/care` of every unfinished run of the board whose record shows the wait `care`, which is `running` or `waiting` and not queued for a pool, and that the owner table does not cancel. A paused run SHALL get no signal. The signal SHALL be sent in its own step, after a fresh read that the board names this server, the run is still in one of these states and its record still shows that wait. The tick SHALL NOT read the pull request for it. A failed signal SHALL be reported and not fail the tick.

@@ -132,7 +132,6 @@ const OPTION_GAPS = [
   ['Run phase', 'care', RUN_PHASE_GAP],
 ];
 const FIELD_GAPS = [
-  ['Phase', 'Add the single select field `Phase` to the board.'],
   ['Attempt', 'Add the field to the board, or run the onboarding procedure of project-conductor.'],
   ['Run thread', 'Add the field to the board, or run the onboarding procedure of project-conductor.'],
 ];
@@ -397,8 +396,8 @@ async function readMilestones(gh, items) {
 }
 
 /**
- * Every page of the board in one paged query, with its readme, fields, items and the non-issue items, and the
- * milestones those items hold; `truncated` says a nested list of some item was cut.
+ * The board read: the id query, every page of the item query (which also returns the readme), the fields query, and the
+ * milestone list of each repository whose items hold a milestone; `truncated` says a nested list of some item was cut.
  */
 export async function readBoardItems(deps, board) {
   const { root, login, number } = parseBoardUrl(board);

@@ -1,4 +1,5 @@
 // Generated from src/conductor/lib/messages.mts by scripts/build.mts. Do not edit.
+import { RUN_KINDS } from './run-kind.mjs';
 import { launchKey } from './run-key.mjs';
 
 export const TEMPLATE_NAMES = [
@@ -11,12 +12,14 @@ export const TEMPLATE_NAMES = [
   'continue',
   'fresh-session',
   'keeper',
+  'outline',
   'planning',
   'question',
   'refresh',
   'restart-close',
   'restart-comment',
   'restart-done',
+  'restart-outline',
   'restart-planning',
   'restart-start',
   'result',
@@ -105,13 +108,24 @@ function restartParagraph(t, name, attempt) {
   return attempt <= 1 ? '' : render(t[name], { attempt: String(attempt) });
 }
 
-export function startBrief(t, b, plan, s) {
-  return render(t.start, {
-    ...common(t, b, 'plan'),
+/** The first instruction of a run of `kind`, by the run kind table: its template, and from attempt 2 its restart paragraph. */
+function firstBrief(t, b, plan, s, kind) {
+  const row = RUN_KINDS[kind];
+  return render(t[row.template], {
+    ...common(t, b, row.run === 'task' ? 'plan' : 'item'),
     ...reviewOf(s),
     c: plan.c,
-    restartParagraph: restartParagraph(t, 'restart-start', b.attempt),
+    restartParagraph: restartParagraph(t, row.restart, b.attempt),
   });
+}
+
+export function startBrief(t, b, plan, s) {
+  return firstBrief(t, b, plan, s, 'task');
+}
+
+/** The first instruction of an item run: the planning, close or outline instruction. */
+export function itemBrief(t, b, plan, s, item) {
+  return firstBrief(t, b, plan, s, item);
 }
 
 export function applyBrief(t, b, impl, s, head, change, folder = `openspec/changes/${change}/`) {
@@ -132,24 +146,6 @@ export function careBrief(t, b, impl, v) {
     head: v.head,
     pullRequestUrl: v.pullRequest,
     reasonQuoted: v.reasons,
-  });
-}
-
-export function planningBrief(t, b, plan, s) {
-  return render(t.planning, {
-    ...common(t, b, 'item'),
-    ...reviewOf(s),
-    c: plan.c,
-    restartParagraph: restartParagraph(t, 'restart-planning', b.attempt),
-  });
-}
-
-export function closeBrief(t, b, plan, s) {
-  return render(t.close, {
-    ...common(t, b, 'item'),
-    ...reviewOf(s),
-    c: plan.c,
-    restartParagraph: restartParagraph(t, 'restart-close', b.attempt),
   });
 }
 

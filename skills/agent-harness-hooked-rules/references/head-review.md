@@ -8,14 +8,39 @@ that line and denies a ready or merge command while a later commit is not covere
 
 - It applies to a PR that changes a path under `openspec/changes/`. Any other PR passes with a notice. In
   CI a draft PR also passes with a notice, because it cannot merge.
-- The PR body needs a `Head review:` line (any outcome; a `Head review stopped` line never counts) whose
-  `<sha>` is an ancestor of the PR head (`headRefOid` on GitHub, not local `HEAD`).
+- The PR body needs a `Head review:` record (any outcome) whose `<sha>` is an ancestor of the PR head
+  (`headRefOid` on GitHub, not local `HEAD`). Where the record must sit is described below.
 - Every commit between that sha and the head, outside the base branch, must be exempt: a one-parent
   commit that changes only paths under `openspec/changes/`, or a merge of the base branch whose tree
   equals the automatic merge of its parents (no hand-resolved conflict).
 - Otherwise it fails, names the oldest commit not covered and says what to do. It needs Git 2.38 or
   newer (`git merge-tree --write-tree`); an older Git, a missing `gh`, no login, offline and a timeout
   each have their own failure text. A missing `git` ends with the PR's recovery line.
+
+## Where the record must sit
+
+The check reads only the orientation section that the Superspec PR template writes, so a `Head review:`
+line quoted elsewhere in the body (a log, a review comment, an older section) never counts:
+
+- The section is the text between the first two lines that read exactly `<!-- superspec:orientation -->`
+  (surrounding spaces ignored). With fewer than two marker lines there is no record.
+- Inside that section, only lines above a `## Decided without you` heading count. That heading opens the
+  list of decisions made without the owner, and a record below it is ignored.
+- A record is a line that starts with `Head review: ` or `- Head review: `. `Head review stopped: …`
+  does not start that way, so a stopped review never counts.
+- There must be exactly one record. None fails with `no Head review line`, and two or more fail with
+  `several Head review lines`, because the check cannot tell which one is current.
+- The record must end with `, head <sha>`, a 7 to 40 character hex sha (case ignored). Otherwise it fails
+  with `the Head review line names no head sha`.
+
+```markdown
+<!-- superspec:orientation -->
+## Orientation
+Head review: 2 rounds, reviewer opus, clean, head 1a2b3c4
+## Decided without you
+- none
+<!-- superspec:orientation -->
+```
 
 ## The agent gate
 

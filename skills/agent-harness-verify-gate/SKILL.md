@@ -45,7 +45,7 @@ Run the same command by hand with `node .agents/harness/verify-gate/cli.mjs run`
 Every trigger that reaches the gate first compares the working-tree content key (a git tree id from a private index plus a stat digest, both under `<git dir>/agent-harness/verify-gate/`) and the config with the last full pass. If both are unchanged, nothing runs.
 
 - **Edit.** After an edit-kind tool call, the gate runs once per edited file with `VERIFY_TRIGGER=edit` and `VERIFY_FILE`. A failure is added to the tool result as `verify: <command> failed after the edit of <file>: ...`. An edit run never records or clears a pass. When `editFiles` is set, only edited files matching it run; an edit of any other file starts no verify process, returns before the content-key check and is traced as `edit-skipped`. A pass whose output is not blank is added the same way, as `verify: <command> passed after the edit of <file>: ...` with the last 60 lines. Task and turn-end passes add nothing, whatever they print.
-- **Ticked task.** A tick is a checkbox in a file matching `taskFiles` changing from `- [ ]` to `- [x]`. The gate catches ticks made by edits and by shell commands alike.
+- **Ticked task.** A tick is a checkbox in a file matching `taskFiles` changing from unticked to ticked: `- [ ]` to `- [x]`, with `*` or `+` as the bullet and `x` or `X` in the box. The gate catches ticks made by edits and by shell commands alike. The search for task files skips `.git` and `node_modules`.
   - At each shell or edit `tool.before`, it counts the boxes per item text.
   - At the matching `tool.after`, it compares the counts, so moved and reordered items do not matter.
   - Adding an item that is already ticked is not a tick.
@@ -151,7 +151,7 @@ The `tool.after` and `turn.end` deadline is `timeoutSeconds` plus 10 s. That val
 
 On Claude Code the hook timeout is 1800 s and the runtime keeps 7 s of it, so keep `timeoutSeconds` at or below about 1780.
 
-Any change to the section counts as a change, so the next trigger that reaches the gate runs the command.
+A change to the section's effective settings counts as a change, so the next trigger that reaches the gate runs the command. The gate compares settings after filling in defaults, so writing out a key with its default value, or removing a key that held its default, changes nothing and reruns nothing.
 
 ## `verify-pass`
 

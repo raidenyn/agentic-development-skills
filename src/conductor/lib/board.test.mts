@@ -235,11 +235,17 @@ test('readBoard words every gap of the preflight table', async () => {
       "Add the option to the board's field `Run phase`, or run the onboarding procedure of project-conductor. (missing option Run phase / plan)",
       "Add the option to the board's field `Run phase`, or run the onboarding procedure of project-conductor. (missing option Run phase / implement)",
       "Add the option to the board's field `Run phase`, or run the onboarding procedure of project-conductor. (missing option Run phase / care)",
-      'Add the single select field `Phase` to the board. (missing field Phase)',
       'Add the field to the board, or run the onboarding procedure of project-conductor. (missing field Attempt)',
       'Add the field to the board, or run the onboarding procedure of project-conductor. (missing field Run thread)',
     ].join('\n'),
   });
+});
+
+test('readBoard reads a board without a Phase field as one with no gap', async () => {
+  const fields = JSON.parse(fixture('fields.json'));
+  fields.fields = fields.fields.filter((f: any) => f.name !== 'Phase');
+  const { fields: result } = await readBoard(boardCaller(JSON.stringify(fields)), BOARD);
+  assert.equal('gap' in result, false);
 });
 
 test('readBoard matches option names exactly, case included', async () => {

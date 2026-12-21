@@ -463,6 +463,26 @@ test('a closed plan item with a NOT_PLANNED close reason is settled the same way
   assert.equal(w.threads.get('thread-1')?.settled, true);
 });
 
+test('a closed outline item closed as not planned is settled as an item run', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: TEN_MINUTES_AGO },
+      fields: { phase: { name: 'Outline' }, runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  w.state.item.issue.stateReason = 'NOT_PLANNED';
+  thread(w, { id: 'thread-1', title: KEY });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id)]);
+
+  const done = await settleOf(w, ctx);
+
+  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'cancelled']]);
+  assert.equal(done.value[0]?.detail, 'item run closed without a pull request (NOT_PLANNED)');
+  assert.equal(w.threads.get('thread-1')?.settled, true);
+});
+
 test('a failed re-read of a closed planning item is unknown and settles nothing', async () => {
   const w = world();
   seed(w, [

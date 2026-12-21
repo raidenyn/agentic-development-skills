@@ -1,4 +1,4 @@
-// hook-runtime CLI (design D6 install/update/check, D3 capability report).
+// hook-runtime CLI (design D6 install/update/check, D3 environment requirements report).
 //   node <skill>/assets/hook-runtime/cli.mjs install [--repo DIR]
 //   node <skill>/assets/hook-runtime/cli.mjs update [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs check [--repo DIR]
@@ -7,8 +7,9 @@ import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import type { Stats } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { capabilityReport } from './lib/capabilities.mts';
-import { CLAUDE_EVENTS } from './lib/claude-adapter.mts';
+import { ADAPTER as CLAUDE_ADAPTER, CLAUDE_EVENTS } from './lib/claude-adapter.mts';
+import { ADAPTER as OPENCODE_ADAPTER } from './lib/opencode-adapter.mts';
+import { requirementReport } from './lib/requirements.mts';
 import { loadSection } from '../shared/lib/config.mts';
 import {
   checkTool,
@@ -19,7 +20,7 @@ import {
   installHookRuntime,
   requireNode24,
 } from '../shared/lib/install.mts';
-import { EVENTS, loadHandlers } from './lib/runtime.mts';
+import { EVENTS } from './lib/runtime.mts';
 import { BUILD_FILES_PROBLEM, buildFilesProblem } from './lib/versions.mts';
 import { isWorkTree, showToplevel } from '../shared/lib/state.mts';
 import type { HarnessEvent } from '../shared/lib/handler.types.mts';
@@ -193,14 +194,9 @@ function check(repoRoot: string, io: Io): number {
   return io.ok([`${TOOL}: ok`]);
 }
 
-async function capabilities(repoRoot: string, io: Io): Promise<number> {
-  const { handlers, problems } = await loadHandlers(repoRoot);
-  try {
-    io.out(capabilityReport(handlers));
-    for (const p of problems) io.out(`${p}\n`);
-  } finally {
-    await Promise.allSettled(handlers.map((h) => h.close?.()));
-  }
+// The environment requirements and which each adapter meets. It starts no handler worker.
+function capabilities(io: Io): number {
+  io.out(requirementReport([CLAUDE_ADAPTER, OPENCODE_ADAPTER]));
   return 0;
 }
 
@@ -237,7 +233,7 @@ export async function main(
     case 'check':
       return check(repoRoot, io);
     case 'capabilities':
-      return capabilities(repoRoot, io);
+      return capabilities(io);
     default:
       err(USAGE);
       return 2;

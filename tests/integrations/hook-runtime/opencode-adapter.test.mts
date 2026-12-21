@@ -54,7 +54,7 @@ async function installedRuntime({ repoRoot, host }: any) {
 }
 
 // A plugin over in-process handler objects (the real createRuntime), or over installed handlers.
-/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object, clock?: { setTimer: Function, clearTimer: Function }, now?: Function, runtimeClock?: { now: Function, setTimer: Function, clearTimer: Function } }} [opts] */
+/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, adapter?: object, clock?: { setTimer: Function, clearTimer: Function }, now?: Function, runtimeClock?: { now: Function, setTimer: Function, clearTimer: Function } }} [opts] */
 async function plugin({
   dir,
   server,
@@ -64,7 +64,7 @@ async function plugin({
   sessions,
   synthetic,
   factory,
-  capabilities,
+  adapter,
   clock,
   now,
   runtimeClock,
@@ -79,7 +79,7 @@ async function plugin({
       : installedRuntime);
   const p = createOpencodePlugin({
     runtimeFactory,
-    capabilities,
+    adapter,
     setTimer: clock?.setTimer,
     clearTimer: clock?.clearTimer,
     now,

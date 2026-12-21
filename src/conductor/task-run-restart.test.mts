@@ -1093,7 +1093,7 @@ test('a restarted run that waits in care restores the care mark when the hold is
 // ---- item runs in a restart (tasks.md 4.4) ----
 
 /** A restart run of attempt 2 for a planning item or a plan item, in Run phase plan and on the item branch. */
-function restartedItemWorld(kind: 'planning' | 'close' = 'planning'): RunWorld {
+function restartedItemWorld(kind: 'planning' | 'close' | 'outline' = 'planning'): RunWorld {
   const w = runWorld();
   const { state } = w;
   const thread: ShownThread = w.thread;
@@ -1101,6 +1101,7 @@ function restartedItemWorld(kind: 'planning' | 'close' = 'planning'): RunWorld {
   thread.branch = ITEM_BRANCH;
   thread.model = 'claude-opus-5-5';
   if (kind === 'planning') state.item.fields.phase = { name: 'Planning' };
+  else if (kind === 'outline') state.item.fields.phase = { name: 'Outline' };
   else state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
   state.item.fields.status = { name: 'In progress', updatedAt: '2026-12-13T05:00:00Z' };
   state.item.fields.attempt = { number: ATTEMPT };
@@ -1159,6 +1160,25 @@ test('Restarted planning item: the planning instruction with its restart paragra
     false,
   );
   assert.ok(d.names.includes('restart-label'), d.names.join(';'));
+});
+
+test('Restarted outline item: the outline instruction with its restart paragraph, on the plan model, no switch', async () => {
+  const w = itemClosesInTurn(restartedItemWorld('outline'), 'NOT_PLANNED');
+  const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });
+
+  const turn = opNamed(d, 'turn-1');
+  assert.ok(turn?.op === 'agent');
+  assert.equal(turn.model?.model, 'claude-opus-5-5');
+  assert.ok(turn.brief.startsWith('/task-publishing within /task-run: run the outline item'), turn.brief.slice(0, 80));
+  assert.ok(
+    turn.brief.includes("This is attempt 2; the tracker holds the earlier attempts' work."),
+    'no restart paragraph',
+  );
+  assert.equal(
+    d.ops.some((op) => op.op === 'agent' && op.kind === 'switch'),
+    false,
+  );
+  assert.deepEqual(d.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: '' });
 });
 
 test('Item run in implement: the restart proof refuses before any turn or write', async () => {

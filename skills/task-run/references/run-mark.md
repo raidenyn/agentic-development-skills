@@ -2,11 +2,11 @@
 
 The run mark's fields and the commands that write and record it, for the section Run mark of `../SKILL.md`.
 
-When a start, apply, planning or close instruction arrives and the worktree check passes, this skill writes the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. Only this skill writes it. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. A care message, the hand-offs and a refresh message use the commands below instead of a whole write. The mark is a JSON object:
+When a start, apply, planning, close or outline instruction arrives and the worktree check passes, this skill writes the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. Only this skill writes it. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. A care message, the hand-offs and a refresh message use the commands below instead of a whole write. The mark is a JSON object:
 
 - `issue`: the issue URL.
 - `launchKey`, `attempt`, `run`: as in the instruction, the attempt being the number after `attempt` in the launch key and `run` the `Run:` value. A mark without `run` is a leftover of an earlier version.
-- `phase`: `plan` for the start, planning or close instruction, `implement` for the apply instruction. An item run keeps `plan` and a care turn keeps the phase the mark has; only its step result names the phase `care` or `item`.
+- `phase`: `plan` for the start, planning, close or outline instruction, `implement` for the apply instruction. An item run keeps `plan` and a care turn keeps the phase the mark has; only its step result names the phase `care` or `item`.
 - `reviewModel`: the `Review model` cell of the instruction, or of a later refresh message, as written, `null` for `none`.
 - `reviewRounds`: the `Review rounds` number.
 - `handoff`: `null` when the mark is written for a new phase; `step-done`, `step-question`, `step-waiting` or `step-stopped` just before the step result is given ([workflow-run.md](workflow-run.md)), `step-done` also recording a finished item or close run.

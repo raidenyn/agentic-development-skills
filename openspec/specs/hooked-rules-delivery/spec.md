@@ -296,14 +296,14 @@ Invalid rule files SHALL be reported once per session, naming each file and its 
 - **THEN** `pointers --check` fails
 
 ### Requirement: Install, update and check
-The tool SHALL provide `install`, `update` and `check`, as the verify gate does. `install` and `update` SHALL refuse, changing nothing, when Node is older than 24, the target is not a git work tree, or the hook runtime is not installed at version 0.3.0 or newer. Otherwise they SHALL copy the tool to `.agents/harness/hooked-rules/`, record it in the lock, and leave host config files unchanged.
+The tool SHALL provide `install`, `update` and `check`, as the verify gate does. `install` and `update` SHALL refuse, changing nothing, when Node is older than 24, the target is not a git work tree, or the hook runtime is not installed at version 0.8.0 or newer. Otherwise they SHALL copy the tool to `.agents/harness/hooked-rules/`, record it in the lock, and leave host config files unchanged.
 
 #### Scenario: Old runtime
 - **WHEN** `install` runs in a repo whose lock has hook-runtime 0.2.0
-- **THEN** it exits non-zero, names the required runtime version 0.3.0, and changes nothing
+- **THEN** it exits non-zero, names the required runtime version 0.8.0, and changes nothing
 
 #### Scenario: Fresh install
-- **WHEN** `install` runs in a repo with hook-runtime 0.3.0
+- **WHEN** `install` runs in a repo with hook-runtime 0.8.0
 - **THEN** `.agents/harness/hooked-rules/` and its lock entry exist, `.agents/harness.json` has `"hooked-rules": {}`, and `.claude/settings.json` and `opencode.json` are unchanged
 
 #### Scenario: Edited copy
@@ -311,11 +311,11 @@ The tool SHALL provide `install`, `update` and `check`, as the verify gate does.
 - **THEN** `check` fails naming the file, and `update` refuses to overwrite it
 
 ### Requirement: Install check
-`check` SHALL fail when a copied file differs from the lock, a rule file is invalid, or the hook runtime is older than 0.3.0.
+`check` SHALL fail when a copied file differs from the lock, a rule file is invalid, or the hook runtime is older than 0.8.0.
 
 #### Scenario: Check with an old runtime
 - **WHEN** the lock's hook-runtime entry is 0.2.0 and `check` runs
-- **THEN** it exits non-zero naming the required runtime version 0.3.0
+- **THEN** it exits non-zero naming the required runtime version 0.8.0
 
 ### Requirement: Config section and rules folder
 `install` and `update` SHALL add an empty `hooked-rules` section to `.agents/harness.json` when it is missing, keep an existing section unchanged, and create `.agents/hooked-rules/` when it is missing. The section SHALL accept only the key `stops`, as the stop reminder's config defines it. Any other key, or an invalid `stops` value, SHALL be an error for `install`, `update` and `check`.

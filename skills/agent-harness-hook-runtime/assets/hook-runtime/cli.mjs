@@ -1,5 +1,5 @@
 // Generated from src/hook-runtime/cli.mts by scripts/build.mts. Do not edit.
-// hook-runtime CLI (design D6 install/update/check, D3 capability report).
+// hook-runtime CLI (design D6 install/update/check, D3 environment requirements report).
 //   node <skill>/assets/hook-runtime/cli.mjs install [--repo DIR]
 //   node <skill>/assets/hook-runtime/cli.mjs update [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs check [--repo DIR]
@@ -7,8 +7,9 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { capabilityReport } from './lib/capabilities.mjs';
-import { CLAUDE_EVENTS } from './lib/claude-adapter.mjs';
+import { ADAPTER as CLAUDE_ADAPTER, CLAUDE_EVENTS } from './lib/claude-adapter.mjs';
+import { ADAPTER as OPENCODE_ADAPTER } from './lib/opencode-adapter.mjs';
+import { requirementReport } from './lib/requirements.mjs';
 import { loadSection } from './lib/config.mjs';
 import {
   checkTool,
@@ -19,7 +20,7 @@ import {
   installHookRuntime,
   requireNode24,
 } from './lib/install.mjs';
-import { EVENTS, loadHandlers } from './lib/runtime.mjs';
+import { EVENTS } from './lib/runtime.mjs';
 import { BUILD_FILES_PROBLEM, buildFilesProblem } from './lib/versions.mjs';
 import { isWorkTree, showToplevel } from './lib/state.mjs';
 
@@ -185,14 +186,9 @@ function check(repoRoot, io) {
   return io.ok([`${TOOL}: ok`]);
 }
 
-async function capabilities(repoRoot, io) {
-  const { handlers, problems } = await loadHandlers(repoRoot);
-  try {
-    io.out(capabilityReport(handlers));
-    for (const p of problems) io.out(`${p}\n`);
-  } finally {
-    await Promise.allSettled(handlers.map((h) => h.close?.()));
-  }
+// The environment requirements and which each adapter meets. It starts no handler worker.
+function capabilities(io) {
+  io.out(requirementReport([CLAUDE_ADAPTER, OPENCODE_ADAPTER]));
   return 0;
 }
 
@@ -223,7 +219,7 @@ export async function main(argv, { out = (s) => process.stdout.write(s), err = (
     case 'check':
       return check(repoRoot, io);
     case 'capabilities':
-      return capabilities(repoRoot, io);
+      return capabilities(io);
     default:
       err(USAGE);
       return 2;
