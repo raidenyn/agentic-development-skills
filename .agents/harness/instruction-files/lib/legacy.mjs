@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/legacy.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/legacy.mts by scripts/build.mts. Do not edit.
 // Legacy paths (design D5), porting veles's `_check_legacy`: for each checked file, the first matching
 // `legacy` pattern in config order gives `is a legacy path; <hint>`. A pattern ending in `/` is a folder
 // prefix, one without `/` a basename anywhere, any other an exact path. `CLAUDE.md` belongs to the

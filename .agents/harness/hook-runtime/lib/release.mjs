@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/release.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/release.mts by scripts/build.mts. Do not edit.
 // Release versions shared by the Claude Code plugin records and the OpenCode skill cache (design D5).
 // A release is a plain major.minor.patch with an optional suffix, and nothing else.
 

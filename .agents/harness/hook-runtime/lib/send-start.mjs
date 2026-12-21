@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/send-start.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/send-start.mts by scripts/build.mts. Do not edit.
 // Starts the detached Claude Code sender after the hook's result was handed to the host (design
 // D3a): one process per dispatch that reported something, bounded by the report's deadline. The
 // settings address is read here but never written on the command line; the sender reads it again.

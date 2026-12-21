@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/head-review-proof.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/head-review-proof.mts by scripts/build.mts. Do not edit.
 // The built-in `head-review` proof of the handler (spec "Built-in head-review proof", design D5, D6,
 // D11): one check per distinct PR the gated segments name, run in parallel through a runner that is
 // the factory's or wraps the supervisor's `ctx.spawn`, raced against the proof cutoff. The worker

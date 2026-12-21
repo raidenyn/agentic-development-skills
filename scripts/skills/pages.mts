@@ -21,13 +21,14 @@ import type { Document, Pair, YAMLMap } from 'yaml';
 
 import { loadYaml, pyYamlTags, readFrontmatter } from './frontmatter.mts';
 import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
-import { validate } from './validate.mts';
+import { skillDirs, skillFolder, validate } from './validate.mts';
+import type { SkillDir } from './validate.types.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 // The runtime ignores a release past its own limit (MAX_RELEASE_LENGTH in
-// src/hook-runtime/lib/release.mts), and scripts/ must run without src/, so the value is repeated here
-// and a test pins the two together.
+// modules/hook-runtime/src/hook-runtime/lib/release.mts), and scripts/ must not import tool source, so
+// the value is repeated here and a test pins the two together.
 export const MAX_VERSION_LENGTH = 64;
 // OpenCode silently drops a whole skill when a file name contains one of these.
 const UNSAFE_PATH_CHARS = '?#\\\0';
@@ -35,7 +36,7 @@ const UNSAFE_PATH_CHARS = '?#\\\0';
 /** The metadata key the OpenCode catalog stamps with the release. */
 export const STAMP_KEY = 'agentic-development-skills-release';
 
-type SkillFiles = { dir: string; files: string[] };
+type SkillFiles = SkillDir & { files: string[] };
 
 /** A skill that cannot be published to the static catalogs. */
 export class BuildError extends Error {
@@ -94,8 +95,11 @@ export function skillFiles(skillDir: string): string[] {
   return files.sort();
 }
 
-/** Returns the URL-based Claude marketplace to publish for a release. */
-export function claudeMarketplace(market: any, version: string, slug: string): any {
+/**
+ * Returns the URL-based Claude marketplace to publish for a release; modules maps each skill name to
+ * its module, so the git-subdir path is modules/<module>/skills/<name>.
+ */
+export function claudeMarketplace(market: any, version: string, slug: string, modules: Map<string, string>): any {
   const published: any = {};
   for (const key of ['name', 'owner', 'description']) {
     if (key in market) published[key] = market[key];
@@ -109,7 +113,7 @@ export function claudeMarketplace(market: any, version: string, slug: string): a
     plugin.source = {
       source: 'git-subdir',
       url: `https://github.com/${slug}.git`,
-      path: `skills/${entry.name}`,
+      path: skillFolder(modules.get(entry.name) ?? '', entry.name),
       ref: `v${version}`,
     };
     return plugin;
@@ -208,14 +212,10 @@ function outUsable(out: string): boolean {
   return isDirectory(out) && readdirSync(out).length === 0;
 }
 
-/** The skills/ entries that are directories, sorted by name; a symlinked folder counts. */
-function skillDirs(root: string): string[] {
-  const dir = join(root, 'skills');
-  if (!isDirectory(dir)) return [];
-  return readdirSync(dir)
-    .filter((name) => isDirectory(join(dir, name)))
-    .sort()
-    .map((name) => join(dir, name));
+/** Python's sort by name: code-unit order, never locale order. */
+function byName(left: SkillDir, right: SkillDir): number {
+  if (left.name < right.name) return -1;
+  return left.name > right.name ? 1 : 0;
 }
 
 /** Where the frontmatter's content starts and ends, and the EOL its opening line uses. */
@@ -435,15 +435,9 @@ export function stampSkill(source: Buffer, version: string, where: string, yaml:
   return stampMetadata(source, text, { ...parsed, pair, stamp });
 }
 
-/** Copies one skill into opencode/<name>/: SKILL.md is stamped, every other file keeps its bytes. */
-function copySkill(
-  skillDir: string,
-  files: string[],
-  opencode: string,
-  version: string,
-  yaml: typeof import('yaml'),
-): void {
-  const name = basename(skillDir);
+/** Copies one skill into the flat opencode/<name>/: SKILL.md is stamped, other files keep their bytes. */
+function copySkill(skill: SkillFiles, opencode: string, version: string, yaml: typeof import('yaml')): void {
+  const { dir: skillDir, name, files } = skill;
   for (const rel of files) {
     const target = join(opencode, name, rel);
     mkdirSync(dirname(target), { recursive: true });
@@ -463,8 +457,8 @@ function writeJson(path: string, value: unknown): void {
 /** Writes the copied skills and opencode/index.json into the temporary build directory. */
 function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string, yaml: typeof import('yaml')): void {
   const opencode = join(temp, 'opencode');
-  for (const { dir, files } of filesBySkill) copySkill(dir, files, opencode, version, yaml);
-  const catalog = filesBySkill.map(({ dir, files }) => ({ name: basename(dir), version, files }));
+  for (const skill of filesBySkill) copySkill(skill, opencode, version, yaml);
+  const catalog = filesBySkill.map(({ name, files }) => ({ name, version, files }));
   mkdirSync(opencode, { recursive: true });
   writeJson(join(opencode, 'index.json'), { skills: catalog });
 }
@@ -505,14 +499,15 @@ export async function buildPages(version: string, out: string, slug: string, roo
   }
   if ((await validate(root)) !== 0) return 1;
 
-  const dirs = skillDirs(root);
+  // The catalog is flat and keyed by name, so it keeps the name order whatever the module.
+  const dirs = skillDirs(root).sort(byName);
   if (dirs.length === 0) {
     console.error('error: no skills found');
     return 1;
   }
   let filesBySkill: SkillFiles[];
   try {
-    filesBySkill = dirs.map((dir) => ({ dir, files: skillFiles(dir) }));
+    filesBySkill = dirs.map((skill) => ({ ...skill, files: skillFiles(skill.dir) }));
   } catch (error) {
     if (!(error instanceof BuildError)) throw error;
     console.error(`error: ${error.message}`);
@@ -521,7 +516,8 @@ export async function buildPages(version: string, out: string, slug: string, roo
 
   // validate() read and checked the committed marketplace, so this read cannot fail here.
   const market = JSON.parse(readFileSync(join(root, MARKET_REL), 'utf8'));
-  const claudeMarket = claudeMarketplace(market, version, slug);
+  const modules = new Map(dirs.map((skill): [string, string] => [skill.name, skill.module]));
+  const claudeMarket = claudeMarketplace(market, version, slug, modules);
   const page = indexPage(market, version, slug);
   // validate() parsed every SKILL.md, so the yaml package is loaded and cached here.
   const yaml = await loadYaml();
@@ -537,7 +533,7 @@ export async function buildPages(version: string, out: string, slug: string, roo
     writeCatalog(temp, filesBySkill, version, yaml);
     await checkStamps(
       join(temp, 'opencode'),
-      filesBySkill.map(({ dir }) => basename(dir)),
+      filesBySkill.map(({ name }) => name),
       version,
     );
     mkdirSync(join(temp, 'claude'));

@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/worker-entry.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts by scripts/build.mts. Do not edit.
 // The worker side (design D3): import one handler, answer `event`, `proof`, `ack`, `release` and
 // `settle` messages from the supervisor. Spawning, the gate lock, proofs of other handlers and traces
 // are message calls to the supervisor; this thread never starts a process or touches a lock itself.

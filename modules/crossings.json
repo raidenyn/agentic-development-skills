@@ -1,0 +1,193 @@
+{
+  "crossings": [
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/project-conductor/SKILL.md",
+      "target": "task-publishing",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/project-conductor/templates/close.md",
+      "target": "milestone-breakdown",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/project-conductor/templates/outline.md",
+      "target": "task-publishing",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/project-conductor/templates/planning.md",
+      "target": "rfc-breakdown",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/project-conductor/templates/restart-planning.md",
+      "target": "task-publishing",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/SKILL.md",
+      "target": "milestone-breakdown",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/SKILL.md",
+      "target": "rfc-breakdown",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/SKILL.md",
+      "target": "task-publishing",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "link",
+      "file": "modules/execution/skills/task-run/references/close-run.md",
+      "target": "../../milestone-breakdown/references/after-the-split.md#close-the-milestone",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "link",
+      "file": "modules/execution/skills/task-run/references/close-run.md",
+      "target": "../../task-publishing/SKILL.md#close-a-milestone",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/references/close-run.md",
+      "target": "milestone-breakdown",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/references/close-run.md",
+      "target": "task-publishing",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/references/follow-up-github.md",
+      "target": "task-publishing",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "link",
+      "file": "modules/execution/skills/task-run/references/item-run.md",
+      "target": "../../project-conductor/references/onboarding-github.md#trust",
+      "module": "execution",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "link",
+      "file": "modules/execution/skills/task-run/references/item-run.md",
+      "target": "../../rfc-breakdown/SKILL.md#continue",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "link",
+      "file": "modules/execution/skills/task-run/references/item-run.md",
+      "target": "../../task-publishing/SKILL.md#restore",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/references/item-run.md",
+      "target": "milestone-breakdown",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/references/item-run.md",
+      "target": "rfc-breakdown",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/references/item-run.md",
+      "target": "task-publishing",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "link",
+      "file": "modules/execution/skills/task-run/references/outline-run.md",
+      "target": "../../task-publishing/SKILL.md#replace-outlines",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/execution/skills/task-run/references/outline-run.md",
+      "target": "task-publishing",
+      "module": "planning",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/hook-runtime/skills/agent-harness-hook-runtime/SKILL.md",
+      "target": "agent-harness-verify-gate",
+      "module": "verify-gate",
+      "removedBy": "assembled onboarding skill"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md",
+      "target": "task-run",
+      "module": "execution",
+      "removedBy": "hooked-rules plug-in stops"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/planning/skills/task-publishing/SKILL.md",
+      "target": "task-run",
+      "module": "execution",
+      "removedBy": "planning and execution contract"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/telemetry/skills/agent-harness-telemetry/SKILL.md",
+      "target": "agent-harness-hook-runtime",
+      "module": "hook-runtime",
+      "removedBy": "assembled onboarding skill"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/telemetry/skills/agent-harness-telemetry/SKILL.md",
+      "target": "agent-harness-verify-gate",
+      "module": "verify-gate",
+      "removedBy": "assembled onboarding skill"
+    },
+    {
+      "rule": "skill-name",
+      "file": "modules/telemetry/skills/agent-harness-telemetry/references/metrics.md",
+      "target": "agent-harness-verify-gate",
+      "module": "verify-gate",
+      "removedBy": "telemetry API"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/parse.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/parse.mts by scripts/build.mts. Do not edit.
 // Message parsing (design D2 and D6), in memory only: file mode removes git's comment lines and
 // everything from the scissors tail, title mode strips trailing newlines, range mode keeps a stored
 // message as git wrote it, and every mode splits the lines after the header into body and footer.

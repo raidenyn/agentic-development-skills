@@ -72,7 +72,7 @@ The record SHALL show the scratch repository's files at the merge commit: `opens
 
 ### Requirement: Findings, fixes and proposals
 
-The record SHALL list every finding with its evidence and sort it into a fix made in `skills/superspec-setup/` here, a proposed task for `raidenyn/superspec`, or no action. Each fix SHALL keep the skill's checks passing, and no fork fix SHALL be made in this change.
+The record SHALL list every finding with its evidence and sort it into a fix made in the `superspec-setup` skill here, a proposed task for `raidenyn/superspec`, or no action. Each fix SHALL keep the skill's checks passing, and no fork fix SHALL be made in this change.
 
 #### Scenario: Each finding is placed
 
@@ -81,5 +81,5 @@ The record SHALL list every finding with its evidence and sort it into a fix mad
 
 #### Scenario: Setup fixes are covered
 
-- **WHEN** a finding changes `skills/superspec-setup/`
-- **THEN** the change either extends `tests/integrations/superspec-setup/` or records why the fix needs a manual run, and the standard checks pass
+- **WHEN** a finding changes the `superspec-setup` skill
+- **THEN** the change either extends `modules/onboarding/tests/integration/` or records why the fix needs a manual run, and the standard checks pass

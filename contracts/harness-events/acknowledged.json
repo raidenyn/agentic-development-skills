@@ -1,11 +1,11 @@
 {
-  "fingerprint": "d5e3f6ce885aa96f006ff2f2f30b1a0c161676f3a6b7a6fc36d857f480f974ed",
+  "fingerprint": "5ce22d73cf9a23f36e74c4b48fdeb6251a56547648ebca03ba876d51505aabe5",
   "files": {
-    "contracts/harness-events/contract.json": "8b3a9f487da65d106a31f5c2fb9622527a06941bb01ac8e5413525699759ef84",
-    "src/shared/lib/harness-contract.test.mts": "aa744a77909bf0dd29f5caca6a7ded9393feaf56a319d1848c24ba030a61943e",
-    "tests/integrations/verify-gate/contract.test.mts": "ee5f78f7366ef3d7f26b6c144989989af6fa16fbfa7fa9163ad0bb1c4f324dbd",
-    "tests/integrations/hook-runtime/contract.test.mts": "069680382b2921ebe4bdd0a3e9a939fee0a9f75a02c48980ebe39e80d9f3bb01",
-    "scripts/harness-contract.mts": "14db2d1ad9920f2b3f1bda9e67555f31a8f9e92dba68a1de70cc77fd87aa9011",
+    "contracts/harness-events/contract.json": "7db33ae33027d7fe3b44517dafb787b595ca5de8f83a6a77017058d08b76a2b1",
+    "tests/unit/harness-contract.test.mts": "3ea77225e8835c88134fed690de3bdf8048cc0265fbd8b2d81d8ede282ffbf61",
+    "modules/verify-gate/tests/integration/contract.test.mts": "24f921ff73888e66f8a5741ac3a2b90fa1409a1f4d3ce8da03a842c7dac949c1",
+    "modules/hook-runtime/tests/integration/contract.test.mts": "03eb79e992cc945788114feda9b3d6e5d228bc5b345676f8f1097b914a74f49d",
+    "scripts/harness-contract.mts": "d644e8583101536ae42a7f43768a627a7eec93db6f817c353cb9e52f788d0e71",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
@@ -37,5 +37,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Test-only: the retirement test in verify-gate/contract.test.mts jumps the test clock 9 s instead of 5 s, to shorten the kill grace; no event field, value or type changed, so stored events and the agent-stats parser are unaffected. The owner agreed."
+  "note": "The module move changes the test path named in the harness.tools rule (src/hook-runtime/lib/versions.test.mts to modules/hook-runtime/src/hook-runtime/lib/versions.test.mts); prose only, no event, attribute, type or value changes, so stored events and the agent-stats parser are unaffected. Covered by the user's agreement of 2026-12-21 to acknowledge the move's path changes."
 }

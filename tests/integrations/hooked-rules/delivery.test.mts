@@ -529,9 +529,25 @@ const COUNTER_INPUTS: readonly string[] = [
 ];
 
 const RULES_FOLDER = join(ROOT, RULES_DIR);
-const REMINDER_TEMPLATE = join(ROOT, 'skills', 'superspec-setup', 'references', 'superspec-reminder.md');
-const HEAD_REVIEW_EXAMPLE = join(ROOT, 'skills', 'agent-harness-hooked-rules', 'references', 'head-review.md');
-const HOOKED_RULES_GUIDE = join(ROOT, 'skills', 'agent-harness-hooked-rules', 'SKILL.md');
+const REMINDER_TEMPLATE = join(
+  ROOT,
+  'modules',
+  'onboarding',
+  'skills',
+  'superspec-setup',
+  'references',
+  'superspec-reminder.md',
+);
+const HEAD_REVIEW_EXAMPLE = join(
+  ROOT,
+  'modules',
+  'hooked-rules',
+  'skills',
+  'agent-harness-hooked-rules',
+  'references',
+  'head-review.md',
+);
+const HOOKED_RULES_GUIDE = join(ROOT, 'modules', 'hooked-rules', 'skills', 'agent-harness-hooked-rules', 'SKILL.md');
 
 interface PatternSource {
   label: string;
@@ -2444,7 +2460,7 @@ test("this repository's rules load and its harness command matches build and upd
   assert.match(conductor.body, /does not hold a turn while host subagents run/);
   for (const poll of ['`sleep`', '`git log`', '`gh pr checks`']) assert.ok(conductor.body.includes(poll), poll);
   assert.match(conductor.body, /say what you wait for and end the turn again/);
-  const taskRun = readFileSync(join(repoRoot, 'skills/task-run/SKILL.md'), 'utf8');
+  const taskRun = readFileSync(join(repoRoot, 'modules/execution/skills/task-run/SKILL.md'), 'utf8');
   const waiting = [
     '**Waiting.**',
     'On Claude Code, start host subagents in the foreground',
@@ -2459,7 +2475,7 @@ test("this repository's rules load and its harness command matches build and upd
   for (const phrase of waiting) assert.ok(taskRun.includes(phrase), phrase);
   assert.ok(taskRun.trimEnd().split('\n').length <= 85, 'task-run stays at most 85 lines');
   const file = readFileSync(join(repoRoot, '.agents/hooked-rules/repo-conductor-run.md'), 'utf8');
-  const skill = readFileSync(join(repoRoot, 'skills/agent-harness-hooked-rules/SKILL.md'), 'utf8');
+  const skill = readFileSync(join(repoRoot, 'modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md'), 'utf8');
   const lead = '`.agents/hooked-rules/repo-conductor-run.md`, as this repository does:\n\n```markdown\n';
   const start = skill.indexOf(lead);
   assert.ok(start >= 0, 'the example block is found');

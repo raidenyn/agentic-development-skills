@@ -1,0 +1,10 @@
+usage: skills.mts new [-h] --module MODULE [--category CATEGORY] name description
+
+positional arguments:
+  name
+  description
+
+options:
+  -h, --help           show this help message and exit
+  --module MODULE      an existing folder under modules/
+  --category CATEGORY

@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/claude-release.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/claude-release.mts by scripts/build.mts. Do not edit.
 // The Claude Code plugin records (design D5): one release version for the agentic-development-skills
 // plugins that apply to this repository, or undefined when the records are absent, mixed or not a release.
 import { readFileSync } from 'node:fs';

@@ -29,7 +29,7 @@ jobs:
       - name: Validate SKILL.md frontmatter and marketplace entries
         run: node scripts/skills.mts validate
 
-      # The skill assets are built from src/; a stale or hand-edited asset fails here.
+      # The skill assets are built from modules/*/src/; a stale or hand-edited asset fails here.
       - name: Check the build output is current
         run: pnpm run build:check
 
@@ -47,6 +47,10 @@ jobs:
       # even when the checkout only has the pull request's merge commit.
       - name: Fetch the base branch for the contract guard
         run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+
+      # The boundary check's shrink-only rule compares the known crossings with origin/main.
+      - name: Check the module boundaries
+        run: pnpm run check:modules
 
       - name: Check the harness event contract
         run: pnpm run contract:check

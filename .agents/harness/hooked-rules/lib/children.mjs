@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/children.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/children.mts by scripts/build.mts. Do not edit.
 // Child classification (spec "Calls that start a child", "Child roles", "Continuing a child"; design
 // D2, D6c): a pure function of the event, the repo root, the agent definitions on disk and the
 // session's known children. It says whether a tool call starts a child and with which role; the

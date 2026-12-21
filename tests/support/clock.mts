@@ -1,7 +1,7 @@
 // A fake clock for createRuntime, createOpencodePlugin and the supervisor's timers: `now`,
 // `setTimer` and `clearTimer` share one time that moves only when the test moves it, so no result
 // depends on the wall clock.
-import type { RuntimeOptions } from '../../src/hook-runtime/lib/runtime.mts';
+import type { RuntimeOptions } from '../../modules/hook-runtime/src/hook-runtime/lib/runtime.mts';
 
 export type Timer = object;
 

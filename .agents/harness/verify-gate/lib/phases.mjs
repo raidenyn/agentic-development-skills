@@ -1,4 +1,4 @@
-// Generated from src/verify-gate/lib/phases.mts by scripts/build.mts. Do not edit.
+// Generated from modules/verify-gate/src/verify-gate/lib/phases.mts by scripts/build.mts. Do not edit.
 // The verify command's phase file (design D2, spec "Phases of a run"). The command appends
 // `{"phase","ms","ok","cached"?}` lines to `$VERIFY_PHASES_FILE`; the gate reads them back into one
 // `phases` string. The reader is bounded so a runaway command cannot stall the hook, and it never

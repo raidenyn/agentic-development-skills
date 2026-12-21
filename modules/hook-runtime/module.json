@@ -1,0 +1,25 @@
+{
+  "name": "hook-runtime",
+  "description": "Wires agent hooks for Claude Code and OpenCode and offers the install, config and state code every harness tool shares.",
+  "layer": "foundation",
+  "uses": ["telemetry"],
+  "external": [],
+  "offers": {
+    "api": ["lib/config.mts", "lib/handler.types.mts", "lib/install.mts", "lib/state.mts"],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": ["agent-hook-runtime", "harness-tool-install"],
+  "tools": {
+    "hook-runtime": {
+      "skill": "agent-harness-hook-runtime",
+      "copy": [
+        "hook-runtime/api/lib/config.mts",
+        "hook-runtime/api/lib/state.mts",
+        "hook-runtime/api/lib/install.mts",
+        "telemetry/api/lib/telemetry.mts"
+      ]
+    }
+  },
+  "misplaced": []
+}

@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-event.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-event.mts by scripts/build.mts. Do not edit.
 // Pure OpenCode adapter helpers: the identifier/event constants, the deadline rule, and the tool
 // input to normalized tool event mapping. Everything here is a plain function of its arguments.
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';

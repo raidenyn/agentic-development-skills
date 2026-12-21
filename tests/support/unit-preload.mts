@@ -10,7 +10,7 @@
 //   tests, so it is deleted here, keeping the real 1 s report and 900 ms session-start windows.
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import type { WorkerOptions } from 'node:worker_threads';
-import { setGitLookup } from '../../src/shared/lib/state.mts';
+import { setGitLookup } from '../../modules/hook-runtime/api/lib/state.mts';
 import { fsGitLookup } from './git.mts';
 import './isolate-home.mts';
 

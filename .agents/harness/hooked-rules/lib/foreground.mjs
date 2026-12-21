@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/foreground.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/foreground.mts by scripts/build.mts. Do not edit.
 // Foreground subagents in a conductor run (spec "Foreground subagents in a conductor run", its
 // ": ownership" and ": order and failure"; design D2–D6): at `tool.before` a Claude Code main agent's
 // background subagent call is denied while the conductor predicate is switched on and the checkout's

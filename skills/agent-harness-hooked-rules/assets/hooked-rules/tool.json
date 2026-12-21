@@ -1,1 +1,0 @@
-{ "name": "hooked-rules", "version": "0.15.1", "handler": true, "tools": ["shell", "skill", "other"] }

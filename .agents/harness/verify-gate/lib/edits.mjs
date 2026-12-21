@@ -1,4 +1,4 @@
-// Generated from src/verify-gate/lib/edits.mts by scripts/build.mts. Do not edit.
+// Generated from modules/verify-gate/src/verify-gate/lib/edits.mts by scripts/build.mts. Do not edit.
 // Edit tracking. An agent that changed a file gets an `edited` marker in its state folder; the gate
 // blocks a failing turn end only for a session where some agent edited. A worktree fingerprint taken
 // before and after a tool call tells whether the call changed anything.

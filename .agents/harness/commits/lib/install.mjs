@@ -1,4 +1,4 @@
-// Generated from src/shared/lib/install.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/api/lib/install.mts by scripts/build.mts. Do not edit.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';

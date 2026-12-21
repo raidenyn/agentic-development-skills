@@ -1,0 +1,18 @@
+{
+  "specs": [
+    "code-quality-checks",
+    "harness-source-build",
+    "node-package-management",
+    "node-test-suites",
+    "repo-script-tooling",
+    "skill-distribution-catalogs",
+    "skill-release-pipeline",
+    "commit-message-convention",
+    "board-ready-sync",
+    "unattended-run-setup",
+    "superspec-ship-proof",
+    "superspec-migration-proof",
+    "module-structure",
+    "module-boundary-checks"
+  ]
+}

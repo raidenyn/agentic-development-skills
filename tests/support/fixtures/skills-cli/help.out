@@ -5,16 +5,18 @@ Validate and scaffold skills in this repository.
 
 Usage:
     node scripts/skills.mts validate
-    node scripts/skills.mts new <skill-name> "<description>" [--category CATEGORY]
+    node scripts/skills.mts new <skill-name> "<description>" --module <module> [--category CATEGORY]
     node scripts/skills.mts check-commit-msg [PATH] [--text TITLE]
     node scripts/skills.mts install-hooks [--force]
     node scripts/skills.mts build-pages --version X.Y.Z --out DIR
 
-`validate` checks every skills/<name>/SKILL.md against the Agent Skills spec
-(https://agentskills.io/specification) and checks that
-.claude-plugin/marketplace.json lists exactly one plugin entry per skill.
+`validate` checks every modules/<module>/skills/<name>/SKILL.md against the
+Agent Skills spec (https://agentskills.io/specification) and checks that
+.claude-plugin/marketplace.json lists exactly one plugin entry per skill, with
+the source ./modules/<module>/skills/<name>.
 
-`new` copies template/SKILL.md into skills/<name>/ and adds the matching
+`new` copies template/SKILL.md into modules/<module>/skills/<name>/, where
+<module> must be an existing folder under modules/, and adds the matching
 marketplace entry.
 
 `build-pages` validates the repository, then writes the static catalogs for a

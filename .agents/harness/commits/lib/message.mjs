@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/message.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/message.mts by scripts/build.mts. Do not edit.
 // The compatibility layer (design D8): today's names with today's signatures over the default
 // settings, so scripts/skills/commit-msg.mts and its callers keep their verdict and message. It is
 // the default path, not a second implementation: checkCommitMsg is lintMessage over defaultSettings.

@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-identity.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-identity.mts by scripts/build.mts. Do not edit.
 // Ownership (design D2 rules 0-4), the synchronous cached rechecks, and the parentID walk that
 // resolves a session's real identity. Nothing here writes a mark or sends a message.
 import { MAX_DEPTH } from './opencode-event.mjs';

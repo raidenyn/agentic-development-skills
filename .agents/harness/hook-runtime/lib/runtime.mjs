@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/runtime.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/runtime.mts by scripts/build.mts. Do not edit.
 // Dispatch, deadlines, fail-open, result merging, handler loading and proofs (design D2, D3).
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

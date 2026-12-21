@@ -31,16 +31,18 @@ const TOP_HELP = [
   '',
   'Usage:',
   '    node scripts/skills.mts validate',
-  '    node scripts/skills.mts new <skill-name> "<description>" [--category CATEGORY]',
+  '    node scripts/skills.mts new <skill-name> "<description>" --module <module> [--category CATEGORY]',
   '    node scripts/skills.mts check-commit-msg [PATH] [--text TITLE]',
   '    node scripts/skills.mts install-hooks [--force]',
   '    node scripts/skills.mts build-pages --version X.Y.Z --out DIR',
   '',
-  '`validate` checks every skills/<name>/SKILL.md against the Agent Skills spec',
-  '(https://agentskills.io/specification) and checks that',
-  '.claude-plugin/marketplace.json lists exactly one plugin entry per skill.',
+  '`validate` checks every modules/<module>/skills/<name>/SKILL.md against the',
+  'Agent Skills spec (https://agentskills.io/specification) and checks that',
+  '.claude-plugin/marketplace.json lists exactly one plugin entry per skill, with',
+  'the source ./modules/<module>/skills/<name>.',
   '',
-  '`new` copies template/SKILL.md into skills/<name>/ and adds the matching',
+  '`new` copies template/SKILL.md into modules/<module>/skills/<name>/, where',
+  '<module> must be an existing folder under modules/, and adds the matching',
   'marketplace entry.',
   '',
   '`build-pages` validates the repository, then writes the static catalogs for a',
@@ -94,14 +96,18 @@ const SPECS: Record<string, CommandSpec> = {
     ),
   },
   new: {
-    options: [{ name: '--category', takesValue: true }],
+    // --module is not a parser-required option: newSkill reports a missing one with the module list.
+    options: [
+      { name: '--module', takesValue: true },
+      { name: '--category', takesValue: true },
+    ],
     positionals: [
       { name: 'name', required: true },
       { name: 'description', required: true },
     ],
-    usage: 'usage: skills.mts new [-h] [--category CATEGORY] name description',
+    usage: 'usage: skills.mts new [-h] --module MODULE [--category CATEGORY] name description',
     help: [
-      'usage: skills.mts new [-h] [--category CATEGORY] name description',
+      'usage: skills.mts new [-h] --module MODULE [--category CATEGORY] name description',
       '',
       'positional arguments:',
       '  name',
@@ -109,6 +115,7 @@ const SPECS: Record<string, CommandSpec> = {
       '',
       'options:',
       '  -h, --help           show this help message and exit',
+      '  --module MODULE      an existing folder under modules/',
       '  --category CATEGORY',
     ].join('\n'),
   },
@@ -325,7 +332,7 @@ function report(usage: string, prog: string, message: string): number {
 }
 
 /** Runs the parsed command through the stubbable handler table. */
-async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv): Promise<number> {
+async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv, root: string): Promise<number> {
   switch (cmd) {
     case 'validate':
       return commands.validate();
@@ -334,6 +341,8 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv): Pr
         state.positionals[0],
         state.positionals[1],
         (state.values['--category'] as string | undefined) ?? 'development',
+        (state.values['--module'] as string | undefined) ?? '',
+        root,
       );
     case 'check-commit-msg':
       return await commands.checkCommitMsg(state.positionals[0], state.values['--text'] as string | undefined);
@@ -350,14 +359,18 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv): Pr
 
 export const commands = {
   validate: () => validate(ROOT),
-  new: (name: string, description: string, category: string) => newSkill(name, description, category, ROOT),
+  new: (name: string, description: string, category: string, module: string, root: string) =>
+    newSkill(name, description, category, root, module),
   checkCommitMsg: (path: string | undefined, text: string | undefined) => checkCommitMsgCli(path, text),
   installHooks: (force: boolean) => installHooksCli(force),
   buildPages: (version: string, out: string, slug: string) => buildPages(version, out, slug, ROOT),
 };
 
-/** Runs the CLI, returning the process exit code; help goes to stdout, errors to stderr. */
-export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
+/**
+ * Runs the CLI, returning the process exit code; help goes to stdout, errors to stderr. `new` writes
+ * into root, which tests point at a temporary repository.
+ */
+export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env, root = ROOT): Promise<number> {
   const top = parseTop(argv);
   if (top.kind === 'help') {
     console.log(TOP_HELP);
@@ -376,7 +389,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
   if (extras.length > 0) return report(TOP_USAGE, 'skills.mts', `unrecognized arguments: ${extras.join(' ')}`);
 
   try {
-    return await dispatch(top.cmd, parsed, env);
+    return await dispatch(top.cmd, parsed, env, root);
   } catch (error) {
     if (error instanceof MissingYamlError) {
       console.error(error.message);

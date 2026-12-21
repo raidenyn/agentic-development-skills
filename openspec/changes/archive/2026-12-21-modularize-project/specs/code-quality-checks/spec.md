@@ -1,0 +1,339 @@
+## ADDED Requirements
+
+### Requirement: The verify gate runs the boundary check
+On every trigger, `scripts/verify.mts` SHALL select the boundary check (`node scripts/modules.mts check`) when its paths hold a file under `modules/` (every `module.json`, `modules/repo.json` and `modules/crossings.json` included), `docs/modules.md`, or any path under `openspec/specs/` or under `openspec/changes/<change>/specs/` outside `openspec/changes/archive/`, whether the path was added, removed, renamed or changed. Because the selection depends on paths alone, the pass-record rule (Requirement: The verify gate skips checks that already passed) reruns the check whenever such a path differs from the recorded snapshot. The pass record of the boundary check SHALL also hold the base commit the check compared against (Requirement: Crossings and misplaced entries only shrink, in `module-boundary-checks`), and a recorded pass SHALL count only when the base resolves to the same commit. A base change alone SHALL NOT select the boundary check: it only voids the record, so the check runs again the next time it is selected or a full run is made. Capability `module-boundary-checks` owns what the check checks.
+
+#### Scenario: A changed file in a module
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains `modules/hooked-rules/src/hooked-rules/handler.mts`
+- **THEN** the plan contains `node scripts/modules.mts check`
+
+#### Scenario: A changed manifest or crossings list
+- **WHEN** the changed list contains only `modules/planning/module.json`, `modules/repo.json` or `modules/crossings.json`
+- **THEN** the plan contains `node scripts/modules.mts check`
+
+#### Scenario: A new spec folder
+- **WHEN** the changed list contains `openspec/specs/new-capability/spec.md`
+- **THEN** the plan contains `node scripts/modules.mts check` and no test
+
+#### Scenario: An edited spec
+- **WHEN** the changed list contains only `openspec/specs/code-quality-checks/spec.md`
+- **THEN** the plan contains `node scripts/modules.mts check` and no test
+
+#### Scenario: A change edits its delta spec
+- **WHEN** the changed list contains only `openspec/changes/some-change/specs/new-capability/spec.md`, added, edited or deleted
+- **THEN** the plan contains `node scripts/modules.mts check`
+
+#### Scenario: An archived change
+- **WHEN** the changed list contains only `openspec/changes/archive/2026-12-01-old/specs/x/spec.md`
+- **THEN** the plan contains no check
+
+#### Scenario: A change document outside its specs
+- **WHEN** the changed list contains only `openspec/changes/some-change/design.md`
+- **THEN** the plan contains no check
+
+#### Scenario: A hand-edited or deleted module map
+- **WHEN** the changed list contains only `docs/modules.md`, edited or deleted
+- **THEN** the plan contains `node scripts/modules.mts check`
+
+#### Scenario: A pending capability is reverted
+- **WHEN** a change added `openspec/changes/some-change/specs/new-capability/spec.md` and a manifest claim, the boundary check passed and was recorded, and the spec file is then deleted while the claim stays
+- **THEN** the next run selects and runs the boundary check, because the deleted path differs from the recorded snapshot, and the check fails on the claim
+
+#### Scenario: The base moves
+- **WHEN** the boundary check passed and was recorded, the next run resolves a different base commit, and its paths still select the boundary check
+- **THEN** that run runs the boundary check again instead of skipping it
+
+#### Scenario: The base moves with nothing selected
+- **WHEN** the base resolves to a different commit and the changed list is empty or selects no boundary check
+- **THEN** the run does not run the boundary check, and its old record no longer counts
+
+#### Scenario: An edit in a module
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=modules/planning/skills/feature-rfc/SKILL.md`
+- **THEN** it runs `node scripts/modules.mts check`
+
+## MODIFIED Requirements
+
+### Requirement: Strict type check of TypeScript source
+`pnpm run typecheck` SHALL type-check every `.mts` file under `modules/`, `scripts/` and `tests/`, tests included, in strict mode without emitting files. It SHALL exit non-zero on any type error. Node's own types SHALL come from `@types/node` pinned to major 24, the oldest Node the shipped tools support.
+
+#### Scenario: A type error in shipped source
+- **WHEN** a function in `modules/hook-runtime/src/hook-runtime/lib/runtime.mts` is called with a number where its parameter is typed `string`
+- **THEN** `pnpm run typecheck` exits non-zero and names the file and line
+
+#### Scenario: An untyped parameter
+- **WHEN** a function under `modules/` has a parameter with no type and no default
+- **THEN** `pnpm run typecheck` exits non-zero
+
+#### Scenario: An untyped parameter in a test
+- **WHEN** a helper under `tests/integrations/` has a parameter with no type and no default
+- **THEN** `pnpm run typecheck` exits non-zero
+
+#### Scenario: Generated files are not checked
+- **WHEN** `pnpm run typecheck` runs
+- **THEN** no file under `modules/*/skills/*/assets/` or `.agents/harness/` is part of the check
+
+### Requirement: Lint and format with one tool
+`pnpm run lint` SHALL run Biome's lint and format check over `modules/`, `scripts/` and `tests/` and exit non-zero on any finding. `pnpm run format` SHALL apply the fixes. Neither SHALL read or write files under `modules/*/skills/*/assets/`, `.agents/harness/`, `tests/**/fixtures/` or `modules/*/tests/**/fixtures/`.
+
+#### Scenario: A badly formatted file
+- **WHEN** a file under `modules/` uses double quotes and four-space indentation
+- **THEN** `pnpm run lint` exits non-zero, and after `pnpm run format` it exits 0
+
+#### Scenario: Generated files are left alone
+- **WHEN** `pnpm run format` runs
+- **THEN** no file under `modules/*/skills/*/assets/` or `.agents/harness/` changes
+
+### Requirement: One command runs every Node check
+`pnpm run check` SHALL run, in order, the build check, the boundary check (`pnpm run check:modules`, which runs `node scripts/modules.mts check`), the type check, lint, the tests and the harness event contract check (`node scripts/harness-contract.mts check`), and SHALL stop at the first failure. `pnpm test` SHALL NOT build.
+
+#### Scenario: Stale build output
+- **WHEN** a file under `modules/*/src/` was edited and the build was not run
+- **THEN** `pnpm run check` fails at the build check, before the tests
+
+#### Scenario: Everything is clean
+- **WHEN** the tree is freshly built and has no findings
+- **THEN** `pnpm run check` exits 0
+
+#### Scenario: Unacknowledged contract change
+- **WHEN** a fingerprinted contract file (the contract, an example body, a contract test, the guard, or a fixture those tests read) changed and was not acknowledged
+- **THEN** `pnpm run check` fails at the contract check, after the tests
+
+#### Scenario: A failing boundary check
+- **WHEN** the tree is freshly built and `node scripts/modules.mts check` exits non-zero
+- **THEN** `pnpm run check` fails at the boundary check, before the type check
+
+### Requirement: The verify gate runs the checks
+`scripts/verify.mts` SHALL read `VERIFY_CHANGED_FILES` for `task` and `turn-end` and `VERIFY_FILE` for `edit`, and run only the checks those paths select (Requirement: The verify gate runs related tests). `pnpm run check` SHALL remain the full local check.
+
+#### Scenario: Docs-only turn end
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains only `README.md`, or an `openspec/` document that is no instruction file and lies outside `openspec/specs/` and outside the `specs/` folder of an active change
+- **THEN** it runs no check and exits 0
+
+#### Scenario: Turn end with a source change
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains `modules/verify-gate/src/verify-gate/lib/tree.mts`
+- **THEN** it runs the related unit tests, no integration test, and does not run `pnpm run check`
+
+### Requirement: The verify gate runs the checks: edit trigger
+On an edit trigger it SHALL run Biome on an edited `.mts` or `.mjs` file that is not generated or a fixture, SHALL run the build when the edited file is under `modules/*/src/` or `modules/*/api/` or is a `module.json`, SHALL run the build check when it is a generated asset or `scripts/build.mts`, SHALL run the boundary check when the edited file is under `modules/` (Requirement: The verify gate runs the boundary check), and SHALL run only the related unit tests. On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing.
+
+#### Scenario: Edit of a shipped source file
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=modules/verify-gate/src/verify-gate/lib/run.mts`
+- **THEN** it runs Biome on that file, `node scripts/build.mts`, `node scripts/modules.mts check`, and only the unit tests whose imports reach that file
+
+#### Scenario: Edit of a generated file
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` under `modules/verify-gate/skills/agent-harness-verify-gate/assets/`
+- **THEN** it runs `node scripts/build.mts --check`, which fails and names the file, `node scripts/skills.mts validate` and `node scripts/modules.mts check`
+
+#### Scenario: Passing edit prints nothing
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and every check for `VERIFY_FILE` passes after printing a summary
+- **THEN** it exits 0 and prints nothing to stdout or stderr
+
+#### Scenario: Failing edit check prints its output
+- **WHEN** a check for `VERIFY_FILE` exits non-zero after printing a diagnostic
+- **THEN** the verify command prints that check's output and the `verify: failed` line, and exits 1
+
+### Requirement: The verify gate runs no integration test
+`scripts/verify.mts` SHALL run no test under `tests/integrations/` or `modules/*/tests/integration/`, on any trigger, with or without a pass record. The `Validate skills` workflow SHALL run them on a pull request, and `pnpm run test:integration` and `pnpm run check` SHALL still run them locally.
+
+#### Scenario: A turn end that changes an integration test
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains a test under `tests/integrations/`
+- **THEN** it runs the static checks that path selects and does not run the test
+
+### Requirement: CI runs the checks
+The `Validate skills` workflow SHALL run the build check, the type check and lint after `pnpm install --frozen-lockfile` and before `pnpm test`, on the Node version in `.nvmrc`, and SHALL run the boundary check (`pnpm run check:modules`) after it has fetched the base branch. A second job SHALL run `node --run test:tools` on Node 24.0.0 without `pnpm install --frozen-lockfile`.
+
+#### Scenario: A pull request with stale build output
+- **WHEN** a pull request changes `modules/*/src/` without the matching change under `modules/*/skills/*/assets/`
+- **THEN** the `validate` job fails at the build check step
+
+#### Scenario: Tests on the oldest supported Node
+- **WHEN** the `Validate skills` workflow runs on a pull request
+- **THEN** a job runs `node --run test:tools` on Node 24.0.0 and fails if any test fails
+
+### Requirement: The verify gate runs related tests
+On an edit trigger, `scripts/verify.mts` SHALL run only the unit tests whose relative imports reach the edited file, or the edited test itself when it is a test. It SHALL NOT run an integration test, the edited file included.
+
+#### Scenario: Edit of a source file
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=modules/verify-gate/src/verify-gate/lib/run.mts`
+- **THEN** it runs only the unit tests whose imports reach that file, and no integration test
+
+#### Scenario: Edit of an integration test
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=modules/verify-gate/tests/integration/tree.test.mts`
+- **THEN** it runs Biome on that file and `node scripts/modules.mts check`, and no test
+
+#### Scenario: Edit of a unit fixture
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=tests/support/fixtures/claude/Stop.json`
+- **THEN** it runs no test
+
+### Requirement: The verify gate runs related tests: changed paths on task and turn end
+On `task` and `turn-end`, the plan SHALL hold the unit and integration tests that reach a changed path (the command runs the unit tests of the plan only) through: relative imports in `.mts` files; the `// Generated from modules/...` header of a `.mjs` file under `modules/*/skills/*/assets/`; and the `ASSETS.<tool>` paths in a test or helper, including a path inside a template interpolation.
+
+#### Scenario: Changed source selects its generated copy's tests
+- **WHEN** the changed list contains `modules/verify-gate/src/verify-gate/lib/tree.mts`
+- **THEN** the plan includes `modules/verify-gate/tests/integration/tree.test.mts`, and does not include `modules/verify-gate/tests/integration/run.test.mts` unless that test's imports also reach the changed file
+
+#### Scenario: An ASSETS path in a template interpolation
+- **WHEN** a test contains `` join(ASSETS.verifyGate, 'lib', 'tree.mjs') `` inside a template interpolation
+- **THEN** the test depends on the generated `tree.mjs` and so on `modules/verify-gate/src/verify-gate/lib/tree.mts`
+
+#### Scenario: A skill tooling module
+- **WHEN** the changed list contains `scripts/skills/pages.mts`, which `scripts/skills.mts` imports
+- **THEN** the plan includes `scripts/skills/pages.test.mts`, `scripts/skills.test.mts` and `tests/integrations/scripts/skills.test.mts`, and no `python3` command
+
+### Requirement: The verify gate runs related tests: whole tools and generated files
+A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an install of the tool SHALL select every file of that tool, because the built tool loads its handlers and copies its folder at run time. A changed generated file SHALL select the tests that load it and the tests of its source.
+
+#### Scenario: Shared source
+- **WHEN** the changed list contains `modules/hook-runtime/api/lib/config.mts`
+- **THEN** the plan includes the tests that load the copy generated into each tool
+
+#### Scenario: Whole-tool reference
+- **WHEN** a test passes `ASSETS.<tool>` as the source folder of an install
+- **THEN** that test depends on every file of that tool
+
+### Requirement: The verify gate runs related tests: scripts and build inputs
+A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports. A changed build input or `.agents/harness/**` path SHALL select `tests/integrations/build/no-tests-shipped.test.mts` and `tests/integrations/build/vendored.test.mts`.
+
+#### Scenario: Script name map
+- **WHEN** the changed list contains `scripts/build.mts`
+- **THEN** the plan includes `tests/integrations/scripts/build.test.mts` and the tests under `tests/integrations/build/`
+
+#### Scenario: A changed script imported by another script
+- **WHEN** the changed list contains `scripts/affected.mts`, which `scripts/verify.mts` imports
+- **THEN** the plan includes `tests/integrations/scripts/verify.test.mts`
+
+#### Scenario: A build input or an installed harness file
+- **WHEN** the changed list contains `modules/verify-gate/src/verify-gate/lib/run.mts` or `.agents/harness/verify-gate/lib/run.mjs`
+- **THEN** the plan includes `tests/integrations/build/vendored.test.mts` and `tests/integrations/build/no-tests-shipped.test.mts`
+
+### Requirement: The verify gate runs related tests: module loads at run time
+A runtime module load the static scanner cannot see SHALL be listed as an explicit edge: `modules/hook-runtime/src/hook-runtime/lib/supervisor.mts` to `modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts`, `modules/hook-runtime/src/hook-runtime/lib/send-start.mts` to `modules/hook-runtime/src/hook-runtime/send.mts`, `tests/support/source-tool.mts` to `modules/hooked-rules/src/hooked-rules/handler.mts` and `modules/verify-gate/src/verify-gate/handler.mts`, and both `scripts/skills/commit-msg.mts` and `tests/integrations/scripts/skills.test.mts` to `modules/commits/skills/agent-harness-commits/assets/commits/cli.mjs`, the built asset whose copy in `.agents/harness/commits/` they load or run. Every module path built at run time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script) SHALL be added to that list.
+
+#### Scenario: A worker loaded at run time
+- **WHEN** the changed list contains `modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts`, which `supervisor.mts` loads through `new URL`
+- **THEN** the plan includes `modules/hook-runtime/src/hook-runtime/lib/supervisor.test.mts`
+
+#### Scenario: A handler loaded by the source-tool helper
+- **WHEN** the changed list contains `modules/hooked-rules/src/hooked-rules/handler.mts`, which `tests/support/source-tool.mts` copies at run time
+- **THEN** the plan includes `tests/support/source-tool.test.mts`
+
+#### Scenario: The copied commit validator
+- **WHEN** the changed list contains `modules/commits/src/commits/lib/lint.mts`
+- **THEN** the plan includes `scripts/skills/commit-msg.test.mts`, `scripts/skills.test.mts` and `tests/integrations/scripts/skills.test.mts`
+
+### Requirement: The verify gate runs related tests: Markdown and skill files
+A changed `modules/*/skills/**` path or `.claude-plugin/marketplace.json` SHALL run `node scripts/skills.mts validate`; a changed path under `modules/<module>/skills/<name>/` other than `modules/<module>/skills/<name>/assets/` SHALL also run the unit test `modules/<module>/tests/unit/<name>.test.mts` when that file exists; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; an instruction path (a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` at any depth, including under `openspec/` and `modules/`, or `.agents/harness.json`, or any path under `.agents/harness/instruction-files/`, `.agents/rules/` or `.claude/`) SHALL also run the instruction-file check (`node .agents/harness/instruction-files/cli.mjs lint`); a path under `modules/`, `docs/modules.md` and any path under `openspec/specs/` or an active change's `specs/` folder SHALL also run the boundary check (Requirement: The verify gate runs the boundary check); other Markdown and other `openspec/**` paths SHALL run no check.
+
+#### Scenario: Docs-only change
+- **WHEN** the changed list contains `modules/planning/skills/feature-rfc/SKILL.md`, or `AGENTS.md`, or only `README.md`
+- **THEN** the plan contains `node scripts/skills.mts validate` and `node scripts/modules.mts check`, or the pointer check and the instruction-file check, or nothing, respectively, and no test
+
+#### Scenario: A skill with a content test
+- **WHEN** the changed list contains `modules/telemetry/skills/agent-harness-telemetry/references/events.md` and `modules/telemetry/tests/unit/agent-harness-telemetry.test.mts` exists
+- **THEN** the plan contains `node scripts/skills.mts validate`, `node scripts/modules.mts check` and the unit runner with `modules/telemetry/tests/unit/agent-harness-telemetry.test.mts`
+
+#### Scenario: A nested CLAUDE.md
+- **WHEN** the changed list contains only `docs/CLAUDE.md`
+- **THEN** the plan contains the instruction-file check and no test
+
+#### Scenario: A scoped rule file
+- **WHEN** the changed list contains only `.agents/rules/repo-x.md`
+- **THEN** the plan contains the instruction-file check and no test
+
+### Requirement: The verify gate runs related tests: preload, deleted and unknown paths
+A change to `tests/support/unit-preload.mts` or any path in its import closure SHALL run every unit test. A deleted path SHALL NOT become a Biome argument; the build check and type check still run. A changed path the mapping does not know, a fixture, and a full run with no changed list SHALL run `FULL_CHECKS`.
+
+#### Scenario: The unit preload
+- **WHEN** the changed list contains `tests/support/unit-preload.mts` or `tests/support/git.mts`, which the preload imports
+- **THEN** the plan runs every unit test
+
+#### Scenario: A deleted path
+- **WHEN** the changed list contains `modules/verify-gate/src/verify-gate/lib/gone.mts` or `scripts/skills/gone.mts`, which no longer exist
+- **THEN** neither path becomes a Biome argument, and the build check and type check still run, and the boundary check runs for the deleted path under `modules/`
+
+#### Scenario: Unknown or global path
+- **WHEN** the changed list contains `pnpm-lock.yaml` or an unknown path
+- **THEN** `planChecks` returns `null` and the command runs `FULL_CHECKS`
+
+### Requirement: The verify gate keeps a pass record
+Inside a git work tree, `scripts/verify.mts` SHALL keep a pass record in `<git dir>/verify-cache/` of the worktree it runs in, or in `VERIFY_CACHE_DIR` when set. A unit is one test file, one file named in a Biome check, or one other check. Each run SHALL first snapshot the SHA-1 of every tracked or untracked, not ignored file and the Node version, and SHALL record each unit that passes against that snapshot.
+
+#### Scenario: A failing test file
+- **WHEN** a unit run fails in `modules/m/src/tool/b.test.mts` and passes in `modules/m/src/tool/a.test.mts`
+- **THEN** only `modules/m/src/tool/a.test.mts` is recorded, and the next run runs `modules/m/src/tool/b.test.mts` and not `modules/m/src/tool/a.test.mts`
+
+### Requirement: The verify gate skips checks that already passed
+A recorded unit SHALL run only when the paths that differ between its snapshot and the current one select it under the planner's `full` rules (Requirement: The verify gate runs related tests), or make the planner ask for the full list. A unit with no usable record SHALL run when the trigger selects it: the edit checks on `edit`, and the checks `VERIFY_CHANGED_FILES` selects on `task` and `turn-end`. The edit's `node scripts/build.mts` SHALL always run and never be recorded.
+
+#### Scenario: Nothing changed since the last pass
+- **WHEN** a turn end passes and the next turn end runs on the same content, with the same changed list and the same base
+- **THEN** it runs no check
+
+#### Scenario: One file changed since the last pass
+- **WHEN** every check passed and `modules/m/src/tool/b.mts` changes before the next turn end
+- **THEN** that turn end runs the lint, the type check, the build check, the boundary check and `modules/m/src/tool/b.test.mts`, and no test of `modules/m/src/tool/a.mts`
+
+#### Scenario: A repo-global change
+- **WHEN** `package.json` changes after every check passed
+- **THEN** the next turn end runs every unit again
+
+#### Scenario: A docs change
+- **WHEN** only `README.md` changes after every check passed
+- **THEN** the next turn end runs no check
+
+### Requirement: The verify gate skips checks that already passed: a new worktree
+A new worktree with no pass record SHALL count as passing: everything it shares with the gate's base SHALL count as passed, and only the paths of the gate's changed list SHALL select checks.
+
+#### Scenario: A new worktree with no changes
+- **WHEN** a gate turn end runs in a new worktree with no pass record and an empty changed list
+- **THEN** it runs no test and no recorded check
+
+#### Scenario: A new worktree with one changed file
+- **WHEN** a gate turn end runs in a new worktree with no pass record and the changed list holds only `modules/m/src/tool/a.mts`
+- **THEN** it runs only the checks `modules/m/src/tool/a.mts` selects
+
+### Requirement: The verify command reports its phases: phase names
+The phases SHALL be: `node scripts/skills.mts validate`, the install checks, the pointer check, the instruction-file check (`node .agents/harness/instruction-files/cli.mjs lint`), the boundary check (`node scripts/modules.mts check`) and the `pnpm run check` fallback → `other`; Biome → `lint`; the type check → `typecheck`; the build and the build check → `build`; unit and integration test runs → `test`.
+
+#### Scenario: Biome phase
+- **WHEN** the command runs Biome with `VERIFY_PHASES_FILE` set
+- **THEN** it appends that check's line with the phase `lint`
+
+#### Scenario: Instruction-file check phase
+- **WHEN** the command runs `node .agents/harness/instruction-files/cli.mjs lint` with `VERIFY_PHASES_FILE` set
+- **THEN** it appends that check's line with the phase `other`
+
+#### Scenario: Boundary check phase
+- **WHEN** the command runs `node scripts/modules.mts check` with `VERIFY_PHASES_FILE` set
+- **THEN** it appends that check's line with the phase `other`
+
+### Requirement: Function limits with a bounded baseline
+`biome.json` SHALL enable `noExcessiveCognitiveComplexity` at 15 and `noExcessiveLinesPerFunction` at 80, both as errors, for every file the lint covers. Only the complexity limit MAY be overridden, per file, at that file's worst score and at most 20. An override SHALL NOT be added or raised, and the source SHALL NOT contain a `biome-ignore` comment for either rule. An override whose file moves to a new path SHALL move with it: the entry names the new path, keeps the same or a lower value, and counts as the same entry, not as an added one.
+
+#### Scenario: A new function over the complexity limit
+- **WHEN** a function with a cognitive complexity of 16 is added to a file that has no override
+- **THEN** `pnpm run lint` exits non-zero and names `noExcessiveCognitiveComplexity`, the file and the line
+
+#### Scenario: No file allows more than 20
+- **WHEN** a function with a cognitive complexity of 21 is added to any file the lint covers
+- **THEN** `pnpm run lint` exits non-zero and names `noExcessiveCognitiveComplexity`
+
+#### Scenario: A new function over the length limit
+- **WHEN** a function of 81 lines is added to any file the lint covers
+- **THEN** `pnpm run lint` exits non-zero and names `noExcessiveLinesPerFunction`
+
+#### Scenario: An override covers one file at its worst score
+- **WHEN** the entries under `overrides` in `biome.json` that set either rule are listed
+- **THEN** each sets only the complexity rule, names exactly one file, has a value from 16 to 20, and lowering that value by one makes `pnpm run lint` fail on that file
+
+#### Scenario: The set of overridden files only shrinks
+- **WHEN** a change adds an entry under `overrides` for either rule that `biome.json` did not have before it
+- **THEN** the change does not meet this requirement, even if the value is at most 20
+
+#### Scenario: An override follows its moved file
+- **WHEN** the move takes `src/hooked-rules/cli.mts` to `modules/hooked-rules/src/hooked-rules/cli.mts` and its override entry is changed to name the new path with the same value
+- **THEN** the change meets this requirement, and no entry names the old path
+
+#### Scenario: A violation fails at the edit
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` set to a file with a function over a limit
+- **THEN** it exits 1, because the rules are errors and not warnings

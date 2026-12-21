@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import type { SpawnOptions, SpawnResult } from '../../src/shared/lib/handler.types.mts';
+import type { SpawnOptions, SpawnResult } from '../../modules/hook-runtime/api/lib/handler.types.mts';
 
 export interface RunResult {
   code: number | null;

@@ -30,9 +30,9 @@ const FIXTURES = [
 /** Every checked-in path the fingerprint covers, except the examples, which are listed from disk. */
 export const CONTRACT_FILES: string[] = [
   CONTRACT_JSON,
-  'src/shared/lib/harness-contract.test.mts',
-  'tests/integrations/verify-gate/contract.test.mts',
-  'tests/integrations/hook-runtime/contract.test.mts',
+  'tests/unit/harness-contract.test.mts',
+  'modules/verify-gate/tests/integration/contract.test.mts',
+  'modules/hook-runtime/tests/integration/contract.test.mts',
   'scripts/harness-contract.mts',
   ...FIXTURES.map((name) => `tests/support/fixtures/claude/${name}.json`),
 ];

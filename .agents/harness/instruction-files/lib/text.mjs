@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/text.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/text.mts by scripts/build.mts. Do not edit.
 // The root and node groups' primitives (design D5): veles's line count for `_check_line_cap` and its
 // whole trimmed-line match for the notices and the `## Rules` section.
 import { normalizeText } from './snapshot.mjs';

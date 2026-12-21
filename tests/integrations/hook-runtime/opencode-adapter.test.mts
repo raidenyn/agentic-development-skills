@@ -10,16 +10,16 @@ import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { stretchChildTimeouts } from '../../support/test-clock.mts';
-import hookedRules from '../../../src/hooked-rules/handler.mts';
-import { installTool } from '../../../src/shared/lib/install.mts';
-import { sessionStateDir } from '../../../src/shared/lib/state.mts';
+import hookedRules from '../../../modules/hooked-rules/src/hooked-rules/handler.mts';
+import { installTool } from '../../../modules/hook-runtime/api/lib/install.mts';
+import { sessionStateDir } from '../../../modules/hook-runtime/api/lib/state.mts';
 import {
   createOpencodePlugin,
   DISPOSE_MS,
   eventDeadlines,
   toToolEvent,
-} from '../../../src/hook-runtime/lib/opencode-adapter.mts';
-import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
+} from '../../../modules/hook-runtime/src/hook-runtime/lib/opencode-adapter.mts';
+import { createRuntime, loadHandlers } from '../../../modules/hook-runtime/src/hook-runtime/lib/runtime.mts';
 
 // This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
 stretchChildTimeouts();

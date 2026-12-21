@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/ledger.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/ledger.mts by scripts/build.mts. Do not edit.
 // The per-context delivery ledger (design D5): one JSON file per agent context, and a compaction log
 // whose line count is the effective generation. In a hook worker the write is guarded by the lock the
 // supervisor owns through `context.lock`; the supervisor tracks it per worker generation and releases

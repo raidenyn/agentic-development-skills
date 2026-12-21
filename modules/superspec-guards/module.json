@@ -1,0 +1,15 @@
+{
+  "name": "superspec-guards",
+  "description": "Guards the Superspec workflow in an agent session: the OpenSpec stop reminder and the writable-child guard.",
+  "layer": "workflow",
+  "uses": ["hooked-rules", "hook-runtime"],
+  "external": [],
+  "offers": {
+    "api": [],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": ["openspec-stop-reminder", "writable-child-guard"],
+  "tools": {},
+  "misplaced": []
+}

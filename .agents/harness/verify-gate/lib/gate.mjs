@@ -1,4 +1,4 @@
-// Generated from src/verify-gate/lib/gate.mts by scripts/build.mts. Do not edit.
+// Generated from modules/verify-gate/src/verify-gate/lib/gate.mts by scripts/build.mts. Do not edit.
 // One gate run (design D5 "Every run", "Full-run pass", "Gate lock", "Contended triggers", "Proof",
 // "Bounded block", "Failure identity"). Used by the handler (with the supervisor's `spawn` and
 // `lock`) and by `cli.mjs run` (with the local ones below).

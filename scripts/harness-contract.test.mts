@@ -308,17 +308,17 @@ test('checkMessage carries the warning, the acknowledge command and the duty', (
 });
 
 test('checkMessage contains the contract test DUTY sentence verbatim', () => {
-  const source = readFileSync(join(REPO, 'src/shared/lib/harness-contract.test.mts'), 'utf8');
+  const source = readFileSync(join(REPO, 'tests/unit/harness-contract.test.mts'), 'utf8');
   const match = /export const DUTY\s*=\s*'([^']+)'/.exec(source);
-  assert.ok(match, 'src/shared/lib/harness-contract.test.mts exports DUTY');
+  assert.ok(match, 'tests/unit/harness-contract.test.mts exports DUTY');
   const duty = match[1];
   assert.ok(duty.includes('Tell the user before going on'), duty);
   assert.ok(checkMessage(['a']).includes(duty), 'the guard repeats the duty verbatim');
 });
 
 const CONTRACT_TESTS = [
-  'tests/integrations/verify-gate/contract.test.mts',
-  'tests/integrations/hook-runtime/contract.test.mts',
+  'modules/verify-gate/tests/integration/contract.test.mts',
+  'modules/hook-runtime/tests/integration/contract.test.mts',
 ];
 
 function integrationFixtureNames(): Set<string> {

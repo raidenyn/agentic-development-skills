@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/lib/opencode-records.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/lib/opencode-records.mts by scripts/build.mts. Do not edit.
 // The session record cache: the shared host read, the hook-scoped wait, the retry read and the
 // `session.created` seed. `result` is unset while the host read is in flight; the first `settle`
 // (host read, retry read or a seed) wins, so a later host result is ignored.

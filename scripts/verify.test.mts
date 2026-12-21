@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { BIOME, BUILD, BUILD_CHECK, CONTRACT_CHECK, LINT, VALIDATE } from './affected.mts';
+import { BIOME, BUILD, BUILD_CHECK, CONTRACT_CHECK, LINT, MODULES_CHECK, VALIDATE } from './affected.mts';
 import {
   editChecks,
   FULL_CHECKS,
@@ -31,30 +31,40 @@ const INTEGRATION = (files: string[]) => [
 
 test('editChecks maps a file to its argv list', () => {
   assert.deepEqual(editChecks('scripts/x.py'), []);
-  assert.deepEqual(editChecks('skills/feature-rfc/SKILL.md'), [VALIDATE]);
+  assert.deepEqual(editChecks('modules/planning/skills/feature-rfc/SKILL.md'), [VALIDATE, MODULES_CHECK]);
   assert.deepEqual(editChecks('.claude-plugin/marketplace.json'), [VALIDATE]);
   assert.deepEqual(editChecks('README.md'), []);
 });
 
-test('edit of a source file lints it, builds, and runs the tests that reach it', () => {
-  assert.deepEqual(editChecks('src/verify-gate/lib/run.mts'), [
-    [BIOME, 'check', 'src/verify-gate/lib/run.mts'],
+test('edit of a source file lints it, checks the boundaries, builds, and runs the tests that reach it', () => {
+  assert.deepEqual(editChecks('modules/verify-gate/src/verify-gate/lib/run.mts'), [
+    [BIOME, 'check', 'modules/verify-gate/src/verify-gate/lib/run.mts'],
+    MODULES_CHECK,
     BUILD,
     UNIT([
-      'src/shared/lib/harness-contract.test.mts',
-      'src/verify-gate/lib/gate.test.mts',
-      'src/verify-gate/lib/report.test.mts',
+      'modules/verify-gate/src/verify-gate/lib/gate.test.mts',
+      'modules/verify-gate/src/verify-gate/lib/report.test.mts',
       'tests/support/source-tool.test.mts',
+      'tests/unit/harness-contract.test.mts',
     ]),
   ]);
 });
 
-test('edit of a data file under src builds', () => {
-  assert.deepEqual(editChecks('src/hook-runtime/tool.json'), [BUILD]);
+test('edit of a data file under a module source builds', () => {
+  assert.deepEqual(editChecks('modules/hook-runtime/src/hook-runtime/tool.json'), [MODULES_CHECK, BUILD]);
 });
 
-test('edit of the build manifest runs the build', () => {
-  assert.deepEqual(editChecks('src/build.json'), [BUILD]);
+test('edit of a module manifest runs the boundary check and the build', () => {
+  assert.deepEqual(editChecks('modules/verify-gate/module.json'), [MODULES_CHECK, BUILD]);
+});
+
+test('edit of a shared api file builds', () => {
+  const checks = editChecks('modules/hook-runtime/api/lib/config.mts');
+  assert.deepEqual(checks.slice(0, 3), [
+    [BIOME, 'check', 'modules/hook-runtime/api/lib/config.mts'],
+    MODULES_CHECK,
+    BUILD,
+  ]);
 });
 
 test('edit of the build script lints it, checks the build, and runs its unit test', () => {
@@ -65,36 +75,36 @@ test('edit of the build script lints it, checks the build, and runs its unit tes
   ]);
 });
 
-test('edit of an integration test runs only that test', () => {
-  assert.deepEqual(editChecks('tests/integrations/verify-gate/tree.test.mts'), [
-    [BIOME, 'check', 'tests/integrations/verify-gate/tree.test.mts'],
-    INTEGRATION(['tests/integrations/verify-gate/tree.test.mts']),
+test('edit of a module integration test plans only that test, which the command filters out', () => {
+  assert.deepEqual(editChecks('modules/verify-gate/tests/integration/tree.test.mts'), [
+    [BIOME, 'check', 'modules/verify-gate/tests/integration/tree.test.mts'],
+    MODULES_CHECK,
+    INTEGRATION(['modules/verify-gate/tests/integration/tree.test.mts']),
   ]);
 });
 
 test('edit of a unit test runs only that test', () => {
-  assert.deepEqual(editChecks('src/hook-runtime/lib/runtime.test.mts'), [
-    [BIOME, 'check', 'src/hook-runtime/lib/runtime.test.mts'],
+  assert.deepEqual(editChecks('modules/hook-runtime/src/hook-runtime/lib/runtime.test.mts'), [
+    [BIOME, 'check', 'modules/hook-runtime/src/hook-runtime/lib/runtime.test.mts'],
+    MODULES_CHECK,
     BUILD,
-    UNIT(['src/hook-runtime/lib/runtime.test.mts']),
+    UNIT(['modules/hook-runtime/src/hook-runtime/lib/runtime.test.mts']),
   ]);
 });
 
-test('edit of a recorded fixture is not linted', () => {
-  assert.deepEqual(editChecks('tests/integrations/fixtures/capability-handler/handler.mjs'), []);
-});
-
-test('edit of an integration fixture runs nothing', () => {
-  assert.deepEqual(editChecks('tests/integrations/fixtures/x.mjs'), []);
+test('edit of a module fixture is not linted and runs only the boundary check', () => {
+  assert.deepEqual(editChecks('modules/hook-runtime/tests/support/fixtures/report-handler/handler.mjs'), [
+    MODULES_CHECK,
+  ]);
 });
 
 test('edit of a unit support fixture runs nothing', () => {
   assert.deepEqual(editChecks('tests/support/fixtures/claude/Stop.json'), []);
 });
 
-test('edit of a generated file runs the build check and validates the skill', () => {
-  const checks = editChecks('skills/agent-harness-verify-gate/assets/verify-gate/cli.mjs');
-  assert.deepEqual(checks, [VALIDATE, BUILD_CHECK]);
+test('edit of a generated file validates, checks the boundaries, then checks the build', () => {
+  const checks = editChecks('modules/verify-gate/skills/agent-harness-verify-gate/assets/verify-gate/cli.mjs');
+  assert.deepEqual(checks, [VALIDATE, MODULES_CHECK, BUILD_CHECK]);
   assert.ok(!checks.some((c) => c[0] === BIOME));
 });
 
@@ -106,6 +116,7 @@ test('FULL_CHECKS is the full list: the full check without the integration tests
   assert.deepEqual(FULL_CHECKS, [
     ['node', 'scripts/skills.mts', 'validate'],
     ['node', 'scripts/build.mts', '--check'],
+    ['node', 'scripts/modules.mts', 'check'],
     ['pnpm', 'run', 'typecheck'],
     ['pnpm', 'run', 'lint'],
     ['pnpm', 'run', 'test:unit'],
@@ -124,6 +135,15 @@ test('FULL_CHECKS is the full list: the full check without the integration tests
 test('edit of a rule file or AGENTS.md runs the pointer check', () => {
   assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [POINTER_CHECK]);
   assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK, INSTRUCTION_LINT]);
+});
+
+test('fullUnits lints the code roots and runs the boundary check before the build check', () => {
+  const planner = { plan: () => null, unitTests: () => [], integrationTests: () => [] };
+  const units = fullUnits(planner).map((argv) => argv.join(' '));
+  assert.ok(units.includes([BIOME, 'check', '--error-on-warnings', 'modules', 'scripts', 'tests'].join(' ')));
+  const modules = units.indexOf(MODULES_CHECK.join(' '));
+  assert.ok(modules >= 0);
+  assert.ok(modules < units.indexOf(BUILD_CHECK.join(' ')));
 });
 
 test('fullUnits runs the instruction-file lint right after the pointer check', () => {
@@ -145,10 +165,10 @@ test('fullUnits runs the commits install check with the other install checks', (
 });
 
 test('fullUnits runs the contract check after the tests', () => {
-  const planner = { plan: () => null, unitTests: () => ['src/x.test.mts'], integrationTests: () => [] };
+  const planner = { plan: () => null, unitTests: () => ['modules/m/src/x.test.mts'], integrationTests: () => [] };
   const units = fullUnits(planner);
   const contract = units.findIndex((argv) => argv.join(' ') === CONTRACT_CHECK.join(' '));
-  const tests = units.findIndex((argv) => argv.join(' ') === UNIT(['src/x.test.mts']).join(' '));
+  const tests = units.findIndex((argv) => argv.join(' ') === UNIT(['modules/m/src/x.test.mts']).join(' '));
   assert.ok(contract >= 0);
   assert.ok(tests >= 0);
   assert.ok(contract > tests);
@@ -160,7 +180,7 @@ test('the contract check is never recorded, so a later Git base cannot be hidden
   assert.ok(!UNRECORDED.has(CONTRACT_CHECK.join(' ')), 'path selection must still decide whether the guard runs');
   assert.ok(NEVER_RECORDED.has(CONTRACT_CHECK.join(' ')));
   assert.ok(NEVER_RECORDED.has(BUILD.join(' ')), 'the build writes files and is never recorded either');
-  assert.ok(!NEVER_RECORDED.has(['node', 'scripts/unit-tests.mts', 'src/x.test.mts'].join(' ')));
+  assert.ok(!NEVER_RECORDED.has(['node', 'scripts/unit-tests.mts', 'modules/m/src/x.test.mts'].join(' ')));
 });
 
 test('functionLimitHint matches only the two rule names', () => {

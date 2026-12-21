@@ -1,7 +1,7 @@
 // Unit tests for the SKILL.md frontmatter reader, ported from the Python case list. Every temp file
 // lives under one mkdtemp directory; nothing here starts another program.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,6 +9,7 @@ import test, { after } from 'node:test';
 
 import { readFrontmatter } from './frontmatter.mts';
 import { PyFloat } from './pyformat.mts';
+import { skillDirs } from './validate.mts';
 
 const root = await mkdtemp(join(tmpdir(), 'frontmatter-'));
 let nextFile = 0;
@@ -176,11 +177,10 @@ test('duplicate keys keep the last', async () => {
 });
 
 test('all committed SKILL.md files parse', async () => {
-  const skills = join(resolve(import.meta.dirname, '..', '..'), 'skills');
-  const dirs = readdirSync(skills, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  const dirs = skillDirs(resolve(import.meta.dirname, '..', '..'));
   assert.ok(dirs.length > 0);
-  for (const dir of dirs) {
-    const path = join(skills, dir.name, 'SKILL.md');
+  for (const { dir } of dirs) {
+    const path = join(dir, 'SKILL.md');
     if (!existsSync(path)) continue;
     const frontmatter = await readFrontmatter(path);
     assert.equal(frontmatter.error, null, path);

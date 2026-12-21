@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import test, { after } from 'node:test';
 
-import { opencodeSkillRelease } from '../../src/hook-runtime/lib/opencode-release.mts';
-import { MAX_RELEASE_LENGTH } from '../../src/hook-runtime/lib/release.mts';
-import { makeRepo } from '../../tests/support/skills-repo.mts';
+import { opencodeSkillRelease } from '../../modules/hook-runtime/src/hook-runtime/lib/opencode-release.mts';
+import { MAX_RELEASE_LENGTH } from '../../modules/hook-runtime/src/hook-runtime/lib/release.mts';
+import { makeRepo, skillRel } from '../../tests/support/skills-repo.mts';
 import { loadYaml, readFrontmatter } from './frontmatter.mts';
 import {
   BuildError,
@@ -119,7 +119,7 @@ test('copies skill files byte for byte', async () => {
   assert.equal((await build('0.2.0', out, 'o/r', repo)).code, 0);
   // SKILL.md is the stamped exception; 'stamps a skill without metadata' pins its exact bytes.
   for (const rel of ['references/a.md']) {
-    const source = readFileSync(join(repo, 'skills', 'demo-skill', rel));
+    const source = readFileSync(join(repo, skillRel('demo-skill'), rel));
     const copy = readFileSync(join(out, 'opencode', 'demo-skill', rel));
     assert.deepEqual(copy, source, rel);
   }
@@ -212,7 +212,7 @@ test('stamps a skill without metadata', async () => {
   assert.deepEqual((frontmatter.data as { metadata?: unknown }).metadata, {
     'agentic-development-skills-release': '0.9.0',
   });
-  assert.equal(readFileSync(join(repo, 'skills', 'demo-skill', 'SKILL.md'), 'utf8'), DEMO_SKILL_MD);
+  assert.equal(readFileSync(join(repo, skillRel('demo-skill'), 'SKILL.md'), 'utf8'), DEMO_SKILL_MD);
 });
 
 test('stamps block metadata as its first entry', async () => {
@@ -264,7 +264,7 @@ test('keeps body bytes that are not UTF-8', async () => {
     Buffer.from('---\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n', 'latin1'),
     Buffer.from([0x80, 0x0a]),
   ]);
-  writeFileSync(join(repo, 'skills', 'demo-skill', 'SKILL.md'), source);
+  writeFileSync(join(repo, skillRel('demo-skill'), 'SKILL.md'), source);
   const out = await outDir();
   const result = await build('0.9.0', out, 'o/r', repo);
   assert.equal(result.code, 0, result.output);
@@ -283,7 +283,7 @@ test('copies other files byte for byte', async () => {
   const result = await build('0.9.0', out, 'o/r', repo);
   assert.equal(result.code, 0, result.output);
   for (const rel of ['references/a.md', 'assets/tool.mjs']) {
-    const source = readFileSync(join(repo, 'skills', 'demo-skill', rel));
+    const source = readFileSync(join(repo, skillRel('demo-skill'), rel));
     assert.deepEqual(readFileSync(join(out, 'opencode', 'demo-skill', rel)), source, rel);
   }
 });
@@ -660,6 +660,34 @@ test('the runtime reads the stamp the build writes', async () => {
   assert.equal(opencodeSkillRelease({ XDG_CACHE_HOME: cache }), '0.9.0');
 });
 
+test('finds skills in every module and publishes them flat, sorted by name', async () => {
+  const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Use when testing.\n---\n`;
+  const repo = await makeRepo(await mkdtemp(join(root, 'repo-')), {
+    'planning/alpha': { 'SKILL.md': skillMd('alpha') },
+    'onboarding/beta': { 'SKILL.md': skillMd('beta'), 'references/b.md': 'b\n' },
+  });
+  const out = await outDir();
+  const result = await build('0.2.0', out, 'o/r', repo);
+  assert.equal(result.code, 0, result.output);
+  const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
+  assert.deepEqual(index.skills, [
+    { name: 'alpha', version: '0.2.0', files: ['SKILL.md'] },
+    { name: 'beta', version: '0.2.0', files: ['SKILL.md', 'references/b.md'] },
+  ]);
+  assert.deepEqual(relativeFiles(join(out, 'opencode')).sort(), [
+    'alpha/SKILL.md',
+    'beta/SKILL.md',
+    'beta/references/b.md',
+    'index.json',
+  ]);
+  const generated = JSON.parse(readFileSync(join(out, 'claude', 'marketplace.json'), 'utf8'));
+  const paths = generated.plugins.map((entry: any) => [entry.name, entry.source.path]);
+  assert.deepEqual(paths, [
+    ['alpha', 'modules/planning/skills/alpha'],
+    ['beta', 'modules/onboarding/skills/beta'],
+  ]);
+});
+
 // -- Claude marketplace and index ------------------------------------------------------------
 
 test('writes the Claude marketplace with every field', async () => {
@@ -688,7 +716,7 @@ test('writes the Claude marketplace with every field', async () => {
   assert.deepEqual(entry.source, {
     source: 'git-subdir',
     url: 'https://github.com/o/r.git',
-    path: 'skills/demo-skill',
+    path: 'modules/demo/skills/demo-skill',
     ref: 'v0.2.0',
   });
 });
@@ -710,14 +738,14 @@ test('publishes the harness assets from the real repo', async () => {
   const files = new Map<string, string[]>(
     index.skills.map((entry: any): [string, string[]] => [entry.name, entry.files]),
   );
-  for (const skill of [
-    'agent-harness-commits',
-    'agent-harness-hook-runtime',
-    'agent-harness-hooked-rules',
-    'agent-harness-instruction-files',
-    'agent-harness-verify-gate',
+  for (const [skill, module] of [
+    ['agent-harness-commits', 'commits'],
+    ['agent-harness-hook-runtime', 'hook-runtime'],
+    ['agent-harness-hooked-rules', 'hooked-rules'],
+    ['agent-harness-instruction-files', 'instruction-files'],
+    ['agent-harness-verify-gate', 'verify-gate'],
   ]) {
-    const skillDir = join(ROOT, 'skills', skill);
+    const skillDir = join(ROOT, skillRel(skill, module));
     const assets = relativeFiles(join(skillDir, 'assets')).map((rel) => `assets/${rel}`);
     assert.ok(assets.length > 0, skill);
     for (const rel of assets) {
@@ -735,13 +763,14 @@ test('stamped catalog skills pass validate', async () => {
   assert.equal(result.code, 0, result.output);
   // validate() checks the source before the build; this proves the stamped catalog validates too.
   const repo = await mkdtemp(join(root, 'validate-'));
-  for (const entry of readdirSync(join(out, 'opencode'), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    cpSync(join(out, 'opencode', entry.name), join(repo, 'skills', entry.name), { recursive: true });
+  // The catalog is flat; each copy goes back to the module folder its marketplace source names.
+  const market = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
+  for (const entry of market.plugins) {
+    cpSync(join(out, 'opencode', entry.name), join(repo, entry.source), { recursive: true });
   }
   cpSync(join(ROOT, '.claude-plugin', 'marketplace.json'), join(repo, '.claude-plugin', 'marketplace.json'));
   assert.equal(await validate(repo, () => {}), 0);
-  await assertStampedCatalog(join(repo, 'skills'), version);
+  await assertStampedCatalog(join(out, 'opencode'), version);
 });
 
 test('index lists the skills and the install snippets', async () => {
@@ -790,7 +819,7 @@ test('writes no hidden files into the output', async () => {
 
 test('fails on a symlinked skill file', async () => {
   const repo = await demoRepo();
-  symlinkSync('SKILL.md', join(repo, 'skills', 'demo-skill', 'link.md'));
+  symlinkSync('SKILL.md', join(repo, skillRel('demo-skill'), 'link.md'));
   const result = await build('0.2.0', await outDir(), 'o/r', repo);
   assert.equal(result.code, 1);
   assert.ok(result.stderr.includes('symlink'), result.output);
@@ -805,7 +834,7 @@ test('fails naming a file with a #', async () => {
 
 test('fails naming a hidden symlink', async () => {
   const repo = await demoRepo();
-  symlinkSync('../x', join(repo, 'skills', 'demo-skill', '.env'));
+  symlinkSync('../x', join(repo, skillRel('demo-skill'), '.env'));
   const result = await build('0.2.0', await outDir(), 'o/r', repo);
   assert.equal(result.code, 1);
   assert.ok(result.stderr.includes('.env'), result.output);
@@ -849,7 +878,7 @@ test('fails naming an unlisted skill in validate output', async () => {
 
 test('fails naming an entry without a skill folder', async () => {
   const repo = await makeRepo(await mkdtemp(join(root, 'repo-')), {});
-  setPlugins(repo, [{ name: 'ghost-skill', source: './skills/ghost-skill', description: 'Ghost.' }]);
+  setPlugins(repo, [{ name: 'ghost-skill', source: './modules/demo/skills/ghost-skill', description: 'Ghost.' }]);
   const result = await build('0.2.0', await outDir(), 'o/r', repo);
   assert.equal(result.code, 1);
   assert.ok(result.stdout.includes('ghost-skill'), result.output);
@@ -893,13 +922,13 @@ test('output directory mode is 0755', async () => {
 
 test('copied files do not keep the executable bit', async () => {
   const repo = await demoRepo({ 'references/run.sh': '#!/bin/sh\necho hi\n' });
-  chmodSync(join(repo, 'skills', 'demo-skill', 'references', 'run.sh'), 0o755);
+  chmodSync(join(repo, skillRel('demo-skill'), 'references', 'run.sh'), 0o755);
   const out = await outDir();
   const result = await build('0.2.0', out, 'o/r', repo);
   assert.equal(result.code, 0, result.output);
   const copied = join(out, 'opencode', 'demo-skill', 'references', 'run.sh');
   assert.equal(statSync(copied).mode & 0o111, 0);
-  assert.deepEqual(readFileSync(copied), readFileSync(join(repo, 'skills', 'demo-skill', 'references', 'run.sh')));
+  assert.deepEqual(readFileSync(copied), readFileSync(join(repo, skillRel('demo-skill'), 'references', 'run.sh')));
 });
 
 test('fails on a non-empty output directory and keeps it', async () => {
@@ -959,7 +988,7 @@ test('leaves no catalog after a symlink or hash failure', async () => {
   ];
   for (const [label, makeBad] of cases) {
     const repo = await demoRepo();
-    makeBad(join(repo, 'skills', 'demo-skill'));
+    makeBad(join(repo, skillRel('demo-skill')));
     const out = await outDir();
     const result = await build('0.2.0', out, 'o/r', repo);
     assert.equal(result.code, 1, `${label}: ${result.output}`);
@@ -970,7 +999,7 @@ test('leaves no catalog after a symlink or hash failure', async () => {
 
 test('leaves no build directory after a chmod 0 failure', { skip: process.getuid?.() === 0 }, async () => {
   const repo = await demoRepo();
-  chmodSync(join(repo, 'skills', 'demo-skill', 'references', 'a.md'), 0o000);
+  chmodSync(join(repo, skillRel('demo-skill'), 'references', 'a.md'), 0o000);
   const out = await outDir();
   const result = await build('0.2.0', out, 'o/r', repo);
   assert.equal(result.code, 1);

@@ -79,20 +79,20 @@ async function syntheticRepo(): Promise<{ dir: string; changed: string; log: str
   const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
   const generated = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
   const files: Record<string, string> = {
-    'src/tool/a.mts': 'export const a = 1;\n',
-    'src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
-    'src/tool/b.mts': 'export const b = 1;\n',
-    'src/tool/b.test.mts': "import { b } from './b.mts';\nexport const y = b;\n",
-    'skills/s/assets/tool/a.mjs': generated('src/tool/a.mts'),
-    'skills/s/assets/tool/b.mjs': generated('src/tool/b.mts'),
-    'tests/integrations/tool/a.test.mts': "join(ASSETS.tool, 'a.mjs');\n",
+    'modules/m/src/tool/a.mts': 'export const a = 1;\n',
+    'modules/m/src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
+    'modules/m/src/tool/b.mts': 'export const b = 1;\n',
+    'modules/m/src/tool/b.test.mts': "import { b } from './b.mts';\nexport const y = b;\n",
+    'modules/m/skills/s/assets/tool/a.mjs': generated('modules/m/src/tool/a.mts'),
+    'modules/m/skills/s/assets/tool/b.mjs': generated('modules/m/src/tool/b.mts'),
+    'modules/m/tests/integration/a.test.mts': "join(ASSETS.tool, 'a.mjs');\n",
   };
   for (const [relPath, text] of Object.entries(files)) await put(dir, relPath, text);
   await stub(dir, 'bin/node', STUB('node'));
   await stub(dir, 'bin/pnpm', STUB('pnpm'));
   await stub(dir, 'node_modules/.bin/biome', STUB('biome'));
   const changed = join(dir, 'changed.txt');
-  await writeFile(changed, 'src/tool/a.mts\n');
+  await writeFile(changed, 'modules/m/src/tool/a.mts\n');
   return { dir, changed, log: join(dir, 'commands.log') };
 }
 
@@ -113,10 +113,11 @@ test('a one-file code turn end runs only the checks that depend on it', async ()
     assert.equal(out.code, 0, out.stderr);
     const log = (await readFile(repo.log, 'utf8')).trim().split('\n');
     assert.deepEqual(log, [
-      'biome check src/tool/a.mts',
+      'biome check modules/m/src/tool/a.mts',
+      'node scripts/modules.mts check',
       'node scripts/build.mts --check',
       'pnpm run typecheck',
-      'node scripts/unit-tests.mts src/tool/a.test.mts',
+      'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts',
     ]);
     assert.ok(!log.some((line) => line.includes('b.test.mts')));
   } finally {
@@ -225,7 +226,8 @@ test('an edit check that cannot start reports it', async () => {
 
 // A stub `node` for the pass-record tests: logs its argv, and for a test run writes a pass line
 // per test file to the results file the verify command asked for, as the real reporter does. A file
-// named in STUB_FAIL is reported as failed and makes the run exit 1.
+// named in STUB_FAIL is reported as failed and makes the run exit 1; a check whose argv is STUB_FAIL_CHECK
+// exits 1. The boundary check appends the VERIFY_BASE it was given to BASE_LOG.
 const RECORDING_NODE = `#!${process.execPath}
 const { appendFileSync, writeFileSync } = require('node:fs');
 const { resolve } = require('node:path');
@@ -238,6 +240,8 @@ if (dest) {
   writeFileSync(dest.slice(dest.indexOf('=') + 1), files.map((f) => (fail(f) ? 'fail' : 'pass') + '\\t' + resolve(f) + '\\t1').join('\\n'));
   if (files.some(fail)) process.exit(1);
 }
+if (args[0] === 'scripts/modules.mts' && process.env.BASE_LOG) appendFileSync(process.env.BASE_LOG, (process.env.VERIFY_BASE || '') + '\\n');
+if (process.env.STUB_FAIL_CHECK && args.join(' ') === process.env.STUB_FAIL_CHECK) process.exit(1);
 `;
 
 // The three tools the verify command starts, stubbed into a repo folder. They are gitignored, so a
@@ -252,6 +256,11 @@ async function stubTools(dir: string): Promise<void> {
 // verbatim (a missing path or ''), and `changed: null` leaves the variable unset.
 interface TurnEndOptions {
   fail?: string;
+  failCheck?: string;
+  trigger?: string;
+  file?: string;
+  base?: string;
+  noCache?: boolean;
   code?: number;
   phases?: string;
   cwd?: string;
@@ -271,18 +280,19 @@ async function recordedRepo() {
   const generated = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
   const r = await tempRepo({
     files: {
-      '.gitignore': 'bin/\nnode_modules/\ncache/\ncommands.log\nchanged.txt\n',
-      'src/tool/a.mts': 'export const a = 1;\n',
-      'src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
-      'src/tool/b.mts': 'export const b = 1;\n',
-      'src/tool/b.test.mts': "import { b } from './b.mts';\nexport const y = b;\n",
-      'skills/s/assets/tool/a.mjs': generated('src/tool/a.mts'),
-      'skills/s/assets/tool/b.mjs': generated('src/tool/b.mts'),
-      'tests/integrations/tool/a.test.mts': "join(ASSETS.tool, 'a.mjs');\n",
+      '.gitignore': 'bin/\nnode_modules/\ncache/\ncommands.log\nbase.log\nchanged.txt\n',
+      'modules/m/src/tool/a.mts': 'export const a = 1;\n',
+      'modules/m/src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
+      'modules/m/src/tool/b.mts': 'export const b = 1;\n',
+      'modules/m/src/tool/b.test.mts': "import { b } from './b.mts';\nexport const y = b;\n",
+      'modules/m/skills/s/assets/tool/a.mjs': generated('modules/m/src/tool/a.mts'),
+      'modules/m/skills/s/assets/tool/b.mjs': generated('modules/m/src/tool/b.mts'),
+      'modules/m/tests/integration/a.test.mts': "join(ASSETS.tool, 'a.mjs');\n",
     },
   });
   await stubTools(r.dir);
   const log = join(r.dir, 'commands.log');
+  const baseLog = join(r.dir, 'base.log');
   const turnEndRun = async (
     paths: string[],
     {
@@ -293,23 +303,28 @@ async function recordedRepo() {
       cache = join(r.dir, 'cache'),
       changed = paths,
       changedPath,
+      ...more
     }: TurnEndOptions = {},
   ): Promise<{ out: RunResult; log: string[] }> => {
     await writeFile(log, '');
+    await writeFile(baseLog, '');
     // runNode merges this process's environment, and the gate runs these tests with its own values
     // set: every unset variable must be passed as `undefined` (Node drops such entries).
     const changedFile = changedPath ?? (changed === null ? undefined : await writeChangedList(changed, cwd));
     const out = await runNode(script, [], {
       cwd,
       env: {
-        VERIFY_TRIGGER: 'turn-end',
+        VERIFY_TRIGGER: more.trigger ?? 'turn-end',
         VERIFY_CHANGED_FILES: changedFile,
-        VERIFY_FILE: '',
+        VERIFY_FILE: more.file ?? '',
         VERIFY_PHASES_FILE: phases,
         VERIFY_LOG: log,
         VERIFY_CACHE_DIR: cache ?? undefined,
-        VERIFY_NO_CACHE: undefined,
+        VERIFY_NO_CACHE: more.noCache ? '1' : undefined,
+        VERIFY_BASE: more.base,
+        BASE_LOG: baseLog,
         STUB_FAIL: fail,
+        STUB_FAIL_CHECK: more.failCheck,
         PATH: `${join(cwd, 'bin')}:${process.env.PATH}`,
       },
     });
@@ -317,29 +332,36 @@ async function recordedRepo() {
     return { out, log: (await readFile(log, 'utf8')).split('\n').filter(Boolean) };
   };
   const turnEnd = async (paths: string[], opts: TurnEndOptions = {}) => (await turnEndRun(paths, opts)).log;
-  return { ...r, turnEnd, turnEndRun };
+  // An edit run of one file: the changed list is left unset, as the gate does on an edit.
+  const edit = async (file: string, opts: TurnEndOptions = {}) =>
+    turnEnd([], { ...opts, trigger: 'edit', file, changed: null });
+  const bases = async (): Promise<string[]> =>
+    existsSync(baseLog) ? (await readFile(baseLog, 'utf8')).split('\n').filter(Boolean) : [];
+  return { ...r, turnEnd, turnEndRun, edit, bases };
 }
 
 test('a turn end skips every check that passed on content that would not select it again', async () => {
   const r = await recordedRepo();
   try {
-    assert.deepEqual(await r.turnEnd(['src/tool/a.mts']), [
-      'biome check --error-on-warnings src scripts tests',
+    assert.deepEqual(await r.turnEnd(['modules/m/src/tool/a.mts']), [
+      'node scripts/modules.mts check',
+      'biome check --error-on-warnings modules scripts tests',
       'pnpm run typecheck',
       'node scripts/build.mts --check',
-      'node scripts/unit-tests.mts src/tool/a.test.mts',
+      'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts',
     ]);
     assert.deepEqual(
-      await r.turnEnd(['src/tool/a.mts']),
+      await r.turnEnd(['modules/m/src/tool/a.mts']),
       [],
       'every selected check passed on this content, and the guard is not selected',
     );
-    await r.write('src/tool/b.mts', 'export const b = 2;\n');
-    assert.deepEqual(await r.turnEnd(['src/tool/a.mts', 'src/tool/b.mts']), [
-      'biome check --error-on-warnings src scripts tests',
+    await r.write('modules/m/src/tool/b.mts', 'export const b = 2;\n');
+    assert.deepEqual(await r.turnEnd(['modules/m/src/tool/a.mts', 'modules/m/src/tool/b.mts']), [
+      'node scripts/modules.mts check',
+      'biome check --error-on-warnings modules scripts tests',
       'pnpm run typecheck',
       'node scripts/build.mts --check',
-      'node scripts/unit-tests.mts src/tool/b.test.mts',
+      'node scripts/unit-tests.mts modules/m/src/tool/b.test.mts',
     ]);
   } finally {
     await r.cleanup();
@@ -349,13 +371,19 @@ test('a turn end skips every check that passed on content that would not select 
 test('a failing test file is not recorded and runs again', async () => {
   const r = await recordedRepo();
   try {
-    await r.write('src/tool/b.mts', 'export const b = 2;\n');
-    const changed = ['src/tool/a.mts', 'src/tool/b.mts'];
-    const first = await r.turnEnd(changed, { fail: 'src/tool/b.test.mts', code: 1 });
-    assert.equal(first.at(-1), 'node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts');
+    await r.write('modules/m/src/tool/b.mts', 'export const b = 2;\n');
+    const changed = ['modules/m/src/tool/a.mts', 'modules/m/src/tool/b.mts'];
+    const first = await r.turnEnd(changed, { fail: 'modules/m/src/tool/b.test.mts', code: 1 });
+    assert.equal(
+      first.at(-1),
+      'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts modules/m/src/tool/b.test.mts',
+    );
     const again = await r.turnEnd(changed);
-    assert.ok(again.includes('node scripts/unit-tests.mts src/tool/b.test.mts'), again.join('\n'));
-    assert.ok(!again.some((line) => line.includes('src/tool/a.test.mts')), 'the file that passed is not run again');
+    assert.ok(again.includes('node scripts/unit-tests.mts modules/m/src/tool/b.test.mts'), again.join('\n'));
+    assert.ok(
+      !again.some((line) => line.includes('modules/m/src/tool/a.test.mts')),
+      'the file that passed is not run again',
+    );
   } finally {
     await r.cleanup();
   }
@@ -364,16 +392,19 @@ test('a failing test file is not recorded and runs again', async () => {
 test('a recorded pass is reused only while the paths changed since it would not select it', async () => {
   const r = await recordedRepo();
   try {
-    await r.turnEnd(['src/tool/a.mts']);
+    await r.turnEnd(['modules/m/src/tool/a.mts']);
     await r.write('README.md', '# changed\n');
     assert.deepEqual(
-      await r.turnEnd(['src/tool/a.mts', 'README.md']),
+      await r.turnEnd(['modules/m/src/tool/a.mts', 'README.md']),
       [],
       'a docs change selects nothing and the guard is not selected',
     );
     await r.write('package.json', '{}\n');
-    const all = await r.turnEnd(['src/tool/a.mts', 'package.json']);
-    assert.ok(all.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), all.join('\n'));
+    const all = await r.turnEnd(['modules/m/src/tool/a.mts', 'package.json']);
+    assert.ok(
+      all.includes('node scripts/unit-tests.mts modules/m/src/tool/a.test.mts modules/m/src/tool/b.test.mts'),
+      all.join('\n'),
+    );
   } finally {
     await r.cleanup();
   }
@@ -382,7 +413,7 @@ test('a recorded pass is reused only while the paths changed since it would not 
 test('a contract change runs the guard, and a repeated full run re-runs it', async () => {
   const r = await recordedRepo();
   try {
-    const changed = ['src/shared/lib/harness-contract.test.mts'];
+    const changed = ['tests/unit/harness-contract.test.mts'];
     const first = await r.turnEnd(changed);
     assert.ok(first.includes('node scripts/harness-contract.mts check'), first.join('\n'));
     const again = await r.turnEnd(changed);
@@ -404,10 +435,10 @@ test('each worktree keeps its own pass record under its git dir', async () => {
     wt = await linkedWorktree(r);
     await stubTools(wt.dir);
     // The worktree was made before this commit, so the two trees differ and so do their records.
-    await r.write('src/tool/a.mts', 'export const a = 2;\n');
+    await r.write('modules/m/src/tool/a.mts', 'export const a = 2;\n');
     r.git('commit', '-q', '-am', 'change a');
-    await r.turnEndRun(['src/tool/a.mts'], { cache: null });
-    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    await r.turnEndRun(['modules/m/src/tool/a.mts'], { cache: null });
+    await r.turnEndRun(['modules/m/src/tool/a.mts'], { cwd: wt.dir, cache: null });
     const mainRecord = join(r.dir, '.git', 'verify-cache', 'passes.json');
     const wtRecord = join(gitDirOf(wt), 'verify-cache', 'passes.json');
     assert.ok(existsSync(mainRecord), 'the main checkout records under its own .git');
@@ -425,13 +456,13 @@ test('a pass in one worktree does not change what another worktree runs', async 
   try {
     wt = await linkedWorktree(r);
     await stubTools(wt.dir);
-    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    await r.turnEndRun(['modules/m/src/tool/a.mts'], { cwd: wt.dir, cache: null });
     // A repo-global path: a shared record would make the worktree's next run redo every unit.
     await r.write('package.json', '{}\n');
     r.git('add', 'package.json');
     r.git('commit', '-q', '-m', 'add package.json');
     await r.turnEndRun(['package.json'], { cache: null });
-    assert.deepEqual(await r.turnEnd(['src/tool/a.mts'], { cwd: wt.dir, cache: null }), []);
+    assert.deepEqual(await r.turnEnd(['modules/m/src/tool/a.mts'], { cwd: wt.dir, cache: null }), []);
   } finally {
     await wt?.cleanup();
     await r.cleanup();
@@ -444,7 +475,7 @@ test('a removed worktree takes its pass record with it', async () => {
   try {
     wt = await linkedWorktree(r);
     await stubTools(wt.dir);
-    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    await r.turnEndRun(['modules/m/src/tool/a.mts'], { cwd: wt.dir, cache: null });
     const record = join(gitDirOf(wt), 'verify-cache', 'passes.json');
     assert.ok(existsSync(record), 'the worktree recorded its pass under its own git dir');
     r.git('worktree', 'remove', '--force', wt.dir);
@@ -459,7 +490,7 @@ test('an empty changed list from the gate runs no check in a new worktree', asyn
   const r = await recordedRepo();
   let wt: TempRepo | undefined;
   try {
-    await r.turnEndRun(['src/tool/a.mts'], { cache: null });
+    await r.turnEndRun(['modules/m/src/tool/a.mts'], { cache: null });
     // A repo-global path: a shared record would make the worktree's next run redo every unit.
     await r.write('package.json', '{}\n');
     r.git('add', 'package.json');
@@ -476,11 +507,12 @@ test('an empty changed list from the gate runs no check in a new worktree', asyn
 test('a changed list with one file and a fresh record runs only what it selects', async () => {
   const r = await recordedRepo();
   try {
-    assert.deepEqual(await r.turnEnd(['src/tool/a.mts']), [
-      'biome check --error-on-warnings src scripts tests',
+    assert.deepEqual(await r.turnEnd(['modules/m/src/tool/a.mts']), [
+      'node scripts/modules.mts check',
+      'biome check --error-on-warnings modules scripts tests',
       'pnpm run typecheck',
       'node scripts/build.mts --check',
-      'node scripts/unit-tests.mts src/tool/a.test.mts',
+      'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts',
     ]);
   } finally {
     await r.cleanup();
@@ -490,11 +522,11 @@ test('a changed list with one file and a fresh record runs only what it selects'
 test('an empty changed list still runs a recorded unit its own diff selects', async () => {
   const r = await recordedRepo();
   try {
-    await r.turnEnd(['src/tool/a.mts']);
-    await r.write('src/tool/a.mts', 'export const a = 2;\n');
+    await r.turnEnd(['modules/m/src/tool/a.mts']);
+    await r.write('modules/m/src/tool/a.mts', 'export const a = 2;\n');
     const log = await r.turnEnd([]);
-    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts'), log.join('\n'));
-    assert.ok(!log.some((line) => line.includes('src/tool/b.test.mts')), log.join('\n'));
+    assert.ok(log.includes('node scripts/unit-tests.mts modules/m/src/tool/a.test.mts'), log.join('\n'));
+    assert.ok(!log.some((line) => line.includes('modules/m/src/tool/b.test.mts')), log.join('\n'));
   } finally {
     await r.cleanup();
   }
@@ -504,7 +536,10 @@ test('a turn end without a changed list runs every unit', async () => {
   const r = await recordedRepo();
   try {
     const log = await r.turnEnd([], { changed: null });
-    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(
+      log.includes('node scripts/unit-tests.mts modules/m/src/tool/a.test.mts modules/m/src/tool/b.test.mts'),
+      log.join('\n'),
+    );
     assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
   } finally {
     await r.cleanup();
@@ -515,7 +550,10 @@ test('a changed list path that does not exist runs every unit', async () => {
   const r = await recordedRepo();
   try {
     const log = await r.turnEnd([], { changedPath: join(r.dir, 'missing-changed.txt') });
-    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(
+      log.includes('node scripts/unit-tests.mts modules/m/src/tool/a.test.mts modules/m/src/tool/b.test.mts'),
+      log.join('\n'),
+    );
     assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
   } finally {
     await r.cleanup();
@@ -526,7 +564,10 @@ test('a changed list variable set to an empty string runs every unit', async () 
   const r = await recordedRepo();
   try {
     const log = await r.turnEnd([], { changedPath: '' });
-    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(
+      log.includes('node scripts/unit-tests.mts modules/m/src/tool/a.test.mts modules/m/src/tool/b.test.mts'),
+      log.join('\n'),
+    );
     assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
   } finally {
     await r.cleanup();
@@ -537,11 +578,175 @@ test('a changed list variable set to an empty string runs every unit', async () 
 test('a changed integration test is checked but not run', async () => {
   const r = await recordedRepo();
   try {
-    await r.write('tests/integrations/tool/a.test.mts', '// changed\n');
-    assert.deepEqual(await r.turnEnd(['tests/integrations/tool/a.test.mts']), [
-      'biome check --error-on-warnings src scripts tests',
+    await r.write('tests/integrations/tool/c.test.mts', "join(ASSETS.tool, 'a.mjs');\n");
+    assert.deepEqual(await r.turnEnd(['tests/integrations/tool/c.test.mts']), [
+      'biome check --error-on-warnings modules scripts tests',
       'pnpm run typecheck',
     ]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a changed module integration test is checked but not run, with or without a record', async () => {
+  const r = await recordedRepo();
+  try {
+    await r.write('modules/m/tests/integration/a.test.mts', '// changed\n');
+    const expected = [
+      'node scripts/modules.mts check',
+      'biome check --error-on-warnings modules scripts tests',
+      'pnpm run typecheck',
+    ];
+    assert.deepEqual(await r.turnEnd(['modules/m/tests/integration/a.test.mts']), expected);
+    const uncached = await r.turnEnd(['modules/m/tests/integration/a.test.mts'], { noCache: true });
+    assert.deepEqual(uncached, [
+      'biome check modules/m/tests/integration/a.test.mts',
+      'node scripts/modules.mts check',
+      'pnpm run typecheck',
+    ]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+const MODULES = 'node scripts/modules.mts check';
+const HEAD = (r: { git(...args: string[]): string }): string => r.git('rev-parse', 'HEAD').trim();
+
+test('a module source change runs the boundary check against the resolved base, with or without a record', async () => {
+  const r = await recordedRepo();
+  try {
+    const cached = await r.turnEnd(['modules/m/src/tool/a.mts']);
+    assert.ok(cached.includes(MODULES), cached.join('\n'));
+    assert.deepEqual(await r.bases(), [HEAD(r)], 'the check gets the base the run resolved');
+    const uncached = await r.turnEnd(['modules/m/src/tool/a.mts'], { noCache: true });
+    assert.ok(uncached.includes(MODULES), uncached.join('\n'));
+    assert.deepEqual(await r.bases(), [HEAD(r)]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a recorded boundary check is reused with the same base and runs again with another', async () => {
+  const r = await recordedRepo();
+  try {
+    const first = HEAD(r);
+    r.git('commit', '-q', '--allow-empty', '-m', 'second');
+    const second = HEAD(r);
+    const changed = ['modules/m/src/tool/a.mts'];
+    assert.ok((await r.turnEnd(changed, { base: first })).includes(MODULES));
+    assert.deepEqual(await r.turnEnd(changed, { base: first }), [], 'same content, same list, same base');
+    assert.deepEqual(await r.turnEnd(changed, { base: second }), [MODULES], 'a moved base voids only that record');
+    assert.deepEqual(await r.bases(), [second]);
+    assert.deepEqual(await r.turnEnd(changed, { base: second }), []);
+    r.git('commit', '-q', '--allow-empty', '-m', 'third');
+    const third = HEAD(r);
+    assert.deepEqual(
+      await r.turnEnd(['README.md'], { base: third }),
+      [],
+      'a moved base alone does not select the check',
+    );
+    assert.deepEqual(
+      await r.turnEnd(changed, { base: third }),
+      [MODULES],
+      'no record against the third base counts once the check is selected',
+    );
+    assert.deepEqual(await r.turnEnd(changed, { base: first }), [], 'the pass against the first base still holds');
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a deleted module path runs the boundary check, the build check and the type check, and lints nothing', async () => {
+  const r = await recordedRepo();
+  try {
+    await rm(join(r.dir, 'modules/m/src/tool/b.mts'));
+    for (const noCache of [false, true]) {
+      const log = await r.turnEnd(['modules/m/src/tool/b.mts'], { noCache });
+      for (const check of [MODULES, 'node scripts/build.mts --check', 'pnpm run typecheck'])
+        assert.ok(log.includes(check), `${check} (noCache=${noCache}):\n${log.join('\n')}`);
+      assert.ok(!log.some((line) => line.startsWith('biome check modules/m/src/tool/b.mts')), log.join('\n'));
+    }
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a module fixture runs the full checks on task and turn end', async () => {
+  const r = await recordedRepo();
+  try {
+    await r.write('modules/m/tests/support/fixtures/x.json', '{}\n');
+    for (const trigger of ['task', 'turn-end']) {
+      const uncached = await r.turnEnd(['modules/m/tests/support/fixtures/x.json'], { trigger, noCache: true });
+      assert.deepEqual(
+        uncached,
+        FULL_CHECKS.map((argv) => argv.join(' ')),
+        trigger,
+      );
+      const cached = await r.turnEnd(['modules/m/tests/support/fixtures/x.json'], {
+        trigger,
+        cache: join(r.dir, `cache-${trigger}`),
+      });
+      assert.ok(cached.includes(MODULES), cached.join('\n'));
+      assert.ok(
+        cached.includes('node scripts/unit-tests.mts modules/m/src/tool/a.test.mts modules/m/src/tool/b.test.mts'),
+        cached.join('\n'),
+      );
+    }
+  } finally {
+    await r.cleanup();
+  }
+});
+
+const ASSET = 'modules/m/skills/s/assets/tool/a.mjs';
+const ASSET_ORDER = ['node scripts/skills.mts validate', MODULES, 'node scripts/build.mts --check'];
+
+test('an edited generated asset runs validation, the boundary check and the build check, in order, unlinted', async () => {
+  const r = await recordedRepo();
+  try {
+    for (const noCache of [false, true]) {
+      const log = await r.edit(ASSET, { noCache, cache: join(r.dir, `cache-${noCache}`) });
+      assert.deepEqual(log.slice(0, 3), ASSET_ORDER, `noCache=${noCache}`);
+      assert.ok(!log.some((line) => line.startsWith('biome')), log.join('\n'));
+    }
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a failing build check on an edited asset still runs validation and the boundary check first', async () => {
+  const r = await recordedRepo();
+  try {
+    for (const noCache of [false, true]) {
+      const log = await r.edit(ASSET, {
+        noCache,
+        code: 1,
+        failCheck: 'scripts/build.mts --check',
+        cache: join(r.dir, `cache-${noCache}`),
+      });
+      assert.deepEqual(log, ASSET_ORDER, `noCache=${noCache}`);
+    }
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('an edit of a deleted module map, a deleted active-change spec or a module fixture runs only the boundary check', async () => {
+  const r = await recordedRepo();
+  try {
+    await r.write('modules/m/tests/support/fixtures/x.json', '{}\n');
+    for (const file of [
+      'docs/modules.md',
+      'openspec/changes/some-change/specs/new-capability/spec.md',
+      'modules/m/tests/support/fixtures/x.json',
+    ]) {
+      for (const noCache of [false, true]) {
+        assert.deepEqual(
+          await r.edit(file, { noCache, cache: join(r.dir, `cache-${noCache}`) }),
+          [MODULES],
+          `${file} noCache=${noCache}`,
+        );
+      }
+    }
   } finally {
     await r.cleanup();
   }
@@ -614,18 +819,18 @@ test('a turn end writes an executed line per check and one cached line per skipp
   const r = await recordedRepo();
   const phases = join(r.dir, 'phases.jsonl');
   try {
-    await r.write('src/tool/b.mts', 'export const b = 2;\n');
+    await r.write('modules/m/src/tool/b.mts', 'export const b = 2;\n');
     const snapshot = takeSnapshot(r.dir);
     assert.ok(snapshot, 'the temp repo is a git work tree');
     new PassStore(join(r.dir, 'cache')).record(
       [
-        `check:${[BIOME, 'check', '--error-on-warnings', 'src', 'scripts', 'tests'].join(' ')}`,
+        `check:${[BIOME, 'check', '--error-on-warnings', 'modules', 'scripts', 'tests'].join(' ')}`,
         `check:${TYPECHECK.join(' ')}`,
-        'test:src/tool/a.test.mts',
+        'test:modules/m/src/tool/a.test.mts',
       ],
       snapshot,
     );
-    await r.turnEnd(['src/tool/b.mts'], { phases });
+    await r.turnEnd(['modules/m/src/tool/b.mts'], { phases });
     const lines = await phaseLines(phases);
     assert.deepEqual(
       lines.filter((line) => line.cached === true),
@@ -640,13 +845,13 @@ test('a turn end writes an executed line per check and one cached line per skipp
     assert.deepEqual(
       executed.map((line) => [line.phase, line.ok]),
       [
+        ['other', true],
         ['build', true],
         ['test', true],
       ],
-      'the build check and test file B ran, and the guard is not selected',
+      'the boundary check, the build check and test file B ran, and the guard is not selected',
     );
     assert.ok(executed.every((line) => line.ms >= 0));
-    assert.equal(lines.filter((line) => line.phase === 'other').length, 0, 'no always-run check is reported as other');
   } finally {
     await r.cleanup();
   }
@@ -667,9 +872,9 @@ test('a check that runs the verify command again leaves the outer phase file alo
   const r = await tempRepo({
     files: {
       '.gitignore': 'bin/\ncache/\ncommands.log\nchanged.txt\nnested-changed.txt\nphases.jsonl\n',
-      'skills/s/SKILL.md': '# s\n',
-      'src/tool/a.mts': 'export const a = 1;\n',
-      'src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
+      'modules/m/skills/s/SKILL.md': '# s\n',
+      'modules/m/src/tool/a.mts': 'export const a = 1;\n',
+      'modules/m/src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
     },
   });
   const phases = join(r.dir, 'phases.jsonl');
@@ -677,8 +882,8 @@ test('a check that runs the verify command again leaves the outer phase file alo
     await stub(r.dir, 'bin/node', nestedNode(process.execPath));
     await stub(r.dir, 'bin/pnpm', STUB('pnpm'));
     await stub(r.dir, 'node_modules/.bin/biome', STUB('biome'));
-    await r.write('changed.txt', 'skills/s/SKILL.md\n');
-    await r.write('nested-changed.txt', 'src/tool/a.mts\n');
+    await r.write('changed.txt', 'modules/m/skills/s/SKILL.md\n');
+    await r.write('nested-changed.txt', 'modules/m/src/tool/a.mts\n');
     const out = await runNode(script, [], {
       cwd: r.dir,
       env: {
@@ -703,8 +908,8 @@ test('a check that runs the verify command again leaves the outer phase file alo
     const lines = await phaseLines(phases);
     assert.deepEqual(
       lines.map((line) => line.phase),
-      ['other'],
-      'only the outer validate check wrote a line; the inner run wrote nothing',
+      ['other', 'other'],
+      'only the outer validate and boundary checks wrote lines; the inner run wrote nothing',
     );
     assert.ok(lines.every((line) => line.ok === true && line.cached !== true));
   } finally {
@@ -721,7 +926,7 @@ test('a run without VERIFY_PHASES_FILE writes no phase file', async () => {
     process.env.VERIFY_PHASES_FILE = phases;
     let commands: string[];
     try {
-      commands = await r.turnEnd(['src/tool/a.mts'], { phases: undefined });
+      commands = await r.turnEnd(['modules/m/src/tool/a.mts'], { phases: undefined });
     } finally {
       if (saved === undefined) delete process.env.VERIFY_PHASES_FILE;
       else process.env.VERIFY_PHASES_FILE = saved;
@@ -741,7 +946,7 @@ test('an unwritable phase path leaves the exit code and output unchanged', async
     // The first check fails, so neither run records a pass and both plan the same way.
     await r.write('node_modules/.bin/biome', '#!/bin/sh\nexit 1\n');
     await chmod(join(r.dir, 'node_modules/.bin/biome'), 0o755);
-    const changed = ['src/tool/a.mts'];
+    const changed = ['modules/m/src/tool/a.mts'];
     const unwritable = await r.turnEndRun(changed, {
       code: 1,
       phases: join(r.dir, 'missing', 'phases.jsonl'),

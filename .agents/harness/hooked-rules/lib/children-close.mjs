@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/children-close.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/children-close.mts by scripts/build.mts. Do not edit.
 // The writable-child guard's pure session transforms (design D4, D6, D6c): the close rules, the
 // cascade and the `known` and `ended` upkeep. Each returns the state it was given when nothing
 // changes, so the locked operation writes nothing then.

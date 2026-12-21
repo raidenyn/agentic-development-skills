@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/selector.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/selector.mts by scripts/build.mts. Do not edit.
 // The PR a gated `gh pr ready|merge` segment names (design D2, D11). Pure: the gate that matched is
 // run on the masked segment, `-R`/`--repo` is taken from the same span of the original text, and the
 // words after the match are read by the subcommand's option table. Texts are bare; the caller adds

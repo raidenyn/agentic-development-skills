@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/rules.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/rules.mts by scripts/build.mts. Do not edit.
 // The scoped-rule group (design D7), porting veles's `check_rules`, `_check_rule_frontmatter`,
 // `_rule_references` and `_scope_for`: every file under `rules.dir` is a flat `<scope>-<topic>.md`
 // with a known, longest-match scope, a size cap (`repoCap` for `repo`), parsed frontmatter with

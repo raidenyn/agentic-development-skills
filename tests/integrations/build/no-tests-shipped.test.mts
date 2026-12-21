@@ -1,4 +1,4 @@
-// Tests must never ship: no file under skills/*/assets or .agents/harness may be a test.
+// Tests must never ship: no file under modules/*/skills/*/assets or .agents/harness may be a test.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -24,9 +24,9 @@ const assetRoots = [
   'agent-harness-hooked-rules',
   'agent-harness-instruction-files',
   'agent-harness-verify-gate',
-].map((skill) => join(root, 'skills', skill, 'assets'));
+].map((skill) => join(root, 'modules', skill.replace('agent-harness-', ''), 'skills', skill, 'assets'));
 
-test('no test file ships under skills/*/assets or .agents/harness', () => {
+test('no test file ships under modules/*/skills/*/assets or .agents/harness', () => {
   const shipped = [...assetRoots.flatMap(filesUnder), ...filesUnder(join(root, '.agents', 'harness'))];
   const tests = shipped.filter((p) => p.includes('.test.'));
   assert.deepEqual(tests, [], `tests shipped: ${tests.join(', ')}`);

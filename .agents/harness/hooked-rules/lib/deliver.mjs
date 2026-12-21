@@ -1,4 +1,4 @@
-// Generated from src/hooked-rules/lib/deliver.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hooked-rules/src/hooked-rules/lib/deliver.mts by scripts/build.mts. Do not edit.
 // Delivery at a skill, a `/<skill>` prompt or a successful command, the deny-once and proof gates, and
 // the capped join (design D2, D4, ported from veles's scripts/agent_rules.py: _moment_rules,
 // _capped_texts, _gate, _live). Pure: `decide` returns the next ledger and never mutates its arguments.

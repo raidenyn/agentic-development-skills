@@ -1,11 +1,11 @@
-// A real handler loaded from source: the supervisor's worker file re-exports src/<tool>/handler.mts,
+// A real handler loaded from source: the supervisor's worker file re-exports modules/<tool>/src/<tool>/handler.mts,
 // and the hooked-rules handler reports one invalid rule file from the session-start path.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createRuntime } from '../../src/hook-runtime/lib/runtime.mts';
-import { startWorker } from '../../src/hook-runtime/lib/supervisor.mts';
+import { createRuntime } from '../../modules/hook-runtime/src/hook-runtime/lib/runtime.mts';
+import { startWorker } from '../../modules/hook-runtime/src/hook-runtime/lib/supervisor.mts';
 import { sourceTool } from './source-tool.mts';
 import { tempDir } from './temp.mts';
 

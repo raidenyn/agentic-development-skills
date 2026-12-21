@@ -26,7 +26,7 @@ async function walk(dir: string, base: string = dir): Promise<Map<string, Buffer
 
 for (const [tool, skill] of TOOLS) {
   test(`.agents/harness/${tool} equals the skill's copy byte for byte`, async () => {
-    const source = await walk(join(root, 'skills', skill, 'assets', tool));
+    const source = await walk(join(root, 'modules', tool, 'skills', skill, 'assets', tool));
     let copy: Map<string, Buffer>;
     try {
       copy = await walk(join(root, '.agents', 'harness', tool));

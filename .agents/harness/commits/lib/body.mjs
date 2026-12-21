@@ -1,4 +1,4 @@
-// Generated from src/commits/lib/body.mts by scripts/build.mts. Do not edit.
+// Generated from modules/commits/src/commits/lib/body.mts by scripts/build.mts. Do not edit.
 // The body rules (design D5), both off by default: veles's blank second line and the bang a
 // BREAKING CHANGE footer needs. The header is read after the same squash suffix the base check drops,
 // so the example names the header's own type and scope.

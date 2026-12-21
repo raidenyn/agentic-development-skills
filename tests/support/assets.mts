@@ -7,11 +7,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const ASSETS = {
-  hookRuntime: join(root, 'skills', 'agent-harness-hook-runtime', 'assets', 'hook-runtime'),
-  verifyGate: join(root, 'skills', 'agent-harness-verify-gate', 'assets', 'verify-gate'),
-  hookedRules: join(root, 'skills', 'agent-harness-hooked-rules', 'assets', 'hooked-rules'),
-  instructionFiles: join(root, 'skills', 'agent-harness-instruction-files', 'assets', 'instruction-files'),
-  commits: join(root, 'skills', 'agent-harness-commits', 'assets', 'commits'),
+  hookRuntime: join(root, 'modules', 'hook-runtime', 'skills', 'agent-harness-hook-runtime', 'assets', 'hook-runtime'),
+  verifyGate: join(root, 'modules', 'verify-gate', 'skills', 'agent-harness-verify-gate', 'assets', 'verify-gate'),
+  hookedRules: join(root, 'modules', 'hooked-rules', 'skills', 'agent-harness-hooked-rules', 'assets', 'hooked-rules'),
+  instructionFiles: join(
+    root,
+    'modules',
+    'instruction-files',
+    'skills',
+    'agent-harness-instruction-files',
+    'assets',
+    'instruction-files',
+  ),
+  commits: join(root, 'modules', 'commits', 'skills', 'agent-harness-commits', 'assets', 'commits'),
 };
 
 /** Imports a built `.mjs` module by its computed path. Cast the result to the source module's type. */

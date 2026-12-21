@@ -2,12 +2,13 @@
 // tests/support/fixtures/skills-cli/ are the authority for help, usage and error text; every other
 // case calls main() in process with console captured and never starts another program.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
+import { makeRepo } from '../tests/support/skills-repo.mts';
 import { MissingYamlError } from './skills/frontmatter.mts';
 import { commands, DEFAULT_SLUG, main } from './skills.mts';
 
@@ -18,7 +19,7 @@ type Captured = { code: number; stdout: string; stderr: string };
 type JsonBlock = Record<string, any>;
 
 /** Runs main() with console.log and console.error replaced, then restores them in a finally. */
-async function capture(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<Captured> {
+async function capture(argv: string[], env: NodeJS.ProcessEnv = process.env, root?: string): Promise<Captured> {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const originalLog = console.log;
@@ -30,7 +31,7 @@ async function capture(argv: string[], env: NodeJS.ProcessEnv = process.env): Pr
     stderr.push(`${args.map(String).join(' ')}\n`);
   };
   try {
-    const code = await main(argv, env);
+    const code = await main(argv, env, root);
     return { code, stdout: stdout.join(''), stderr: stderr.join('') };
   } finally {
     console.log = originalLog;
@@ -187,6 +188,77 @@ test('a missing yaml package prints the hint and exits 1', async () => {
     commands.validate = original;
   }
 });
+
+// -- new: scaffold into a module ----------------------------------------------------------------
+
+/** A temp repo with modules demo and planning, the real template and one skill. */
+async function scaffoldRepo(): Promise<{ repo: string; temp: string }> {
+  const temp = await mkdtemp(join(tmpdir(), 'skills-new-'));
+  const repo = await makeRepo(temp, {
+    'planning/beta': { 'SKILL.md': '---\nname: beta\ndescription: Use when testing.\n---\n' },
+  });
+  await mkdir(join(repo, 'template'));
+  await writeFile(join(repo, 'template', 'SKILL.md'), await readFile(join(ROOT, 'template', 'SKILL.md')));
+  return { repo, temp };
+}
+
+const marketplaceOf = (repo: string): string => join(repo, '.claude-plugin', 'marketplace.json');
+
+/** The scaffolded entry for my-skill in repo's marketplace, or undefined. */
+async function scaffolded(repo: string): Promise<unknown> {
+  const market = JSON.parse(await readFile(marketplaceOf(repo), 'utf8'));
+  return market.plugins.find((entry: { name: string }) => entry.name === 'my-skill');
+}
+
+for (const [label, extra, category] of [
+  ['an explicit --category', ['--category', 'planning'], 'planning'],
+  ['the default category', [], 'development'],
+] as const) {
+  test(`new scaffolds into a module with ${label}`, async () => {
+    const { repo, temp } = await scaffoldRepo();
+    try {
+      const argv = ['new', 'my-skill', 'Use when testing.', '--module', 'planning', ...extra];
+      const result = await capture(argv, process.env, repo);
+      assert.equal(result.code, 0, result.stdout + result.stderr);
+      assert.equal(
+        result.stdout,
+        'Created modules/planning/skills/my-skill/SKILL.md and added it to .claude-plugin/marketplace.json\n',
+      );
+      assert.ok(existsSync(join(repo, 'modules', 'planning', 'skills', 'my-skill', 'SKILL.md')));
+      assert.deepEqual(await scaffolded(repo), {
+        name: 'my-skill',
+        source: './modules/planning/skills/my-skill',
+        description: 'Use when testing.',
+        category,
+      });
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const [label, extra] of [
+  ['without a module', []],
+  ['into an unknown module', ['--module', 'nope']],
+] as const) {
+  test(`new ${label} lists the modules and writes nothing`, async () => {
+    const { repo, temp } = await scaffoldRepo();
+    try {
+      const before = await readFile(marketplaceOf(repo), 'utf8');
+      const result = await capture(['new', 'my-skill', 'Use when testing.', ...extra], process.env, repo);
+      assert.equal(result.code, 1);
+      assert.equal(result.stdout, 'error: --module must name one of: demo, planning\n');
+      assert.equal(result.stderr, '');
+      assert.equal(await readFile(marketplaceOf(repo), 'utf8'), before);
+      for (const module of ['demo', 'planning', 'nope']) {
+        assert.ok(!existsSync(join(repo, 'modules', module, 'skills', 'my-skill')), module);
+      }
+      assert.ok(!existsSync(join(repo, 'modules', 'nope')), 'no module folder is created');
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+}
 
 /** Parses the ```json blocks under the README's `## Install` heading. */
 function installJsonBlocks(): JsonBlock[] {

@@ -1,4 +1,4 @@
-// Generated from src/instruction-files/lib/files.mts by scripts/build.mts. Do not edit.
+// Generated from modules/instruction-files/src/instruction-files/lib/files.mts by scripts/build.mts. Do not edit.
 // The root file, the node files and the root node map (design D5), porting veles's `_check_root`,
 // `_check_nested_files`, `_node_map` and `_check_node_map`. The messages follow D5's table, not
 // veles's: required lines are whole trimmed lines and the cap names the configured number.

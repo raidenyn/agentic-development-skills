@@ -1,4 +1,4 @@
-// Generated from src/shared/lib/state.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/api/lib/state.mts by scripts/build.mts. Do not edit.
 import { execFileSync } from 'node:child_process';
 import {
   linkSync,

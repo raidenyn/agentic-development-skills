@@ -1,0 +1,25 @@
+{
+  "name": "instruction-files",
+  "description": "Checks a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules) in CI or by hand.",
+  "layer": "checks",
+  "uses": ["hook-runtime"],
+  "external": [],
+  "offers": {
+    "api": [],
+    "contracts": [],
+    "extensionPoints": []
+  },
+  "specs": ["instruction-file-check"],
+  "tools": {
+    "instruction-files": {
+      "skill": "agent-harness-instruction-files",
+      "copy": [
+        "hook-runtime/api/lib/config.mts",
+        "hook-runtime/api/lib/state.mts",
+        "hook-runtime/api/lib/install.mts",
+        "telemetry/api/lib/telemetry.mts"
+      ]
+    }
+  },
+  "misplaced": []
+}

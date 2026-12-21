@@ -1,4 +1,4 @@
-// Generated from src/verify-gate/handler.mts by scripts/build.mts. Do not edit.
+// Generated from modules/verify-gate/src/verify-gate/handler.mts by scripts/build.mts. Do not edit.
 // The verify gate handler (design D5): one configured command on an edit, on a ticked task and at
 // every turn end, with the no-change shortcut, bounded blocks and the verify-pass proof. It runs in a
 // hook-runtime worker; `context.spawn` and `context.lock` go through the supervisor. In process

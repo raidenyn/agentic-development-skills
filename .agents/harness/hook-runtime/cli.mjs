@@ -1,4 +1,4 @@
-// Generated from src/hook-runtime/cli.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/src/hook-runtime/cli.mts by scripts/build.mts. Do not edit.
 // hook-runtime CLI (design D6 install/update/check, D3 environment requirements report).
 //   node <skill>/assets/hook-runtime/cli.mjs install [--repo DIR]
 //   node <skill>/assets/hook-runtime/cli.mjs update [--repo DIR]
