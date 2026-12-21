@@ -131,7 +131,7 @@ test('the release job publishes the built tag after semantic-release', () => {
   assert.match(release, /contents: write/);
   const semantic = release.indexOf('pnpm exec semantic-release');
   const built = release.indexOf('node scripts/publish-built.mts');
-  assert.ok(semantic >= 0 && built > semantic, 'publish-built runs after semantic-release');
+  assert.ok(semantic >= 0 && built >= 0 && built > semantic, 'publish-built runs after semantic-release');
   assert.match(step(release, 'Publish the built tag'), /GH_TOKEN: \$\{\{ github\.token \}\}/);
 });
 
@@ -143,10 +143,15 @@ test('the pages job copies the ref checker out of main and checks refs before th
   const build = pages.indexOf('Build the Pages site');
   const check = pages.indexOf('node "$RUNNER_TEMP/check-refs.mts" _site/claude/marketplace.json');
   const upload = pages.indexOf('actions/upload-pages-artifact');
+  for (const [name, at] of Object.entries({ mainCheckout, copy, tagCheckout, build, check, upload })) {
+    assert.ok(at >= 0, `${name} is in the pages job`);
+  }
   assert.ok(mainCheckout < copy && copy < tagCheckout, 'copy sits between the main checkout and the tag checkout');
   assert.ok(build < check && check < upload, 'check sits between the build and the upload');
   const guard = /if: steps\.pick\.outputs\.tag != ''/;
   assert.match(step(pages, 'Copy the ref checker out of main'), guard);
   assert.match(step(pages, 'Check the marketplace refs'), guard);
   assert.doesNotMatch(step(pages, 'Check the marketplace refs'), /GH_TOKEN|GITHUB_TOKEN/);
+  assert.doesNotMatch(pages.slice(0, pages.indexOf('    steps:')), /GH_TOKEN|GITHUB_TOKEN/, 'no job-level token');
+  assert.match(step(pages, 'Pick the published release to deploy'), /GH_TOKEN: \$\{\{ github\.token \}\}/);
 });
