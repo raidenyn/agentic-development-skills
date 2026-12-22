@@ -13,7 +13,6 @@ import {
   PROOF_RESERVE_MS,
 } from './lib/deliver.mts';
 import { dirname } from 'node:path';
-import { withBuiltin } from './lib/builtin.mts';
 import { loadPlugins } from './lib/plugins.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
 import { guardAfter, guardBefore, guardClose, guardUndo } from './lib/plugin-calls.mts';
@@ -632,7 +631,7 @@ export function createRuleEngineHandler({
   // The set is loaded once per worker, at the first event, and kept: see design D2.
   let loaded: Promise<PluginSet> | undefined;
   const pluginSet = (repoRoot: string): Promise<PluginSet> => {
-    loaded ??= plugins === undefined ? loadPlugins(HARNESS_DIR, repoRoot).then(withBuiltin) : Promise.resolve(plugins);
+    loaded ??= plugins === undefined ? loadPlugins(HARNESS_DIR, repoRoot) : Promise.resolve(plugins);
     return loaded;
   };
   return {

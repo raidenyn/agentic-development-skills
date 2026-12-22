@@ -7,15 +7,15 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import type { RunResult, Runner } from '../../src/rule-engine/lib/head-review.types.mts';
+import type { RunResult, Runner } from '../../src/conductor-guards/lib/head-review.types.mts';
 import { ASSETS, importAsset } from '../../../../tests/support/assets.mts';
 import { stretchChildTimeouts } from '../../../../tests/support/test-clock.mts';
 
 // This file runs shipped code itself: load must not cut off the 500 ms ref cleanup.
 stretchChildTimeouts();
 
-type Module = typeof import('../../src/rule-engine/lib/head-review.mts');
-const mod = await importAsset<Module>(join(ASSETS.ruleEngine, 'lib', 'head-review.mjs'));
+type Module = typeof import('../../src/conductor-guards/lib/head-review.mts');
+const mod = await importAsset<Module>(join(ASSETS.conductorGuards, 'lib', 'head-review.mjs'));
 const { checkHeadReview, RECOVERY } = mod;
 
 const roots: string[] = [];

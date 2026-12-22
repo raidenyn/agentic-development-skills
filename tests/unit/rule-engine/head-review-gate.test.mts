@@ -4,18 +4,22 @@
 // joins the failures into the one proof text the denial shows.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { fakeClock, untilPending } from '../../../../tests/support/clock.mts';
-import { HANG_GUARD_MS } from '../../../../tests/support/process.mts';
-import { fakeRepo } from '../../../../tests/support/temp.mts';
-import { EXEMPT, GATE_SOURCE } from '../../../../tests/support/head-review-gate.mts';
-import { createRuleEngineHandler } from './handler.mts';
-import { createConductorGuards } from './plugins/conductor-guards.mts';
-import { PROOF_RESERVE_MS } from './lib/deliver.mts';
-import { RECOVERY, RECOVERY_NO_PR } from './lib/head-review.mts';
-import { spawnRunner } from './lib/head-review-proof.mts';
-import type { Clock } from '../../api/lib/clock.types.mts';
-import type { PullRequest, RunResult, Runner } from './lib/head-review.types.mts';
-import type { Rule } from './lib/rules.types.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
+import { HANG_GUARD_MS } from '../../support/process.mts';
+import { fakeRepo } from '../../support/temp.mts';
+import { EXEMPT, GATE_SOURCE } from '../../support/head-review-gate.mts';
+import { createRuleEngineHandler } from '../../../modules/rule-engine/src/rule-engine/handler.mts';
+import { createConductorGuards } from '../../../modules/execution/src/conductor-guards/plugin.mts';
+import { PROOF_RESERVE_MS } from '../../../modules/rule-engine/src/rule-engine/lib/deliver.mts';
+import { RECOVERY, RECOVERY_NO_PR } from '../../../modules/execution/src/conductor-guards/lib/head-review.mts';
+import { spawnRunner } from '../../../modules/execution/src/conductor-guards/lib/head-review-proof.mts';
+import type { Clock } from '../../../modules/rule-engine/api/lib/clock.types.mts';
+import type {
+  PullRequest,
+  RunResult,
+  Runner,
+} from '../../../modules/execution/src/conductor-guards/lib/head-review.types.mts';
+import type { Rule } from '../../../modules/rule-engine/src/rule-engine/lib/rules.types.mts';
 
 const cleanups: (() => Promise<void>)[] = [];
 after(async () => {

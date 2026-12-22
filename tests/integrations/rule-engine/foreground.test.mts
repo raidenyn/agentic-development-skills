@@ -7,17 +7,17 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { installTool } from '../../../hook-runtime/api/lib/install.mts';
-import { ASSETS } from '../../../../tests/support/assets.mts';
-import { claudePayload } from '../../../../tests/support/claude-payloads.mts';
-import { runNode, guardDeadlines } from '../../../../tests/support/process.mts';
-import { linkedWorktree, tempRepo } from '../../../../tests/support/temp.mts';
-import { slowClockEnv } from '../../../../tests/support/test-clock.mts';
+import { installTool } from '../../../modules/hook-runtime/api/lib/install.mts';
+import { ASSETS } from '../../support/assets.mts';
+import { claudePayload } from '../../support/claude-payloads.mts';
+import { runNode, guardDeadlines } from '../../support/process.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { slowClockEnv } from '../../support/test-clock.mts';
 
 const CONDUCTOR = 'conductor-phase-open';
 const LAUNCH = 'o/r#38 attempt 1';
 const DENY =
-  'rule-engine: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.';
+  'conductor-guards: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.';
 
 test("a background Agent in a linked worktree's conductor run is denied by the installed Claude Code entry", async () => {
   const r = await tempRepo();

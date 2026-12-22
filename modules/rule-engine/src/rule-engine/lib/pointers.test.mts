@@ -23,13 +23,13 @@ const rule = (name: string, path: string): Rule => ({
 test("each line ends with the rule's path, a shipped rule's being the installed copy", () => {
   const block = renderBlock([
     rule('local.md', '.agents/hooked-rules/local.md'),
-    rule('commit-types.md', '.agents/harness/rule-engine/rules/commit-types.md'),
+    rule('code-style.md', '.agents/harness/rule-engine/rules/code-style.md'),
   ]);
   assert.equal(
     block,
     [
       POINTER_BEGIN,
-      '- Read commit-types.md \u2014 .agents/harness/rule-engine/rules/commit-types.md',
+      '- Read code-style.md \u2014 .agents/harness/rule-engine/rules/code-style.md',
       '- Read local.md \u2014 .agents/hooked-rules/local.md',
       POINTER_END,
     ].join('\n'),

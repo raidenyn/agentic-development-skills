@@ -6,30 +6,16 @@
 // the caller's own, as for the conductor stop, and any failure reading the mark returns no deny: the
 // existing handling then decides the call. The call is pure apart from one mark and owner read.
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
+import { isChildTool } from '../../../../superspec-guards/api/lib/child-tool.mts';
 import { ownedElsewhere, readRunMarkWithId } from './run-mark.mts';
-import type { PluginContext } from '../../../api/lib/plugin.types.mts';
-
-// Until conductor-guards has this check: the engine cannot import a module that uses it.
-const SUBAGENT_TOOLS: Record<string, readonly string[]> = {
-  'claude-code': ['Agent', 'Task'],
-  opencode: ['subagent', 'task'],
-};
-
-/** Whether the call is the host's in-session subagent tool, not isolated in a worktree or remotely. */
-function isChildTool(event: EventPayload): boolean {
-  const tool = event.tool;
-  if (tool === undefined || tool.kind !== 'other') return false;
-  if (!(SUBAGENT_TOOLS[event.host] ?? []).includes(tool.name)) return false;
-  const isolation = tool.input?.isolation;
-  return isolation !== 'worktree' && isolation !== 'remote';
-}
+import type { PluginContext } from '../../../../rule-engine/api/lib/plugin.types.mts';
 
 /** The stop that holds a conductor-run phase open until the run mark records its hand-off. */
 export const CONDUCTOR_PHASE_OPEN = 'conductor-phase-open';
 
 /** The deny text: Claude Code's `Agent` default is background, so only the boolean `false` passes. */
 export const FOREGROUND_DENY =
-  'rule-engine: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.';
+  'conductor-guards: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.';
 
 /**
  * The deny for a Claude Code main agent's background subagent call in a conductor run, or null when

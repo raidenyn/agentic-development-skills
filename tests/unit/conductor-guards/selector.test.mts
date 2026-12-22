@@ -2,11 +2,11 @@
 // driven with the head-review rule's gate pattern.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GATE_SOURCE } from '../../../../../tests/support/head-review-gate.mts';
-import { headReviewSegments, segmentSpans } from './deliver.mts';
-import { maskCommand } from '../../../api/lib/mask.mts';
-import { readTarget } from './selector.mts';
-import type { Rule } from './rules.types.mts';
+import { GATE_SOURCE } from '../../support/head-review-gate.mts';
+import { headReviewSegments, segmentSpans } from '../../../modules/rule-engine/src/rule-engine/lib/deliver.mts';
+import { maskCommand } from '../../../modules/rule-engine/api/lib/mask.mts';
+import { readTarget } from '../../../modules/execution/src/conductor-guards/lib/selector.mts';
+import type { Rule } from '../../../modules/rule-engine/src/rule-engine/lib/rules.types.mts';
 
 const GATES = [new RegExp(GATE_SOURCE)];
 const CONTINUED = 'the command continues on the next line; write gh pr ready/merge on one line';

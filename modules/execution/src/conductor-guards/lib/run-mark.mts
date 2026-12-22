@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkoutRoot, readLayout, StopError } from '../../../api/lib/git-layout.mts';
+import { checkoutRoot, readLayout, StopError } from '../../../../rule-engine/api/lib/git-layout.mts';
 import type { Handoff, MarkFile, MarkId, MarkRead, RunMark, RunOwner } from './run-mark.types.mts';
 
 export const RUN_MARK = ['agent-harness', 'conductor-run.json'];

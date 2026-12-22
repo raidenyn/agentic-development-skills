@@ -1,14 +1,14 @@
 // The `conductor-guards` plug-in: the foreground check and the owner claim of a conductor run, the stop
 // that holds an open phase until the run mark records its hand-off, and the `head-review` proof.
-import { CONDUCTOR_PHASE_OPEN, foregroundDeny } from '../lib/foreground.mts';
-import { HEAD_REVIEW } from '../lib/head-review.mts';
-import { headReviewProof, proofRunner, TIMED_OUT_TEXT } from '../lib/head-review-proof.mts';
-import { ownedElsewhere, ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from '../lib/run-mark.mts';
-import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
-import type { Clock } from '../../../api/lib/clock.types.mts';
-import type { Runner } from '../lib/head-review.types.mts';
-import type { PluginContext, RulePlugin, Stop } from '../../../api/lib/plugin.types.mts';
-import type { RunMark, RunOwner } from '../lib/run-mark.types.mts';
+import { CONDUCTOR_PHASE_OPEN, foregroundDeny } from './lib/foreground.mts';
+import { HEAD_REVIEW } from './lib/head-review.mts';
+import { headReviewProof, proofRunner, TIMED_OUT_TEXT } from './lib/head-review-proof.mts';
+import { ownedElsewhere, ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from './lib/run-mark.mts';
+import type { EventPayload } from '../../../hook-runtime/api/lib/handler.types.mts';
+import type { Clock } from '../../../rule-engine/api/lib/clock.types.mts';
+import type { Runner } from './lib/head-review.types.mts';
+import type { PluginContext, RulePlugin, Stop } from '../../../rule-engine/api/lib/plugin.types.mts';
+import type { RunMark, RunOwner } from './lib/run-mark.types.mts';
 
 /** The conductor phase line: the reminder that a run phase is open, counted against the stop cap. */
 export const CONDUCTOR_LINE = (launchKey: string, phase: string): string =>

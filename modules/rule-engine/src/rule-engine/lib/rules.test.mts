@@ -228,8 +228,8 @@ test('invalid exempt regex', () => {
 test('no key unsupported', () => {
   const parsed = parseRule(
     'a.md',
-    rule('pointer: "p"\nstops: ["superspec-finalize-pending"]\ngates: ["x"]\nrequires: ["verify-pass"]\nexempt: ["y"]'),
-    { stops: ['superspec-finalize-pending'] },
+    rule('pointer: "p"\nstops: ["second-open"]\ngates: ["x"]\nrequires: ["verify-pass"]\nexempt: ["y"]'),
+    { stops: ['second-open'] },
   );
   assert.deepEqual(parsed.requires, ['verify-pass']);
   assert.deepEqual(
@@ -237,37 +237,30 @@ test('no key unsupported', () => {
     ['y'],
   );
   assert.equal(parsed.exempt[0].regex.flags, 'u');
-  assert.deepEqual(parsed.stops, ['superspec-finalize-pending']);
+  assert.deepEqual(parsed.stops, ['second-open']);
 });
 
 test('stops switched on: a known predicate the config switches on loads into the rule', () => {
-  const parsed = parseRule('a.md', rule('pointer: "p"\nstops: ["superspec-finalize-pending"]'), {
-    stops: ['superspec-finalize-pending'],
+  const parsed = parseRule('a.md', rule('pointer: "p"\nstops: ["second-open"]'), {
+    stops: ['second-open'],
   });
-  assert.deepEqual(parsed.stops, ['superspec-finalize-pending']);
+  assert.deepEqual(parsed.stops, ['second-open']);
 });
 
 test('a stop-only rule loads and is valid without skills, commands or gates', () => {
-  const parsed = parseRule('a.md', rule('pointer: "p"\nstops: ["superspec-finalize-pending"]'), {
-    stops: ['superspec-finalize-pending'],
+  const parsed = parseRule('a.md', rule('pointer: "p"\nstops: ["second-open"]'), {
+    stops: ['second-open'],
   });
-  assert.deepEqual(parsed.stops, ['superspec-finalize-pending']);
+  assert.deepEqual(parsed.stops, ['second-open']);
   assert.deepEqual(parsed.skills, []);
   assert.deepEqual(parsed.commands, []);
   assert.deepEqual(parsed.gates, []);
 });
 
 test('stops not switched on: the error names the predicate and shows the config that switches it on', () => {
-  const message = errorFor('pointer: "p"\nstops: ["superspec-finalize-pending"]');
-  assert.match(message, /superspec-finalize-pending/);
-  assert.ok(message.includes('"rule-engine": {"stops": ["superspec-finalize-pending"]}'), message);
-});
-
-test('a conductor predicate the config does not switch on is known and shows its switch', () => {
-  const message = errorOf(rule('pointer: "p"\nstops: ["conductor-phase-open"]'), {
-    stops: ['superspec-finalize-pending'],
-  });
-  assert.ok(message.includes('"rule-engine": {"stops": ["conductor-phase-open"]}'), message);
+  const message = errorFor('pointer: "p"\nstops: ["second-open"]');
+  assert.match(message, /second-open/);
+  assert.ok(message.includes('"rule-engine": {"stops": ["second-open"]}'), message);
 });
 
 test('a stop the settings do not switch on is named', () => {
@@ -310,26 +303,6 @@ test('an invalid regex names its key', () => {
   assert.match(message, /commands/);
   assert.match(message, /invalid regex/);
   assert.match(errorFor('pointer: "p"\ngates: ["["]'), /gates/);
-});
-
-test("veles's commit-types gates compile, stop at ; and newlines, and keep the grep false positive", () => {
-  const parsed = parseRule(
-    'commit.md',
-    rule(String.raw`pointer: "p"
-gates: ["\\bgit\\b[^;&|\\n]*?\\scommit\\b", "\\bgh\\s+pr\\s+(create|edit)\\b"]`),
-  );
-  assert.deepEqual(
-    parsed.gates.map((gate) => gate.source),
-    [String.raw`\bgit\b[^;&|\n]*?\scommit\b`, String.raw`\bgh\s+pr\s+(create|edit)\b`],
-  );
-  const [commit, pullRequest] = parsed.gates;
-  assert.equal(commit.regex.test('git -C x commit -m y'), true);
-  assert.equal(commit.regex.test('echo git; commit'), false);
-  assert.equal(commit.regex.test('git log\nsay commit'), false, 'the separator class stops at a newline');
-  assert.equal(commit.regex.test('git log --grep commit'), true, 'a known veles false positive, kept on purpose');
-  assert.equal(pullRequest.regex.test('gh pr create --title x'), true);
-  assert.equal(pullRequest.regex.test('gh pr edit 5 --body y'), true);
-  assert.equal(pullRequest.regex.test('gh pr list'), false);
 });
 
 test('loadRules returns valid rules next to the errors of invalid ones, in file-name order', async () => {
@@ -517,18 +490,15 @@ test('a repository rule keeps the name and hash it had before shipped rules', as
 });
 
 test('a shipped rule naming a predicate that is not switched on is an error at its installed path', async () => {
-  const stopRule = rule('pointer: "Run"\nstops: ["conductor-phase-open"]', 'Hand off.\n');
+  const stopRule = rule('pointer: "Run"\nstops: ["first-open"]', 'Hand off.\n');
   const r = await shippedRepo({ [`${TOOL}/${SHIPPED_DIR}/run.md`]: stopRule });
   try {
     const off = loadRules(r.dir, shippedOptions(r.dir, ['run']));
     assert.deepEqual(off.rules, []);
     assert.equal(off.errors.length, 1);
     assert.equal(off.errors[0].path, `${INSTALLED}/run.md`);
-    assert.ok(
-      off.errors[0].message.includes('"rule-engine": {"stops": ["conductor-phase-open"]}'),
-      off.errors[0].message,
-    );
-    const on = loadRules(r.dir, shippedOptions(r.dir, ['run'], ['conductor-phase-open']));
+    assert.ok(off.errors[0].message.includes('"rule-engine": {"stops": ["first-open"]}'), off.errors[0].message);
+    const on = loadRules(r.dir, shippedOptions(r.dir, ['run'], ['first-open']));
     assert.deepEqual(on.errors, []);
     assert.deepEqual(
       on.rules.map((item) => item.name),

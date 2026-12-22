@@ -16,7 +16,7 @@ import { createRuleEngineHandler } from '../../../modules/rule-engine/src/rule-e
 import { PLUGINS } from './plugin-set.mts';
 import { blockText, CONTEXT_CAP } from '../../../modules/rule-engine/src/rule-engine/lib/deliver.mts';
 import { STOP_LINE } from '../../../modules/superspec-guards/src/superspec-guards/lib/finalize.mts';
-import { FOREGROUND_DENY } from '../../../modules/rule-engine/src/rule-engine/lib/foreground.mts';
+import { FOREGROUND_DENY } from '../../../modules/execution/src/conductor-guards/lib/foreground.mts';
 import { holdLock } from '../../../modules/rule-engine/src/rule-engine/lib/ledger.mts';
 import { sessionDir, SESSION_FILE, withSession } from '../../../modules/rule-engine/src/rule-engine/lib/session.mts';
 import { StopError } from '../../../modules/rule-engine/api/lib/git-layout.mts';

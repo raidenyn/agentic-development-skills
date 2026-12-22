@@ -26,6 +26,9 @@
     "conductor-guards": {
       "skill": "harness-setup",
       "copy": [
+        "rule-engine/api/lib/git-layout.mts",
+        "rule-engine/api/lib/mask.mts",
+        "superspec-guards/api/lib/child-tool.mts",
         "rule-engine/api/lib/plugin-cli.mts",
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",

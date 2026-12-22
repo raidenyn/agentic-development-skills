@@ -56,7 +56,7 @@ async function setup(plugins: PluginSet, rules: Rule[] = [], useSession?: UseSes
     signal: new AbortController().signal,
     stateDir: `${r.dir}/.state/main`,
     // The settings reader knows only these two names until it takes the known stops from the plug-ins.
-    config: { stops: ['conductor-phase-open', 'superspec-finalize-pending'] },
+    config: { stops: ['first-open', 'second-open'] },
     lock: undefined,
     proof: async (name: string) => {
       asked.push(name);
@@ -139,8 +139,8 @@ test("a plug-in's proof is called once for two rules, with their segments, and n
 const stopPlugin = (name: string, key = 'k'): RulePlugin => ({
   stops: { [name]: { peek: () => true, next: (_c, _p, _s, seen) => (seen.has(key) ? null : { key, line: name }) } },
 });
-const ONE = 'conductor-phase-open';
-const TWO = 'superspec-finalize-pending';
+const ONE = 'first-open';
+const TWO = 'second-open';
 const stopRules = [ONE, TWO].map((name) => rule({ name: `${name}.md`, stops: [name], body: `${name} body` }));
 const turnEnd = { type: 'turn.end', background: 0 };
 

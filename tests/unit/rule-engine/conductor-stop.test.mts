@@ -14,7 +14,7 @@ import { fakeRepo, tempDir } from '../../support/temp.mts';
 
 import { createRuleEngineHandler } from '../../../modules/rule-engine/src/rule-engine/handler.mts';
 import { PLUGINS } from './plugin-set.mts';
-import { CONDUCTOR_LINE } from '../../../modules/rule-engine/src/rule-engine/plugins/conductor-guards.mts';
+import { CONDUCTOR_LINE } from '../../../modules/execution/src/conductor-guards/plugin.mts';
 import { holdLock } from '../../../modules/rule-engine/src/rule-engine/lib/ledger.mts';
 import { sessionDir, SESSION_FILE } from '../../../modules/rule-engine/src/rule-engine/lib/session.mts';
 import { StopError } from '../../../modules/rule-engine/api/lib/git-layout.mts';

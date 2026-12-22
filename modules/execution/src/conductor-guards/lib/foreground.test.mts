@@ -178,6 +178,6 @@ test('passes on a damaged mark', async () => {
 test('deny text', () => {
   assert.equal(
     FOREGROUND_DENY,
-    'rule-engine: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.',
+    'conductor-guards: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.',
   );
 });

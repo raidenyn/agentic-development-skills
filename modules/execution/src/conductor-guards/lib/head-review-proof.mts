@@ -4,9 +4,9 @@
 // never starts a process itself.
 import { checkHeadReview, HEAD_REVIEW, RECOVERY_NO_PR } from './head-review.mts';
 import { readTarget } from './selector.mts';
-import type { Clock } from '../../../api/lib/clock.types.mts';
+import type { Clock } from '../../../../rule-engine/api/lib/clock.types.mts';
 import type { RunResult, Runner, SpawnContext } from './head-review.types.mts';
-import type { GatedSegment } from '../../../api/lib/plugin.types.mts';
+import type { GatedSegment } from '../../../../rule-engine/api/lib/plugin.types.mts';
 import type { TargetRead } from './selector.types.mts';
 
 const MAX_BYTES = 1048576;
