@@ -55,6 +55,8 @@ Source: criteria
 ## Decided without you
 
 - Reviewer: claudeAgent/claude-opus-5-5#medium for planning reviews (conductor instruction: "Use claudeAgent/claude-opus-5-5#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (conductor instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply reviews: the whole-branch review ran as a T3 delegate on the review model, 2 rounds, clean (0 critical, 0 high); its 3 high findings and their fix are recorded in the executor's ledger, and its low findings are deferred.
 - Review mode: per-artifact, by criteria (Reversible and Downstream cost fail).
 - Planning reviews: proposal 3 rounds, clean; design 3 rounds, clean; their low findings are fixed. Specs 3 rounds, clean; its high findings also changed D2, D4, D5, D6 and D7 of the design; low findings fixed. Tasks 2 rounds, clean; low findings fixed. Plan 2 rounds, clean; low findings fixed. From the specs on, the reviews ran as T3 delegates on the review model, since the session's own agent tool cannot name that version.
 - Only the six `agent-harness-*` skills are split. `project-conductor` (board onboarding is its day-to-day job) and `skill-authoring` (its tool is the everyday validator) keep their tools and text; `superspec-setup` is already an onboarding skill.
