@@ -1,5 +1,7 @@
 // The patch paths an OpenCode `patch` call names before it runs.
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { toToolEvent } from './opencode-event.mts';
 
@@ -34,6 +36,15 @@ test('a patch path is relative to the session folder', () => {
   assert.deepEqual(update('../y.ts'), ['y.ts']);
   assert.deepEqual(update('/repo/z.ts'), ['z.ts']);
   assert.deepEqual(update('/elsewhere/q.ts'), []);
+});
+
+test('a ~/ path names a file in the home folder, as OpenCode reads it', () => {
+  const root = join(homedir(), 'repo');
+  const files = (tool: string, input: Record<string, unknown>) =>
+    toToolEvent('tool.before', { tool, id: 'c1', input }, root, 'sub', join(root, 'sub')).files;
+  assert.deepEqual(files('edit', { path: '~/repo/a.ts' }), ['a.ts']);
+  assert.deepEqual(files('patch', { patchText: patch('*** Delete File: ~/repo/b.ts') }), ['b.ts']);
+  assert.deepEqual(files('write', { path: '~/elsewhere.ts' }), []);
 });
 
 test('header text in file content is no path', () => {

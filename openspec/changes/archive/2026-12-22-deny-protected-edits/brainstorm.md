@@ -66,6 +66,7 @@ Batched review: 1 rounds, clean
 - The issue says an OpenCode `patch` cannot be denied by path. Its input holds the paths, so the runtime now reads them.
 - `hooked-rules` still accepts hook-runtime 0.8.0. With a runtime older than 0.11.0 only the OpenCode `patch` case stays open, which the skill documents.
 - To stay under the 60-line cap, the paragraph about agent hooks in `AGENTS.md` becomes the last item of the list above it. Its text does not change.
+- Head review: two low findings fixed, the OpenCode `~/` path that passed the gate and the skill's sentence on patterns. The other low findings stay.
 
 ## Questions to the owner
 

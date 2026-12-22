@@ -182,8 +182,8 @@ its config has not changed since. An unknown name fails as `proof <name> is not 
 
 `protects` lists files and folders, relative to the repository root with forward slashes. A path covers
 what it names and everything below it, with or without a trailing `/`; `protects: ["dist/"]` covers
-`dist/a.js` and not `dist-notes/a.md`. Patterns are errors, as are an empty or absolute path, an empty,
-`.` or `..` segment, and `\` or `*`.
+`dist/a.js` and not `dist-notes/a.md`. An empty or absolute path, an empty, `.` or `..` segment, and `\`
+or `*` are errors. There are no patterns: any other character, such as `?` or `{`, is read literally.
 
 An `edit` call that touches a covered path is denied with the rule's text and the files it names, every
 time, whatever was delivered before; the gate keeps no state. It does not see:

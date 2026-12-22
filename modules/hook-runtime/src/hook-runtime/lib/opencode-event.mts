@@ -1,5 +1,6 @@
 // Pure OpenCode adapter helpers: the identifier/event constants, the deadline rule, and the tool
 // input to normalized tool event mapping. Everything here is a plain function of its arguments.
+import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { skillFromPath } from './skill-path.mts';
 import { CLEANUP_MS, DEFAULT_DEADLINE_MS } from './runtime.mts';
@@ -79,14 +80,19 @@ function patchPaths(patchText: unknown): string[] {
   return paths;
 }
 
+// OpenCode's file tools read a leading `~` as the home folder.
+const fromHome = (p: string): string => (p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p);
+
 // A native relative path, including a path from a patch's text, is relative to the session folder;
 // patch metadata (`fromMetadata`) and absolute paths keep resolving against the repo root. An empty
 // path is not a path, and a known folder outside the checkout (a worktree-only instance) makes the
 // resolved path outside it, never repo-local.
 function inFolder(fromMetadata: boolean, p: unknown, subPrefix: string, base: string, repoRoot: string): unknown {
-  if (fromMetadata || !isId(p) || isAbsolute(p)) return p;
-  if (subPrefix) return join(subPrefix, p);
-  return base === repoRoot ? p : resolve(base, p);
+  if (fromMetadata || !isId(p)) return p;
+  const path = fromHome(p);
+  if (isAbsolute(path)) return path;
+  if (subPrefix) return join(subPrefix, path);
+  return base === repoRoot ? path : resolve(base, path);
 }
 
 const metadataPaths = (input: HostObject): unknown[] => {
