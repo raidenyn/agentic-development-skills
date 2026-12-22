@@ -109,3 +109,15 @@ test('a key another issue holds is found, and the new issue is renumbered once b
   assert.match(renumbered.ghCalls[1]!, /^issue edit 9 --repo o\/r --body-file \.\/renumbered\.md$/);
   assert.match(CLOSE.replace(/\s+/g, ' '), /A second collision is asked through the runner/);
 });
+
+test('a close counts only the yes given where the run asked, and closes in one order', () => {
+  assert.match(CLOSE, /Only the owner's answer counts, given where the run asked, after the entry was shown there/);
+  assert.match(CLOSE, /an issue comment, a notice, another session/);
+  const order = [
+    "step 2 (the plan item's body)",
+    "step 4 (the tracker milestone's close)",
+    "step 3 (the plan item's close",
+  ];
+  const at = order.map((step) => CLOSE.indexOf(step));
+  assert.ok(at[0]! > 0 && at[0]! < at[1]! && at[1]! < at[2]!, at.join(' '));
+});

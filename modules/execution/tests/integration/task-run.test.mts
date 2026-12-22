@@ -212,19 +212,45 @@ test('an archived change is resumed where it is', async () => {
   assert.match(text, /entrypoints\/ship-resume\.md/);
 });
 
-test('an item run keeps its questions beside the plan and ends with item-closed', async () => {
-  for (const name of ['item-run.md', 'close-run.md', 'outline-run.md']) {
-    const text = await read(REFS, name);
-    assert.match(text, /`item-closed`/, name);
-    assert.doesNotMatch(text, /posts no question|label/, name);
-  }
-  assert.match(await read(REFS, 'item-run.md'), /`conductor-questions\.md` beside the milestone's `00-plan\.md`/);
+test('the skill has one reference for every item run', async () => {
+  assert.deepEqual((await readdir(REFS)).sort(), [
+    'ask-owner-github.md',
+    'care-github.md',
+    'follow-up-github.md',
+    'item-run.md',
+    'run-mark.md',
+  ]);
+  assert.match(await section('Item runs'), /An item instruction follows \[item-run\.md\]\(references\/item-run\.md\)/);
 });
 
-test('Yes on the issue: a close counts only the yes given in the thread', async () => {
-  const text = await read(REFS, 'close-run.md');
-  assert.match(text, /Only an answer in this thread counts, given after the entry was shown here/);
-  assert.match(text, /an issue comment, a notice, another thread/);
-  assertOrder(text, "step 2 (the plan item's body)", "step 4 (the tracker milestone's close)");
-  assertOrder(text, "step 4 (the tracker milestone's close)", "step 3 (the plan item's close as completed, last)");
+test('an item run checks before it marks, and ends with item-closed', async () => {
+  const text = await read(REFS, 'item-run.md');
+  assertOrder(text, 'git branch --show-current', '**Skills.**');
+  assertOrder(text, '**Skills.**', 'Write the run mark');
+  assertOrder(text, 'Write the run mark', 'git merge --ff-only');
+  assertOrder(text, 'git merge --ff-only', '**Run the skill.**');
+  assertOrder(text, '**Run the skill.**', 'gh issue view <issue> --json state,stateReason');
+  assertOrder(text, 'gh issue view <issue> --json state,stateReason', '`item-closed`');
+  assert.match(text, /behind a plugin prefix/);
+  assert.match(text, /every skill (of|on) its `Needs:` line/);
+  assert.match(text, /an old copy without the section, is a plain stop before the mark that names the skill/);
+  assert.match(text, /Make no commit, no push and no pull request/);
+  assert.match(text, /Before the first tracker write/);
+});
+
+test('an item run states whose text it trusts, without a link into another skill', async () => {
+  const text = await read(REFS, 'item-run.md');
+  assert.match(text, /`gh api user --jq \.login`/);
+  assert.match(text, /the owner of the item's repository/);
+  assert.match(text, /every editor of its body/);
+  assert.match(text, /the edit history is complete/);
+  assert.match(text, /asked about and is never used as written/);
+  for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+    assert.doesNotMatch(target!, /^\.\.\/\.\./, target);
+  }
+});
+
+test('an approval is given only in this thread', async () => {
+  const text = await read(REFS, 'item-run.md');
+  assert.match(text, /An approval the section asks for is given only by the owner's own answer in this thread/);
 });

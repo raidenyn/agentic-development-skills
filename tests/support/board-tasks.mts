@@ -121,6 +121,8 @@ export function planningProblems(contract: BoardContract, read: Read): string[] 
 }
 
 const CONDUCTOR = 'modules/execution/src/conductor/lib';
+const ITEM_RUN = 'modules/execution/skills/task-run/references/item-run.md';
+const ITEM_TEMPLATE = 'modules/execution/skills/project-conductor/templates/item.md';
 
 /** A regular expression of the contract as a source file writes it, with its slashes escaped. */
 const literal = (source: string): string => `/${source.replaceAll('/', '\\/')}/`;
@@ -132,6 +134,15 @@ function written(contract: BoardContract): [string, string[]][] {
     ['run-kind.mts', [literal(contract.planMarker), literal(contract.runLine)]],
     ['ready.mts', ["'Backlog'", "'Ready'", ...contract.startConditions.none.map((word) => `'${word}'`)]],
     ['board.mts', ["'Ready'", "'In progress'"]],
+  ];
+}
+
+/** The words of the contract a runner tells an item run in: each file with what it must hold. */
+function told(contract: BoardContract): [string, string[]][] {
+  const { heading, phrase } = contract.unattended;
+  return [
+    [ITEM_RUN, [heading, phrase, contract.questionRecord]],
+    [ITEM_TEMPLATE, [heading.replace(/^#+ /, ''), phrase]],
   ];
 }
 
@@ -150,6 +161,9 @@ export function runnerProblems(
     ...wrong.map((example) => `runner: ${CONDUCTOR}/run-kind.mts: ${example.name}`),
     ...written(contract).flatMap(([file, values]) =>
       missing(read(`${CONDUCTOR}/${file}`), values).map((value) => `runner: ${CONDUCTOR}/${file}: ${value}`),
+    ),
+    ...told(contract).flatMap(([file, values]) =>
+      missing(read(file), values).map((value) => `runner: ${file}: ${value}`),
     ),
   ];
 }
