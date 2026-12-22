@@ -107,6 +107,7 @@ Batched review: 5 rounds, owner cleared
 - Apply, whole-branch review: 2 rounds, reviewer opus at medium effort, clean at round 2 (round 1: 0 critical, 0 high, 5 low, all fixed).
 - Apply, deferred low findings, none blocking: the tolerant build still throws on an output collision (the planner catches it); two release tags on one commit print "nothing to publish"; the pin leaves empty folders after a deleted path.
 - Head review of the open pull request, first round: reviewer claude-opus-5-6 at medium effort, 0 critical, 0 high, 2 low, both fixed: the ref check did nothing when it was started through a symlinked folder, and three spec purposes described the state before this change.
+- Head review of the open pull request, second round: same reviewer, 0 critical, 0 high, 2 low, both fixed: the build had the same symlink fault as the ref check, and the release purpose claimed that nothing else is published although semantic-release writes its notes ref.
 - Tests are not moved: the tests left under `tests/` are cross-module by the existing rule in `node-test-suites`.
 - `scripts/harness-contract.mts` and `scripts/project-ready.mts` stay in `scripts/`: both are repository checks owned by the repo group.
 - The onboarding and day-to-day skill split, marketplace grouping, the Superspec guards' code and the known crossings are left to a later change.
