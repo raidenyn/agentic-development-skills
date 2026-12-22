@@ -5,7 +5,6 @@
 // Usage: node check-refs.mts <marketplace.json> [--remote origin]
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 
 /** The distinct refs the plugins of a marketplace pin that are not among the remote tag names. */
 export function missingRefs(marketplace: unknown, remoteRefs: readonly string[]): string[] {
@@ -70,7 +69,7 @@ export function checkRefs(argv: string[], deps: Deps = {}): Outcome {
   return { code: missing.length === 0 ? 0 : 1, messages: missing.map((ref) => `ref ${ref} is not on the remote`) };
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   const { code, messages } = checkRefs(process.argv.slice(2));
   for (const message of messages) console.error(message);
   process.exitCode = code;

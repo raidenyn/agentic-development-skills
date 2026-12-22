@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import type { ExecFileOptions } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -253,4 +253,10 @@ test('the ref checker copied out of main runs in a checkout of an old release', 
   const bad = await exec('node', [checker, absent], { cwd: clone, env });
   assert.equal(bad.code, 1, bad.stderr);
   assert.match(bad.stderr, /ref dist-v9\.9\.9 is not on the remote/);
+
+  // A temporary folder can be a symlink (macOS /tmp); the check must still run and not pass silently.
+  const linked = path.join(directory, 'linked');
+  await symlink(directory, linked);
+  const throughLink = await exec('node', [path.join(linked, 'check-refs.mts'), absent], { cwd: clone, env });
+  assert.equal(throughLink.code, 1, 'the check runs through a symlinked folder');
 });
