@@ -1,0 +1,103 @@
+// The setup skill's content test (design D3): the description an agent loads, the six references and
+// their sections, the install order, the commands each reference runs and the untrusted-checkout
+// warning. It reads the checked-in files, so a renamed section, a lost link or an install that would
+// need another tool fails here.
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const SKILL_DIR = join(import.meta.dirname, '..', '..', 'skills', 'harness-setup');
+const TEXT = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8');
+const FRONTMATTER = /^---\n([\s\S]*?)\n---\n/.exec(TEXT)?.[1] ?? '';
+const TOOLS = ['hook-runtime', 'verify-gate', 'hooked-rules', 'commits', 'instruction-files'];
+
+const read = (name: string): string => readFileSync(join(SKILL_DIR, 'references', `${name}.md`), 'utf8');
+
+function hasHeading(text: string, title: string): boolean {
+  return text.split('\n').includes(`## ${title}`);
+}
+
+function section(text: string, title: string): string {
+  const start = text.split('\n').indexOf(`## ${title}`);
+  assert.ok(start >= 0, `missing the "## ${title}" section`);
+  const rest = text.split('\n').slice(start + 1);
+  const end = rest.findIndex((line) => line.startsWith('## '));
+  return rest.slice(0, end < 0 ? undefined : end).join('\n');
+}
+
+function linkTargets(text: string): string[] {
+  return [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]!);
+}
+
+test('the description starts with Use when and names the six modules', () => {
+  assert.match(FRONTMATTER, /^description: "?Use when /m, 'the description does not start with "Use when"');
+  for (const name of ['hook runtime', 'verify gate', 'hooked rules', 'commits', 'instruction-file', 'telemetry']) {
+    assert.ok(FRONTMATTER.includes(name), `the description does not name ${name}`);
+  }
+});
+
+test('SKILL.md links the six references', () => {
+  const targets = linkTargets(TEXT);
+  for (const name of [...TOOLS, 'telemetry']) {
+    assert.ok(targets.includes(`references/${name}.md`), `SKILL.md does not link references/${name}.md`);
+  }
+});
+
+test('the five tool references have Onboard, Update and Remove', () => {
+  for (const name of TOOLS) {
+    const text = read(name);
+    for (const title of ['Onboard', 'Update', 'Remove']) {
+      assert.ok(hasHeading(text, title), `${name}.md is missing the "## ${title}" section`);
+    }
+  }
+  const telemetry = read('telemetry');
+  assert.ok(hasHeading(telemetry, 'Onboard'), 'telemetry.md is missing the "## Onboard" section');
+  for (const title of ['Update', 'Remove']) {
+    assert.ok(!hasHeading(telemetry, title), `telemetry.md has a "## ${title}" section but no tool`);
+  }
+});
+
+test('each tool reference runs the tool from this skill and names the day-to-day skill', () => {
+  for (const name of TOOLS) {
+    const text = read(name);
+    assert.ok(text.includes(`<skill>/assets/${name}/cli.mjs install`), `${name}.md does not install from <skill>`);
+    assert.ok(text.includes(`<skill>/assets/${name}/cli.mjs update`), `${name}.md does not update from <skill>`);
+    assert.ok(text.includes(`agent-harness-${name}`), `${name}.md does not name agent-harness-${name}`);
+  }
+});
+
+test('no file links into another skill', () => {
+  assert.deepEqual(
+    linkTargets(TEXT).filter((target) => target.startsWith('../')),
+    [],
+    'SKILL.md links outside its own folder',
+  );
+  for (const file of readdirSync(join(SKILL_DIR, 'references'))) {
+    assert.deepEqual(
+      linkTargets(read(file.replace(/\.md$/, ''))).filter((target) => target.startsWith('../../')),
+      [],
+      `${file} links into another skill`,
+    );
+  }
+});
+
+test('SKILL.md gives the order and the exceptions', () => {
+  const order = section(TEXT, 'Install order');
+  const index = (name: string): number => {
+    const at = order.indexOf(name);
+    assert.ok(at >= 0, `the install order does not name ${name}`);
+    return at;
+  };
+  assert.ok(index('hook-runtime') < index('verify-gate'));
+  assert.ok(index('hook-runtime') < index('hooked-rules'));
+  assert.ok(index('hook-runtime') < index('telemetry'));
+  assert.ok(order.includes('`commits` and `instruction-files` need no other tool.'));
+});
+
+test('the skill warns about an untrusted checkout', () => {
+  const warning = TEXT.split(/\n\s*\n/).find((paragraph) => paragraph.includes('Before starting an agent in'));
+  assert.ok(warning, 'no paragraph warns before starting an agent in a clone you do not trust');
+  assert.ok(warning.includes('.agents/harness.json'), 'the warning does not name .agents/harness.json');
+  assert.ok(warning.includes('.agents/harness/'), 'the warning does not name .agents/harness/');
+});
