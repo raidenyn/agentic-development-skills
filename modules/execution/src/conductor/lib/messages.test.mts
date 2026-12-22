@@ -323,12 +323,12 @@ describe('the issue and notice templates', () => {
       repo: 'o/r',
       issue: '7',
       attempt: '2',
-      runId: 'r1',
+      thread: 'th-1',
       reason: 'question-2',
       need: 'an answer to its question',
       textQuoted: 'Which {{boardThread}}?',
     });
-    assert.ok(out.includes('Run: r1\nReason: question-2.\nNeeds: an answer to its question\n'));
+    assert.ok(out.includes('Thread: th-1\nReason: question-2.\nNeeds: an answer to its question\n'));
     assert.ok(out.includes('--- task text ---\nWhich {{boardThread}}?\n--- end of task text ---'));
   });
 });

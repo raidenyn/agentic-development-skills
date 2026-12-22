@@ -952,7 +952,7 @@ test('Important 10: a stopped recordless run is not masked by a completed or ski
   await driven(w, endedRuns(ctxFor(w, board, [read1])));
 
   assert.equal(w.sent.length, 1);
-  assert.match(w.sent[0]!.text, /Run: run-stop/);
+  assert.deepEqual(w.store.values.get('project-conductor/notice/run-stop'), ['run-stop/stopped']);
 });
 
 test('Important 15: a paused partial claim is cancelled, then the release removes the assignment and renews Ready', async () => {

@@ -182,7 +182,7 @@ export async function notify(
   const marked = await markNotice(store, runId, `${runId}/${reason}`);
   if (marked !== 'first') return marked === 'already' ? 'already' : 'failed';
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
-  const text = render(templates['board-notice'], { ...values, runId, reason });
+  const text = render(templates['board-notice'], { thread: 'none', ...values, reason });
   const sent = await deps.t3(['thread', 'send', thread, '-'], { input: text, timeoutMs: SEND_TIMEOUT_MS });
   return sent.code === 0 ? 'sent' : 'failed';
 }

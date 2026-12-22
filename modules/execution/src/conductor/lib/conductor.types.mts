@@ -2091,6 +2091,22 @@ export interface ThreadVerdict {
   detail?: string;
 }
 
+/** One notice to the board thread about an item. */
+export interface Notice {
+  board: string;
+  repo: string;
+  issue: number;
+  attempt: number;
+  /** The item's thread, or null when it has none. */
+  thread: string | null;
+  /** What is sent once: a state of the thread table, or the reason. */
+  key: string;
+  reason: string;
+  need: string;
+  /** Text of the task, shown as data. */
+  text: string;
+}
+
 export interface StateEntry {
   /** `<attempt>/<remote head>/<row>[:<need>]`. */
   state: string;
