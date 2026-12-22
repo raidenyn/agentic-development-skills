@@ -8,6 +8,6 @@ Owns the verify gate tool (`src/verify-gate/`) and the `agent-harness-verify-gat
 - Offers api: none
 - Offers contracts: none
 - Extension points: none
-- Tools: `verify-gate` (skill `agent-harness-verify-gate`)
+- Tools: `verify-gate` (skill `harness-setup`)
 - Specs: `verify-gate-triggers`, `verify-run-events`
 <!-- /modules:generated -->

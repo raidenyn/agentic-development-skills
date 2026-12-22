@@ -12,7 +12,7 @@
   "specs": ["verify-gate-triggers", "verify-run-events"],
   "tools": {
     "verify-gate": {
-      "skill": "agent-harness-verify-gate",
+      "skill": "harness-setup",
       "copy": [
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",

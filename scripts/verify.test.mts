@@ -135,9 +135,9 @@ test('edit of a unit support fixture runs nothing', () => {
 
 test('edit of a built file plans exactly the build, which writes it again', () => {
   for (const file of [
-    'dist/skills/agent-harness-verify-gate/assets/verify-gate/cli.mjs',
+    'dist/skills/harness-setup/assets/verify-gate/cli.mjs',
     // Its source has unit tests; an edit of the built copy still runs none of them.
-    'dist/skills/agent-harness-verify-gate/assets/verify-gate/lib/run.mjs',
+    'dist/skills/harness-setup/assets/verify-gate/lib/run.mjs',
   ])
     assert.deepEqual(editChecks(file), [['node', 'scripts/build.mts']], file);
 });

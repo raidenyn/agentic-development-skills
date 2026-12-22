@@ -583,20 +583,21 @@ test('build-pages publishes the harness assets from the real repo', async (t) =>
   const files = new Map<string, string[]>(
     index.skills.map((entry: any): [string, string[]] => [entry.name, entry.files]),
   );
-  for (const skill of [
-    'agent-harness-commits',
-    'agent-harness-hook-runtime',
-    'agent-harness-hooked-rules',
-    'agent-harness-instruction-files',
-    'agent-harness-verify-gate',
-    'project-conductor',
-  ]) {
+  for (const skill of ['harness-setup', 'project-conductor']) {
     const assets = relativeFiles(join(ROOT, 'dist', 'skills', skill, 'assets')).map((rel) => `assets/${rel}`);
     assert.ok(assets.length > 0, skill);
     for (const rel of assets) {
       assert.ok(files.get(skill)?.includes(rel), `${skill}: ${rel} is missing from the catalog`);
       assert.ok(statSync(join(out, 'opencode', skill, rel)).isFile(), `${skill}: ${rel} was not copied`);
     }
+  }
+  for (const [skill, listed] of files) {
+    if (!skill.startsWith('agent-harness-')) continue;
+    assert.deepEqual(
+      listed.filter((rel) => rel.startsWith('assets/')),
+      [],
+      `${skill} is a day-to-day skill and lists no assets`,
+    );
   }
   assertStampedCatalog(join(out, 'opencode'), version);
 });

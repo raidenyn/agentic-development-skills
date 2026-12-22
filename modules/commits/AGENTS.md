@@ -9,6 +9,6 @@ Its `rules/` ships the Conventional Commits rule that hooked-rules delivers befo
 - Offers api: none
 - Offers contracts: none
 - Extension points: none
-- Tools: `commits` (skill `agent-harness-commits`)
+- Tools: `commits` (skill `harness-setup`)
 - Specs: `commit-validation`
 <!-- /modules:generated -->
