@@ -1,7 +1,7 @@
 ## 1. Runner contracts
 
 - [x] 1.1 Validate both config forms and dependency graphs; prove legacy defaults and hashes remain stable. (evidence: levels.test.mts, unit suite, typecheck and lint at 5fb0ef30)
-- [ ] 1.2 Capture Git inputs and implement atomic per-command baselines; prove pending paths, retries, resets and worktree isolation.
+- [x] 1.2 Capture Git inputs and implement atomic per-command baselines; prove pending paths, retries, resets and worktree isolation. (evidence: baselines.test.mts, tier-tree.test.mts, unit suite, typecheck and lint at be95bf8b)
 - [ ] 1.3 Schedule concurrent checks with dependencies, isolated files and bounded cleanup; prove ordering and deadlines.
 
 ## 2. Entry points and evidence

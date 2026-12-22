@@ -73,6 +73,7 @@ export const BLOCK_CAP = 3; // per failure key and session, whatever maxBlocks s
 export const SESSION_BLOCKS = 10; // backstop per session
 export const POLL_MS = 250;
 export const PROOF_WAIT_MS = 2000;
+const KILL_AFTER_MS = 5000;
 export const MANUAL = 'Run node .agents/harness/verify-gate/cli.mjs run by hand.';
 export const CONTENDED = 'verify: verification already running; nothing was checked.';
 export const PROOF = Object.freeze({
@@ -222,12 +223,25 @@ export function localSpawn(
     };
     child.stdout!.on('data', keep('stdout'));
     child.stderr!.on('data', keep('stderr'));
-    const pgid = child.pid as number;
+    const pgid = child.pid; // undefined when the program could not start
     let timedOut = false;
-    const term = () => {
+    let killTimer: unknown;
+    const signalGroup = (sig: NodeJS.Signals) => {
+      if (!pgid) return;
       try {
-        process.kill(-pgid, 'SIGTERM');
+        process.kill(-pgid, sig);
       } catch {}
+    };
+    // `close` waits for every holder of the output, so after SIGKILL the streams are dropped: a helper
+    // that left the group cannot keep the run waiting.
+    const kill = () => {
+      signalGroup('SIGKILL');
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
+    const term = () => {
+      signalGroup('SIGTERM');
+      if (pgid) killTimer ??= clock.setTimer(kill, KILL_AFTER_MS);
     };
     const timer =
       timeoutMs! > 0
@@ -242,6 +256,7 @@ export function localSpawn(
     const finish = () => {
       done = true;
       clock.clearTimer(timer);
+      if (killTimer !== undefined) clock.clearTimer(killTimer);
       signal?.removeEventListener('abort', term);
     };
     child.on('error', (err) => {
@@ -466,7 +481,7 @@ export function emptyPhaseFile(path: string | undefined): string | undefined {
 }
 
 // The run's phase lines, then the file goes; never throws.
-function takePhases(path: string | undefined): string | undefined {
+export function takePhases(path: string | undefined): string | undefined {
   if (!path) return undefined;
   const text = readPhases(path);
   try {
