@@ -108,6 +108,12 @@ export interface FieldIds {
 /** The kind of item run a claim belongs to: a planning item, a close run or an outline run. */
 export type ItemKind = 'planning' | 'close' | 'outline';
 
+/** An item run and the skill its item names. */
+export interface ItemRun {
+  kind: ItemKind;
+  skill: string;
+}
+
 /** How an item is run: an ordinary task, or one of the item runs. */
 export type RunKind = 'task' | ItemKind;
 
@@ -151,6 +157,8 @@ export interface ClaimFacts {
   project: string;
   /** The kind of item run, absent for a task. */
   item?: ItemKind;
+  /** The skill the item names, set exactly when `item` is. */
+  skill?: string;
   /** The board's field and option ids. */
   fields: FieldIds;
   /** What the issue body looked like at claim time. */
@@ -386,6 +394,8 @@ export type RestartPlan =
       itemId: string;
       issueId: string;
       kind: ItemKind | null;
+      /** The skill the item names; null for a task. */
+      skill: string | null;
       facts: PullFacts;
       /** What "Run thread" holds; null when it is empty. */
       old: string | null;

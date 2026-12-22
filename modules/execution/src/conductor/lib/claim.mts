@@ -20,6 +20,7 @@ import { leftBranchReason, localBranch } from './launch.mts';
 import { resolveCell } from './models.mts';
 import { countInProgress } from './ready.mts';
 import { branchName, launchKey } from './run-key.mts';
+import { runLine } from './run-kind.mts';
 import { environmentId } from './server.mts';
 import { gapMessage, maxParallelOf, namesServer, parseSettings } from './settings.mts';
 import {
@@ -174,6 +175,11 @@ function checkTrust(r: LookBase): string | null {
   return trustReason(itemOf(r)!, r.agent);
 }
 
+function checkRunLine(r: LookBase): string | null {
+  const item = itemOf(r)!;
+  return itemKind(item) !== null && runLine(item.content.body) === null ? 'no run line on the second line' : null;
+}
+
 function checkRepository(r: LookBase, input: LookInput): string | null {
   if ('unreadable' in r.repo) return `repository unreadable: ${input.repo}`;
   if (r.repo.nameWithOwner !== input.repo)
@@ -198,6 +204,7 @@ const BASE_CHECKS: LookCheck[] = [
   checkOverflow,
   checkTaken,
   checkTrust,
+  checkRunLine,
   checkRepository,
   checkFields,
   checkOrigin,
@@ -250,7 +257,7 @@ function factsOf(r: LookBase, input: Pick<OrdinaryInput, 'repo' | 'issue' | 'att
     branch,
     launchKey: launchKey(input.repo, input.issue, input.attempt),
     project: input.project,
-    ...(kind === null ? {} : { item: kind }),
+    ...(kind === null ? {} : { item: kind, skill: runLine(item.content.body)! }),
     fields: r.fields as FieldIds,
     revision: { bodySha256: sha256(item.content.body), lastEditId: r.editIds[0] ?? null },
     before: snapshotOf(item, linkedNames(item)),

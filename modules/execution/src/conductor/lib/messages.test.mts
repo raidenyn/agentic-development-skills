@@ -112,6 +112,7 @@ const FIELDS = [
   'Review rounds: 5',
 ];
 const KINDS = ['planning', 'close', 'outline'] as const;
+const named = (kind: (typeof KINDS)[number]) => ({ kind, skill: 'my-skill' });
 const second = { ...base, attempt: 2 };
 const withReview = settings(REVIEW, 5);
 const target = { head: 'a'.repeat(40), change: 'add-widget', folder: 'openspec/changes/add-widget/' };
@@ -131,7 +132,7 @@ describe('switchCommand', () => {
 describe('every instruction of a task thread', () => {
   const all: [string, string][] = [
     ['start', startBrief(templates, base, plan, withReview)],
-    ...KINDS.map((kind): [string, string] => [kind, itemBrief(templates, base, plan, withReview, kind)]),
+    ...KINDS.map((kind): [string, string] => [kind, itemBrief(templates, base, plan, withReview, named(kind))]),
     ['apply', applyBrief(templates, base, impl, withReview, target)],
   ];
   for (const [name, text] of all) {
@@ -171,46 +172,40 @@ describe('the first instructions', () => {
   });
   test('Field lines match the start instruction', () => {
     for (const kind of KINDS) {
-      const out = itemBrief(templates, base, plan, withReview, kind);
+      const out = itemBrief(templates, base, plan, withReview, named(kind));
       assert.deepEqual(fieldLines(out), FIELDS, kind);
       assert.ok(!out.includes('This is attempt'), kind);
       assert.ok(!out.includes('project-conductor-switch'), kind);
     }
   });
-  test('Review sentence', () => {
-    const line = (kind: (typeof KINDS)[number], review: string | null) =>
-      firstLine(itemBrief(templates, base, plan, settings(review), kind));
-    assert.ok(line('planning', REVIEW)?.startsWith('/rfc-breakdown within /task-run: run the planning item'));
-    assert.ok(line('planning', REVIEW)?.endsWith(`confirmation of its conditions. Use ${REVIEW} for review.`));
-    assert.ok(line('planning', null)?.endsWith('confirmation of its conditions.'));
-    assert.ok(line('close', REVIEW)?.startsWith('/milestone-breakdown within /task-run: prepare the close'));
-    assert.ok(line('close', REVIEW)?.endsWith("close nothing before the owner's yes."));
-    assert.ok(line('outline', REVIEW)?.startsWith('/task-publishing within /task-run: run the outline item'));
-    assert.ok(line('outline', REVIEW)?.endsWith('an outline is never implemented.'));
+  test('Item instruction: the first line names the skill, then the review sentence', () => {
+    const line = (review: string | null) =>
+      firstLine(itemBrief(templates, base, plan, settings(review), named('planning')));
+    const start =
+      '/my-skill within /task-run: run the board item of the issue below in unattended mode, by the skill\'s "Unattended mode" section.';
+    assert.equal(line(null), start);
+    assert.equal(line(REVIEW), `${start} Use ${REVIEW} for review.`);
   });
-  test('the item runs say what they never do and where they ask', () => {
-    const text = (kind: (typeof KINDS)[number]) => itemBrief(templates, base, plan, withReview, kind);
-    for (const kind of ['planning', 'close'] as const) assert.ok(text(kind).includes('commits and pushes nothing'));
-    assert.ok(text('close').includes("Only the owner's clear yes in this thread counts."));
-    assert.ok(text('outline').includes('This run changes no code, and commits and pushes nothing.'));
-    assert.ok(text('outline').includes('ask the owner in this thread'));
+  test('Three kinds, one text', () => {
+    const texts = KINDS.map((kind) => itemBrief(templates, base, plan, withReview, named(kind)));
+    assert.equal(new Set(texts).size, 1);
+    for (const said of [
+      'commits and pushes nothing',
+      "only by the owner's own answer in this thread",
+      'item is closed',
+    ]) {
+      assert.ok(texts[0]!.includes(said), said);
+    }
   });
   test('Restarted item run', () => {
-    const text = (kind: (typeof KINDS)[number], old?: string) =>
-      itemBrief(templates, second, plan, withReview, kind, old);
+    const text = (old?: string) => itemBrief(templates, second, plan, withReview, named('close'), old);
     assert.ok(
-      text('planning', '/work/old').includes(
-        "\n\nThis is attempt 2; the tasks folder in the earlier worktree /work/old and the tracker hold the earlier attempts' work. Copy the folder from there when this worktree has none, restore it only when it is gone there too, and continue: task-publishing continues at the first step not yet true.\n\nLoad the task-run skill",
+      text('/work/old').includes(
+        '\n\nThis is attempt 2; the earlier worktree /work/old and the tracker hold the earlier attempts\' work. Continue it as the skill\'s "Unattended mode" section says.\n\nLoad the task-run skill',
       ),
     );
-    assert.ok(text('planning').includes('in the earlier worktree none and the tracker'));
-    assert.ok(
-      text('close', '/work/old').includes(
-        "Copy the folder from there when this worktree has none, and restore it only when it is gone there too. A closing entry already in the plan item's body counts as the owner's yes only as task-run says.",
-      ),
-    );
-    assert.ok(text('outline').includes("This is attempt 2; the tracker holds the earlier attempts' work."));
-    assert.ok(text('outline').includes('Attempt: 2\n'));
+    assert.ok(text().includes('the earlier worktree none and'));
+    assert.ok(text().includes('Attempt: 2\n'));
   });
 });
 

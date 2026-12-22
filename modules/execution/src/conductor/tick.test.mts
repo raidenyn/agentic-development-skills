@@ -78,6 +78,12 @@ function gapPassed(w: BoardWorld): void {
   w.store.values.delete(passKey(boardUrl(w)));
 }
 
+/** An item run's Phase with the run line its body holds. */
+const itemOver = (phase: string) => ({
+  fields: { phase: { name: phase } },
+  issue: { body: '<!-- task: o/rfc/1 -->\n<!-- run: my-skill -->' },
+});
+
 test('handTickKey names the canonical board and differs with the nonce', () => {
   const now = new Date('2026-12-14T09:30:00.000Z');
   const first = handTickKey('https://github.com/Users/Owner/Projects/001/views/1/', now, 'a');
@@ -696,8 +702,8 @@ test('a board with a task, a planning item and a plan item all Ready starts the 
   oneSlot(w);
   w.state.boards[0]!.items.push(
     readyItem(2),
-    readyItem(3, { fields: { phase: { name: 'Planning' } } }),
-    readyItem(4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } }),
+    readyItem(3, itemOver('Planning')),
+    readyItem(4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\n<!-- run: my-close -->\nPlan.' } }),
   );
   const results = await driveOne(w, { trigger: 'timer' });
   assert.ok(results[0]?.phases.includes('start'));
@@ -711,7 +717,9 @@ test('a board with a task, a planning item and a plan item all Ready starts the 
 test('Ready plan item starts on the same terms as a task', async () => {
   const w = world();
   oneSlot(w);
-  w.state.boards[0]!.items.push(readyItem(4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } }));
+  w.state.boards[0]!.items.push(
+    readyItem(4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\n<!-- run: my-close -->\nPlan.' } }),
+  );
   const results = await driveOne(w, { trigger: 'timer' });
   assert.equal(w.runs.size, 1);
   assert.match([...w.runs.values()][0]!.key, /#4 attempt 1 ready/);
@@ -724,7 +732,7 @@ test('Ready plan item starts on the same terms as a task', async () => {
 test('Ready planning item with one slot: one starts by start order and the other waits', async () => {
   const w = world();
   oneSlot(w);
-  w.state.boards[0]!.items.push(readyItem(2, { fields: { phase: { name: 'Planning' } } }), readyItem(3));
+  w.state.boards[0]!.items.push(readyItem(2, itemOver('Planning')), readyItem(3));
   const results = await driveOne(w, { trigger: 'timer' });
   assert.equal(w.runs.size, 1);
   assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
@@ -738,7 +746,7 @@ test('Ready planning item with one slot: one starts by start order and the other
 test('Ready outline is started as a run', async () => {
   const w = world();
   oneSlot(w);
-  w.state.boards[0]!.items.push(readyItem(2, { fields: { phase: { name: 'Outline' } } }));
+  w.state.boards[0]!.items.push(readyItem(2, itemOver('Outline')));
   const results = await driveOne(w, { trigger: 'timer' });
   assert.equal(w.runs.size, 1);
   assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);

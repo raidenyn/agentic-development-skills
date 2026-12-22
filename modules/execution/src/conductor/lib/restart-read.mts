@@ -12,6 +12,8 @@ import { branchName, launchKey } from './run-key.mts';
 import { readThread } from './server.mts';
 import { readTried, stateKey } from './states.mts';
 import { isIdle } from './thread-table.mts';
+import { runLineNeed } from './notices.mts';
+import { runLine } from './run-kind.mts';
 import type {
   BoardItem,
   Deps,
@@ -205,6 +207,8 @@ async function planReplace(
   const { role, branch, head, target } = await resume(deps, item, defaultBranch, named);
   const model = await modelOf(ctx, role);
   const kind = itemKind(item);
+  const skill = kind === null ? null : runLine(item.content.body);
+  if (kind !== null && skill === null) refuse(`the item has no run line: ${runLineNeed(kind)}`);
   const free: FreeInput = { project, branch, defaultBranch, pushed: head !== null, item: kind !== null };
   const local = await readLocal(deps, free);
   const facts = factsOf(ctx, item, attempt, { project, branch, defaultBranch });
@@ -214,6 +218,7 @@ async function planReplace(
     itemId: item.id,
     issueId: item.content.id,
     kind,
+    skill,
     facts,
     old: runThreadOf(item) || null,
     attemptSet: attemptOf(item) === attempt,

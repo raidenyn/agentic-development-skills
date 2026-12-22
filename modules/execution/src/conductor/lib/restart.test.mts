@@ -39,6 +39,8 @@ function gone(phase = 'plan'): RunWorld {
 function goneItem(): RunWorld {
   const w = gone();
   w.state.item.fields.phase = { name: 'Planning' };
+  const [key, ...rest] = w.state.item.issue.body.split('\n');
+  w.state.item.issue.body = [key, '<!-- run: my-skill -->', ...rest].join('\n');
   w.state.item.issue.linkedBranches = [ITEM_BRANCH];
   w.state.heads[ITEM_BRANCH] = HEAD;
   w.threads.get('mcp:1')!.branch = ITEM_BRANCH;
@@ -453,6 +455,20 @@ describe('restarted', () => {
 });
 
 describe('restarted: an item run', () => {
+  const unnamed = (w: RunWorld): void => {
+    w.state.item.issue.body = w.state.item.issue.body.replace('<!-- run: my-skill -->\n', '');
+  };
+  test('Dead item run without a run line: nothing is written, and the report names the line', async () => {
+    const w = goneItem();
+    unnamed(w);
+    await refused(w, /<!-- run: <skill> -->/);
+  });
+  test('an item run that continues a live thread needs no run line', async () => {
+    const w = goneItem();
+    unnamed(w);
+    w.threads.get('mcp:1')!.archived = false;
+    assert.equal((await run(w)).outcome, 'continued');
+  });
   test('Item run with a tasks folder: the worktree stays, detached, and the instruction names it', async () => {
     const w = goneItem();
     assert.equal((await run(w)).outcome, 'restarted');

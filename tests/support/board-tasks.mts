@@ -12,6 +12,20 @@ export interface BoardContract {
   runs: { close: string; planning: string; outline: string };
 }
 
+export interface Example {
+  name: string;
+  phase: string | null;
+  body: string;
+  kind: string;
+  skill: string | null;
+}
+
+/** The runner's own parser of an item. */
+export interface Runner {
+  runKind: (phase: string | null, body: string) => string;
+  runLine: (body: string) => string | null;
+}
+
 type Read = (path: string) => string;
 
 const PLANNING = 'modules/planning/skills';
@@ -103,5 +117,39 @@ export function planningProblems(contract: BoardContract, read: Read): string[] 
       named(path, fileProblems(contract, path, read(path))),
     ),
     ...Object.entries(NEEDS).flatMap(([path, needs]) => named(path, sectionProblems(contract, read(path), needs))),
+  ];
+}
+
+const CONDUCTOR = 'modules/execution/src/conductor/lib';
+
+/** A regular expression of the contract as a source file writes it, with its slashes escaped. */
+const literal = (source: string): string => `/${source.replaceAll('/', '\\/')}/`;
+
+/** The values each of the runner's source files must hold as written. */
+function written(contract: BoardContract): [string, string[]][] {
+  return [
+    ['claim.mts', [literal(contract.taskKey), literal(contract.planMarker)]],
+    ['run-kind.mts', [literal(contract.planMarker), literal(contract.runLine)]],
+    ['ready.mts', ["'Backlog'", "'Ready'", ...contract.startConditions.none.map((word) => `'${word}'`)]],
+    ['board.mts', ["'Ready'", "'In progress'"]],
+  ];
+}
+
+/** What a runner's parser, patterns and names say that differs from the contract. */
+export function runnerProblems(
+  contract: BoardContract & { examples: Example[] },
+  read: Read,
+  conductor: Runner,
+): string[] {
+  const wrong = contract.examples.filter((example) => {
+    const kind = conductor.runKind(example.phase, example.body);
+    const skill = kind === 'task' ? null : conductor.runLine(example.body);
+    return kind !== example.kind || skill !== example.skill;
+  });
+  return [
+    ...wrong.map((example) => `runner: ${CONDUCTOR}/run-kind.mts: ${example.name}`),
+    ...written(contract).flatMap(([file, values]) =>
+      missing(read(`${CONDUCTOR}/${file}`), values).map((value) => `runner: ${CONDUCTOR}/${file}: ${value}`),
+    ),
   ];
 }

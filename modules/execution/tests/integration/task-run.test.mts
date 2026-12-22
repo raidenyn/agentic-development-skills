@@ -117,7 +117,7 @@ test('the owner is answered in the thread, and the conductor is never taken for 
 });
 
 test('every message of the conductor says in its first lines that it is one', async () => {
-  for (const name of ['start', 'planning', 'close', 'outline', 'apply', 'continue', 'plan-check']) {
+  for (const name of ['start', 'item', 'apply', 'continue', 'plan-check']) {
     const head = (await read(TEMPLATES, `${name}.md`)).split('\n').slice(0, 2).join('\n');
     assert.match(head, /[Mm]essage (comes )?from the conductor/, name);
     assert.match(head, /answers no question/, name);
@@ -153,7 +153,7 @@ test('a restart in implement is not planned again', async () => {
 });
 
 test('every instruction leaves how to ask to the skill, which keeps the question open', async () => {
-  for (const name of ['start', 'apply', 'planning', 'close', 'outline']) {
+  for (const name of ['start', 'apply', 'item']) {
     const text = await read(TEMPLATES, `${name}.md`);
     assert.match(text, /in this thread, as task-run says/, name);
     assert.doesNotMatch(text, /and end the turn/, name);

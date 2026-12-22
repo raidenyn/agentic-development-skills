@@ -2,41 +2,6 @@
   "crossings": [
     {
       "rule": "skill-name",
-      "file": "modules/execution/skills/project-conductor/SKILL.md",
-      "target": "task-publishing",
-      "module": "planning",
-      "removedBy": "planning and execution contract"
-    },
-    {
-      "rule": "skill-name",
-      "file": "modules/execution/skills/project-conductor/templates/close.md",
-      "target": "milestone-breakdown",
-      "module": "planning",
-      "removedBy": "planning and execution contract"
-    },
-    {
-      "rule": "skill-name",
-      "file": "modules/execution/skills/project-conductor/templates/outline.md",
-      "target": "task-publishing",
-      "module": "planning",
-      "removedBy": "planning and execution contract"
-    },
-    {
-      "rule": "skill-name",
-      "file": "modules/execution/skills/project-conductor/templates/planning.md",
-      "target": "rfc-breakdown",
-      "module": "planning",
-      "removedBy": "planning and execution contract"
-    },
-    {
-      "rule": "skill-name",
-      "file": "modules/execution/skills/project-conductor/templates/restart-planning.md",
-      "target": "task-publishing",
-      "module": "planning",
-      "removedBy": "planning and execution contract"
-    },
-    {
-      "rule": "skill-name",
       "file": "modules/execution/skills/task-run/SKILL.md",
       "target": "milestone-breakdown",
       "module": "planning",

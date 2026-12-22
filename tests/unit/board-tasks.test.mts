@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { runKind } from '../../modules/execution/src/conductor/lib/run-kind.mts';
+import { runKind, runLine } from '../../modules/execution/src/conductor/lib/run-kind.mts';
 import { createPlanner } from '../../scripts/affected.mts';
-import { planningProblems } from '../support/board-tasks.mts';
+import { planningProblems, runnerProblems } from '../support/board-tasks.mts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
@@ -45,6 +45,14 @@ test('every example has the first and second line its kind asks for', () => {
     assert.equal(example.skill, contract.runs[example.kind], example.name);
     assert.ok(example.skill.length <= contract.skillMaxLength, example.name);
   }
+});
+
+test("the conductor's parser, patterns and Status names are the contract's", () => {
+  assert.deepEqual(runnerProblems(contract, read, { runKind, runLine }), []);
+  const renamed = (path: string): string => read(path).replaceAll("'In progress'", "'In Progress'");
+  assert.deepEqual(runnerProblems(contract, renamed, { runKind, runLine }), [
+    "runner: modules/execution/src/conductor/lib/board.mts: 'In progress'",
+  ]);
 });
 
 test('both manifests offer the contract', () => {

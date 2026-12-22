@@ -283,22 +283,32 @@ for (const [name, r, expected] of failures) {
   });
 }
 
+const NAMED = { body: '<!-- task: o/rfc/1 -->\n<!-- run: my-skill -->' };
+
+test('an item run without a run line is refused after the trust check', () => {
+  assert.equal(reason(withItem({ phase: { name: 'Planning' } })), 'no run line on the second line');
+});
+
 test('Planning item', () => {
-  const out = judgeLook(withItem({ phase: { name: 'Planning' } }), INPUT);
+  const out = judgeLook(withItem({ phase: { name: 'Planning' } }, NAMED), INPUT);
   assert.ok(out.ok, out.ok ? '' : out.reason);
   assert.equal(out.facts.item, 'planning');
+  assert.equal(out.facts.skill, 'my-skill');
   assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
 });
 
 test('an Outline item is admitted as an outline run on a chore branch', () => {
-  const out = judgeLook(withItem({ phase: { name: 'Outline' } }), INPUT);
+  const out = judgeLook(withItem({ phase: { name: 'Outline' } }, NAMED), INPUT);
   assert.ok(out.ok, out.ok ? '' : out.reason);
   assert.equal(out.facts.item, 'outline');
   assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
 });
 
 test('a plan marker in Phase Outline is a close item', () => {
-  const out = judgeLook(withItem({ phase: { name: 'Outline' } }, { body: '<!-- plan: o/rfc -->\nPlan.' }), INPUT);
+  const out = judgeLook(
+    withItem({ phase: { name: 'Outline' } }, { body: '<!-- plan: o/rfc -->\n<!-- run: my-close -->\nPlan.' }),
+    INPUT,
+  );
   assert.ok(out.ok, out.ok ? '' : out.reason);
   assert.equal(out.facts.item, 'close');
 });
@@ -313,14 +323,20 @@ for (const phase of [{ name: 'Other' }, null]) {
 }
 
 test('a plan item with no Phase is admitted with item close', () => {
-  const out = judgeLook(withItem({ phase: null }, { body: '<!-- plan: o/rfc -->\nPlan.' }), INPUT);
+  const out = judgeLook(
+    withItem({ phase: null }, { body: '<!-- plan: o/rfc -->\n<!-- run: my-close -->\nPlan.' }),
+    INPUT,
+  );
   assert.ok(out.ok, out.ok ? '' : out.reason);
   assert.equal(out.facts.item, 'close');
   assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
 });
 
 test('a plan marker in Phase Planning is a close item', () => {
-  const out = judgeLook(withItem({ phase: { name: 'Planning' } }, { body: '<!-- plan: o/rfc -->\nPlan.' }), INPUT);
+  const out = judgeLook(
+    withItem({ phase: { name: 'Planning' } }, { body: '<!-- plan: o/rfc -->\n<!-- run: my-close -->\nPlan.' }),
+    INPUT,
+  );
   assert.ok(out.ok, out.ok ? '' : out.reason);
   assert.equal(out.facts.item, 'close');
 });

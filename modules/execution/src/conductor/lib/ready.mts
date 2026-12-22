@@ -1,4 +1,4 @@
-import { overflowNames, takenReasons, trustReason } from './admission.mts';
+import { itemKind, overflowNames, takenReasons, trustReason } from './admission.mts';
 import { agentLogin, launchKeyThreads, readBoardItems } from './board.mts';
 import type {
   BoardItem,
@@ -17,7 +17,8 @@ import type {
 } from './conductor.types.mts';
 import { inProgress, issueName, keyed } from './items.mts';
 import { leftBranchReason, localBranch } from './launch.mts';
-import { LEFT_BRANCH_NEED, tellOwner } from './notices.mts';
+import { LEFT_BRANCH_NEED, runLineNeed, tellOwner } from './notices.mts';
+import { runLine } from './run-kind.mts';
 import { attempt, isFailure, startRun } from './ops.mts';
 import { stillOurs } from './preflight.mts';
 import { readProjectEntry } from './projects.mts';
@@ -216,6 +217,24 @@ function* localReason(ctx: TickCtx, item: BoardItem, project: string): Generator
   return reason;
 }
 
+/** The report's reason of an item run whose item names no skill. */
+export const NO_RUN_LINE = 'no-run-line';
+
+/** Holds an item run without a run line, which takes no slot, and tells the owner which line to add. */
+function* unnamedReason(ctx: TickCtx, item: BoardItem): Generator<Op, string | null, unknown> {
+  const kind = itemKind(item);
+  if (kind === null || runLine(item.content.body) !== null) return null;
+  yield* tellOwner(ctx, 'run-line', item, {
+    attempt: 1,
+    thread: null,
+    key: NO_RUN_LINE,
+    reason: 'the item names no skill to run',
+    need: runLineNeed(kind),
+    text: 'no run line on the second line',
+  });
+  return NO_RUN_LINE;
+}
+
 /** Whether the owner named this very item in the command that started the tick. */
 const hinted = (ctx: TickCtx, item: BoardItem): boolean =>
   ctx.input.trigger === 'hand' && ctx.input.issue?.toLowerCase() === issueName(item).toLowerCase();
@@ -245,8 +264,8 @@ function* startOne(
         now,
       );
   if (pause !== null) return { kind: 'skipped', reason: pause };
-  const local = yield* localReason(ctx, item, project);
-  if (local !== null) return { kind: 'skipped', reason: local };
+  const held = (yield* unnamedReason(ctx, item)) ?? (yield* localReason(ctx, item, project));
+  if (held !== null) return { kind: 'skipped', reason: held };
   return yield* startNow(ctx, item, project, read.value);
 }
 
