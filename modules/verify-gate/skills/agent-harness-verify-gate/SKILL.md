@@ -25,10 +25,10 @@ The gate is a handler of the hook runtime: it does nothing until the runtime is 
 
 ## Two levels
 
-| Command                                                 | When                                | What runs                                                | Default limit |
-| ------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------- | ------------- |
-| `node .agents/harness/verify-gate/cli.mjs run`          | after each logical step             | the `turn-end` commands                                  | 10 s          |
-| `node .agents/harness/verify-gate/cli.mjs run task-end` | before a pull request, also a draft | the `turn-end` and `task-end` commands, started together | 180 s         |
+| Command                                                 | When                                | What runs                               | Default limit |
+| ------------------------------------------------------- | ----------------------------------- | --------------------------------------- | ------------- |
+| `node .agents/harness/verify-gate/cli.mjs run`          | after each logical step             | the `turn-end` commands                 | 10 s          |
+| `node .agents/harness/verify-gate/cli.mjs run task-end` | before a pull request, also a draft | the commands of both levels, in one run | 180 s         |
 
 Many repos have a `./verify` that forwards to these. Hooks run `turn-end` on a ticked task and at every turn end; an edit alone starts nothing, and no hook runs `task-end`. A host sees only ticks and turn ends, so run the fast level yourself when a step ends without one.
 
