@@ -328,23 +328,23 @@ A listing turn that completed and whose checks left none or several SHALL be rem
 - **THEN** no helper turn runs, no model is started, and the status names the gap "no keeper project" with the command that sets it
 
 ### Requirement: Planning items and plan items
-The tick SHALL apply conductor-rules' "Planning items are started as item runs", "Outline items are started as outline runs" and "Plan items are started as close runs" to Start, by the same admission rule, slot count and start order as for a task. The start run opens the item's thread with the instruction of its kind by conductor-rules' "Run kind table". Repair, Settle, "Thread table" and "Restart step" SHALL judge a claimed planning item, outline item or plan item as they judge a task, with conductor-rules' "Owner's restart: item run": it resumes only in Run phase `plan`, and an empty Run phase counts as `plan`. Any other Run phase SHALL refuse the restart before any write, with "an item run resumes only in plan, not <phase>".
+The tick SHALL apply conductor-rules' "Board items are started as item runs" and "The skill an item names" to Start, by the same admission rule, slot count and start order as for a task. The start run opens the item's thread with the item instruction. Repair, Settle, "Thread table" and "Restart step" SHALL judge a claimed planning item, outline item or plan item as they judge a task, with conductor-rules' "Owner's restart: item run": it resumes only in Run phase `plan`, and an empty Run phase counts as `plan`. Any other Run phase SHALL refuse the restart before any write, with "an item run resumes only in plan, not <phase>".
 
 #### Scenario: Ready plan item
-- **WHEN** a trusted plan item is Ready and a slot is free
+- **WHEN** a trusted plan item with a run line is Ready and a slot is free
 - **THEN** a run is started for it, on the same terms as a task
 
 #### Scenario: Ready planning item with one slot
-- **WHEN** `maxParallel` is 1 and a planning item and a task are Ready
+- **WHEN** `maxParallel` is 1 and a planning item with a run line and a task are Ready
 - **THEN** one of them is started, by the start order, and the other waits
 
 #### Scenario: Ready outline
-- **WHEN** a trusted item with Phase Outline is Ready and a slot is free
-- **THEN** a run is started for it as an outline run, on the same terms as a task
+- **WHEN** a trusted item with Phase Outline and a run line is Ready and a slot is free
+- **THEN** a run is started for it, on the same terms as a task
 
 #### Scenario: Dead item run
-- **WHEN** a planning item's thread is archived in Run phase `plan` and the owner runs `restart`
-- **THEN** a new thread on the plan model gets the planning instruction of the next attempt
+- **WHEN** the thread of a planning item with a run line is archived in Run phase `plan` and the owner runs `restart`
+- **THEN** a new thread on the plan model gets the item instruction of the next attempt
 
 #### Scenario: Item run in implement
 - **WHEN** a plan item's Run phase is `implement` and the owner runs `restart`
@@ -359,12 +359,12 @@ Every Ready task SHALL have a branch type: a Phase the branch rule of conductor-
 
 #### Scenario: Phase Outline
 - **WHEN** a Ready item's Phase is Outline
-- **THEN** a run is started for it as an outline run on a `chore/<n>-<slug>` branch
+- **THEN** a run is started for it as an item run on a `chore/<n>-<slug>` branch
 
 ### Requirement: Parallel limit and Start
 The tick and the start run SHALL apply conductor-rules' "Ready rule", "Items that are not tasks", "Waiting for Ready is reported", "Trusted issues only", "Taken items are left alone" (with "fork pull requests") and "Parallel limit: start order" as written there. The slots in use SHALL be the number of open, unarchived issues on the board whose Status is "In progress", and nothing else: assignees, labels, threads, runs and whether a task waits for an answer SHALL NOT change the count. While it is below `maxParallel`, the tick SHALL start one start run per Ready item with the Run key, counting each started run at once. The start run counts again inside the lock ("Admission inside the board's lock" of `conductor-workflow`), so a run that is queued when another tick counts cannot exceed the limit.
 
-A run key that has an unfinished run, or a run a person cancelled, SHALL start nothing; when all its runs ended otherwise, the next `try` is started. After a cancel the task is started again only on a new Ready stamp. A failed run lookup SHALL start nothing on this tick. A Ready item whose claimed branch exists locally or in a worktree on this machine SHALL be refused by the tick itself, before it takes a slot: it is one notice, and the next item in the order is judged. A Ready item whose start runs ended `stopped` two times or more in the last 24 hours, under whatever Ready stamp, SHALL NOT be started before a pause after the last of them has passed: 10 minutes after two, doubled with each further one, at most an hour. It takes no slot, the next item in the order is judged, and the result names the time of the next try. A tick started by hand for that very item does not wait. An issue hint of a tick started by hand SHALL NOT change the start order; it only selects what the tick's result reports first: whether that issue was started and, when not, why.
+A run key that has an unfinished run, or a run a person cancelled, SHALL start nothing; when all its runs ended otherwise, the next `try` is started. After a cancel the task is started again only on a new Ready stamp. A failed run lookup SHALL start nothing on this tick. A Ready item whose claimed branch exists locally or in a worktree on this machine SHALL be refused by the tick itself, before it takes a slot: it is one notice, and the next item in the order is judged. A Ready, trusted item run without a run line SHALL be refused in the same way, reported as `no-run-line` (conductor-rules, "The skill an item names"). A Ready item whose start runs ended `stopped` two times or more in the last 24 hours, under whatever Ready stamp, SHALL NOT be started before a pause after the last of them has passed: 10 minutes after two, doubled with each further one, at most an hour. It takes no slot, the next item in the order is judged, and the result names the time of the next try. A tick started by hand for that very item does not wait. An issue hint of a tick started by hand SHALL NOT change the start order; it only selects what the tick's result reports first: whether that issue was started and, when not, why.
 
 #### Scenario: Limit reached
 - **WHEN** `maxParallel` is 2, two open items are "In progress" and a third is Ready
@@ -389,6 +389,10 @@ A run key that has an unfinished run, or a run a person cancelled, SHALL start n
 #### Scenario: First Ready task cannot start here
 - **WHEN** one slot is free, the first Ready task's branch is left in a local worktree and a second task is Ready
 - **THEN** the second task is started, and the board thread gets one notice for the first
+
+#### Scenario: Item without a run line
+- **WHEN** one slot is free, the first Ready item is a planning item without a run line and a task is Ready after it
+- **THEN** the task is started, and the board thread gets one notice for the planning item
 
 #### Scenario: Start keeps failing
 - **WHEN** one slot is free, T3 refused to open a thread for the first Ready task twice in the last ten minutes, each start's claim was released, and a second task is Ready
@@ -623,7 +627,7 @@ It SHALL NOT turn auto-merge on, merge, comment or push. When the fresh read sho
 - **THEN** the tick goes on and does not ask again
 
 ### Requirement: Restart step
-Only a tick started by `cli.mjs restart --board <url> <repo>#<issue> attempt <n>` SHALL restart an item; no other tick replaces a thread. Inside the board's lock it SHALL apply conductor-rules' "Owner's restart" with its parts, and "Attempt printed as a whole number", as written there. The restarted item is "In progress" already, so a restart needs no free slot. A whole-board gap or a gap of the item's repository SHALL refuse it. The command SHALL wait for the tick and print its report: `continued`, `restarted` with the new thread, or the reason nothing was done.
+Only a tick started by `cli.mjs restart --board <url> <repo>#<issue> attempt <n>` SHALL restart an item; no other tick replaces a thread. Inside the board's lock it SHALL apply conductor-rules' "Owner's restart" with its parts, and "Attempt printed as a whole number", as written there. The restarted item is "In progress" already, so a restart needs no free slot. A restart that needs a new thread for an item run without a run line SHALL be refused (conductor-rules, "Owner's restart: item run"). A whole-board gap or a gap of the item's repository SHALL refuse it. The command SHALL wait for the tick and print its report: `continued`, `restarted` with the new thread, or the reason nothing was done.
 
 #### Scenario: Thread is gone
 - **WHEN** a task's thread is archived and the owner runs the restart command
@@ -638,13 +642,17 @@ Only a tick started by `cli.mjs restart --board <url> <repo>#<issue> attempt <n>
 - **THEN** the restart is made
 
 ### Requirement: Notices to the board thread
-When something needs the owner outside a task's thread, code SHALL send the thread named by the board's `boardThread` one notice rendered from `board-notice.md`: for the notices "Thread table", "Pull requests are linked to the issue" and "Pull request upkeep" name; a refused thread start; an implement model that could not be set; work without a thread; an ambiguous claim; and a merge that left its issue open. A question SHALL NOT be a notice: T3 shows the task's thread as waiting. A notice SHALL name the item and its thread and, where a restart helps, hold the restart command.
+When something needs the owner outside a task's thread, code SHALL send the thread named by the board's `boardThread` one notice rendered from `board-notice.md`: for the notices "Thread table", "Pull requests are linked to the issue" and "Pull request upkeep" name; a refused thread start; an item run without a run line, with the line to add as the second line of its body and that the next tick then starts it; an implement model that could not be set; work without a thread; an ambiguous claim; and a merge that left its issue open. A question SHALL NOT be a notice: T3 shows the task's thread as waiting. A notice SHALL name the item and its thread and, where a restart helps, hold the restart command.
 
 `boardThread` SHALL be read fresh for each notice. Each notice SHALL be sent once per item and reason; a reason of "Thread table" is one of its states, so a new state gives a new notice; the reasons sent are recorded in the store entry `project-conductor/notice/<repo>#<n>`, which the tick SHALL delete when the item is neither "In progress" nor Ready, so a start that is refused on every tick is one notice. With no `boardThread`, or a thread that is archived or does not exist, no notice SHALL be sent; the status names a missing `boardThread`. While the board thread waits for the owner's answer to a question, no notice SHALL be sent, since T3 would take it for the answer. A notice that was not sent for one of these reasons is not recorded, so the next tick that finds its reason sends it. A failed send SHALL NOT fail the run or the tick.
 
 #### Scenario: Start refused on every tick
 - **WHEN** a Ready task's branch is left in a local worktree and three ticks start it in vain
 - **THEN** the board thread gets one notice
+
+#### Scenario: Run line missing on every tick
+- **WHEN** a Ready planning item has no run line on three ticks
+- **THEN** the board thread gets one notice, which holds the form of the line and says that publishing the plan again adds it
 
 #### Scenario: Two ticks over one missing thread
 - **WHEN** two ticks find the same thread missing

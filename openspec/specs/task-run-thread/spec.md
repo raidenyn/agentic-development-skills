@@ -6,7 +6,7 @@ A task thread is a visible T3 thread the `project-conductor` opened for one boar
 ## Requirements
 
 ### Requirement: Skill exists
-The repository SHALL contain the skill `task-run` at `modules/execution/skills/task-run/`, created with the skill scaffolder (today `node scripts/skills.mts new task-run "<description>" --module execution`), with a marketplace entry and a row in the README's Skills table. Its description MUST start with "Use when" and name as its trigger a message that invokes `openspec-ff-change`, `openspec-apply-change`, `rfc-breakdown`, `milestone-breakdown` or `task-publishing` "within task-run": the conductor's start instruction, its apply instruction after the model switch, its planning instruction for a planning item, its close instruction for a plan item, or its outline instruction for an outline item. It MUST also name, for a thread whose context was compacted, any later message or pull request wake in a thread whose worktree has the run mark.
+The repository SHALL contain the skill `task-run` at `modules/execution/skills/task-run/`, created with the skill scaffolder (today `node scripts/skills.mts new task-run "<description>" --module execution`), with a marketplace entry and a row in the README's Skills table. Its description MUST start with "Use when" and name as its trigger a message that invokes `openspec-ff-change`, `openspec-apply-change` or any other skill "within task-run": the conductor's start instruction, its apply instruction after the model switch, or its item instruction, which runs a board item by the skill the item names. It MUST also name, for a thread whose context was compacted, any later message or pull request wake in a thread whose worktree has the run mark.
 
 #### Scenario: Validators accept the skill
 - **WHEN** `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` run
@@ -20,25 +20,25 @@ On the start instruction, the thread SHALL follow steps 1 and 2 of the task's St
 - **THEN** the thread asks by "Ask the owner in the task thread", and pushes no plan
 
 ### Requirement: Run mark
-The thread SHALL write the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in its worktree, when a start, apply, planning, close or outline instruction arrives, right after the worktree check passes; for a planning, close or outline instruction, after the item run's skills check too, as "Item run", "Close run" and "Outline run" say. Only `task-run` SHALL write the mark. Fields MAY be added, never renamed. A failed worktree check MUST write no mark.
+The thread SHALL write the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in its worktree, when a start, apply or item instruction arrives, right after the worktree check passes; for an item instruction, after the skills check too, as "Item run" says. Only `task-run` SHALL write the mark. Fields MAY be added, never renamed. A failed worktree check MUST write no mark.
 
 #### Scenario: Wrong branch
 - **WHEN** `git branch --show-current` does not print the instruction's `Branch`
 - **THEN** the thread says so and writes no mark
 
 #### Scenario: Planning instruction writes the mark
-- **WHEN** the planning instruction for `o/r#47 attempt 1` arrives and the worktree check passes
+- **WHEN** the item instruction for `o/r#47 attempt 1` arrives and the branch and skills checks pass
 - **THEN** the mark holds `phase` `plan`, `launchKey` `o/r#47 attempt 1` and `handoff` null
 
 #### Scenario: Close instruction writes the mark
-- **WHEN** the close instruction for `o/r#30 attempt 1` arrives and the branch and skills checks pass
+- **WHEN** the item instruction for the plan item `o/r#30 attempt 1` arrives and the branch and skills checks pass
 - **THEN** the mark holds `phase` `plan`, `launchKey` `o/r#30 attempt 1` and `handoff` null
 
 ### Requirement: Run mark: fields
 The mark SHALL be a JSON object with:
 - `issue`: the issue URL;
 - `launchKey`, `attempt` and `run`: as in the instruction, the attempt being the number after `attempt` in the launch key and `run` the value of `Run:`;
-- `phase`: `plan` for the start, the planning, the close and the outline instruction, `implement` for the apply instruction;
+- `phase`: `plan` for the start and the item instruction, `implement` for the apply instruction;
 - `reviewModel`: the `Review model` cell of the instruction, as written, `null` for `none`;
 - `reviewRounds`: the `Review rounds` number;
 
@@ -100,7 +100,7 @@ When the task's "If it does not fit" rule applies, the thread SHALL create the f
 - **THEN** a new issue keyed `scratch-rfc/m1-scratch/7` is on the board in Backlog, blocked by the task. `#9` and `#12` are each blocked by it, and the pull request names it
 
 ### Requirement: Work that does not fit becomes a follow-up task: placement and links
-This requirement holds for a task's follow-up; a close run's follow-up is placed and linked as "Close run: answers" says.
+This requirement holds for a task; an item run creates only what its skill's "Unattended mode" section names.
 - **Placement:** the current task's milestone. It is added to the board named on the instruction's `Board:` line, with Status Backlog. Phase and Area are copied only when the board has that field and the current item holds a value in it.
 - **Links:**
   - it MUST be blocked by the current task;
@@ -112,7 +112,6 @@ This requirement holds for a task's follow-up; a close run's follow-up is placed
 - **THEN** it is blocked by the current task, every issue the current task blocks is also blocked by it, and each link is read back
 
 ### Requirement: Work that does not fit becomes a follow-up task: key check and pull request
-The pull request part holds for a task's follow-up; a close run opens no pull request and records its follow-up as "Close run: answers" says.
 - **Key check:** after creating the issue, the thread MUST read the repository's keys again. When another issue holds the same key, it MUST renumber the new issue's first line once, to the next free number. A second collision MUST stop the task, and the thread asks by "Ask the owner in the task thread".
 - **The pull request:** it MUST name the follow-up under "Work discovered", and MUST mark the unmet criteria "moved to #<follow-up>".
 
@@ -377,7 +376,7 @@ An apply instruction MAY be the first message of a thread whose attempt is 2 or 
 - **THEN** the thread goes on with the first unticked task
 
 ### Requirement: Park a criterion that needs a device or account
-This requirement holds for a task and a planning item; a close run never parks, as "Close run: the question" says. In a conductor run, when a criterion needs a real device or account, the thread SHALL first try to prove it on the owner's home devices with the `homepc` skill, under any plugin prefix, where the host has that skill. It SHALL park the task only when the device or account cannot be reached or does not exist there. On a host without the skill it SHALL park at once, with a reason that says so. Parking SHALL be "Ask the owner in the task thread" with a first line `Parked: <what is missing>.`; the task keeps its slot and the thread goes on when the owner answers. A criterion that runs on the device and fails because of the work MUST NOT park the task.
+This requirement holds for a task, and for an item run unless its skill's "Unattended mode" section says that the run never parks. In a conductor run, when a criterion needs a real device or account, the thread SHALL first try to prove it on the owner's home devices with the `homepc` skill, under any plugin prefix, where the host has that skill. It SHALL park the task only when the device or account cannot be reached or does not exist there. On a host without the skill it SHALL park at once, with a reason that says so. Parking SHALL be "Ask the owner in the task thread" with a first line `Parked: <what is missing>.`; the task keeps its slot and the thread goes on when the owner answers. A criterion that runs on the device and fails because of the work MUST NOT park the task.
 
 #### Scenario: Proved on a home device
 - **WHEN** a criterion needs an Android phone and the `homepc` skill reaches one on which the criterion is proved
@@ -450,201 +449,52 @@ On an open, ready pull request, a turn of the implement phase or of care SHALL m
 - **THEN** that turn ends as after any merge, without reading the branch again
 
 ### Requirement: Item run
-A thread that receives the planning instruction SHALL run its planning item as an item run, by `task-run`'s `references/item-run.md`: check that `Branch` is checked out, check that `rfc-breakdown`, `milestone-breakdown` and `task-publishing` can be loaded, also behind a plugin prefix, and that each holds its "In a conductor run" section (a missing skill or an old copy is a plain stop, before the mark), write the run mark with phase `plan`, read the issue, fast-forward the worktree to the default branch's remote head, then run the planning item's Steps by `rfc-breakdown` in Continue mode, with each breakdown skill's "In a conductor run" section. After the mark, every stop or question of those skills that is for the person MUST be asked by "Ask the owner in the task thread", never a plain stop. It MUST NOT commit or push, and MUST NOT open a pull request. Its only board and issue writes SHALL be those of `task-publishing` (Publish, Replace outlines), the close of its own planning item, and the dry-run comment on that item, as often as the run needs, and it posts no question. In an item run, "One task, one issue, one pull request" does not apply (it opens no pull request), its questions are recorded as "Item run: questions" says in place of the change's `brainstorm.md`, and the planning instruction's review sentence is the owner's reviewer instruction for the breakdown's independent review. A thread that receives the close instruction runs a close run instead, as "Close run" says; the requirements named "Item run: …" hold for planning items, except where a "Close run" requirement names them.
+A thread that receives the item instruction SHALL run its item as an item run, by `task-run`'s `references/item-run.md`, in this order: check that `Branch` is checked out; check that the skill the instruction names can be loaded, also behind a plugin prefix, that it holds a section `## Unattended mode`, and the same for every skill that section's `Needs:` line names; write the run mark with phase `plan` and read the issue; fast-forward the worktree to the default branch's remote head; run the skill in unattended mode by that section. A skill that is missing or has no such section SHALL be a plain stop before the mark that names the skill to install or update. After the mark, every stop or question for the person MUST be asked by "Ask the owner in the task thread", never a plain stop, except where the section makes a failed write a plain stop. An approval the section asks for SHALL be given only by the owner's own answer in this thread. The run MUST NOT commit or push, and MUST NOT open a pull request, so "One task, one issue, one pull request" does not apply to it. The instruction's review sentence is the owner's reviewer instruction for the reviews the skill runs.
 
 #### Scenario: Item run starts
-- **WHEN** the planning instruction for `o/r#47 attempt 1` arrives on the branch it names
-- **THEN** the thread writes the mark with phase `plan`, reads the issue and runs `rfc-breakdown` Continue for the item's milestone
+- **WHEN** the item instruction for `o/r#47 attempt 1` arrives on the branch it names and the skills check passes
+- **THEN** the thread writes the mark with phase `plan`, reads the issue and runs the named skill by its "Unattended mode" section
 
 #### Scenario: Missing breakdown skill
-- **WHEN** `task-publishing` cannot be loaded in the item run's session
-- **THEN** the thread writes no mark and stops with the missing skill
+- **WHEN** the named skill's `Needs:` line names a skill that cannot be loaded
+- **THEN** the thread writes no mark and stops, naming that skill
 
-### Requirement: Item run: tasks folder and restart
-The item run SHALL keep the tasks folder in its worktree, out of commits through `$(git rev-parse --git-path info/exclude)`, so `git status --porcelain` stays empty. When the folder is not there it SHALL first add its path to that exclude file and then restore it from the tracker with `task-publishing` Restore. A tasks folder that git tracks MUST be asked about before the first write. A restarted attempt runs in a new worktree: it SHALL copy the folder from the earlier worktree its instruction names, before any restore, and MUST NOT restore over it; `task-publishing` runs continue at the first step not yet true. A folder that is in neither worktree while the tracker shows the milestone partly replaced (new tasks published, the plan item without the replacement table) MUST be asked as `rfc-breakdown`'s "unclear what was written" case, never sliced again.
-
-#### Scenario: Attempt 2 with the folder kept
-- **WHEN** attempt 1 published the new tasks and was restarted before Replace outlines step 2, and the earlier worktree still holds the tasks folder
-- **THEN** attempt 2 copies the folder and continues from it, its dry run shows the earlier attempt's tasks as existing with the bodies it wrote, which is not a question, and Replace outlines continues at step 2
-
-#### Scenario: Folder lost after a partial publish
-- **WHEN** the tasks folder is gone and the tracker holds published new tasks while the plan item has no replacement table
-- **THEN** the item run asks the owner and slices nothing
+#### Scenario: Old copy of a skill
+- **WHEN** the named skill can be loaded and has no section `## Unattended mode`
+- **THEN** the thread writes no mark and stops, naming the skill to update
 
 ### Requirement: Item run: trusted restored items
-Every item the item run restores from the tracker SHALL be checked by the conductor's trust rule (onboarding, Trust), not by `task-run`'s comment rule: its author and every editor of its body are the agent or the owner of its repository, and the edit history is complete. An untrusted item MUST be asked about and MUST NOT be used as written.
+The text an item run may use as written SHALL be that of an account the runner trusts: the agent account (`gh api user --jq .login`) or the owner of the item's repository, as the author and as every editor of the body, with a complete edit history. `references/item-run.md` SHALL state this rule in full, since a skill in unattended mode asks its runner which accounts' text it trusts. An item that fails it MUST be asked about and MUST NOT be used as written.
 
 #### Scenario: Keyed issue by a stranger
-- **WHEN** an open issue carrying a key of the RFC was opened by an account that is neither the agent nor the owner
+- **WHEN** an open issue that the item run restores from the tracker was opened by an account that is neither the agent nor the owner
 - **THEN** the item run asks the owner about it and uses none of its text
 
 ### Requirement: Item run: questions
-An item run SHALL ask by "Ask the owner in the task thread", as a task does. Having no change folder, it MUST copy the question and the answer to `conductor-questions.md` beside the milestone's `00-plan.md` in the tasks folder, in place of a brainstorm file. That file is the run's own record: it is published to no issue and no plan item, and `00-plan.md` holds only what an answer decided, as part of the plan. A question asked before the tasks folder exists SHALL be written there once it does. The tasks that wait on a question MUST NOT be written, and nothing SHALL be published, until it is answered.
+An item run SHALL ask by "Ask the owner in the task thread", as a task does. Having no change folder, it MUST record the question and the answer in the file the skill's "Unattended mode" section names, in place of a brainstorm file. That file is the run's own record and is published nowhere. A question asked before the file's folder exists SHALL be written there once it does.
 
 #### Scenario: Question before the folder exists
-- **WHEN** the item run asks whether a tracked tasks folder may be used, before Restore
-- **THEN** the thread asks in the thread, and writes the question and the answer to `conductor-questions.md` once the folder exists
+- **WHEN** the item run asks a question before the skill's folder exists
+- **THEN** the thread asks in the thread, and writes the question and the answer to the named file once the folder exists
 
 #### Scenario: Blocking question in a breakdown
-- **WHEN** `milestone-breakdown` step 3 finds a gap whose answer changes the task list
-- **THEN** the item run asks in the thread, the question and its answer are written to `conductor-questions.md`, and the published plan holds only what was decided
+- **WHEN** the skill finds a gap whose answer changes what it would publish
+- **THEN** the item run asks in the thread, and the question and its answer are written to the file the skill's section names
 
 ### Requirement: Item run: end
-The item run SHALL read its planning item's state before the first tracker write of Publish and of Replace outlines, and after Replace outlines step 7. A failed read before a tracker write SHALL be retried once and then asked by Ask the owner, with no tracker write and no end of the run. A failed read after step 7, or an item still open after step 7, MUST NOT end the run: the thread repeats Replace outlines, which continues at the first step not yet true, and asks the owner when the close fails again. When it finds its planning item closed as completed after its own Replace outlines step 7 (`gh issue view --json state,stateReason` reads `CLOSED` and `COMPLETED`), it SHALL retire the files, record `item-closed` and end the turn. When it finds the item closed before its own step 7, whatever the reason, it MUST make no further tracker write, SHALL say in the thread that the item was closed before the run finished, SHALL record `item-closed` and SHALL end the turn.
+The item run SHALL read its item's state before its first tracker write and after the skill closed it. A failed read before a tracker write SHALL be retried once and then asked by Ask the owner, with no tracker write and no end of the run. When it finds its item closed after its own close, it SHALL record `item-closed` and end the turn, saying in the thread when the close reason is not the skill's. When it finds the item closed before its own close, whatever the reason, it MUST make no further tracker write, SHALL say in the thread that the item was closed before the run finished, SHALL record `item-closed` and SHALL end the turn. A failed read after its own close, or an item still open, MUST NOT end the run: the thread continues the skill at the first step not yet true and asks the owner when the close fails again.
 
 #### Scenario: State unreadable before a publish
-- **WHEN** the read of the item's state before Publish's first write fails twice
+- **WHEN** the read of the item's state before the first tracker write fails twice
 - **THEN** the run writes nothing to the tracker and asks the owner
 
 #### Scenario: Close did not take
-- **WHEN** the read after Replace outlines step 7 shows the item still open
-- **THEN** the run does not end, runs Replace outlines again from step 7, and asks the owner if the item is still open after that
+- **WHEN** the read after the close shows the item still open
+- **THEN** the run does not end, continues the skill from its first step not yet true, and asks the owner if the item is still open after that
 
 #### Scenario: Owner closed the item mid-run
-- **WHEN** the item run finds its planning item closed as not planned before its publish
-- **THEN** it publishes nothing more, says the owner closed the item, and ends with `item-closed`
-
-### Requirement: Breakdown owner points in a conductor run
-Each owner point of a breakdown run SHALL have a conductor-run action in its skill, in a section "In a conductor run" that applies only when the worktree has the run mark:
-- `task-publishing` › Rules "The person approved the tasks" and "Dry run first": not waited for in Publish and Replace outlines. The dry run MUST still be prepared, posted as a comment on the planning item (`Dry run of the unasked publish.` then the dry run) before the first write, and repeated in the thread's last message. A dry run that shows anything other than creations, the replacement's own changes (Replace outlines steps 2 to 7) and, in a restarted attempt, the earlier attempts' own work MUST be asked under the Decision policy.
-- `task-publishing` › its GitHub reference's questions before the first write (a new or an existing project, its title): answered by the instruction's `Board`, which the person named; a project or milestone found only by its title MUST be asked about.
-- `task-publishing` › Status "Ask the person once whether the board has automation": not asked. It SHALL be read from the planning item's repository: yes when a workflow under `.github/workflows/` runs `scripts/project-ready.mts` and the variable `PROJECT_NUMBERS` of the environment it uses, else the repository variable, lists the board's number and the board's owner is the repository's owner; no otherwise, when either is unreadable, or when the board belongs to an organization, which `scripts/project-ready.mts` does not support yet. With no, the refresh MUST be declined and the dry run says so; with yes, a conditioned item in Ready counts as confirmed. In either case the run MUST move no Status of an existing item: an item that fails the Status rule is only reported, in the dry run and the thread's last message.
-- `milestone-breakdown` › Settings "Independent review model": the reviewer selection operation's reviewer (`entrypoints/reviewer-selection.md` when present, else the Review rule) (the instruction's review sentence, else a separate child on the session's model), never asked.
-- `milestone-breakdown` step 2 "How a task is started … ask the person once": from the repository's instructions; a repository that does not say is a question.
-- `milestone-breakdown` step 3 blocking questions, step 5 the overrun choice, and any finding for a follow-up RFC: asked under the Decision policy, the waiting tasks unwritten.
-- `milestone-breakdown` step 8 "Review the list with the person": replaced by the independent review, whatever the task count, through the Superspec breakdown review operation (`entrypoints/breakdown-review.md` when present, else the Superspec Review rule) and the procedures it links, with `Review rounds` rounds and findings classed critical, high or low. A review that cannot run for good, or that ends with a critical or high finding open, MUST be asked, and nothing published before the answer.
-- `milestone-breakdown` step 9 "ask where they keep tasks": the tracker the planning item is on, through `task-publishing`.
-- `rfc-breakdown` › "Nothing is published before the person approves" and Continue step 5's review: as the independent review above. Continue "the person confirmed every condition": the item's Ready status is the confirmation. Continue step 1 "If there is neither, ask the person": a question.
-- `rfc-breakdown/references/outline-template.md`, the planning item's Steps 2, 4, 5 and "Done when": each SHALL say what a conductor run does instead, for planning items published from now on.
-
-Only the session that owns the run (the one that wrote the mark) SHALL ask the owner and publish; a subagent or reviewer in the same worktree MUST return its questions and findings to it. With the run mark, these actions SHALL win over any owner wait written in the planning item's own Steps or "Done when", including items published before this change. The independent review's records (reviewer, rounds, outcome, open findings) SHALL go into the milestone plan's checks and the thread's last message. A session without the run mark MUST keep every owner point as it is.
-
-#### Scenario: Unasked publish of creations only
-- **WHEN** an item run's Replace outlines dry run shows only new tasks, the new blocker links, the outline closes and the planning item's close
-- **THEN** the dry run is posted to the planning item, the writes go ahead without waiting, and the thread's last message repeats the dry run
-
-#### Scenario: Dry run with a change to an existing item
-- **WHEN** the dry run shows a body change to a published task that the replacement table does not account for
-- **THEN** the item run asks the owner and writes nothing until the answer
-
-#### Scenario: Hand-started breakdown
-- **WHEN** a person runs `rfc-breakdown` Continue in a session whose worktree has no run mark
-- **THEN** every approval, dry-run wait and question of the skills is as before
-
-#### Scenario: Review model none
-- **WHEN** the planning instruction says `Review model: none`
-- **THEN** the independent review still runs, on a separate child on the session's model
-
-### Requirement: Outline run
-A thread that receives the outline instruction SHALL run its outline item as an outline run, by `task-run`'s `references/outline-run.md`: check that `Branch` is checked out; check that `task-publishing` can be loaded, also behind a plugin prefix, with its "In a conductor run" section (a missing skill or an old copy is a plain stop, before the mark, naming the skill); write the run mark with phase `plan` and read the issue; fast-forward the worktree to the default branch's remote head; keep and restore the tasks folder as "Item run: tasks folder and restart" says. It SHALL read the outline and its milestone's plan. When the plan's replacement table names the published tasks that replace the outline, it SHALL do the outline's part of `task-publishing` › Replace outlines, each step only when not yet true: the blocker links of the items the outline blocks moved to the replacing tasks and read back, the outline's own links to them removed, the outline detached from the plan item, and the outline closed as "not planned" with a comment linking the replacing tasks. When the milestone was not broken down yet, the table is missing or leaves the outline or an item it blocks out, or a replacing task is not published, it MUST ask the owner by "Ask the owner in the task thread" and write nothing to the tracker. It MUST NOT change code, commit, push or open a pull request. It SHALL record `item-closed` and end only when a read shows the outline closed.
-
-#### Scenario: Outline already replaced in the plan
-- **WHEN** the outline instruction for `o/r#52 attempt 1` arrives and the milestone plan's replacement table names `o/r#60` and `o/r#61` for it, both published
-- **THEN** the thread moves the outline's blocker links to them, detaches the outline from the plan item, closes it as not planned with a comment linking both, records `item-closed` and ends, with no commit
-
-#### Scenario: Milestone not broken down
-- **WHEN** the outline instruction arrives and the milestone's plan is still an outline plan
-- **THEN** the thread asks the owner and writes nothing to the tracker
-
-### Requirement: Close run
-A thread that receives the close instruction SHALL run its plan item as a close run, by `task-run`'s `references/close-run.md`, in this order: check that `Branch` is checked out; check that `milestone-breakdown` and `task-publishing` can be loaded, also behind a plugin prefix, and that each one's "In a conductor run" section holds a `### Milestone close` subsection (a missing skill or an old copy is a plain stop, before the mark, naming the skill); write the run mark with phase `plan` and read the issue; fast-forward the worktree to the default branch's remote head; keep and restore the tasks folder and check restored items as "Item run: tasks folder and restart" and "Item run: trusted restored items" say, with `<rfc-slug>` taken from the plan marker. It SHALL then run `milestone-breakdown` › Close the milestone, steps 1 to 4 and 6, against the default branch's code, by its "In a conductor run" › Milestone close, and the read-only check of `task-publishing` › Close a milestone step 1 (every child of the plan item closed as completed), writing nothing to the tracker. After the mark, every stop or question for the person MUST be asked by "Ask the owner in the task thread", never a plain stop, except a failed follow-up write. A close run never parks, as "Close run: the question" says. It MUST NOT commit or push, and MUST NOT open a pull request. Its questions are recorded as "Item run: questions" says.
-
-#### Scenario: Close run starts
-- **WHEN** the close instruction for `o/r#30 attempt 1` arrives on the branch it names
-- **THEN** the thread writes the mark with phase `plan`, reads the issue, restores the tasks folder when it is missing, and runs the Close check of the plan item's milestone
-
-#### Scenario: Old milestone-breakdown copy
-- **WHEN** the installed `milestone-breakdown` has an "In a conductor run" section without `### Milestone close`
-- **THEN** the thread writes no mark and stops, naming the skill to update
-
-### Requirement: Close run: the question
-The close run SHALL ask the owner whether to close, by "Ask the owner in the task thread", and MUST close nothing before the answer. The question's first line SHALL be `Close question: <rfc-slug>/<milestone-slug>.` when the check finds the milestone done, and `Close check: <rfc-slug>/<milestone-slug> is not done.` when it does not; any other question of a close run MUST start with neither line. A close run never parks: a coverage entry that needs a real device or account is a gap of a `Close check:`, and the home devices are not tried. The question SHALL be shown in full as a message in the thread; the question tool, when the host has one, then asks for the choice. A `Close question:` SHALL hold, in full: the proposed closing entry verbatim between a line `--- closing entry ---` and a line `--- end of closing entry ---` (the date, which is the day of the `Close question:` that showed the entry, a revised entry taking its own question's day, and is not changed at the close, that the milestone is done, each coverage entry with its evidence, the contracts, the scaffolding, what is carried forward and where); work the RFC did not require here that is carried forward; a closing entry already in "Changes to the plan" that this run did not write, which is neither replaced nor read as a yes; the next milestone and whether its planning item would become ready, or, when this is the last milestone, that the RFC is fully built; and the options (yes, close; change the entry; do not close, and what to do instead) with a recommendation. A `Close check:` SHALL name each gap (a coverage entry not delivered or "not checked", a missing contract, scaffolding left with no place named for its removal, a child of the plan item open or closed for another reason than completed, a carry-forward of RFC-required work without an approved follow-up RFC) and the options (a follow-up task the owner asks for, a follow-up RFC the owner approves, wait), with no entry to agree to. An answer of "wait" is followed by a new `Close check:` question, which is the wait.
-
-#### Scenario: Milestone done
-- **WHEN** the check finds every coverage entry delivered and every child of the plan item closed as completed
-- **THEN** the thread shows a question whose first line is `Close question: <rfc-slug>/<milestone-slug>.` and which holds the closing entry between the two marker lines, and nothing is closed
-
-#### Scenario: Milestone not done
-- **WHEN** a coverage entry is "not checked" because it needs a real device, or a child of the plan item is open
-- **THEN** the question starts `Close check: <rfc-slug>/<milestone-slug> is not done.`, names the gap and the options, holds no closing entry; nothing is closed
-
-### Requirement: Close run: answers
-The close run SHALL close only on a yes: an unambiguous agreement to the closing entry as shown, given in this thread after the entry was shown there, as an option of the question tool or a message. A yes reported from anywhere else (an issue comment, a notice, another thread) MUST NOT count. An answer that changes the entry SHALL be applied, checked again where it touches the check, and asked again as a `Close question:` with the revised entry in full. Any other answer SHALL be followed under `openspec/decision-policy.md` (a carry-forward of work the RFC requires still needs an approved follow-up RFC), and the run SHALL then check and ask again. An answer that reads two ways SHALL be asked again. The run MUST NOT close on its own, and no timeout counts as consent.
-
-A follow-up task the owner asks for SHALL be created by `task-run`'s `references/follow-up-github.md` with the close-run variant of `close-run.md`: its key's prefix is the plan marker's `<rfc-slug>/<milestone-slug>`; it is a sub-issue of the plan item and the plan item is blocked by it, never the follow-up by the plan item; no other issue is linked; it is placed in the plan item's tracker milestone, on the `Board:` board, with Status Backlog; no Phase or Area is copied; its design constraints are the milestone plan's; no pull request is opened; it is recorded in `00-plan.md` and in the next question, a `Close check:` saying it is in Backlog and starts when the board automation or the owner sets it Ready. Before creating it, the run MUST look for an issue under the prefix with the same title and reuse it. A failed follow-up write SHALL be a plain stop.
-
-#### Scenario: Owner changes the entry
-- **WHEN** the owner answers "close, but carry the parking proof to #175"
-- **THEN** the run revises the entry, asks again with a `Close question:` holding the revised entry in full, and closes nothing
-
-#### Scenario: Owner asks for a follow-up
-- **WHEN** the owner answers "not yet: add a task to fix the stuck watch first"
-- **THEN** the run creates one follow-up issue keyed under the plan marker's prefix, as a sub-issue that blocks the plan item, and asks again with a `Close check:`; nothing is closed
-
-#### Scenario: Yes on the issue
-- **WHEN** a comment on the plan item says "yes, close"
-- **THEN** nothing is closed, and the thread still waits for the answer in the thread
-
-#### Scenario: Ambiguous answer
-- **WHEN** the owner answers "ok, but check #172 again"
-- **THEN** the run checks #172 and asks again; nothing is closed
-
-### Requirement: Close run: the close and its end
-On a yes, the close run SHALL first record the yes beside the entry it answers in `conductor-questions.md`, and run `task-publishing` › Close a milestone step 1 again, and ask with no write when it fails. It SHALL then add the closing entry to the "Changes to the plan" section of `00-plan.md`, unless that section already holds it verbatim, replacing an earlier, different closing entry of this run there; an entry is this run's when `conductor-questions.md` holds it as shown by this run. Before the plan item's body is written it MUST compare the current body with `00-plan.md` as it was before this close's entry was added: a difference outside the run's own closing entry and the follow-up tasks it recorded SHALL be asked, never overwritten. It SHALL read the plan item's state (a failed read retried once, then asked, with no write), then write in this order, each only after the one before succeeded: the plan item's body (step 2), the tracker milestone's close (step 4), the plan item's close as completed (step 3), and the report of step 5 with no Status move. It SHALL read the state again: closed as completed after its own close, it SHALL record `item-closed` and end the turn, its last message naming what was closed and the planning items that became ready or still wait, or that the RFC is fully built. Closed for another reason after its own close, it SHALL say the reason and end the same way. When the plan item is found closed before the run's own close, for any reason, it MUST write nothing more, SHALL say so and end the same way. A failed read, or the item still open after its close, MUST NOT end the run: the thread repeats the close from its first step not yet true and asks when it fails again.
-
-#### Scenario: Yes closes
-- **WHEN** the owner answers "yes" to a `Close question:`
-- **THEN** the plan item's body holds the closing entry under "Changes to the plan", the tracker milestone is closed before the plan item is closed as completed, the mark reads `item-closed`, and the turn ends
-
-#### Scenario: Body edited during the wait
-- **WHEN** someone edited the plan item's body in the tracker while the question waited, and the owner then answers yes
-- **THEN** the run asks about the difference and writes nothing
-
-#### Scenario: Owner closed the plan item
-- **WHEN** the close run finds its plan item closed before its own close
-- **THEN** it writes nothing more, says the item was closed before the run finished, and ends
-
-### Requirement: Close run: restart
-A restarted close run (attempt 2 or more) SHALL take the tasks folder as "Item run: tasks folder and restart" says. It SHALL take the owner's yes as given only when both hold: the plan item's body holds a closing entry under "Changes to the plan" that the agent account wrote, and `conductor-questions.md` holds that exact entry as shown by an earlier attempt of this run with the owner's yes to it. An entry the records do not hold, or records that are missing, MUST be asked again. It SHALL then continue "Close run: the close and its end" at its first step not yet true. Otherwise it SHALL check and ask again in its own thread. An entry written by another account MUST NOT count as a yes. Attempt 1 MUST NOT read an existing entry as a yes.
-
-#### Scenario: Died between the milestone and the plan item
-- **WHEN** attempt 1 got a yes, wrote the body and closed the tracker milestone, and its thread was lost before the plan item was closed
-- **THEN** attempt 2, whose `conductor-questions.md` records the entry as shown and the yes to it, takes the yes as given and closes the plan item as completed
-
-#### Scenario: Entry without a recorded yes
-- **WHEN** the plan item's body holds a closing entry of the agent account, and `conductor-questions.md` records no yes to exactly that entry
-- **THEN** attempt 2 checks and asks again, and closes nothing
-
-#### Scenario: Newer question after the yes
-- **WHEN** after the yes and the write of the body the run asked about a failed state read, and its thread was lost
-- **THEN** attempt 2 reads the state again and goes on with the close
-
-#### Scenario: Died after the yes, before the write
-- **WHEN** attempt 1 got a yes and its thread was lost before the plan item's body was written
-- **THEN** attempt 2 checks and asks again
-
-### Requirement: Breakdown owner points of a close in a conductor run
-Each owner point of a milestone close SHALL have a conductor-run action in its skill, in a subsection `### Milestone close` of the skill's "In a conductor run" section, which applies only when the worktree has the run mark:
-- `milestone-breakdown` › Close the milestone step 5, "Tell the person the result. When they agree": the close run's question in its thread and the owner's yes to it, recorded in `conductor-questions.md`. A "not checked" entry of step 1 and a carry-forward of RFC-required work without an approved follow-up RFC (step 4) MUST be gaps named in the question. Step 6's next milestone SHALL go into the question and the thread's last message. A coverage entry that needs a real device or account is such a gap: a close run never parks, and the subsection says so, so the decision policy's row for a breakdown's owner point decides it.
-- `task-publishing` › Close a milestone, "the person agreed": the owner's yes to the close run's question, which is also the agreement Rules › "Dry run first" asks for, with no second wait. The order SHALL be steps 1, 2, 4, then 3, so the plan item's close comes last; a child that fails step 1 MUST be a question, never a close; step 5 MUST move no Status. `references/github-project.md` › Closing a milestone SHALL give the conductor-run order of the writes.
-
-The owner's yes named in both points SHALL be the one "Close run: answers" defines. Only the session that owns the run SHALL check and ask; a child returns its findings. A session without the run mark MUST keep every owner point of a close as it is, with the hand-started order of `task-publishing`'s writes.
-
-#### Scenario: Hand-started close
-- **WHEN** a person runs `milestone-breakdown` › Close the milestone in a session without the run mark
-- **THEN** it tells the person the result and waits for their agreement as before, and `task-publishing` closes the plan item before the tracker milestone
-
-#### Scenario: Conductor-run close order
-- **WHEN** a close run runs `task-publishing` › Close a milestone after the owner's yes
-- **THEN** the tracker milestone is closed before the plan item
-
-#### Scenario: Close in a workflow run
-- **WHEN** a close run gets the owner's yes in its thread
-- **THEN** both skills go on with no second wait, and the plan item is closed last
-
-#### Scenario: Yes by a comment
-- **WHEN** the only yes to a close run's question is a comment on the plan item
-- **THEN** neither skill writes to the tracker
+- **WHEN** the item run finds its item closed as not planned before its own first write
+- **THEN** it writes nothing more, says the owner closed the item, and ends with `item-closed`
 
 ### Requirement: A covered head
 In a conductor run, where this spec or finalize asks for a `Head review: ` line that names the current head before auto-merge is armed or kept on, a head SHALL also be covered when only clean merges of the base lie between it and a head such a line names, along first parents. A clean merge has as second parent an ancestor of the base's tip and the same tree as `git merge-tree --write-tree` gives for its two parents without a conflict. Such a head SHALL need no new review and no new line. A merge that resolved a conflict, and any other newer head, SHALL be reviewed as before. An uncleared `Head review stopped` line SHALL leave every head uncovered. `task-run`'s `references/care-github.md` SHALL state this once, with the commands, and every place that asks for the line SHALL point to it.
@@ -664,7 +514,7 @@ In a conductor run, where this spec or finalize asks for a `Head review: ` line 
 ### Requirement: A conductor run is told by its run mark
 A conductor run is a visible T3 thread the `project-conductor` opened for one board item. It has one agent for the whole task; no workflow drives its turns. Its worktree holds the run mark, and in this spec "a conductor run" means a worktree with such a mark.
 
-- The first instruction (start, planning, close, outline or, on attempt 2 or more, apply) SHALL be accepted when it holds a `Launch key:` and a `Run:` line, `git branch --show-current` prints its `Branch`, and for a first apply instruction `Head` is the branch's remote head. On attempt 2 or more `git status --porcelain` MUST print nothing too. A failed check SHALL write no mark: the thread says which check failed and ends the turn.
+- The first instruction (start, item or, on attempt 2 or more, apply) SHALL be accepted when it holds a `Launch key:` and a `Run:` line, `git branch --show-current` prints its `Branch`, and for a first apply instruction `Head` is the branch's remote head. On attempt 2 or more `git status --porcelain` MUST print nothing too. A failed check SHALL write no mark: the thread says which check failed and ends the turn.
 - An apply instruction that follows in the same thread SHALL be accepted when its launch key is the mark's, `git branch --show-current` prints its `Branch` and `git merge-base --is-ancestor <Head> HEAD` succeeds, so the thread implements the plan the switch checked. When only the last check fails and the worktree is clean, the thread SHALL fetch and fast-forward the branch first; when it still fails, it SHALL leave the mark unchanged and ask the owner.
 - A mark of the same repository and issue with a smaller attempt SHALL be replaced. A mark of another issue or of a later attempt SHALL stop the thread and stay unchanged.
 - A session in a worktree without a run mark, which got no instruction, SHALL follow none of this spec's conductor-run rules: it writes no mark and no `## Conductor run` section.
@@ -781,22 +631,26 @@ It SHALL write no other value. A turn that goes on with task work after `waiting
 - **THEN** `handoff` and `question` are set back to `null` before the work goes on
 
 #### Scenario: Plan item closed
-- **WHEN** a close run has closed its plan item as completed after the owner's yes
+- **WHEN** an item run has closed its item as completed
 - **THEN** the mark's `handoff` reads `item-closed`, and the turn ends
 
 ### Requirement: Skill holds only the conductor protocol
-`task-run`'s `SKILL.md` MUST hold only the conductor protocol and SHALL stay under about 80 lines. The run mark's fields and commands SHALL live in `references/run-mark.md`, the record of a question and Park in `references/ask-owner-github.md`, the follow-up steps in `references/follow-up-github.md`, the care steps in `references/care-github.md`, the item run in `references/item-run.md`, the outline run in `references/outline-run.md` and the close run in `references/close-run.md`. None of these files SHALL name a step result, a workflow signal, a care message or a conductor thread as something the thread uses.
+`task-run`'s `SKILL.md` MUST hold only the conductor protocol and SHALL stay under about 80 lines. The run mark's fields and commands SHALL live in `references/run-mark.md`, the record of a question and Park in `references/ask-owner-github.md`, the follow-up steps in `references/follow-up-github.md`, the care steps in `references/care-github.md`, and the item run in `references/item-run.md`; no other reference describes an item run. None of these files SHALL name or link a skill that runs a board item, or one of its steps, and none SHALL link into another skill's folder. None SHALL name a step result, a workflow signal, a care message or a conductor thread as something the thread uses.
 
 #### Scenario: Skill length
 - **WHEN** `wc -l modules/execution/skills/task-run/SKILL.md` runs
 - **THEN** it prints at most 85 lines
+
+#### Scenario: No planning skill is named
+- **WHEN** the files of `task-run` and `project-conductor` are searched for the names of the skills of the module `planning`
+- **THEN** nothing is found
 
 #### Scenario: Step results are gone
 - **WHEN** the files of `task-run` are searched for `t3_submit_output`, `workflow signal` and `step-` hand-offs
 - **THEN** nothing is found
 
 ### Requirement: Board writes of the thread
-The thread SHALL NOT edit the board, the issue's fields, its labels or its assignees. There are two exceptions: the writes of "Work that does not fit becomes a follow-up task", whose commands are in `task-run`'s `references/follow-up-github.md`, and, in an item run, the writes of `task-publishing` (Publish, Replace outlines), the close of its own planning item and the dry-run comment, as "Item run" says, or, in a close run, the writes of `task-publishing` Close a milestone (the plan item's body, the tracker milestone's close, the plan item's close), as "Close run: the close and its end" says, or, in an outline run, the outline's part of `task-publishing` Replace outlines (the blocker links of the items it blocks, its detach from the plan item, its close as not planned with its comment), as "Outline run" says. A question SHALL be copied to no issue and SHALL set no label. The claim, "Run phase" and the link of the pull request to the issue are the conductor's writes; the `Closes` line in the thread's own pull request is the thread's.
+The thread SHALL NOT edit the board, the issue's fields, its labels or its assignees. There are two exceptions: the writes of "Work that does not fit becomes a follow-up task", whose commands are in `task-run`'s `references/follow-up-github.md`, and, in an item run, the writes that the "Unattended mode" sections of the skills it runs name, the close of its own item included. A question SHALL be copied to no issue and SHALL set no label. The claim, "Run phase" and the link of the pull request to the issue are the conductor's writes; the `Closes` line in the thread's own pull request is the thread's.
 
 #### Scenario: Normal run
 - **WHEN** a task fits its size and the thread asks nothing
@@ -807,9 +661,9 @@ The thread SHALL NOT edit the board, the issue's fields, its labels or its assig
 - **THEN** it writes no comment, no label, no board field and no assignee
 
 #### Scenario: Item run publishes
-- **WHEN** an item run publishes the milestone's tasks and closes its planning item
-- **THEN** those writes and the dry-run comment are its only board and issue writes
+- **WHEN** an item run publishes tasks and closes its item, and its skill's section names both
+- **THEN** it makes no other board or issue write
 
 #### Scenario: Close run closes
-- **WHEN** a close run closes its milestone after the owner's yes
-- **THEN** the plan item's body, the tracker milestone's close and the plan item's close are its only board and issue writes besides a follow-up the owner asked for
+- **WHEN** the run of a plan item closes its item after the owner's yes
+- **THEN** its only board and issue writes are those the section of its skill names for a close

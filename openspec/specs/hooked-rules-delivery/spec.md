@@ -11,7 +11,7 @@ and maintains the pointer block in the repository's `AGENTS.md`.
 ## Requirements
 
 ### Requirement: Rule files
-The hooked-rules handler SHALL read every `*.md` entry of `.agents/hooked-rules/` as one rule, and every shipped rule the settings enable (Requirement: Shipped rules), all in file-name order. A rule file SHALL be a regular file (not a symlink) of at most 65,536 bytes of valid UTF-8, optionally with a BOM and CRLF or CR line endings. A missing `.agents/hooked-rules/` folder SHALL mean no repository rules; enabled shipped rules are still read. A rule's identity SHALL be its file name, `.md` included, and the sha256 of its raw bytes, for a shipped rule as for a repository rule.
+The handler of the tool `rule-engine` SHALL read every `*.md` entry of `.agents/hooked-rules/` as one rule, and every shipped rule the settings enable (Requirement: Shipped rules), all in file-name order. A rule file SHALL be a regular file (not a symlink) of at most 65,536 bytes of valid UTF-8, optionally with a BOM and CRLF or CR line endings. A missing `.agents/hooked-rules/` folder SHALL mean no repository rules; enabled shipped rules are still read. A rule's identity SHALL be its file name, `.md` included, and the sha256 of its raw bytes, for a shipped rule as for a repository rule.
 
 #### Scenario: Flow and block lists
 - **WHEN** one rule writes `skills: ["a", "b"]` and another writes `skills:` followed by `  - "a"` and `  - "b"`
@@ -270,7 +270,7 @@ Invalid rule files SHALL be reported once per session, naming each file and its 
 - **THEN** the session-start context names that file and its error
 
 ### Requirement: Pointer block
-`node .agents/harness/hooked-rules/cli.mjs pointers` SHALL write into the root `AGENTS.md` a block between `<!-- hooked-rules:begin -->` and `<!-- hooked-rules:end -->`, with one line `- <pointer> — <path>` per rule in name order, `<path>` being `.agents/hooked-rules/<file>` for a repository rule and `.agents/harness/hooked-rules/rules/<file>` for an enabled shipped rule, right under the heading `## Hook-delivered rules`. A missing block SHALL be appended; an existing one replaced in place, keeping line endings. Duplicate or unpaired markers, or an invalid rule, SHALL make it fail and write nothing.
+`node .agents/harness/rule-engine/cli.mjs pointers` SHALL write into the root `AGENTS.md` a block between `<!-- hooked-rules:begin -->` and `<!-- hooked-rules:end -->`, with one line `- <pointer> — <path>` per rule in name order, `<path>` being `.agents/hooked-rules/<file>` for a repository rule and `.agents/harness/<tool>/rules/<file>` for an enabled shipped rule, `<tool>` being the plug-in that ships it, right under the heading `## Hook-delivered rules`. A missing block SHALL be appended; an existing one replaced in place, keeping line endings, also one the `hooked-rules` tool wrote before the engine existed. Duplicate or unpaired markers, or an invalid rule, SHALL make it fail and write nothing.
 
 #### Scenario: Block added
 - **WHEN** `AGENTS.md` has no block and two valid rules exist
@@ -286,10 +286,10 @@ Invalid rule files SHALL be reported once per session, naming each file and its 
 
 #### Scenario: A shipped rule in the block
 - **WHEN** the settings enable the shipped rule `commit-types` and `pointers` runs
-- **THEN** the block has the line `- <pointer> — .agents/harness/hooked-rules/rules/commit-types.md`
+- **THEN** the block has the line `- <pointer> — .agents/harness/commits/rules/commit-types.md`
 
 ### Requirement: Pointer check
-`pointers --check` SHALL exit non-zero, printing the fix command `node .agents/harness/hooked-rules/cli.mjs pointers`, when the block is missing, differs from the rules, is not right under its heading, or any rule file is invalid.
+`pointers --check` SHALL exit non-zero, printing the fix command `node .agents/harness/rule-engine/cli.mjs pointers`, when the block is missing, differs from the rules, is not right under its heading, or any rule file is invalid.
 
 #### Scenario: Stale block
 - **WHEN** a rule's `pointer` changes after the block was written
@@ -300,7 +300,7 @@ Invalid rule files SHALL be reported once per session, naming each file and its 
 - **THEN** `pointers --check` fails
 
 ### Requirement: Install, update and check
-The tool SHALL provide `install`, `update` and `check`, as the verify gate does. `install` and `update` SHALL refuse, changing nothing, when Node is older than 24, the target is not a git work tree, or the hook runtime is not installed at version 0.8.0 or newer. Otherwise they SHALL copy the tool to `.agents/harness/hooked-rules/`, record it in the lock, and leave host config files unchanged.
+The tool `rule-engine` SHALL provide `install`, `update` and `check`, as the verify gate does. `install` and `update` SHALL refuse, changing nothing, when Node is older than 24, the target is not a git work tree, or the hook runtime is not installed at version 0.8.0 or newer. Otherwise they SHALL copy the tool to `.agents/harness/rule-engine/`, record it in the lock, and leave host config files unchanged.
 
 #### Scenario: Old runtime
 - **WHEN** `install` runs in a repo whose lock has hook-runtime 0.2.0
@@ -308,24 +308,28 @@ The tool SHALL provide `install`, `update` and `check`, as the verify gate does.
 
 #### Scenario: Fresh install
 - **WHEN** `install` runs in a repo with hook-runtime 0.8.0
-- **THEN** `.agents/harness/hooked-rules/` and its lock entry exist, `.agents/harness.json` has `"hooked-rules": {}`, and `.claude/settings.json` and `opencode.json` are unchanged
+- **THEN** `.agents/harness/rule-engine/` and its lock entry exist, `.agents/harness.json` has `"rule-engine": {}`, and `.claude/settings.json` and `opencode.json` are unchanged
 
 #### Scenario: Edited copy
-- **WHEN** a file under `.agents/harness/hooked-rules/` was edited
+- **WHEN** a file under `.agents/harness/rule-engine/` was edited
 - **THEN** `check` fails naming the file, and `update` refuses to overwrite it
 
 ### Requirement: Install check
-`check` SHALL fail when a copied file differs from the lock, a rule file is invalid, or the hook runtime is older than 0.8.0.
+`check` SHALL fail when a copied file differs from the lock, a rule file is invalid, the hook runtime is older than 0.8.0, a plug-in could not be loaded (`rule-plugin-contract`, "Finding plug-ins"), or the settings name a rule or a stop that no loaded plug-in ships or offers. It SHALL name each reason.
 
 #### Scenario: Check with an old runtime
 - **WHEN** the lock's hook-runtime entry is 0.2.0 and `check` runs
 - **THEN** it exits non-zero naming the required runtime version 0.8.0
 
+#### Scenario: A plug-in was edited
+- **WHEN** a file of an installed plug-in differs from the lock and the engine's `check` runs
+- **THEN** it exits non-zero and names the plug-in
+
 ### Requirement: Config section and rules folder
-`install` and `update` SHALL add an empty `hooked-rules` section to `.agents/harness.json` when it is missing, keep an existing section unchanged, and create `.agents/hooked-rules/` when it is missing. The section SHALL accept only the keys `stops`, as the stop reminder's config defines it, and `rules`, an array of shipped rule names without repeats (Requirement: Shipped rules). Any other key, an invalid `stops` value, a `rules` value that is not an array of strings, a repeated name, or a name the installed tool does not ship SHALL be an error for `install`, `update` and `check`.
+The settings section SHALL be `rule-engine` in `.agents/harness.json`. `install` and `update` SHALL add an empty section when it is missing, keep an existing section unchanged, and create `.agents/hooked-rules/` when it is missing. The section SHALL accept only the keys `stops`, a list of stop names, and `rules`, a list of shipped rule names. Any other key, a value that is not a list of strings, or a repeated name SHALL be an error for `install`, `update` and `check`, and SHALL switch nothing on at run time. A name that no loaded plug-in ships or offers SHALL be an issue for `check` and for the session-start report only: `install` and `update` SHALL accept it, because plug-ins are installed after the engine, and the other names SHALL stay switched on. The engine SHALL NOT read a `hooked-rules` section.
 
 #### Scenario: Unknown config key
-- **WHEN** `.agents/harness.json` has `"hooked-rules": {"x": 1}` and `install` runs
+- **WHEN** `.agents/harness.json` has `"rule-engine": {"x": 1}` and `install` runs
 - **THEN** it exits non-zero naming `x`
 
 #### Scenario: Update keeps the switch
@@ -333,19 +337,27 @@ The tool SHALL provide `install`, `update` and `check`, as the verify gate does.
 - **THEN** the section is unchanged
 
 #### Scenario: An unknown shipped rule
-- **WHEN** the section is `{"rules": ["no-such-rule"]}` and `check` runs
-- **THEN** it exits non-zero and names `no-such-rule`
+- **WHEN** the section is `{"rules": ["no-such-rule", "push-verified"]}`, `hooked-rules` is installed, and `check` runs
+- **THEN** it exits non-zero and names `no-such-rule`, and `push-verified` still gates a push
+
+#### Scenario: Settings written before the plug-in is installed
+- **WHEN** the section is `{"rules": ["push-verified"]}` and the engine's `install` runs in a repository without `hooked-rules`
+- **THEN** it installs the engine
 
 ### Requirement: Stop entries
-A rule's `stops` entries SHALL each name a known stop predicate that the `hooked-rules` config section switches on. An unknown predicate, or one not switched on, SHALL make that rule an error naming the predicate; for one not switched on, the error SHALL show the config that switches it on. A rule that lists only `stops` SHALL be valid and SHALL be delivered only through the stop reminder.
+A rule's `stops` entries SHALL each name a stop that the `rule-engine` settings section switches on. An entry that is not switched on SHALL make that rule an error naming the stop and showing the config that switches it on. An entry that is switched on but that no loaded plug-in offers SHALL be an issue that names the rule and the stop: only that entry is dropped, the rule's skills, commands and gates keep working, and `check` fails. A rule that lists only `stops` SHALL be valid and SHALL be delivered only through a stop's block.
 
 #### Scenario: Stop not switched on
 - **WHEN** a rule has `stops: ["superspec-finalize-pending"]` and the config section is `{}`
-- **THEN** that rule is an error naming `"hooked-rules": {"stops": ["superspec-finalize-pending"]}`
+- **THEN** that rule is an error naming `"rule-engine": {"stops": ["superspec-finalize-pending"]}`
 
 #### Scenario: Stop-only rule
-- **WHEN** the predicate is switched on and a rule lists only `stops: ["superspec-finalize-pending"]`
+- **WHEN** the stop is switched on, a plug-in offers it, and a rule lists only `stops: ["superspec-finalize-pending"]`
 - **THEN** the rule loads, appears in the pointer block, and is never delivered at a skill or a command
+
+#### Scenario: Stop nobody offers
+- **WHEN** `superspec-finalize-pending` is switched on, `superspec-guards` is not installed, and a repository rule lists that stop and a gate for `gh pr create`
+- **THEN** the gate still denies, the session-start report and `check` name the rule and the stop, and no turn end is blocked for it
 
 ### Requirement: OpenSpec 2 skill names
 A `skills` entry that starts with `opsx:` SHALL make the rule an error saying OpenSpec 2 removed the `/opsx:*` commands. For an `opsx:` name OpenSpec 1.x had, the error SHALL also name the OpenSpec 2 skill to list instead, per the "Upgrade to 2.0" table: `sync` → `openspec-sync-specs`, `propose`, `explore` and `onboard` → `openspec-<x>`, every other → `openspec-<x>-change`.
@@ -359,14 +371,14 @@ A `skills` entry that starts with `opsx:` SHALL make the rule an error saying Op
 - **THEN** the error names `openspec-sync-specs`
 
 ### Requirement: State locations
-The session file and its lock SHALL live in the Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, found from the event root's checkout (the root itself, or its nearest ancestor with a `.git` link when the root is a subdirectory), so every agent context in every worktree shares them. The per-agent delivery ledgers SHALL stay under each checkout's Git directory.
+The session file and its lock SHALL live in the Git-common session directory, `<git common dir>/agent-harness/rule-engine/sessions/<host>-<session>/`, found from the event root's checkout (the root itself, or its nearest ancestor with a `.git` link when the root is a subdirectory), so every agent context in every worktree shares them. The per-agent delivery ledgers SHALL stay under each checkout's Git directory. Nothing SHALL be read from the `hooked-rules` state folders of an earlier version.
 
 #### Scenario: Session shared across worktrees
 - **WHEN** a subagent applies in a linked worktree and the main context ends its turn in the main checkout
 - **THEN** the session file is the one in the Git-common directory, and the turn end is blocked
 
 ### Requirement: Gate that requires a proof
-At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some segment of the masked command (see "Command text a rule sees"), split at `;`, `&`, `|` and newlines, matches one of its `gates` and none of its `exempt` patterns. The handler SHALL resolve each named proof through `context.proof(name)`, except the reserved name `head-review` (see "Built-in head-review proof").
+At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some segment of the masked command (see "Command text a rule sees"), split at `;`, `&`, `|` and newlines, matches one of its `gates` and none of its `exempt` patterns. The handler SHALL resolve each named proof through the plug-in that offers it, else through `context.proof(name)`. A name a plug-in offers SHALL never be asked of the runtime, and a proof name SHALL never make a rule invalid.
 
 #### Scenario: Exempt segment
 - **WHEN** the same rule has `exempt: ["--dry-run"]` and `git push --dry-run` is about to run
@@ -389,8 +401,12 @@ At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some s
 - **THEN** no proof is resolved, fail-closed is not armed and the command is not denied
 
 #### Scenario: Reserved name not asked of the runtime
-- **WHEN** a rule requires `head-review` and another installed handler registers a runtime proof named `head-review`
-- **THEN** `context.proof("head-review")` is never called and the built-in check decides
+- **WHEN** a rule requires `head-review`, `conductor-guards` offers it, and another installed handler registers a runtime proof of that name
+- **THEN** `context.proof("head-review")` is never called and the plug-in's check decides
+
+#### Scenario: A proof whose plug-in is missing
+- **WHEN** a repository rule requires `head-review` and `conductor-guards` is not installed
+- **THEN** the command is denied with the rule's text and `proof head-review is not registered`
 
 ### Requirement: Gate that requires a proof: denial
 When every proof holds, the rule SHALL NOT deny and nothing SHALL be recorded for it. When any proof fails, the rule SHALL deny with its text, a blank line, and each failure text in `requires` order separated by blank lines, and SHALL be recorded as delivered. Such a rule SHALL deny on every matching call while a proof fails; it SHALL NOT use the deny-once confirmation.
@@ -408,7 +424,7 @@ When every proof holds, the rule SHALL NOT deny and nothing SHALL be recorded fo
 - **THEN** the command is not denied
 
 ### Requirement: Proofs bounded inside the handler deadline
-The handler SHALL resolve the proofs of every applying `requires` rule before it takes the ledger lock, in parallel: each distinct runtime proof name once, and `head-review` once per distinct selector and `-R` value of its matching segments. A proof not answered 1500 ms before the handler's deadline SHALL count as failed with the text `<name>: proof timed out`, and a rejected `context.proof` call as failed with its error. The handler's `tool.before` budget SHALL be 20 seconds.
+The handler SHALL resolve the proofs of every applying `requires` rule before it takes the ledger lock, in parallel: each distinct proof name once per event, a plug-in's proof with the gated segments of every rule that requires it. A proof not answered 1500 ms before the handler's deadline SHALL count as failed with the text `<name>: proof timed out`, or the text the plug-in gives for its own proof, and a rejected `context.proof` call as failed with its error. The handler's `tool.before` budget SHALL be 20 seconds.
 
 #### Scenario: Slow proof denies
 - **WHEN** `verify-pass` takes longer than the handler's deadline minus 1.5 seconds
@@ -423,11 +439,15 @@ The handler SHALL resolve the proofs of every applying `requires` rule before it
 - **THEN** `context.proof("verify-pass")` is called once for the event
 
 #### Scenario: One head-review check per PR
-- **WHEN** `gh pr ready 12 && gh pr merge 12 --auto && gh pr ready 34` is about to run under a rule requiring `head-review`
-- **THEN** the check runs once for PR 12 and once for PR 34
+- **WHEN** `gh pr ready 12 && gh pr merge 12 --auto && gh pr ready 34` is about to run under a rule requiring `head-review`, which `conductor-guards` offers
+- **THEN** the proof is called once with the three segments, and the plug-in checks PR 12 once and PR 34 once
+
+#### Scenario: One call for a plug-in's proof
+- **WHEN** two applying rules require the same proof of a plug-in and each matches another segment of the command
+- **THEN** the proof is called once with both segments
 
 ### Requirement: Requires gate fails closed
-Once a `requires` rule applies to a command, the handler SHALL arm fail-closed through `context.failClosed(text)` before resolving any proof, with the applying rules' texts and the line `hooked-rules could not check <names>; retry the command`. The handler SHALL decide a `requires` denial from the proofs alone, before the ledger.
+Once a `requires` rule applies to a command, the handler SHALL arm fail-closed through `context.failClosed(text)` before resolving any proof, with the applying rules' texts and the line `rule-engine could not check <names>; retry the command`. The handler SHALL decide a `requires` denial from the proofs alone, before the ledger.
 
 #### Scenario: Handler crash after arming
 - **WHEN** the rules handler's worker exits after arming at a gated push, before it returns
@@ -460,28 +480,28 @@ When every proof held, a ledger or session failure SHALL NOT deny: the handler S
 - **THEN** the command runs
 
 ### Requirement: Paths that open before arming
-The hooked-rules skill documentation SHALL list the failures that let a gated command run because the rules handler never armed, and SHALL name CI as the backstop. The list SHALL cover: a runtime crash, a hook killed before it starts, a broken `.agents/harness.json`, an event budget an earlier handler used up, a hooked-rules copy that differs from the lock or loads too slowly, no free worker or a disposed plugin on OpenCode, an unreadable rules folder, an invalid rule file.
+The documentation in the `agent-harness-rule-engine` skill SHALL list the failures that let a gated command run because the rules handler never armed, and SHALL name CI as the backstop. The list SHALL cover: a runtime crash, a hook killed before it starts, a broken `.agents/harness.json`, an event budget an earlier handler used up, an engine copy that differs from the lock or loads too slowly, a plug-in that is missing, differs from the lock or cannot be loaded (its own rules, guards and stops are off), no free worker or a disposed plugin on OpenCode, an unreadable rules folder, an invalid rule file.
 
 #### Scenario: Documented residual paths
-- **WHEN** a reader opens the `agent-harness-hooked-rules` skill's `SKILL.md`
+- **WHEN** a reader opens the `agent-harness-rule-engine` skill's `SKILL.md`
 - **THEN** a section lists each of these paths and says CI is the backstop
 
 ### Requirement: Paths that open before arming: checkouts and timeouts
 The list SHALL cover: a `git rev-parse` timeout while resolving the checkout, a command in a linked worktree whose copy has no hook runtime or an older one, a session project runtime older than 0.3.0 delegating to a newer worktree, a settings timeout so low that checkout resolution and loading use the whole budget, a session started before the update whose hook snapshot keeps the old 10-second timeout.
 
 #### Scenario: Checkout and timeout paths listed
-- **WHEN** a reader opens the list in the `agent-harness-hooked-rules` skill's `SKILL.md`
+- **WHEN** a reader opens the list in the `agent-harness-rule-engine` skill's `SKILL.md`
 - **THEN** it covers a `git rev-parse` timeout while resolving the checkout, a command in a linked worktree whose copy has no hook runtime or an older one, a session project runtime older than 0.3.0 delegating to a newer worktree, a settings timeout so low that checkout resolution and loading use the whole budget and a session started before the update whose hook snapshot keeps the old 10-second timeout
 
 ### Requirement: Paths that open before arming: settings, sessions and pushes
 The list SHALL cover: a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it), and pushes the gate pattern misses (wrapper options, command substitution, commands inside a quoted argument such as `bash -c`, `eval` or `ssh`, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree).
 
 #### Scenario: Settings, session and push paths listed
-- **WHEN** a reader opens the list in the `agent-harness-hooked-rules` skill's `SKILL.md`
+- **WHEN** a reader opens the list in the `agent-harness-rule-engine` skill's `SKILL.md`
 - **THEN** it covers a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it) and pushes the gate pattern misses (wrapper options, command substitution, commands inside a quoted argument such as `bash -c`, `eval` or `ssh`, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree)
 
 ### Requirement: Shipped patterns at a command position
-The `gates` and `commands` patterns of `commit-types.md`, `superspec-reminder.md`, `repo-harness-tools.md` and `repo-release-bump.md` in this repository, of the `superspec-setup` skill's `references/superspec-reminder.md`, and the example rule in the `agent-harness-hooked-rules` skill's `SKILL.md` SHALL match their program only at a command position: the start of the command, or after `;`, `&`, `|`, a newline, `(` or a backtick, optionally past the assignments and leading words `search-first.md`'s gate allows plus `if`, `elif`, `while` and `until`, and a path before the program name. The `git` patterns SHALL allow git's global options before the subcommand. In these patterns and in that of `repo-harness-event-contract.md`, whose anchor includes `(` and a backtick, an assignment value, a prefix word's value (`timeout`, `nice -n`), an option value or a path SHALL be matched only when it holds no unquoted `;`, `&`, `|`, newline, backtick, `(` or `)`, a quoted value spans no newline, and any `$(…)` in it holds none of these and no nested substitution. In `search-first.md`, whose anchor is `;`, `&`, `|` and newline only, such a value SHALL hold no unquoted `;`, `&`, `|` or newline and a quoted value no newline. In all of them the words of the command SHALL be separated by whitespace other than a newline (`[^\S\n]`).
+The `gates` and `commands` patterns of `commit-types.md`, `superspec-reminder.md`, `repo-harness-tools.md` and `repo-release-bump.md` in this repository, of the `superspec-setup` skill's `references/superspec-reminder.md`, and the example rule in the `agent-harness-rule-engine` skill's `SKILL.md` SHALL match their program only at a command position: the start of the command, or after `;`, `&`, `|`, a newline, `(` or a backtick, optionally past the assignments and leading words `search-first.md`'s gate allows plus `if`, `elif`, `while` and `until`, and a path before the program name. The `git` patterns SHALL allow git's global options before the subcommand. In these patterns and in that of `repo-harness-event-contract.md`, whose anchor includes `(` and a backtick, an assignment value, a prefix word's value (`timeout`, `nice -n`), an option value or a path SHALL be matched only when it holds no unquoted `;`, `&`, `|`, newline, backtick, `(` or `)`, a quoted value spans no newline, and any `$(…)` in it holds none of these and no nested substitution. In `search-first.md`, whose anchor is `;`, `&`, `|` and newline only, such a value SHALL hold no unquoted `;`, `&`, `|` or newline and a quoted value no newline. In all of them the words of the command SHALL be separated by whitespace other than a newline (`[^\S\n]`).
 
 #### Scenario: Commit after `&&` is gated
 - **WHEN** `commit-types.md` was not delivered and `pnpm run check && git commit -m "fix: x"` is about to run
@@ -508,14 +528,14 @@ The `gates` and `commands` patterns of `commit-types.md`, `superspec-reminder.md
 - **THEN** the command is denied with that rule's text
 
 ### Requirement: Shipped patterns at a command position: copies and guide
-The two reminder copies SHALL stay byte-identical. The `agent-harness-hooked-rules` skill's `SKILL.md` SHALL describe the masking, the command-position prefix for rule authors and the commands masking leaves unseen.
+The two reminder copies SHALL stay byte-identical. The `agent-harness-rule-engine` skill's `SKILL.md` SHALL describe the masking, the command-position prefix for rule authors and the commands masking leaves unseen.
 
 #### Scenario: Reminder copies match
 - **WHEN** `.agents/hooked-rules/superspec-reminder.md` and the `superspec-setup` skill's `references/superspec-reminder.md` are compared
 - **THEN** they are byte-identical
 
 #### Scenario: Authoring guide
-- **WHEN** a reader opens the `agent-harness-hooked-rules` skill's `SKILL.md`
+- **WHEN** a reader opens the `agent-harness-rule-engine` skill's `SKILL.md`
 - **THEN** it names what the handler masks, gives the command-position prefix and lists `bash -c`, `eval` and `ssh` arguments as unseen
 
 ### Requirement: Function-size rule in this repository
@@ -526,7 +546,7 @@ This repository SHALL have a rule file `.agents/hooked-rules/repo-function-size.
 - **THEN** the rule's body is delivered, on Claude Code and on OpenCode
 
 #### Scenario: Pointer in AGENTS.md
-- **WHEN** `node .agents/harness/hooked-rules/cli.mjs pointers --check` runs
+- **WHEN** `pointers --check` of the installed tool that delivers rules runs
 - **THEN** it exits 0, and the `## Hook-delivered rules` block in `AGENTS.md` has a line for `repo-function-size.md` that says to write small single-purpose functions and never to suppress or raise a limit
 
 ### Requirement: Function-size rule in this repository: body
@@ -537,10 +557,10 @@ Its body SHALL name the linter config for each linted path, tell the agent to wr
 - **THEN** none is found
 
 ### Requirement: Function-size rule template
-The `agent-harness-hooked-rules` skill SHALL ship `references/function-size-rule.md`, linked from its `SKILL.md`. The file SHALL give a generic part that is copied unchanged into every repository, and SHALL mark the repo part that a repository fills in. It SHALL NOT state a numeric limit or name a concrete linter.
+The `agent-harness-rule-engine` skill SHALL ship `references/function-size-rule.md`, linked from its `SKILL.md`. The file SHALL give a generic part that is copied unchanged into every repository, and SHALL mark the repo part that a repository fills in. It SHALL NOT state a numeric limit or name a concrete linter.
 
 #### Scenario: Linked from the skill
-- **WHEN** the `agent-harness-hooked-rules` skill's `SKILL.md` is searched for `references/function-size-rule.md`
+- **WHEN** the `agent-harness-rule-engine` skill's `SKILL.md` is searched for `references/function-size-rule.md`
 - **THEN** a link to it is found
 
 ### Requirement: Function-size rule template: forms
@@ -548,7 +568,7 @@ It SHALL give two forms and say how to choose: a hooked-rule form, one rule for 
 
 #### Scenario: Hooked-rule form is a valid rule
 - **WHEN** the hooked-rule form is copied to `.agents/hooked-rules/` with one table row filled in
-- **THEN** `node .agents/harness/hooked-rules/cli.mjs check` reports no invalid rule
+- **THEN** `node .agents/harness/rule-engine/cli.mjs check` reports no invalid rule
 
 #### Scenario: Same generic part in both forms
 - **WHEN** the three behaviour bullets of the hooked-rule form and of the path-scoped form are compared
@@ -562,14 +582,14 @@ It SHALL say that the limit must already fail the repository's verify command be
 - **THEN** it says that the limit must already fail the repository's verify command before the rule is added
 
 ### Requirement: Hooked rules installed in this repository
-This repository SHALL enable the shipped rules it uses by name and SHALL keep no copy of them; its own rule `repo-release-bump.md` SHALL hold its version-bump and title-length rules and SHALL have the triggers of `commit-types`. It SHALL have hooked-rules installed with at least one rule delivered at a skill, one after a command, one before a gated command and one at a stop. It SHALL have a generated pointer block in `AGENTS.md`. CI and `scripts/verify.mts` SHALL run `check` and `pointers --check`.
+The commands and the settings section here are those of the installed release: the tool `hooked-rules` until a pin installs `rule-engine`, that tool from then on. This repository SHALL enable the shipped rules it uses by name and SHALL keep no copy of them; its own rule `repo-release-bump.md` SHALL hold its version-bump and title-length rules and SHALL have the triggers of `commit-types`. It SHALL have hooked-rules installed with at least one rule delivered at a skill, one after a command, one before a gated command and one at a stop. It SHALL have a generated pointer block in `AGENTS.md`. CI and `scripts/verify.mts` SHALL run `check` and `pointers --check`.
 
 #### Scenario: Gate in this repository
 - **WHEN** an agent in this repository runs `git commit` in a context where `commit-types.md` was not delivered
 - **THEN** the commit is denied once with the texts of that rule and of `repo-release-bump.md`, on Claude Code and on OpenCode
 
 #### Scenario: Install check
-- **WHEN** `node .agents/harness/hooked-rules/cli.mjs check` and `pointers --check` run in this repository
+- **WHEN** `check` and `pointers --check` of the installed tool that delivers rules run in this repository
 - **THEN** both pass
 
 ### Requirement: Push rule in this repository
@@ -588,7 +608,7 @@ This repository SHALL enable the shipped rule `push-verified`. It SHALL gate the
 - **THEN** the push is denied, because `-n` before `git` is not the dry-run flag
 
 ### Requirement: Stop rules in this repository
-This repository's `.agents/harness.json` SHALL switch on `superspec-finalize-pending` and `conductor-phase-open`, and SHALL enable the shipped rules `superspec-finalize` and `conductor-run`. The rules at the finalize stop SHALL be `superspec-finalize.md`, which only points to `openspec instructions apply` and, for when every task is ticked and the CLI omits the block, to the top-level `apply:` instruction in `openspec/schemas/superspec/schema.yaml`, and `superspec-reminder.md`, installed by `superspec-setup`. The rule at the conductor stop SHALL be `conductor-run.md`. No rule file SHALL restate a Superspec step.
+This repository's `.agents/harness.json` SHALL switch on, in the section of the installed tool that delivers rules, `superspec-finalize-pending` and `conductor-phase-open`, and SHALL enable the shipped rules `superspec-finalize` and `conductor-run`. The rules at the finalize stop SHALL be `superspec-finalize.md`, which only points to `openspec instructions apply` and, for when every task is ticked and the CLI omits the block, to the top-level `apply:` instruction in `openspec/schemas/superspec/schema.yaml`, and `superspec-reminder.md`, installed by `superspec-setup`. The rule at the conductor stop SHALL be `conductor-run.md`. No rule file SHALL restate a Superspec step.
 
 #### Scenario: Stop in this repository
 - **WHEN** an agent in this repository invoked `openspec-apply-change`, ran `openspec status --change <name>`, wrote that change's `apply.md` and ends its turn with no `finalize.md`
@@ -602,207 +622,8 @@ This repository's `.agents/harness.json` SHALL switch on `superspec-finalize-pen
 - **WHEN** an agent in a checkout of this repository with no `<git dir>/agent-harness/conductor-run.json` ends its turn and no change needs finalize
 - **THEN** the turn end is not blocked and no run stop record is written
 
-### Requirement: Conductor rule text
-`conductor-run.md` SHALL list only `stops: ["conductor-phase-open"]`, with no `skills` or other trigger. Its text SHALL tell the agent to finish the phase by the schema or to record the hand-off in the run mark as `task-run` says, and SHALL restate no Superspec step.
-
-#### Scenario: Stop-only delivery
-- **WHEN** an agent in this repository invokes any skill or runs any command
-- **THEN** `conductor-run.md` is not delivered; it arrives only in a conductor stop block
-
-### Requirement: Conductor rule text: waiting
-The text of `conductor-run.md` SHALL say that on Claude Code a conductor run starts host subagents in the foreground (`Agent` with `run_in_background: false`), so that the turn waits on the call; that ending the turn is the correct way to wait for work whose end the host reports to the thread and that does not block the turn (a subagent still running after its call, a background command on Claude Code); that the stop hook does not hold a turn while host subagents run; that for other waits this stop comes once per phase and the agent ends the turn again; and that the agent MUST NOT poll in a loop. Its front matter SHALL stay as "Conductor rule text" requires.
-
-#### Scenario: Waiting is a correct turn end
-- **WHEN** a conductor stop block carries `conductor-run.md`
-- **THEN** its text says to start host subagents on Claude Code with `run_in_background: false`, that ending the turn is the correct way to wait for work whose end the host reports to the thread, names a subagent still running after its call and a background command on Claude Code, names no pull request watch, says that the stop hook does not hold a turn while host subagents run, that for other waits this stop comes once per phase and the agent ends the turn again, and that the agent must not poll with `sleep`, `git log` or `gh pr checks`
-
-#### Scenario: Example copy matches
-- **WHEN** the `agent-harness-hooked-rules` skill's `SKILL.md` shows the example of the shipped rule `conductor-run`
-- **THEN** the example's front matter and text equal `modules/execution/rules/conductor-run.md`
-
-### Requirement: Foreground subagents in a conductor run
-At `tool.before`, the hooked-rules handler SHALL deny a call when all of these hold: the host is Claude Code; the call is its in-session subagent tool (`Agent` or `Task`, with no `isolation` of `worktree` or `remote`), whatever the subagent type, search agents such as `Explore` included; the call is made by the main agent, not by a subagent; its input does not have `run_in_background` set to the boolean `false`, a missing field counting as background; the config's `stops` lists `conductor-phase-open`; and the event checkout has a run mark at `<git dir>/agent-harness/conductor-run.json` that is not owned by another session. No rule needs to list the predicate for this check.
-
-#### Scenario: Background subagent in a conductor run
-- **WHEN** the main agent of the session that owns the run calls `Agent` without `run_in_background`, with it `true`, or with the string `"false"`
-- **THEN** the call is denied with the deny text and no child entry is recorded
-
-#### Scenario: Any hand-off
-- **WHEN** the run mark's `handoff` is `plan-reported`, `waiting` or `pr-armed` and the owner calls `Agent` in the background
-- **THEN** the call is denied
-
-#### Scenario: Retry in the foreground
-- **WHEN** the same agent then makes the same call with `run_in_background: false`
-- **THEN** the foreground check returns no deny and the existing handling (the writable-child guard, the command gates) decides the call; another open writer can still deny it
-
-#### Scenario: Search agent
-- **WHEN** the owner's main agent calls `Agent` with `subagent_type` `Explore` in the background while a writer entry is open
-- **THEN** the call is denied; for its foreground retry the foreground check returns no deny and the existing handling (the writable-child guard, the command gates) decides the call, which allows a search and records nothing
-
-#### Scenario: Not a conductor run
-- **WHEN** the checkout has no run mark, or the config's `stops` does not list `conductor-phase-open`
-- **THEN** for a background `Agent` call the foreground check returns no deny and the existing handling (the writable-child guard, the command gates) decides the call
-
-#### Scenario: Other callers and hosts
-- **WHEN** a subagent calls `Agent` in the background, a call has `isolation` `worktree`, the call is `SendMessage`, or the host is OpenCode
-- **THEN** the foreground check returns no deny and the existing handling (the writable-child guard, the command gates) decides the call; for example a `SendMessage` that revives a known writer while a review is open is still denied by the guard
-
-### Requirement: Foreground subagents in a conductor run: ownership
-A run SHALL be owned by another session when its owner record (`<git dir>/agent-harness/conductor-run.owner.json`) matches the current mark (launch key, phase and file identity) and names another host or session id; then the foreground check returns no deny. A missing, unreadable or invalid owner record, or one for another mark identity, SHALL be no owner, as for the conductor stop: the call is checked as the run's own. So while no owner record matches the mark, every main agent in the checkout is denied a background subagent call, a `claude -p` reviewer session included; its foreground retry passes this check, so the deny costs one retry. Two gaps are accepted: another session's main-context shell call can complete first after a mark write and claim the run (`task-run` writes each mark in its own foreground shell call while no reviewer runs, which makes this rare); and a task thread resumed under a new session id keeps the old session's matching record. The claim is best effort (it is not locked, so concurrent claims can race), so in these cases the task thread gets no deny until no valid owner record matching the current mark names another session (a mark rewrite gives a new identity; a stale, invalid or unreadable record left on disk does not stop the deny); the texts still ask it for the foreground.
-
-#### Scenario: Run owned by another session
-- **WHEN** a `claude -p` reviewer session in the run's worktree calls `Agent` in the background while the owner record names the task thread's session for the current mark
-- **THEN** the foreground check returns no deny and the existing handling (the writable-child guard, the command gates) decides the call
-
-#### Scenario: Owned elsewhere after a hand-off
-- **WHEN** the mark's `handoff` is `pr-armed` and a valid owner record matching the mark names another session
-- **THEN** the foreground check returns no deny for that session's background call (unlike the turn-end stop, ownership is checked whatever the hand-off)
-
-#### Scenario: Owner record names this session
-- **WHEN** the owner record matches the mark and names this session
-- **THEN** a background call is denied
-
-#### Scenario: Ownership unknown
-- **WHEN** the owner record is missing, not valid JSON, or holds an older mark identity
-- **THEN** a background call from any session's main agent in the checkout is denied
-
-### Requirement: Foreground subagents in a conductor run: order and failure
-Before it returns this deny, the handler SHALL make the writable-child guard's existing best-effort update for the event's `finishedIds` (closing those entries) and `waitingIds` (marking those entries waiting). An update that cannot read or lock the session file is skipped silently, as today, and the deny is still returned. A denied call SHALL record no child start. On any failure reading the run mark (an unreadable path, a damaged file, an invalid mark) the foreground check SHALL return no deny; the existing handling still decides the call.
-
-#### Scenario: Deny with a completion notice
-- **WHEN** the root has an open writer entry `a1`, and a background `Agent` call carrying `finishedIds: ["a1"]` is denied
-- **THEN** the deny is returned and no entry is recorded; when the best-effort update succeeds, entry `a1` is closed and the foreground retry is not denied as a second writer unless another entry blocks it (a synthetic handler event: Claude Code carries these ids on root prompts, not on `PreToolUse`)
-
-#### Scenario: Session update fails
-- **WHEN** a background `Agent` call carrying `finishedIds` is denied and the session update fails with an error that settles before the hook's deadline (the file cannot be read, locked or written)
-- **THEN** the deny is still returned and the session state is unchanged
-
-#### Scenario: Damaged mark
-- **WHEN** the run mark is not valid JSON
-- **THEN** for a background `Agent` call the foreground check returns no deny and the existing handling (the writable-child guard, the command gates) decides the call
-
-### Requirement: Foreground subagents in a conductor run: deny text
-The deny text SHALL be exactly: `hooked-rules: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.`
-
-#### Scenario: Deny text
-- **WHEN** a background `Agent` call is denied in a conductor run
-- **THEN** the deny text is the text above
-
-### Requirement: Built-in head-review proof
-The handler SHALL resolve `head-review` itself, by the check of the `head-review-coverage` capability, with the PR each matching segment names. Its processes SHALL be started through the supervisor's `context.spawn`, or a runner given to the handler factory, never by the worker itself. Without either, `head-review` SHALL fail with `head-review: no process runner in this host`.
-
-#### Scenario: No runner
-- **WHEN** a rule requires `head-review`, the context has no `spawn` and the factory was given no runner
-- **THEN** the command is denied with the rule's text and `head-review: no process runner in this host`
-
-#### Scenario: Injected runner in tests
-- **WHEN** the handler is created with a fake runner that answers `gh pr view` and the `git` calls of a covered PR
-- **THEN** `gh pr ready` is not denied and no real process is started
-
-### Requirement: Built-in head-review proof: result
-For each checked PR a pass or a notice SHALL hold the proof; the failures of all checked PRs SHALL join, in segment order and separated by blank lines, into the one failure text of `head-review`, which the denial then shows as for any proof. The fail-closed text armed before the check SHALL name `head-review`.
-
-#### Scenario: Two PRs, one failing
-- **WHEN** `gh pr ready 12 && gh pr ready 34` runs, PR 12 is covered and PR 34 is not
-- **THEN** the command is denied with the rule's text and PR 34's failure text only
-
-#### Scenario: Not a Superspec PR
-- **WHEN** `gh pr merge 7 --squash` runs and PR 7 changes no path under `openspec/changes/`
-- **THEN** the command is not denied
-
-### Requirement: Head-review selector from the segment
-The handler SHALL read the PR from the unmasked text of the matched call: the words after the gate's match, read by the option table below, stopping at a word that is or holds `)` or a backtick (cut before it) and at a redirection after the selector; a redirection before the selector fails closed. With no selector it SHALL check the current branch's PR in the hook's checkout.
-
-#### Scenario: Option with a value before the selector
-- **WHEN** `gh pr merge --subject fix 12 --squash` is about to run
-- **THEN** PR 12 is checked, not a PR or branch named `fix`
-
-#### Scenario: Command substitution
-- **WHEN** `x=$(gh pr merge 5 --auto)` is about to run
-- **THEN** PR 5 is checked
-
-#### Scenario: Repository flag after pr
-- **WHEN** `/usr/bin/gh pr -R a/b ready 5` is about to run in a checkout whose `origin` is `a/b`
-- **THEN** PR 5 of `a/b` is checked
-
-#### Scenario: No selector
-- **WHEN** `gh pr ready` is about to run on a branch with an open PR
-- **THEN** that branch's PR is checked
-
-### Requirement: Head-review selector from the segment: options
-The selector reading SHALL treat `-R` and `--repo` (both subcommands) and `merge`'s `-t`, `--subject`, `-b`, `--body`, `-F`, `--body-file`, `-A`, `--author-email` and `--match-head-commit` as taking a value; `ready`'s `--undo`, `merge`'s `--auto`, `--admin`, `-d`, `--delete-branch`, `--disable-auto`, `-m`, `--merge`, `-r`, `--rebase`, `-s`, `--squash`, and `-h`, `--help` as taking none. `--opt=value` SHALL be one word; after `--` every word SHALL be an argument.
-
-#### Scenario: Help word as a value
-- **WHEN** `gh pr merge 5 --auto --subject --help` is about to run
-- **THEN** PR 5 is checked
-
-### Requirement: Head-review selector from the segment: unreadable
-An unknown option, a missing value, a second argument, or a selector or `-R` value holding `$`, `(`, `)`, a backtick, `*`, `?` or `[` SHALL fail with `cannot tell which PR <segment> names`.
-
-#### Scenario: Selector from a variable
-- **WHEN** `gh pr ready "$N"` is about to run
-- **THEN** the command is denied with `cannot tell which PR` and the segment
-
-### Requirement: Head-review selector from the segment: edge cases
-The reader SHALL fail closed when the matched segment ends in an unescaped `\` (`the command continues on the next line; write gh pr ready/merge on one line`), when a second gated call follows in the same segment, on an unterminated quote, `$(` or backtick, and on a `GH_REPO=` or `GH_HOST=` assignment before `gh`. It SHALL stop at a masked `#` comment, read `$(…)` and backtick groups as one word, and read attached short options (`-Ra/b`, `-tfoo`, `-sd`).
-
-#### Scenario: Continued line
-- **WHEN** `gh pr merge 5 --auto \` followed by a newline and `--squash` is about to run
-- **THEN** the command is denied with `the command continues on the next line`
-
-#### Scenario: Comment after the selector
-- **WHEN** `gh pr ready 5 # mark ready` is about to run
-- **THEN** PR 5 is checked
-
-#### Scenario: Substitution as an option value
-- **WHEN** `gh pr merge 5 --auto --match-head-commit $(git rev-parse HEAD)` is about to run
-- **THEN** PR 5 is checked
-
-#### Scenario: Repository from the environment
-- **WHEN** `GH_REPO=x/y gh pr merge 5 --auto` is about to run
-- **THEN** the command is denied with `cannot tell which repository`
-
-### Requirement: Head-review rule in this repository
-This repository SHALL enable the shipped rule `head-review-ready`, with `requires: ["head-review"]` and one gate: `gh` at a command position (the prefix of `commit-types.md`, which also starts a command after `(` and a backtick), then any `-R`/`--repo` value, then `pr`, then any `-R`/`--repo` value, then `ready` or `merge` as a whole word. A value counts only under the value rule of Requirement: Shipped patterns at a command position: a `-R` value that is a backtick substitution, or a `$(…)` holding a separator or a nested substitution, is not matched, and such a command runs without the head-review check (owner's choice, so that the gate stays linear). It SHALL exempt `--undo` after `ready` and `--disable-auto` after `merge`, as whole words.
-
-#### Scenario: Rule body
-- **WHEN** a reader opens `modules/execution/rules/head-review-ready.md`
-- **THEN** its body names the check, the recovery and that the owner may run the command by hand
-
-#### Scenario: Repository flag before pr
-- **WHEN** `gh -R a/b pr merge 5 --auto` is about to run
-- **THEN** the rule applies
-
-#### Scenario: Ready on an uncovered head
-- **WHEN** an agent in this repository runs `gh pr ready 5` and PR 5's newest commit after its `Head review:` line changes `modules/`
-- **THEN** the command is denied with the rule's text and the failure naming that commit
-
-#### Scenario: Back to draft
-- **WHEN** an agent runs `gh pr ready 5 --undo` on that PR
-- **THEN** the rule does not apply and no check runs
-
-#### Scenario: Disable auto-merge
-- **WHEN** an agent runs `gh pr merge 5 --disable-auto`
-- **THEN** the rule does not apply
-
-#### Scenario: Gated forms
-- **WHEN** `if gh pr ready 5; then :; fi`, `` `gh pr ready 5` ``, `x=$(gh pr merge 5 --auto)` or `gh pr -R 'a/b' merge 5 --auto` is about to run
-- **THEN** the rule applies
-
-#### Scenario: Mention not gated
-- **WHEN** `git commit -m "gh pr ready"` or `grep "gh pr merge" notes.md` is about to run
-- **THEN** the rule does not apply
-
-#### Scenario: Long command stays fast
-- **WHEN** the gate pattern is tested against `";a"` repeated 30000 times, `"("` repeated 60000 times, or `gh pr ` followed by `-R x ` repeated 26 times
-- **THEN** the backtrack counter reports no fallback and the shape check reports no repeat (`node-test-suites`, Requirements: Backtrack counter for nested quantifiers, Shape check for separator-crossing prefixes)
-
-#### Scenario: A computed repository is not gated
-- **WHEN** `` gh -R `echo a/b` pr merge 5 `` or `gh -R "$(echo $(x))" pr merge 5` is about to run
-- **THEN** the rule does not apply
-
 ### Requirement: Shipped rules
-The built and installed `hooked-rules` tool SHALL hold shipped rules as `rules/<name>.md` in its own folder, in the rule file format. A shipped rule SHALL be read only when the `rules` array of the `hooked-rules` settings names it, and it SHALL then behave as a repository rule file `<name>.md` with the same bytes would. When `.agents/hooked-rules/<name>.md` exists, it SHALL be used and the shipped rule of that name SHALL NOT be read. With no `rules` key, no shipped rule SHALL be read, so a repository onboarded before this change behaves as before. An enabled shipped rule that is invalid SHALL be reported as an invalid rule file is, with its installed path; that includes a shipped rule whose `stops` names a predicate the settings do not switch on. The settings name a shipped rule without `.md`; the rule's name everywhere else is its file name. The handler SHALL read the `rules` key at every event and in the session-start report, as it reads `stops`, and `install`, `update`, `check` and `pointers` SHALL read the same merged set.
+A plug-in (`rule-plugin-contract`) SHALL hold the rules it ships as `rules/<name>.md` in its own installed folder, in the rule file format; the engine ships none. A shipped rule SHALL be read only when the `rules` array of the `rule-engine` settings names it, and it SHALL then behave as a repository rule file `<name>.md` with the same bytes would. When `.agents/hooked-rules/<name>.md` exists, it SHALL be used and the shipped rule of that name SHALL NOT be read. With no `rules` key, no shipped rule SHALL be read. When two loaded plug-ins ship a rule of the same name, neither SHALL be read, and the issue SHALL name both tools. An enabled shipped rule that is invalid SHALL be reported as an invalid rule file is, with its installed path; that includes a shipped rule whose `stops` names a predicate the settings do not switch on. The settings name a shipped rule without `.md`; the rule's name everywhere else is its file name. The handler SHALL read the `rules` key at every event and in the session-start report, as it reads `stops`, and `install`, `update`, `check` and `pointers` SHALL read the same merged set.
 
 #### Scenario: Enabled by name
 - **WHEN** the settings are `{"rules": ["push-verified"]}`, `.agents/hooked-rules/` is empty, and an agent runs `git push` with no passing verify
@@ -818,7 +639,7 @@ The built and installed `hooked-rules` tool SHALL hold shipped rules as `rules/<
 
 #### Scenario: A shipped rule needs a stop predicate
 - **WHEN** the settings are `{"rules": ["conductor-run"]}` with no `stops` key and `check` runs
-- **THEN** it exits non-zero, names `.agents/harness/hooked-rules/rules/conductor-run.md` and shows the `stops` setting that switches `conductor-phase-open` on
+- **THEN** it exits non-zero, names `.agents/harness/conductor-guards/rules/conductor-run.md` and shows the `rule-engine` `stops` setting that switches `conductor-phase-open` on
 
 #### Scenario: Enabled with its predicate
 - **WHEN** the settings are `{"stops": ["conductor-phase-open"], "rules": ["conductor-run"]}` and `check` runs
@@ -826,38 +647,11 @@ The built and installed `hooked-rules` tool SHALL hold shipped rules as `rules/<
 
 #### Scenario: Invalid settings at a session start
 - **WHEN** the settings are `{"rules": ["no-such-rule"]}` and a session starts
-- **THEN** the session-start report names the `.agents/harness.json` error
+- **THEN** the session-start report names `no-such-rule` and `.agents/harness.json`
 
 #### Scenario: The lock covers shipped rules
-- **WHEN** `.agents/harness/hooked-rules/rules/commit-types.md` is edited and `check` runs
+- **WHEN** `.agents/harness/commits/rules/commit-types.md` is edited and the `check` of `commits` or of the engine runs
 - **THEN** it fails and names the file
-
-### Requirement: The shipped rule set
-The tool SHALL ship these rules, each written in the named module's `rules/` folder: `commit-types` (`commits`), `push-verified`, `search-first` and `harness-read-only` (`hooked-rules`), `superspec-finalize` (`superspec-guards`), `conductor-run` and `head-review-ready` (`execution`). This repository SHALL enable all of them. A test SHALL parse every shipped rule with the tool's own rule reader and fail on an invalid one.
-
-#### Scenario: The set is in the built tool
-- **WHEN** the build runs
-- **THEN** `dist/skills/harness-setup/assets/hooked-rules/rules/` holds exactly `commit-types.md`, `conductor-run.md`, `harness-read-only.md`, `head-review-ready.md`, `push-verified.md`, `search-first.md` and `superspec-finalize.md`
-
-#### Scenario: Read-only rule at setup
-- **WHEN** an agent loads the skill `harness-setup` in a repository that enables `harness-read-only`
-- **THEN** the rule is delivered
-
-#### Scenario: A rule without this repository's policy
-- **WHEN** `modules/commits/rules/commit-types.md` is read
-- **THEN** its body names neither a version bump nor a title length
-
-#### Scenario: One text per shipped rule
-- **WHEN** `.agents/hooked-rules/` is compared with the shipped rule names
-- **THEN** it holds no `<name>.md` or `repo-<name>.md` for any of them
-
-#### Scenario: An invalid shipped rule
-- **WHEN** a file under a module's `rules/` folder has an unknown frontmatter key
-- **THEN** the test that parses the shipped rules fails and names the file
-
-#### Scenario: All enabled here
-- **WHEN** the `rules` array in this repository's `.agents/harness.json` is compared with the shipped rule names
-- **THEN** it holds every one of them
 
 ### Requirement: Protected paths in a rule file
 `protects` SHALL hold paths relative to the repository root, written with forward slashes. A path SHALL cover the file or folder it names and everything below it, with or without a trailing `/`. A path that is empty, is absolute, has an empty, `.` or `..` segment, or holds a `\` or a `*` SHALL be an error of that rule naming `protects`. `protects` SHALL be enough on its own for a rule to be valid.
@@ -909,7 +703,7 @@ The denial SHALL hold, for each rule that protects a touched path and in rule-na
 - **THEN** the denial names five of them and says `and 2 more`
 
 ### Requirement: Writes a protected path does not stop
-`protects` SHALL NOT deny a shell call, so a tool's `install` and `update` and a pin script can change a protected path. The `agent-harness-hooked-rules` skill SHALL list what the gate does not see: shell writes, tools of kind `other` such as MCP tools, a path that reaches the file through a symlink or in another letter case, a file of another checkout, and an OpenCode `patch` under a hook runtime older than 0.11.0. It SHALL say that the tools' `check` finds a changed copy afterwards.
+`protects` SHALL NOT deny a shell call, so a tool's `install` and `update` and a pin script can change a protected path. The `agent-harness-rule-engine` skill SHALL list what the gate does not see: shell writes, tools of kind `other` such as MCP tools, a path that reaches the file through a symlink or in another letter case, a file of another checkout, and an OpenCode `patch` under a hook runtime older than 0.11.0. It SHALL say that the tools' `check` finds a changed copy afterwards.
 
 #### Scenario: Shell write
 - **WHEN** a rule protects `.agents/harness/` and `sed -i s/a/b/ .agents/harness/lock.json` is about to run
@@ -932,14 +726,3 @@ A shipped rule is a preset a repository opts into by name, and the skill SHALL s
 #### Scenario: Default types
 - **WHEN** the rule's body is read
 - **THEN** it names the Conventional Commits form and the default types, and neither a version bump nor a title length
-
-### Requirement: The harness-read-only rule
-`harness-read-only` SHALL protect `.agents/harness/` and be delivered at the skills `agent-harness-hook-runtime`, `agent-harness-verify-gate`, `agent-harness-hooked-rules`, `agent-harness-instruction-files`, `agent-harness-commits` and `harness-setup`. Its text SHALL say that the folder is an installed release of the tools, that it is never edited by hand, and that it changes only through a tool's `install` or `update` or the repository's own script that pins a release.
-
-#### Scenario: Edit of the installed tools
-- **WHEN** a repository enables `harness-read-only` and an agent's edit call names `.agents/harness/lock.json`
-- **THEN** the call is denied with the rule's text
-
-#### Scenario: Update of the installed tools
-- **WHEN** the same repository's agent runs `node <skill>/assets/hooked-rules/cli.mjs update --repo .` in a shell call
-- **THEN** the rule does not deny it

@@ -219,7 +219,7 @@ A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an in
 - **THEN** that test depends on every file of that tool
 
 ### Requirement: The verify gate runs related tests: scripts and build inputs
-A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports. A build input is a path under `modules/*/src/`, `modules/*/api/` or `modules/*/rules/`, a `module.json`, a path under `dist/`, or `scripts/build.mts`. A changed build input or `.agents/harness/**` path SHALL select `tests/integrations/build/no-tests-shipped.test.mts`. A changed path under `modules/*/rules/` SHALL also select `tests/unit/shipped-rules.test.mts` and the tests that load the `hooked-rules` tool.
+A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports. A build input is a path under `modules/*/src/`, `modules/*/api/` or `modules/*/rules/`, a `module.json`, a path under `dist/`, or `scripts/build.mts`. A changed build input or `.agents/harness/**` path SHALL select `tests/integrations/build/no-tests-shipped.test.mts`. A changed path under `modules/*/rules/` SHALL also select `tests/unit/shipped-rules.test.mts` and the tests that load the plug-in tool the rule is built into, and a changed path under `contracts/board-tasks/` SHALL select `tests/unit/board-tasks.test.mts`, as SHALL a changed path under `modules/execution/skills/task-run/`, `modules/execution/skills/project-conductor/templates/` or the folders of `rfc-breakdown`, `milestone-breakdown` and `task-publishing`, and the conductor source that test imports.
 
 #### Scenario: Script name map
 - **WHEN** the changed list contains `scripts/build.mts`
@@ -235,17 +235,21 @@ A changed script SHALL also select the named integration test of each script tha
 
 #### Scenario: A shipped rule
 - **WHEN** the changed list contains `modules/execution/rules/conductor-run.md`
-- **THEN** the plan includes `node scripts/build.mts`, `tests/unit/shipped-rules.test.mts` and `modules/hooked-rules/tests/integration/shipped-rules.test.mts`
+- **THEN** the plan includes `node scripts/build.mts`, `tests/unit/shipped-rules.test.mts` and the integration tests that load the built `conductor-guards`
+
+#### Scenario: The board task contract
+- **WHEN** the changed list contains `contracts/board-tasks/contract.json` or a template of a planning skill
+- **THEN** the plan includes `tests/unit/board-tasks.test.mts`
 
 ### Requirement: The verify gate runs related tests: module loads at run time
-A runtime module load the static scanner cannot see SHALL be listed as an explicit edge: `modules/hook-runtime/src/hook-runtime/lib/supervisor.mts` to `modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts`, `modules/hook-runtime/src/hook-runtime/lib/send-start.mts` to `modules/hook-runtime/src/hook-runtime/send.mts`, `tests/support/source-tool.mts` to `modules/hooked-rules/src/hooked-rules/handler.mts` and `modules/verify-gate/src/verify-gate/handler.mts`, and both `scripts/skills/commit-msg.mts` and `tests/integrations/scripts/skills.test.mts` to the built `cli.mjs` of the `commits` tool (`dist/skills/<skill>/assets/commits/cli.mjs`, `<skill>` from the tool's manifest entry), the built asset whose copy in `.agents/harness/commits/` they load or run. Every module path built at run time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script) SHALL be added to that list.
+A runtime module load the static scanner cannot see SHALL be listed as an explicit edge: `modules/hook-runtime/src/hook-runtime/lib/supervisor.mts` to `modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts`, `modules/hook-runtime/src/hook-runtime/lib/send-start.mts` to `modules/hook-runtime/src/hook-runtime/send.mts`, `tests/support/source-tool.mts` to `modules/rule-engine/src/rule-engine/handler.mts` and `modules/verify-gate/src/verify-gate/handler.mts`, and both `scripts/skills/commit-msg.mts` and `tests/integrations/scripts/skills.test.mts` to the built `cli.mjs` of the `commits` tool (`dist/skills/<skill>/assets/commits/cli.mjs`, `<skill>` from the tool's manifest entry), the built asset whose copy in `.agents/harness/commits/` they load or run. Every module path built at run time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script) SHALL be added to that list.
 
 #### Scenario: A worker loaded at run time
 - **WHEN** the changed list contains `modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts`, which `supervisor.mts` loads through `new URL`
 - **THEN** the plan includes `modules/hook-runtime/src/hook-runtime/lib/supervisor.test.mts`
 
 #### Scenario: A handler loaded by the source-tool helper
-- **WHEN** the changed list contains `modules/hooked-rules/src/hooked-rules/handler.mts`, which `tests/support/source-tool.mts` copies at run time
+- **WHEN** the changed list contains `modules/rule-engine/src/rule-engine/handler.mts`, which `tests/support/source-tool.mts` copies at run time
 - **THEN** the plan includes `tests/support/source-tool.test.mts`
 
 #### Scenario: The copied commit validator
@@ -442,7 +446,7 @@ Without `VERIFY_PHASES_FILE` it SHALL write no phase file. The checks it starts 
 On every trigger, `scripts/verify.mts` SHALL select the boundary check (`node scripts/modules.mts check`) when its paths hold a file under `modules/` (every `module.json`, `modules/repo.json` and `modules/crossings.json` included) or any path under `openspec/specs/` or under `openspec/changes/<change>/specs/` outside `openspec/changes/archive/`, whether the path was added, removed, renamed or changed. Because the selection depends on paths alone, the pass-record rule (Requirement: The verify gate skips checks that already passed) reruns the check whenever such a path differs from the recorded snapshot. The pass record of the boundary check SHALL also hold the base commit the check compared against (Requirement: Crossings and misplaced entries only shrink, in `module-boundary-checks`), and a recorded pass SHALL count only when the base resolves to the same commit. A base change alone SHALL NOT select the boundary check: it only voids the record, so the check runs again the next time it is selected or a full run is made. Capability `module-boundary-checks` owns what the check checks.
 
 #### Scenario: A changed file in a module
-- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains `modules/hooked-rules/src/hooked-rules/handler.mts`
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains `modules/rule-engine/src/rule-engine/handler.mts`
 - **THEN** the plan contains `node scripts/modules.mts check`
 
 #### Scenario: A changed manifest or crossings list

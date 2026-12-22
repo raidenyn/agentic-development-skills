@@ -152,7 +152,7 @@ missing or comes later.
 ### Requirement: Migrate preflight
 Migrate SHALL write nothing in the repository and stop when the schema folder is missing, when it has an install stamp
 (pointing to update), when it has uncommitted, untracked or ignored files, when a file migrate may change outside the
-folder (`AGENTS.md`, `CLAUDE.md`, `.agents/harness.json`, `.agents/hooked-rules/`, `.agents/rules/`,
+folder (`AGENTS.md`, `CLAUDE.md`, `.agents/harness.json`, `.agents/harness/`, `.agents/hooked-rules/`, `.agents/rules/`,
 `openspec/config.yaml`, `openspec/decision-policy.md`, `openspec/specs/`) has uncommitted or staged changes.
 
 #### Scenario: Stamped copy
@@ -251,15 +251,15 @@ it, or be deleted, and the reminder SHALL be its single home.
 ### Requirement: Policy and reminder after migrate
 Migrate SHALL add `openspec/decision-policy.md` from the template when it is missing, with any rows the owner's
 answers add, SHALL keep an existing policy file and add those rows to it, and SHALL install the reminder as onboard
-installs it.
+installs it. Files that installing `superspec-guards` writes under `.agents/harness/` SHALL be part of the migration's files, for the commit and for the undo.
 
 #### Scenario: Repository with the harness
-- **WHEN** migrate finishes in a repository with the hooked-rules handler
-- **THEN** `openspec/decision-policy.md` and `.agents/hooked-rules/superspec-reminder.md` exist and the handler's
+- **WHEN** migrate finishes in a repository with `rule-engine`
+- **THEN** `openspec/decision-policy.md` and `.agents/hooked-rules/superspec-reminder.md` exist and the engine's
   `check` and `pointers --check` pass
 
 ### Requirement: Policy and reminder after migrate: own pointer script
-In a repository with `.agents/hooked-rules/`, no `.agents/harness/hooked-rules/cli.mjs` and its own script that
+In a repository with `.agents/hooked-rules/`, neither `.agents/harness/rule-engine/cli.mjs` nor `.agents/harness/hooked-rules/cli.mjs`, and its own script that
 renders the pointer block, the reminder SHALL be a rule file named by that repository's naming rule and the block
 SHALL be regenerated with that script; otherwise it gets onboard's `AGENTS.md` line. An existing reminder under that
 name SHALL be kept, not added twice.
@@ -278,7 +278,7 @@ migration's files in one commit, leaving other staged work out; before the commi
 - **WHEN** the owner approves the diff
 - **THEN** one commit holds the schema folder, the stamp, the report, the policy file, the reminder, the
   `.agents/harness.json` stop and `AGENTS.md` pointer block the reminder install changes, the rule files the
-  answers changed, and `openspec/config.yaml` when the lifecycle step or an answer changed it, and nothing else
+  answers changed, `openspec/config.yaml` when the lifecycle step or an answer changed it, and the files under `.agents/harness/` when migrate installed `superspec-guards`, and nothing else
 
 #### Scenario: A file edited after the owner saw it
 - **WHEN** a migrated file changes after the result was recorded
@@ -299,7 +299,6 @@ answers, and the diff of what the replace dropped.
 - **THEN** the report is at `openspec/superspec-updates/<YYYY-MM-DD>-<first 7 of the fork commit>.md` in the update
   report's format, with the base given as none
 
-
 ### Requirement: Update ensures the lifecycle action
 After its commit, and also when the copy is already up to date, update SHALL ensure the lifecycle action and check it
 as onboard does. When that changed `openspec/config.yaml` and the file had no uncommitted change before, update SHALL
@@ -314,7 +313,6 @@ fails, update SHALL restore the file, or, when it had uncommitted changes before
 #### Scenario: Dirty config
 - **WHEN** `openspec/config.yaml` had uncommitted changes before the lifecycle step
 - **THEN** the action is written and nothing is committed
-
 
 ### Requirement: Migrate ensures the lifecycle action
 Migrate SHALL ensure the lifecycle action and check it as onboard does, after the owner's answers are carried out and

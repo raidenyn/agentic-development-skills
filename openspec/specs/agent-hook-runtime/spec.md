@@ -437,16 +437,16 @@ On a `PreToolUse`, `PostToolUse` or `PostToolUseFailure`, once the checkout is r
 - **THEN** the handlers are loaded and the existing `was not loaded` notice is reported
 
 #### Scenario: Plain read with the rules handler installed
-- **WHEN** the verify gate and hooked-rules (`"tools": ["shell", "edit", "skill", "other"]`) are installed and a `PostToolUse` for `Read` of `src/a.mts` arrives
+- **WHEN** the verify gate and the rule engine (`"tools": ["shell", "edit", "skill", "other"]`) are installed and a `PostToolUse` for `Read` of `src/a.mts` arrives
 - **THEN** no handler is loaded and the output is empty
 
 #### Scenario: Skill file read with the rules handler installed
 - **WHEN** the same repo receives a `PostToolUse` for `Read` of `skills/agent-harness-verify-gate/SKILL.md`
-- **THEN** the handlers are loaded and hooked-rules receives the event with `skill: "agent-harness-verify-gate"`
+- **THEN** the handlers are loaded and the rule engine receives the event with `skill: "agent-harness-verify-gate"`
 
 #### Scenario: Agent call with the rules handler installed
-- **WHEN** the verify gate and hooked-rules (`"tools": ["shell", "edit", "skill", "other"]`) are installed and a `PreToolUse` for `Agent` arrives
-- **THEN** the handlers are loaded and hooked-rules receives the event with kind `other`
+- **WHEN** the verify gate and the rule engine (`"tools": ["shell", "edit", "skill", "other"]`) are installed and a `PreToolUse` for `Agent` arrives
+- **THEN** the handlers are loaded and the rule engine receives the event with kind `other`
 
 ### Requirement: Trace of a skipped tool call
 With `AGENT_HARNESS_TRACE=1`, a tool call that `claude.mjs` skips SHALL append a trace record with `skipped: "no-subscriber"`, empty `outcomes` and no `handlersLoadedAt`.

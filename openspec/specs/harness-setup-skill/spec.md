@@ -11,7 +11,7 @@ skill for the fix.
 ## Requirements
 
 ### Requirement: One skill sets up the harness modules
-The repository SHALL publish the skill `harness-setup` in `modules/onboarding/skills/harness-setup/`, with one marketplace entry and one README Skills row. Its `description` SHALL start with "Use when" and name onboarding, updating and removing the harness modules `hook-runtime`, `verify-gate`, `hooked-rules`, `commits`, `instruction-files` and telemetry. It SHALL ship the tools `hook-runtime`, `verify-gate`, `hooked-rules`, `commits` and `instruction-files` under `assets/<tool>/`.
+The repository SHALL publish the skill `harness-setup` in `modules/onboarding/skills/harness-setup/`, with one marketplace entry and one README Skills row. Its `description` SHALL start with "Use when" and name onboarding, updating and removing the harness tools `hook-runtime`, `verify-gate`, `rule-engine`, `hooked-rules`, `conductor-guards`, `superspec-guards`, `commits`, `instruction-files` and telemetry. It SHALL ship the tools `hook-runtime`, `verify-gate`, `rule-engine`, `hooked-rules`, `conductor-guards`, `superspec-guards`, `commits` and `instruction-files` under `assets/<tool>/`.
 
 #### Scenario: Validation passes
 - **WHEN** `node scripts/skills.mts validate` and `claude plugin validate .` run
@@ -19,40 +19,44 @@ The repository SHALL publish the skill `harness-setup` in `modules/onboarding/sk
 
 #### Scenario: The tools are in the built skill
 - **WHEN** the build runs
-- **THEN** `dist/skills/harness-setup/assets/` holds exactly the folders `commits`, `hook-runtime`, `hooked-rules`, `instruction-files` and `verify-gate`
+- **THEN** `dist/skills/harness-setup/assets/` holds exactly the folders `commits`, `conductor-guards`, `hook-runtime`, `hooked-rules`, `instruction-files`, `rule-engine`, `superspec-guards` and `verify-gate`
 
 ### Requirement: Setup references per module
-`harness-setup` SHALL hold `references/<module>.md` for each of the six modules, each linked from `SKILL.md`. The references of the five modules with a tool SHALL each have Onboard, Update and Remove sections; `references/telemetry.md` SHALL have an Onboard section only. A command that runs a tool from the skill SHALL name it by its path inside the installed skill folder, `<skill>/assets/<tool>/cli.mjs`. Each reference of a module with a tool SHALL name, in words, the day-to-day skill that documents the module's settings. No file of `harness-setup` SHALL link into another skill's folder.
+`harness-setup` SHALL hold `references/<tool>.md` for each of the eight tools and `references/telemetry.md`, each linked from `SKILL.md`. The references of the tools SHALL each have Onboard, Update and Remove sections; `references/telemetry.md` SHALL have an Onboard section only. A command that runs a tool from the skill SHALL name it by its path inside the installed skill folder, `<skill>/assets/<tool>/cli.mjs`. Each reference of a tool SHALL name, in words, the day-to-day skill that documents it. No file of `harness-setup` SHALL link into another skill's folder.
 
 #### Scenario: Sections present
 - **WHEN** the skill's unit test reads the references
-- **THEN** the five tool references have the three sections, `references/telemetry.md` has Onboard and neither Update nor Remove, and `SKILL.md` links all six
+- **THEN** the eight tool references have the three sections, `references/telemetry.md` has Onboard and neither Update nor Remove, and `SKILL.md` links all nine and `references/migrate-hooked-rules.md`
 
 #### Scenario: No setup step is lost
 - **WHEN** an install, update, remove, CI or git-hook step of an `agent-harness-*` skill before this change is looked up
 - **THEN** it is in `harness-setup`, except the notes for contributors to this repository, which `AGENTS.md` and the repository's hooked rules hold
 
 ### Requirement: Install order and shared rules
-`SKILL.md` SHALL give the install order: `hook-runtime` first when any of `verify-gate`, `hooked-rules` or telemetry is wanted; then the other picked tools; telemetry after `hook-runtime`. It SHALL say that `commits` and `instruction-files` need no other tool. It SHALL state once what every tool's `install` and `update` share: an unchanged copy is replaced, an edited, missing or extra file is refused with the way to restore it, and `install` refuses another installed version and points to `update`. It SHALL carry the untrusted-checkout warning.
+`SKILL.md` SHALL give the install order: `hook-runtime` first when any of `verify-gate`, `rule-engine` or telemetry is wanted; `rule-engine` before `hooked-rules`, `conductor-guards` and `superspec-guards`, each of which refuses without it; then the other picked tools; telemetry after `hook-runtime`. It SHALL say that `commits` and `instruction-files` need no other tool, and that delivering the rule of `commits` needs `rule-engine`. It SHALL state once what every tool's `install` and `update` share: an unchanged copy is replaced, an edited, missing or extra file is refused with the way to restore it, and `install` refuses another installed version and points to `update`. It SHALL carry the untrusted-checkout warning.
 
 #### Scenario: Only the commits checker
 - **WHEN** a user asks to set up only the commits checker
-- **THEN** the skill installs `commits` and does not install `hook-runtime`
+- **THEN** the skill installs `commits` and neither `hook-runtime` nor `rule-engine`
 
 #### Scenario: Hooked rules in a fresh repository
-- **WHEN** a user asks for hooked rules in a repository without the hook runtime
-- **THEN** the skill has the agent install `hook-runtime` first, then `hooked-rules`
+- **WHEN** a user asks for the shipped generic rules in a repository without the hook runtime
+- **THEN** the skill has the agent install `hook-runtime`, then `rule-engine`, then `hooked-rules`
+
+#### Scenario: Superspec guards in a fresh repository
+- **WHEN** a user asks for the Superspec guards in a repository that has only `hook-runtime`
+- **THEN** the skill has the agent install `rule-engine`, then `superspec-guards`
 
 ### Requirement: Day-to-day skills hold no setup
-The six `agent-harness-*` skills SHALL keep their names and SHALL have no Onboard, Update or Remove section, no built `assets/`, and no installing, updating, removing or git-hook and CI wiring trigger in their `SKILL.md` and marketplace descriptions. Each SHALL keep its settings reference, its `check` and `lint` commands with what makes them fail, the explanation of its notices and output, telemetry's Host wiring, and the untrusted-checkout warning in the five skills whose module has a tool; `agent-harness-hooked-rules` SHALL also keep the wiring that comes with enabling a shipped rule. None SHALL name `harness-setup`; where a reader needs to know, the text SHALL say that setup and updates come from the onboarding module.
+The nine `agent-harness-*` skills SHALL keep their names and SHALL have no Onboard, Update or Remove section, no built `assets/`, and no installing, updating, removing or git-hook and CI wiring trigger in their `SKILL.md` and marketplace descriptions. Each SHALL keep its settings reference, its `check` and `lint` commands with what makes them fail, the explanation of its notices and output, telemetry's Host wiring, and the untrusted-checkout warning in the eight skills that document a tool; `agent-harness-rule-engine` SHALL also keep how a shipped rule is enabled, and `agent-harness-conductor-guards` the head-review workflow. None SHALL name `harness-setup`; where a reader needs to know, the text SHALL say that setup and updates come from the onboarding module.
 
 #### Scenario: Setup sections are gone
-- **WHEN** the unit test reads the six `SKILL.md` files
+- **WHEN** the unit test reads the nine `SKILL.md` files
 - **THEN** none has a heading that starts with Onboard, Update or Remove, and none contains `harness-setup`
 
 #### Scenario: What an agent meets at work stays
-- **WHEN** the `SKILL.md` files of the five skills whose module has a tool are read
-- **THEN** each names `node .agents/harness/<tool>/cli.mjs check` and what makes it fail, `agent-harness-hook-runtime` explains the `hook ... failed` and `was not loaded` notices, and `agent-harness-hooked-rules` keeps the paragraph on a handler failure
+- **WHEN** the `SKILL.md` files of the eight skills that document a tool are read
+- **THEN** each names `node .agents/harness/<tool>/cli.mjs check` and what makes it fail, `agent-harness-hook-runtime` explains the `hook ... failed` and `was not loaded` notices, and `agent-harness-rule-engine` holds the paragraph on a handler failure
 
 #### Scenario: The assembled crossings are gone
 - **WHEN** `node scripts/modules.mts check` runs on the merged tree
@@ -63,8 +67,31 @@ The six `agent-harness-*` skills SHALL keep their names and SHALL have no Onboar
 - **THEN** `agent-harness-commits` gives it the settings table and the `check` command
 
 ### Requirement: Tool messages name the setup skill
-When a harness tool's `install` or `update` refuses because `hook-runtime` is missing or too old, its message SHALL name `hook-runtime`, the needed version when it is too old, and the `harness-setup` skill that installs and updates it.
+When a harness tool's `install` or `update` refuses because `hook-runtime` is missing or too old, its message SHALL name `hook-runtime`, the needed version when it is too old, and the `harness-setup` skill that installs and updates it. The same holds for `rule-engine`, when the `install`, `update` or `check` of a plug-in that needs it refuses.
 
 #### Scenario: Runtime too old for hooked rules
-- **WHEN** `hooked-rules` `install` runs in a repository whose lock has a `hook-runtime` older than the needed version
+- **WHEN** `rule-engine` `install` runs in a repository whose lock has a `hook-runtime` older than the needed version
 - **THEN** it exits non-zero, names `hook-runtime` with the needed version and `harness-setup`, and changes nothing
+
+#### Scenario: Engine missing for a plug-in
+- **WHEN** `hooked-rules` `update` runs in a repository without `rule-engine`
+- **THEN** it exits non-zero, names `rule-engine` and `harness-setup`, and changes nothing
+
+### Requirement: Migration from the single tool
+`harness-setup` SHALL ship `references/migrate-hooked-rules.md`, linked from `SKILL.md` and from `references/hooked-rules.md`, for a repository with `hooked-rules` 0.18 or older. It SHALL give these steps in this order: update a copied head-review workflow to the documented one and merge that first; update `hook-runtime` when it is older than the engine needs and install `rule-engine`; move `rules` and `stops` to the `rule-engine` section and remove the old section; update `hooked-rules`, install `conductor-guards` where the conductor runs or the head-review rule or workflow is used, install `superspec-guards` with or without Superspec, because it holds the writable-child guard, and install or update `commits` where the rule `commit-types` is enabled; regenerate the pointer block with the engine, change the CI and verify paths and run each tool's `check`; restart OpenCode where it is used, then start a new agent session on each host. It SHALL say that between the steps a rule can be shown twice, and that rolling back is reverting the migration's commit.
+
+#### Scenario: A repository with every guard
+- **WHEN** the steps are run on a fixture repository with `hooked-rules` 0.17.0, all shipped rules and both stops enabled
+- **THEN** the `check` of every tool and `pointers --check` pass, and every rule and both stops of before are enabled
+
+#### Scenario: A repository without Superspec
+- **WHEN** the steps are run on a fixture repository that uses no Superspec, and two writable children are then started in one session
+- **THEN** `superspec-guards` is installed and the second start is denied
+
+#### Scenario: Commit rule without the commits tool
+- **WHEN** the steps are run on a fixture repository that enables `commit-types` and has no `commits` tool
+- **THEN** `commits` is installed, the engine's `check` passes, and `commit-types` still gates a commit
+
+#### Scenario: A step is skipped
+- **WHEN** `hooked-rules` is updated before `rule-engine` is installed or before the settings are moved
+- **THEN** the update refuses and no file has changed

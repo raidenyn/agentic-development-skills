@@ -33,19 +33,19 @@ Every spec in `openspec/specs/` and every active change SHALL pass `openspec val
 - **THEN** they hold every normative sentence and scenario of the original, and any new scenario only restates one of their own SHALL sentences
 
 ### Requirement: Decision policy with the conductor part
-This repository's `openspec/decision-policy.md` SHALL hold the conductor preamble and every "In a conductor run" row of the `superspec-setup` skill's `references/decision-policy.md`, worded as there, and every row it held before. "No row fits" SHALL stay the last row.
+This repository's `openspec/decision-policy.md` SHALL hold every line of the `superspec-setup` skill's `references/decision-policy.md`, and the conductor preamble and every row of the `project-conductor` skill's `references/decision-policy-rows.md`, worded as there. "No row fits" SHALL stay the last row.
 
 #### Scenario: Conductor rows present
-- **WHEN** the policy is compared with the `superspec-setup` template
-- **THEN** every template line is in the policy, and the only extra lines are rows of this repository's own
+- **WHEN** the policy is compared with the template and the conductor's rows
+- **THEN** every line of both is in the policy, and the only extra lines are rows of this repository's own
 
 #### Scenario: Earlier rows kept
 - **WHEN** the policy is compared with its version before this change
-- **THEN** no earlier row is removed or reworded
+- **THEN** no earlier row is removed, and only the rows on a breakdown's owner points and on an unasked publish are reworded
 
 ### Requirement: Decision policy with the unavailable reviewer row
 This repository's `openspec/decision-policy.md` SHALL hold the unavailable-reviewer row of
-the `superspec-setup` skill's `references/decision-policy.md`, worded as there and in the same place: after the
+the `superspec-setup` skill's `references/decision-policy.md`, worded as there: right after the
 procedural-question row and before the first "In a conductor run" row. "No row fits" SHALL stay the last row.
 
 #### Scenario: Row present and placed

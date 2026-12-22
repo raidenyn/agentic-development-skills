@@ -109,7 +109,7 @@ It SHALL import `.mts` source and start from `modules/<module>/src/` the CLI com
 - **THEN** `tests/integrations/build/suites.test.mts` fails and names the file
 
 ### Requirement: Test commands: tool tests and globs
-`test:tools` SHALL run the tests of the shipped tools (unit tests under `modules/*/src/`, `modules/*/api/`, `modules/*/tests/support/`, `tests/support/` and `tests/unit/`; integration tests under `modules/<module>/tests/integration/` of the modules `hook-runtime`, `verify-gate`, `hooked-rules`, `instruction-files` and `commits`, and the top-level areas `tests/integrations/hook-runtime/`, `tests/integrations/hooked-rules/` and `tests/integrations/build/`) using only Node built-ins. `test:tools` SHALL NOT build: it SHALL run against a `dist/skills/` built before it starts, which in CI is the artifact of the `build` job (`code-quality-checks`, Requirement: CI runs the checks). All tests SHALL use `node:test` and run on Node without a build step. A test SHALL fail when a test glob in these scripts matches no file.
+`test:tools` SHALL run the tests of the shipped tools (unit tests under `modules/*/src/`, `modules/*/api/`, `modules/*/tests/support/`, `tests/support/` and `tests/unit/`; integration tests under `modules/<module>/tests/integration/` of the modules that hold an installable tool and have such tests, and the top-level areas `tests/integrations/hook-runtime/`, `tests/integrations/rule-engine/` and `tests/integrations/build/`) using only Node built-ins. `test:tools` SHALL NOT build: it SHALL run against a `dist/skills/` built before it starts, which in CI is the artifact of the `build` job (`code-quality-checks`, Requirement: CI runs the checks). All tests SHALL use `node:test` and run on Node without a build step. A test SHALL fail when a test glob in these scripts matches no file.
 
 #### Scenario: A glob that matches nothing
 - **WHEN** a test glob in `package.json` names a folder with no `*.test.mts`
@@ -230,14 +230,14 @@ A test that guards a regular expression against a backtracking blow-up SHALL NOT
 
 #### Scenario: The patterns checked
 - **WHEN** the regex test runs
-- **THEN** it reads the patterns of `.agents/hooked-rules/*.md`, of the superspec-setup reminder template, of the head-review rule example, of the example rules in the hooked-rules skill and of the test constants that copy them
+- **THEN** it reads the patterns of `.agents/hooked-rules/*.md`, of the superspec-setup reminder template, of the head-review rule example, of the example rules in the `agent-harness-rule-engine` skill and of the test constants that copy them
 
 #### Scenario: Production is unchanged
-- **WHEN** the hooked-rules handler loads a rule file
+- **WHEN** the rule engine loads a rule file
 - **THEN** it compiles the patterns with the `u` flag on the backtracking engine, as before
 
 #### Scenario: A copy that drifts
-- **WHEN** the head-review rule example, `GATE_SOURCE`, `EXEMPT`, `REPO_PUSH_GATE`, `REPO_PUSH_EXEMPT` or the superspec-setup reminder template differs from its rule file, or the command-position prefix in the hooked-rules skill's guide differs from the prefix of its example rules
+- **WHEN** the head-review rule example, `GATE_SOURCE`, `EXEMPT`, `REPO_PUSH_GATE`, `REPO_PUSH_EXEMPT` or the superspec-setup reminder template differs from its rule file, or the command-position prefix in the `agent-harness-rule-engine` skill's guide differs from the prefix of its example rules
 - **THEN** the test fails and names the copy
 
 #### Scenario: A rewritten pattern
@@ -283,7 +283,7 @@ For a gate or command pattern that starts with a command-position anchor `(?:^|[
 - **THEN** the test fails, because `\S` matches `;`
 
 #### Scenario: Every shipped gate passes
-- **WHEN** the test checks, after the rewrite, this repository's rule files, the superspec-setup reminder template, the head-review rule example, the `gates:` and `commands:` lines of the example rules in the hooked-rules skill's code fences and the test constants
+- **WHEN** the test checks, after the rewrite, this repository's rule files, the superspec-setup reminder template, the head-review rule example, the `gates:` and `commands:` lines of the example rules in the `agent-harness-rule-engine` skill's code fences and the test constants
 - **THEN** no repeat is reported
 
 #### Scenario: A substitution in a value
