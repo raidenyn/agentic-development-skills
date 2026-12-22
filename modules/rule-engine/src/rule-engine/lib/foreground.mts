@@ -9,7 +9,9 @@ import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.type
 import { isChildTool } from './children.mts';
 import { ownedElsewhere, readRunMarkWithId } from './run-mark.mts';
 import type { PluginContext } from '../../../api/lib/plugin.types.mts';
-import { CONDUCTOR_PHASE_OPEN } from './stops-config.mts';
+
+/** The stop that holds a conductor-run phase open until the run mark records its hand-off. */
+export const CONDUCTOR_PHASE_OPEN = 'conductor-phase-open';
 
 /** The deny text: Claude Code's `Agent` default is background, so only the boolean `false` passes. */
 export const FOREGROUND_DENY =

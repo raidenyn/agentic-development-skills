@@ -4,14 +4,20 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { STOP_PREDICATES } from './stops-config.mts';
-import type { FrontmatterParse, Pattern, Rule, RuleIssue, RuleLoad, RuleOptions, RuleSource } from './rules.types.mts';
+import type {
+  FrontmatterParse,
+  Pattern,
+  Rule,
+  RuleIssue,
+  RuleLoad,
+  RuleOptions,
+  RuleSource,
+  ShippedRule,
+} from './rules.types.mts';
 
 export const RULES_DIR = '.agents/hooked-rules';
-/** The folder of the tool's shipped rules, next to its own files. */
+/** The folder of a plug-in's shipped rules, next to its own files. */
 export const SHIPPED_DIR = 'rules';
-// Where an installed tool's shipped rules are, as the pointer block and errors show them.
-const SHIPPED_PATH = `.agents/harness/rule-engine/${SHIPPED_DIR}`;
 export const BODY_LIMIT = 4096;
 // The most bytes read from one rule file; a larger file is an error. A valid rule is far smaller
 // (the body cap plus its frontmatter), so the cap only bounds what a damaged file can cost.
@@ -255,19 +261,18 @@ export function parseRule(name: string, text: string, options: RuleOptions = {},
   // veles's dependency checks, after compiling so an invalid regex is named first.
   if (requires.length > 0 && gates.length === 0) throw new RuleError('`requires` needs a non-empty `gates` list');
   if (exempt.length > 0 && requires.length === 0) throw new RuleError('`exempt` needs a non-empty `requires` list');
-  const stops = listValue(values, 'stops');
+  const listed = listValue(values, 'stops');
   const switchedOn = options.stops ?? [];
-  for (const predicate of stops) {
-    if (!STOP_PREDICATES.includes(predicate))
+  for (const stop of listed) {
+    if (!switchedOn.includes(stop))
       throw new RuleError(
-        `unknown stop predicate ${JSON.stringify(predicate)}; known predicates: ${STOP_PREDICATES.join(', ')}`,
-      );
-    if (!switchedOn.includes(predicate))
-      throw new RuleError(
-        `stop predicate ${JSON.stringify(predicate)} is not switched on; switch it on in .agents/harness.json with ${switchHint([predicate])}`,
+        `stop predicate ${JSON.stringify(stop)} is not switched on; switch it on in .agents/harness.json with ${switchHint([stop])}`,
       );
   }
-  if (skills.length === 0 && commands.length === 0 && gates.length === 0 && stops.length === 0) {
+  const offered = options.offeredStops;
+  const lost = offered === undefined ? [] : listed.filter((stop) => !offered.includes(stop));
+  const stops = listed.filter((stop) => !lost.includes(stop));
+  if (skills.length === 0 && commands.length === 0 && gates.length === 0 && listed.length === 0) {
     throw new RuleError('a rule needs at least one entry in `skills`, `commands`, `gates` or `stops`');
   }
   const size = Buffer.byteLength(originalBody, 'utf8');
@@ -282,6 +287,7 @@ export function parseRule(name: string, text: string, options: RuleOptions = {},
     commands,
     gates,
     stops,
+    ...(lost.length > 0 ? { lost } : {}),
     requires,
     exempt,
     body,
@@ -352,12 +358,10 @@ function repositoryNames(repoRoot: string): { names: string[]; failure: RuleIssu
 
 // The enabled shipped rules no repository file of the same name replaces.
 function shippedSources(options: RuleOptions, taken: Set<string>): RuleSource[] {
-  const { shippedDir } = options;
-  if (shippedDir === undefined) return [];
-  return (options.enabled ?? [])
-    .map((enabled) => `${enabled}.md`)
-    .filter((name) => !taken.has(name))
-    .map((name) => ({ name, file: join(shippedDir, name), path: `${SHIPPED_PATH}/${name}`, shipped: true }));
+  const enabled = new Set(options.enabled ?? []);
+  return (options.shipped ?? [])
+    .filter((rule) => enabled.has(rule.name) && !taken.has(`${rule.name}.md`))
+    .map((rule) => ({ name: `${rule.name}.md`, text: rule.text, path: rule.path, shipped: true }));
 }
 
 // One rule file read and parsed, or the issue that names it by its shown path; a shipped rule's issue
@@ -374,39 +378,38 @@ function readSource(source: RuleSource, options: RuleOptions): Rule | RuleIssue 
   if (name.includes('\n') || name.includes('\r'))
     return { path, message: 'its file name contains a line break, which the AGENTS.md pointer block cannot represent' };
   try {
-    const raw = readRuleFile(source.file);
-    let text: string;
-    try {
-      text = decoder.decode(raw);
-    } catch (error) {
-      return { path, message: `is not valid UTF-8: ${messageOf(error)}` };
-    }
-    return parseRule(name, text, options, path);
+    return parseRule(name, source.text ?? readRuleText(source.file!), options, path);
   } catch (error) {
     if (error instanceof RuleError) return { path, message: error.message };
     return { path, message: `cannot be read: ${messageOf(error)}` };
   }
 }
 
-/** The `.md` files of `<toolDir>/rules` without the extension, sorted; none when the folder is missing. */
-export function shippedNames(toolDir: string): string[] {
+/** The text of the regular UTF-8 rule file at `file`, or RuleError. */
+export function readRuleText(file: string): string {
+  const raw = readRuleFile(file);
   try {
-    return readdirSync(join(toolDir, SHIPPED_DIR))
-      .filter((name) => name.endsWith('.md'))
-      .map((name) => name.slice(0, -'.md'.length))
-      .sort();
-  } catch {
-    return [];
+    return decoder.decode(raw);
+  } catch (error) {
+    throw new RuleError(`is not valid UTF-8: ${messageOf(error)}`);
   }
 }
 
-/** The loader options of a parsed config section and the folder of the tool that reads it. */
+/** The loader options of a parsed config section and what the loaded plug-ins ship and offer. */
 export function ruleOptions(
   config: { stops: readonly string[]; rules: readonly string[] },
-  toolDir: string,
+  plugins: { shipped: readonly ShippedRule[]; stops: readonly string[] },
 ): RuleOptions {
-  return { stops: config.stops, shippedDir: join(toolDir, SHIPPED_DIR), enabled: config.rules };
+  return { stops: config.stops, offeredStops: plugins.stops, shipped: plugins.shipped, enabled: config.rules };
 }
+
+// The issues of the stops a valid rule lost: it works without them, and `check` still fails.
+const lostStops = (rule: Rule): RuleIssue[] =>
+  (rule.lost ?? []).map((stop) => ({
+    path: rule.path,
+    message: `stop ${JSON.stringify(stop)} is switched on, but no loaded plug-in offers it; the rest of the rule works`,
+    dropped: true,
+  }));
 
 /**
  * The rules of repoRoot's rule-engine folder merged with the enabled shipped rules, a repository
@@ -430,8 +433,11 @@ export function loadRules(repoRoot: string, options: RuleOptions = {}): RuleLoad
   const errors: RuleIssue[] = [];
   for (const source of sources) {
     const loaded = loadSource(source, options);
-    if ('sha256' in loaded) rules.push(loaded);
-    else errors.push(loaded);
+    if (!('sha256' in loaded)) errors.push(loaded);
+    else {
+      rules.push(loaded);
+      errors.push(...lostStops(loaded));
+    }
   }
   return { rules, errors };
 }

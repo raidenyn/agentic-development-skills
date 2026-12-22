@@ -10,6 +10,6 @@ Its `rules/` ships the conductor-run and head-review rules that hooked-rules del
 - Offers api: none
 - Offers contracts: none
 - Extension points: none
-- Tools: `conductor` (skill `project-conductor`)
+- Tools: `conductor` (skill `project-conductor`), `conductor-guards` (skill `harness-setup`)
 - Specs: `conductor-workflow`, `conductor-rules`, `conductor-tick`, `conductor-phase-stop`, `board-onboarding`, `task-run-thread`, `head-review-coverage`
 <!-- /modules:generated -->

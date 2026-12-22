@@ -10,6 +10,17 @@
     "extensionPoints": []
   },
   "specs": ["openspec-stop-reminder", "writable-child-guard"],
-  "tools": {},
+  "tools": {
+    "superspec-guards": {
+      "skill": "harness-setup",
+      "copy": [
+        "rule-engine/api/lib/plugin-cli.mts",
+        "hook-runtime/api/lib/config.mts",
+        "hook-runtime/api/lib/state.mts",
+        "hook-runtime/api/lib/install.mts",
+        "telemetry/api/lib/telemetry.mts"
+      ]
+    }
+  },
   "misplaced": []
 }

@@ -22,8 +22,10 @@ import {
   writeSession,
 } from './session.mts';
 import { CHILD_CAP, emptyGuardState, parseGuardState, recordGuardState, tidy } from '../plugins/superspec-state.mts';
-import h from '../handler.mts';
+import { createRuleEngineHandler } from '../handler.mts';
+import { BUILTIN } from './builtin.mts';
 
+const h = createRuleEngineHandler({ plugins: BUILTIN });
 const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();

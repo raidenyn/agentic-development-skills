@@ -24,31 +24,31 @@ const REPO_BODY = 'Repository rule x: this repository words HARNESS_DENY its own
 const REPO_X = `---\npointer: "Read my x"\ngates: ["HARNESS_DENY"]\n---\n${REPO_BODY}\n`;
 // A shipped rule whose stop predicate the settings must switch on.
 const RUN = '---\npointer: "Read run"\nstops: ["conductor-phase-open"]\n---\nHand off the phase.\n';
-const INSTALLED_RULE = '.agents/harness/rule-engine/rules/x.md';
+const INSTALLED_RULE = '.agents/harness/hooked-rules/rules/x.md';
 
 const cleanups: (() => unknown)[] = [];
 after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
 });
 
-// The built tool with the shipped rules `x` and `run` added to its `rules/` folder.
-function toolWithRule(): string {
+// The built content plug-in with the shipped rules `x` and `run` added to its `rules/` folder.
+function pluginWithRule(): string {
   const parent = mkdtempSync(join(tmpdir(), 'agent-harness-shipped-'));
   cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
-  const source = join(parent, 'rule-engine');
-  cpSync(ASSETS.ruleEngine, source, { recursive: true });
+  const source = join(parent, 'hooked-rules');
+  cpSync(ASSETS.hookedRules, source, { recursive: true });
   mkdirSync(join(source, 'rules'), { recursive: true });
   writeFileSync(join(source, 'rules', 'x.md'), SHIPPED);
   writeFileSync(join(source, 'rules', 'run.md'), RUN);
   return source;
 }
 
-// A repository with the runtime and the copied rule-engine tool installed and the given settings.
+// A repository with the runtime, the engine and its plug-ins installed and the given settings.
 async function installed(section: Record<string, unknown>, files: Record<string, string> = {}) {
   const r = await tempRepo({ files });
   cleanups.push(r.cleanup);
-  const source = toolWithRule();
-  for (const sourceDir of [ASSETS.hookRuntime, source]) {
+  const source = pluginWithRule();
+  for (const sourceDir of [ASSETS.hookRuntime, ASSETS.ruleEngine, ASSETS.conductorGuards, source]) {
     const res = installTool({ sourceDir, repoRoot: r.dir, mode: 'install' });
     assert.equal(res.code, 0, res.messages.join('\n'));
   }
@@ -129,19 +129,17 @@ test('a repository file named like an enabled shipped rule is delivered instead 
   assert.equal(await hook(r, 'PreToolUse-Bash'), '', 'the gate denies once per context');
 });
 
-test('install and update fail on an enabled shipped rule whose stop predicate is off, naming its installed path', async () => {
+test('check fails on an enabled shipped rule whose stop is off, naming its installed path', async () => {
   const r = await installed({ rules: ['run'] });
-  for (const mode of ['install', 'update']) {
-    const out = await runNode(join(r.source, 'cli.mjs'), [mode, '--repo', r.dir], { cwd: r.dir });
-    assert.equal(out.code, 1, `${mode}: ${out.stdout}`);
-    assert.ok(out.stderr.includes('.agents/harness/rule-engine/rules/run.md'), `${mode}: ${out.stderr}`);
-    assert.ok(out.stderr.includes('"rule-engine": {"stops": ["conductor-phase-open"]}'), `${mode}: ${out.stderr}`);
-  }
+  const out = await check(r);
+  assert.equal(out.code, 1, out.stdout);
+  assert.ok(out.stderr.includes('.agents/harness/hooked-rules/rules/run.md'), out.stderr);
+  assert.ok(out.stderr.includes('"rule-engine": {"stops": ["conductor-phase-open"]}'), out.stderr);
 });
 
 test('install still passes with an invalid repository rule file', async () => {
   const r = await installed({ rules: ['x'] }, { '.agents/hooked-rules/broken.md': 'not a rule\n' });
-  const out = await runNode(join(r.source, 'cli.mjs'), ['update', '--repo', r.dir], { cwd: r.dir });
+  const out = await runNode(join(ASSETS.ruleEngine, 'cli.mjs'), ['update', '--repo', r.dir], { cwd: r.dir });
   assert.equal(out.code, 0, out.stderr);
 });
 
@@ -158,5 +156,5 @@ test('the real shipped set: the stop-gated rule passes check with its switch and
   await settings(r, { rules: ['conductor-run'] });
   const off = await check(r);
   assert.equal(off.code, 1, off.stdout);
-  assert.ok(off.stderr.includes('.agents/harness/rule-engine/rules/conductor-run.md'), off.stderr);
+  assert.ok(off.stderr.includes('.agents/harness/conductor-guards/rules/conductor-run.md'), off.stderr);
 });

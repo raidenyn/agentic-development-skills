@@ -6,7 +6,7 @@ It still holds the two guards, in `src/rule-engine/plugins/` and `lib/`, until e
 <!-- modules:generated -->
 - Uses: `hook-runtime`
 - External: none
-- Offers api: `lib/clock.types.mts`, `lib/git-layout.mts`, `lib/mask.mts`, `lib/mask.types.mts`, `lib/plugin.types.mts`, `lib/prompt.mts`
+- Offers api: `lib/clock.types.mts`, `lib/git-layout.mts`, `lib/mask.mts`, `lib/mask.types.mts`, `lib/plugin-cli.mts`, `lib/plugin-cli.types.mts`, `lib/plugin.types.mts`, `lib/prompt.mts`
 - Offers contracts: none
 - Extension points:
   - `plugins`: A module's tool with `"plugin"` in its tool.json ships rules and guards that the engine loads at run time.

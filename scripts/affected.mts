@@ -551,14 +551,26 @@ export function orphanTests(
   return testsOf(modules.flatMap((module) => moduleToolDirs(set, module)));
 }
 
-/** A shipped rule's tests: the shipped-rules unit test and every test that loads the rule-engine tool. */
+// Whether the tool's tool.json has the `plugin` key, so that it ships its module's rules.
+function isPluginTool(root: string, module: string, tool: string): boolean {
+  try {
+    return 'plugin' in JSON.parse(readFileSync(join(root, 'modules', module, 'src', tool, 'tool.json'), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+/** A shipped rule's tests: the shipped-rules unit test and every test that loads its module's plug-in tool. */
 function ruleTests(graph: Graph, path: string): string[] {
   if (!isRulePath(path)) return [];
-  const ruleEngine = [...new Set([...graph.index.assetSource.keys()].map((file) => TOOL_ROOT.exec(file)?.[0]))].filter(
-    (dir): dir is string => dir?.endsWith('/assets/rule-engine/') === true,
-  );
+  const { root, modules } = graph.index;
+  const module = path.split('/')[1]!;
+  const tools = Object.entries(modules.modules.get(module)?.tools ?? {});
+  const dirs = tools
+    .filter(([tool]) => isPluginTool(root, module, tool))
+    .map(([tool, entry]) => `${DIST}/${entry.skill}/assets/${tool}/`);
   const unit = graph.index.files.has(SHIPPED_RULES_TEST) ? [SHIPPED_RULES_TEST] : [];
-  return [...unit, ...testsLoading(graph, ruleEngine)];
+  return [...unit, ...testsLoading(graph, dirs)];
 }
 
 /** The tests a deleted tool source or a shipped rule selects beyond the import graph. */

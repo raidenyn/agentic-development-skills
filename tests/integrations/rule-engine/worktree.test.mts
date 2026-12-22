@@ -7,8 +7,11 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { createRuntime } from '../../../modules/hook-runtime/src/hook-runtime/lib/runtime.mts';
-import h from '../../../modules/rule-engine/src/rule-engine/handler.mts';
+import { createRuleEngineHandler } from '../../../modules/rule-engine/src/rule-engine/handler.mts';
+import { BUILTIN } from '../../../modules/rule-engine/src/rule-engine/lib/builtin.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+
+const h = createRuleEngineHandler({ plugins: BUILTIN });
 
 const STOPPED = 'superspec-finalize-pending';
 const CONFIG = { stops: [STOPPED] };

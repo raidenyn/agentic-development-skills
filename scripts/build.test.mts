@@ -322,40 +322,55 @@ test('main rejects --check', (t) => {
   );
 });
 
-const RULES_OUT = 'dist/skills/agent-harness-hooked-rules/assets/rule-engine/rules';
 const ruleEngine = manifest('rule-engine', { uses: ['hook-runtime'] });
 const ruleUser = (name: string, uses = ['rule-engine']) => manifest(name, { uses });
-const rulesIn = (mods: unknown[], extra: Record<string, string>, opts?: { tolerant?: boolean }) =>
+const OUT = (tool: string) => `dist/skills/agent-harness-${tool}/assets/${tool}`;
+const plugin = (module: string, tool = module) =>
+  ({ module, tool, plugin: true, assetsDir: OUT(tool) }) as unknown as Parameters<typeof collectRules>[2][number];
+const rulesIn = (
+  mods: unknown[],
+  tools: ReturnType<typeof plugin>[],
+  extra: Record<string, string>,
+  opts?: { tolerant?: boolean },
+) =>
   inTree([telemetry, hookRuntime, ruleEngine, ...mods], extra, (root) =>
-    collectRules(root, loadModules(root), opts?.tolerant === true, RULES_OUT),
+    collectRules(root, loadModules(root), tools, opts?.tolerant === true),
   );
+const rule = (tool: string, name: string) => `${OUT(tool)}/rules/${name}`;
 
-test('collectRules maps a rule of a module that uses rule-engine and one of rule-engine itself', async () => {
-  const map = await rulesIn([ruleUser('commits')], {
-    'modules/commits/rules/a.md': 'a\n',
-    'modules/rule-engine/rules/b-1.md': 'b\n',
-  });
-  assert.equal(map.get(`${RULES_OUT}/a.md`), 'modules/commits/rules/a.md');
-  assert.equal(map.get(`${RULES_OUT}/b-1.md`), 'modules/rule-engine/rules/b-1.md');
+test('collectRules maps each rule into the plug-in tool of its own module', async () => {
+  const map = await rulesIn(
+    [ruleUser('commits'), ruleUser('planning')],
+    [plugin('commits'), plugin('planning', 'guards')],
+    {
+      'modules/commits/rules/a.md': 'a\n',
+      'modules/planning/rules/b-1.md': 'b\n',
+    },
+  );
+  assert.equal(map.get(rule('commits', 'a.md')), 'modules/commits/rules/a.md');
+  assert.equal(map.get(rule('guards', 'b-1.md')), 'modules/planning/rules/b-1.md');
   assert.equal(map.size, 2);
 });
 
 test('collectRules reaches rule-engine through uses transitively', async () => {
-  const map = await rulesIn([ruleUser('planning'), ruleUser('commits', ['planning'])], {
+  const map = await rulesIn([ruleUser('planning'), ruleUser('commits', ['planning'])], [plugin('commits')], {
     'modules/commits/rules/a.md': 'a\n',
   });
-  assert.equal(map.get(`${RULES_OUT}/a.md`), 'modules/commits/rules/a.md');
+  assert.equal(map.get(rule('commits', 'a.md')), 'modules/commits/rules/a.md');
 });
 
-test('a rule without a rule-engine tool', async () => {
-  const mods = [telemetry, hookRuntime, ruleUser('commits')];
-  await inTree(mods, { 'modules/commits/rules/a.md': 'a\n' }, (root) => {
-    throwsBuild(
-      () => collectRules(root, loadModules(root), false, null),
-      'no rule-engine tool to ship modules/commits/rules/a.md',
-    );
-    assert.deepEqual([...collectRules(root, loadModules(root), true, null)], []);
-  });
+test('a rule of a module without one plug-in tool fails and names the file', async () => {
+  const extra = { 'modules/commits/rules/a.md': 'a\n' };
+  const mods = [telemetry, hookRuntime, ruleEngine, ruleUser('commits')];
+  for (const [tools, why] of [
+    [[], 'no plug-in tool'],
+    [[plugin('commits'), plugin('commits', 'other')], 'more than one plug-in tool'],
+  ] as const) {
+    await inTree(mods, extra, (root) => {
+      throwsBuild(() => collectRules(root, loadModules(root), [...tools]), 'modules/commits/rules/a.md', why);
+      assert.deepEqual([...collectRules(root, loadModules(root), [...tools], true)], []);
+    });
+  }
 });
 
 test('collectRules throws for a module that does not reach rule-engine', async () => {
@@ -364,7 +379,7 @@ test('collectRules throws for a module that does not reach rule-engine', async (
     { 'modules/commits/rules/a.md': 'a\n' },
     (root) =>
       throwsBuild(
-        () => collectRules(root, loadModules(root), false, RULES_OUT),
+        () => collectRules(root, loadModules(root), [plugin('commits')]),
         'modules/commits/rules/a.md',
         'rule-engine',
       ),
@@ -378,7 +393,7 @@ test('collectRules throws when two modules ship the same rule name', async () =>
     { 'modules/commits/rules/a.md': '1\n', 'modules/planning/rules/a.md': '2\n' },
     (root) =>
       throwsBuild(
-        () => collectRules(root, loadModules(root), false, RULES_OUT),
+        () => collectRules(root, loadModules(root), [plugin('commits'), plugin('planning')]),
         'modules/commits/rules/a.md',
         'modules/planning/rules/a.md',
       ),
@@ -387,27 +402,26 @@ test('collectRules throws when two modules ship the same rule name', async () =>
 
 test('collectRules throws on a bad name, a non-markdown file and a symlink', async () => {
   const mods = [telemetry, hookRuntime, ruleEngine, ruleUser('commits')];
+  const tools = [plugin('commits')];
   for (const file of ['Bad_Name.md', 'note.txt', '.gitkeep']) {
     await inTree(mods, { [`modules/commits/rules/${file}`]: 'x\n' }, (root) =>
-      throwsBuild(() => collectRules(root, loadModules(root), false, RULES_OUT), `modules/commits/rules/${file}`),
+      throwsBuild(() => collectRules(root, loadModules(root), tools), `modules/commits/rules/${file}`),
     );
   }
   await inTree(mods, { 'modules/commits/rules/real.md': 'x\n' }, (root) => {
     symlinkSync('real.md', join(root, 'modules/commits/rules/link.md'));
-    throwsBuild(() => collectRules(root, loadModules(root), false, RULES_OUT), 'modules/commits/rules/link.md');
+    throwsBuild(() => collectRules(root, loadModules(root), tools), 'modules/commits/rules/link.md');
   });
 });
 
 test('collectRules skips what would throw when tolerant', async () => {
   const map = await rulesIn(
     [ruleUser('commits')],
-    {
-      'modules/commits/rules/ok.md': 'x\n',
-      'modules/commits/rules/Bad_Name.md': 'x\n',
-    },
+    [plugin('commits')],
+    { 'modules/commits/rules/ok.md': 'x\n', 'modules/commits/rules/Bad_Name.md': 'x\n' },
     { tolerant: true },
   );
-  assert.deepEqual([...map.keys()], [`${RULES_OUT}/ok.md`]);
+  assert.deepEqual([...map.keys()], [rule('commits', 'ok.md')]);
 });
 
 test('collectRules, when tolerant, keeps the first of a duplicate, skips a symlink and an unreachable module', async () => {
@@ -427,10 +441,11 @@ test('collectRules, when tolerant, keeps the first of a duplicate, skips a symli
   };
   await inTree(mods, extra, (root) => {
     symlinkSync('real.md', join(root, 'modules/commits/rules/link.md'));
-    const map = collectRules(root, loadModules(root), true, RULES_OUT);
+    const tools = [plugin('commits'), plugin('planning'), plugin('stray')];
+    const map = collectRules(root, loadModules(root), tools, true);
     assert.deepEqual([...map].sort(), [
-      [`${RULES_OUT}/a.md`, 'modules/commits/rules/a.md'],
-      [`${RULES_OUT}/real.md`, 'modules/commits/rules/real.md'],
+      [rule('commits', 'a.md'), 'modules/commits/rules/a.md'],
+      [rule('commits', 'real.md'), 'modules/commits/rules/real.md'],
     ]);
   });
 });
@@ -439,20 +454,19 @@ test('outputSources includes rules and does not crash on a bad one when tolerant
   const mods = [
     telemetry,
     hookRuntime,
-    manifest('rule-engine', {
-      uses: ['hook-runtime'],
-      tools: { 'rule-engine': { skill: 'agent-harness-hooked-rules', copy: [] } },
-    }),
+    ruleEngine,
     manifest('commits', { uses: ['rule-engine'], tools: { commits: { skill: 'agent-harness-commits', copy: COPY } } }),
   ];
   const extra = {
-    'modules/rule-engine/src/rule-engine/cli.mts': 'export {};\n',
-    'modules/rule-engine/skills/agent-harness-hooked-rules/SKILL.md': '# hooked rules\n',
+    'modules/commits/src/commits/tool.json': '{ "name": "commits", "version": "1.0.0", "plugin": 1 }',
     'modules/commits/rules/ok.md': 'x\n',
     'modules/commits/rules/Bad_Name.md': 'x\n',
   };
   await inTree(mods, extra, (root) => {
-    assert.equal(outputSources(root, { tolerant: true }).get(`${RULES_OUT}/ok.md`), 'modules/commits/rules/ok.md');
+    assert.equal(
+      outputSources(root, { tolerant: true }).get('dist/skills/agent-harness-commits/assets/commits/rules/ok.md'),
+      'modules/commits/rules/ok.md',
+    );
     throwsBuild(() => outputSources(root), 'Bad_Name.md');
   });
 });

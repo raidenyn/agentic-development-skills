@@ -468,14 +468,15 @@ function skillFolders(root: string, tolerant: boolean): Map<string, string> {
   return folders;
 }
 
-// Why a rule file cannot ship, or null. `module` must reach rule-engine through uses.
+const ENGINE = 'rule-engine';
+
+// Why a rule file cannot ship, or null. `module` must reach the engine through uses.
 function ruleProblem(set: ModuleSet, module: string, name: string, kind: 'file' | 'link' | 'other'): string | null {
   if (kind !== 'file') return 'is not a regular file; rules ship regular files only';
   if (!name.endsWith('.md') || !RULE_NAME.test(name.slice(0, -3))) {
     return 'is not a rule name: use lowercase a-z, 0-9 and single hyphens, with the .md extension';
   }
-  if (!reachable(set, module).has('rule-engine'))
-    return `is in ${module}, which does not reach rule-engine through uses`;
+  if (!reachable(set, module).has(ENGINE)) return `is in ${module}, which does not reach ${ENGINE} through uses`;
   return null;
 }
 
@@ -484,47 +485,57 @@ const entryKind = (abs: string): 'file' | 'link' | 'other' => {
   return stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : 'other';
 };
 
+// What one collection has found so far: output path to source, and each rule name's source.
+interface Rules {
+  root: string;
+  set: ModuleSet;
+  tolerant: boolean;
+  found: Map<string, string>;
+  names: Map<string, string>;
+}
+
 /**
- * Hook-delivered rules: modules/<module>/rules/<name>.md, mapped into the rules folder `rulesDir` of the
- * rule-engine tool plan to its source. A rule the build cannot ship throws BuildError naming the file, and so
- * does a rule file when no tool ships rules; `tolerant` skips it (and a repeated name) instead. Dotfiles are not exempt.
+ * Hook-delivered rules: modules/<module>/rules/<name>.md, mapped into the rules folder of the
+ * module's own plug-in tool to its source. A rule the build cannot ship throws BuildError naming the
+ * file; `tolerant` skips it (and a repeated name) instead. Dotfiles are not exempt.
  */
 export function collectRules(
   root: string,
   set: ModuleSet,
+  tools: readonly ToolPlan[],
   tolerant = false,
-  rulesDir: string | null = null,
 ): Map<string, string> {
-  const found = new Map<string, string>();
+  const rules: Rules = { root, set, tolerant, found: new Map(), names: new Map() };
   for (const module of [...set.modules.keys()].sort()) {
     const dir = `${MODULES}/${module}/rules`;
     if (!isDir(join(root, dir))) continue;
-    for (const name of readdirSync(join(root, dir)).sort()) addRule(root, set, found, module, name, tolerant, rulesDir);
+    const plugins = tools.filter((plan) => plan.module === module && plan.plugin);
+    for (const name of readdirSync(join(root, dir)).sort()) addRule(rules, module, plugins, name);
   }
-  return found;
+  return rules.found;
 }
 
-function addRule(
-  root: string,
-  set: ModuleSet,
-  found: Map<string, string>,
-  module: string,
-  name: string,
-  tolerant: boolean,
-  rulesDir: string | null,
-): void {
+// The one plug-in tool that ships a module's rules, or why there is none.
+function shipper(module: string, plugins: readonly ToolPlan[]): ToolPlan | string {
+  if (plugins.length === 1) return plugins[0]!;
+  return plugins.length === 0
+    ? `has no plug-in tool in ${module} to ship it`
+    : `is in ${module}, which has more than one plug-in tool`;
+}
+
+function addRule(rules: Rules, module: string, plugins: readonly ToolPlan[], name: string): void {
   const source = `${MODULES}/${module}/rules/${name}`;
-  if (rulesDir === null) {
-    if (tolerant) return;
-    throw new BuildError(`no rule-engine tool to ship ${source}`);
-  }
-  const out = `${rulesDir}/${name}`;
-  const problem = ruleProblem(set, module, name, entryKind(join(root, source)));
-  const clash = found.get(out);
-  if (problem === null && clash === undefined) found.set(out, source);
-  else if (tolerant) return;
+  const tool = shipper(module, plugins);
+  const problem =
+    ruleProblem(rules.set, module, name, entryKind(join(rules.root, source))) ??
+    (typeof tool === 'string' ? tool : null);
+  const clash = rules.names.get(name);
+  if (problem === null && clash === undefined) {
+    rules.names.set(name, source);
+    rules.found.set(`${(tool as ToolPlan).assetsDir}/rules/${name}`, source);
+  } else if (rules.tolerant) return;
   else if (problem !== null) throw new BuildError(`${source} ${problem}`);
-  else throw new BuildError(`${out} would be written from both ${clash} and ${source}`);
+  else throw new BuildError(`the rule name ${name} is used by both ${clash} and ${source}`);
 }
 
 /**
@@ -544,8 +555,7 @@ export function outputSources(root: string, opts: SourceOptions = {}): Map<strin
   for (const plan of tools) {
     for (const [rel, source] of toolSources(root, plan, tolerant)) put(posix.join(plan.assetsDir, rel), source);
   }
-  const rulesDir = tools.find((plan) => plan.tool === 'rule-engine')?.assetsDir ?? null;
-  for (const [out, source] of collectRules(root, loadModules(root), tolerant, rulesDir && `${rulesDir}/rules`)) {
+  for (const [out, source] of collectRules(root, loadModules(root), tools, tolerant)) {
     put(out, source);
   }
   const built = tools.map((plan) => `${plan.assetsDir}/`);

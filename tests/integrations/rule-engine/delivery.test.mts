@@ -55,6 +55,30 @@ const empty = () => ({ version: 1, generation: 0, entries: {}, reported: [] });
 const clone = (value: any) => structuredClone(value);
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+// Every rule the built plug-ins ship, as a loaded set passes them to the loader.
+const SHIPPED_FOLDERS = ['hookedRules', 'commits', 'superspecGuards', 'conductorGuards'] as const;
+const SHIPPED_TOOLS = ['hooked-rules', 'commits', 'superspec-guards', 'conductor-guards'];
+const shippedFiles = () =>
+  SHIPPED_FOLDERS.flatMap((key, index) => {
+    const folder = join(ASSETS[key], 'rules');
+    return readdirSync(folder)
+      .filter((file) => file.endsWith('.md'))
+      .map((file) => ({ file, path: join(folder, file), tool: SHIPPED_TOOLS[index]! }));
+  });
+const shippedFile = (name: string) => {
+  const found = shippedFiles().find((entry) => entry.file === name);
+  assert.ok(found, `${name} is shipped`);
+  return found.path;
+};
+const shippedSet = () => ({
+  shipped: shippedFiles().map(({ file, path, tool }) => ({
+    name: file.slice(0, -'.md'.length),
+    text: readFileSync(path, 'utf8'),
+    path: `.agents/harness/${tool}/rules/${file}`,
+  })),
+  stops: ['conductor-phase-open', 'superspec-finalize-pending'],
+});
+
 // A rule this repository uses, its own or a shipped one it enables, loaded with its installed settings.
 const repoRule = (name: string) => {
   const rule = loadRules(ROOT, installedOptions(ROOT)).rules.find((item: any) => item.name === name);
@@ -529,7 +553,6 @@ const COUNTER_INPUTS: readonly string[] = [
 ];
 
 const RULES_FOLDER = join(ROOT, RULES_DIR);
-const SHIPPED_FOLDER = join(ASSETS.ruleEngine, 'rules');
 const REMINDER_TEMPLATE = join(
   ROOT,
   'modules',
@@ -674,19 +697,13 @@ function guidePrefix(): string {
 }
 
 function ruleFilePatterns(): PatternSource[] {
-  const folders: [string, string][] = [
-    [RULES_FOLDER, '.agents/hooked-rules'],
-    [SHIPPED_FOLDER, 'shipped rules'],
-  ];
-  return folders.flatMap(([folder, where]) =>
-    readdirSync(folder)
-      .filter((file) => file.endsWith('.md'))
-      .sort()
-      .flatMap((name) => {
-        const label = `${where}/${name}`;
-        return patternsOf(label, patternLists(readFileSync(join(folder, name), 'utf8'), label));
-      }),
-  );
+  const own = readdirSync(RULES_FOLDER)
+    .filter((file) => file.endsWith('.md'))
+    .map((file) => ({ label: `.agents/hooked-rules/${file}`, path: join(RULES_FOLDER, file) }));
+  const shipped = shippedFiles().map(({ file, path }) => ({ label: `shipped rules/${file}`, path }));
+  return [...own, ...shipped]
+    .sort((a, b) => a.label.localeCompare(b.label))
+    .flatMap(({ label, path }) => patternsOf(label, patternLists(readFileSync(path, 'utf8'), label)));
 }
 
 function copyPatterns(): PatternSource[] {
@@ -766,7 +783,7 @@ function counterResults(lines: string[], patterns: PatternSource[]): (boolean | 
 
 /** The sources that match the many-pushes input: the push gate and the reminder's git push command. */
 function pushGatingSources(): Set<string> {
-  const push = patternLists(readFileSync(join(SHIPPED_FOLDER, 'push-verified.md'), 'utf8'), 'push-verified.md');
+  const push = patternLists(readFileSync(shippedFile('push-verified.md'), 'utf8'), 'push-verified.md');
   const reminder = patternLists(
     readFileSync(join(RULES_FOLDER, 'superspec-reminder.md'), 'utf8'),
     'superspec-reminder.md',
@@ -825,7 +842,7 @@ test('the counter control falls back', () => {
 });
 
 test('shipped anchored patterns pass the shape check', () => {
-  const push = patternLists(readFileSync(join(SHIPPED_FOLDER, 'push-verified.md'), 'utf8'), 'push-verified.md');
+  const push = patternLists(readFileSync(shippedFile('push-verified.md'), 'utf8'), 'push-verified.md');
   const pushGate = push.gates[0];
   assert.ok(pushGate !== undefined, 'the push rule has a gate');
   for (const pattern of shippedPatterns().filter((item) => item.gateOrCommand)) {
@@ -846,16 +863,13 @@ test('shipped anchored patterns pass the shape check', () => {
 });
 
 test('copies stay identical', () => {
-  const headReview = patternLists(
-    readFileSync(join(SHIPPED_FOLDER, 'head-review-ready.md'), 'utf8'),
-    'head-review-ready.md',
-  );
+  const headReview = patternLists(readFileSync(shippedFile('head-review-ready.md'), 'utf8'), 'head-review-ready.md');
   const example = patternLists(readFileSync(HEAD_REVIEW_EXAMPLE, 'utf8'), 'the head-review rule example');
   assert.deepEqual(example.gates, headReview.gates, 'the head-review example gate matches its rule file');
   assert.deepEqual(example.exempt, headReview.exempt, 'the head-review example exempts match their rule file');
   assert.equal(GATE_SOURCE, headReview.gates[0], 'GATE_SOURCE matches the head-review rule gate');
   assert.deepEqual(EXEMPT, headReview.exempt, 'EXEMPT matches the head-review rule exempts');
-  const push = patternLists(readFileSync(join(SHIPPED_FOLDER, 'push-verified.md'), 'utf8'), 'push-verified.md');
+  const push = patternLists(readFileSync(shippedFile('push-verified.md'), 'utf8'), 'push-verified.md');
   assert.equal(REPO_PUSH_GATE, push.gates[0], 'REPO_PUSH_GATE matches the push rule gate');
   assert.equal(REPO_PUSH_EXEMPT, push.exempt[0], 'REPO_PUSH_EXEMPT matches the push rule exempt');
   assert.equal(
@@ -2441,7 +2455,7 @@ test('a missing rules folder means no rules and no error', async () => {
 
 function installedOptions(repoRoot: string) {
   const config = JSON.parse(readFileSync(join(repoRoot, '.agents/harness.json'), 'utf8'));
-  return ruleOptions(config['hooked-rules'], ASSETS.ruleEngine);
+  return ruleOptions(config['hooked-rules'], shippedSet());
 }
 
 // This repository onboards its own rules (design D9, "Hooked rules installed in this repository").

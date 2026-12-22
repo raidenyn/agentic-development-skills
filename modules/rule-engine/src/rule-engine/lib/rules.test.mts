@@ -2,6 +2,7 @@
 // A rule file is `---` frontmatter with a double-quoted `pointer` and flow or block lists of
 // double-quoted strings, then a body.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,7 +18,6 @@ import {
   BODY_LIMIT,
   RULE_FILE_LIMIT,
   SHIPPED_DIR,
-  shippedNames,
   ruleOptions,
 } from './rules.mts';
 
@@ -270,10 +270,9 @@ test('a conductor predicate the config does not switch on is known and shows its
   assert.ok(message.includes('"rule-engine": {"stops": ["conductor-phase-open"]}'), message);
 });
 
-test('an unknown stop predicate names the predicate and the known one', () => {
+test('a stop the settings do not switch on is named', () => {
   const message = errorFor('pointer: "p"\nstops: ["x"]');
-  assert.match(message, /"x"/);
-  assert.match(message, /superspec-finalize-pending/);
+  assert.match(message, /"x" is not switched on/);
 });
 
 test('an opsx: apply entry is rejected with its OpenSpec 2 replacement', () => {
@@ -426,19 +425,14 @@ async function shippedRepo(files: Record<string, string> = {}) {
 }
 const shippedOptions = (dir: string, enabled: string[], stops: string[] = []) => ({
   stops,
-  shippedDir: join(dir, TOOL, SHIPPED_DIR),
+  shipped: readdirSync(join(dir, TOOL, SHIPPED_DIR))
+    .filter((file) => file.endsWith('.md'))
+    .map((file) => ({
+      name: file.slice(0, -3),
+      text: readFileSync(join(dir, TOOL, SHIPPED_DIR, file), 'utf8'),
+      path: `${INSTALLED}/${file}`,
+    })),
   enabled,
-});
-
-test('shippedNames lists the .md files of the tool rules folder, sorted, without the extension', async () => {
-  const r = await shippedRepo();
-  try {
-    assert.equal(SHIPPED_DIR, 'rules');
-    assert.deepEqual(shippedNames(join(r.dir, TOOL)), ['a', 'b']);
-    assert.deepEqual(shippedNames(join(r.dir, 'missing')), []);
-  } finally {
-    await r.cleanup();
-  }
 });
 
 test('an enabled shipped rule is merged with the repository rules by file name', async () => {
@@ -545,12 +539,31 @@ test('a shipped rule naming a predicate that is not switched on is an error at i
   }
 });
 
-test("ruleOptions reads the tool folder's rules for the enabled names and keeps the switched-on stops", () => {
-  assert.deepEqual(ruleOptions({ stops: ['conductor-phase-open'], rules: ['a'] }, join('x', 'tool')), {
-    stops: ['conductor-phase-open'],
-    shippedDir: join('x', 'tool', 'rules'),
+test('ruleOptions carries what the plug-ins ship and offer, with the enabled names and switched-on stops', () => {
+  const shipped = [{ name: 'a', text: 't', path: 'p' }];
+  assert.deepEqual(ruleOptions({ stops: ['one'], rules: ['a'] }, { shipped, stops: ['one'] }), {
+    stops: ['one'],
+    offeredStops: ['one'],
+    shipped,
     enabled: ['a'],
   });
+});
+
+test('a switched-on stop nobody offers is dropped from the rule, with an issue naming both', async () => {
+  const r = await shippedRepo({ [`${RULES_DIR}/s.md`]: rule('pointer: "p"\nskills: ["a"]\nstops: ["gone"]') });
+  try {
+    const { rules, errors } = loadRules(r.dir, { stops: ['gone'], offeredStops: [] });
+    assert.deepEqual(
+      rules.map((item) => [item.name, item.stops, item.skills]),
+      [['s.md', [], ['a']]],
+    );
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0]!.path, `${RULES_DIR}/s.md`);
+    assert.equal(errors[0]!.dropped, true);
+    assert.match(errors[0]!.message, /"gone"/);
+  } finally {
+    await r.cleanup();
+  }
 });
 
 test('an issue of an enabled shipped rule is marked shipped, one of a repository rule is not', async () => {

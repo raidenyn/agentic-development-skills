@@ -34,6 +34,15 @@ export const ASSETS = {
   get ruleEngine(): string {
     return built('rule-engine', 'rule-engine');
   },
+  get hookedRules(): string {
+    return built('hooked-rules', 'hooked-rules');
+  },
+  get superspecGuards(): string {
+    return built('superspec-guards', 'superspec-guards');
+  },
+  get conductorGuards(): string {
+    return built('execution', 'conductor-guards');
+  },
   get instructionFiles(): string {
     return built('instruction-files', 'instruction-files');
   },

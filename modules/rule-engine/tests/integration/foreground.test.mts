@@ -23,7 +23,7 @@ test("a background Agent in a linked worktree's conductor run is denied by the i
   const r = await tempRepo();
   let wt: Awaited<ReturnType<typeof linkedWorktree>> | undefined;
   try {
-    for (const sourceDir of [ASSETS.hookRuntime, ASSETS.ruleEngine]) {
+    for (const sourceDir of [ASSETS.hookRuntime, ASSETS.ruleEngine, ASSETS.conductorGuards, ASSETS.superspecGuards]) {
       const res = installTool({ sourceDir, repoRoot: r.dir, mode: 'install' });
       assert.equal(res.code, 0, res.messages.join('\n'));
     }

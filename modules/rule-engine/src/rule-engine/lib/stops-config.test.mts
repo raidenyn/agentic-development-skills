@@ -3,38 +3,39 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { CONDUCTOR_PHASE_OPEN, STOP_PREDICATES, stopsConfig } from './stops-config.mts';
+import { stopsConfig } from './stops-config.mts';
 
-test('both known predicates switch on', () => {
-  assert.deepEqual(stopsConfig({ stops: ['conductor-phase-open', 'superspec-finalize-pending'] }), {
-    stops: ['conductor-phase-open', 'superspec-finalize-pending'],
-    rules: [],
-    errors: [],
-  });
+const OFFERED = { rules: ['a'], stops: ['one', 'two'] };
+const section = (value: Partial<ReturnType<typeof stopsConfig>>) => ({
+  stops: [],
+  rules: [],
+  errors: [],
+  unknown: [],
+  ...value,
 });
 
-test('the conductor predicate constant is the registered string', () => {
-  assert.equal(CONDUCTOR_PHASE_OPEN, 'conductor-phase-open');
-  assert.ok(STOP_PREDICATES.includes(CONDUCTOR_PHASE_OPEN));
+test('offered stops switch on', () => {
+  assert.deepEqual(stopsConfig({ stops: ['one', 'two'] }, OFFERED), section({ stops: ['one', 'two'] }));
 });
 
-test('an unknown predicate names every known predicate in the error', () => {
-  const { stops, errors } = stopsConfig({ stops: ['finalize-later'] });
-  assert.deepEqual(stops, []);
-  assert.equal(errors.length, 1);
-  assert.ok(errors[0].includes('conductor-phase-open, superspec-finalize-pending'), errors[0]);
+test('a stop nobody offers is reported and the others stay on', () => {
+  const read = stopsConfig({ stops: ['one', 'later'], rules: ['a'] }, OFFERED);
+  assert.deepEqual(read.stops, ['one', 'later']);
+  assert.deepEqual(read.rules, ['a']);
+  assert.deepEqual(read.errors, []);
+  assert.deepEqual(read.unknown, ['unknown stop predicate "later" in "rule-engine" (known: one, two)']);
 });
 
 test('an enabled shipped rule is accepted by name', () => {
-  assert.deepEqual(stopsConfig({ rules: ['a'] }, ['a']), { stops: [], rules: ['a'], errors: [] });
+  assert.deepEqual(stopsConfig({ rules: ['a'] }, OFFERED), section({ rules: ['a'] }));
 });
 
-test('without a shipped list the names are not checked', () => {
-  assert.deepEqual(stopsConfig({ rules: ['zzz'] }), { stops: [], rules: ['zzz'], errors: [] });
+test('without what is offered the names are not checked', () => {
+  assert.deepEqual(stopsConfig({ rules: ['zzz'] }), section({ rules: ['zzz'] }));
 });
 
 test('a missing rules key enables nothing', () => {
-  assert.deepEqual(stopsConfig({}, ['a']), { stops: [], rules: [], errors: [] });
+  assert.deepEqual(stopsConfig({}, OFFERED), section({}));
 });
 
 test('each invalid rules value is one error naming the problem, and enables nothing', () => {
@@ -42,10 +43,9 @@ test('each invalid rules value is one error naming the problem, and enables noth
     ['a', /"rules" in "rule-engine" must be an array of strings/],
     [[1], /"rules" in "rule-engine" must hold only strings/],
     [['a', 'a'], /duplicate rule "a" in "rule-engine"/],
-    [['zzz'], /unknown rule "zzz" in "rule-engine" \(shipped: a\)/],
   ];
   for (const [value, pattern] of cases) {
-    const { rules, errors } = stopsConfig({ rules: value }, ['a']);
+    const { rules, errors } = stopsConfig({ rules: value }, OFFERED);
     assert.deepEqual(rules, [], JSON.stringify(value));
     assert.equal(errors.length, 1, JSON.stringify(errors));
     assert.match(errors[0], pattern);
@@ -53,15 +53,17 @@ test('each invalid rules value is one error naming the problem, and enables noth
 });
 
 test('an unknown key is still named', () => {
-  const { errors } = stopsConfig({ x: 1 }, ['a']);
+  const { errors } = stopsConfig({ x: 1 }, OFFERED);
   assert.equal(errors.length, 1);
   assert.match(errors[0], /unknown key "x"/);
 });
 
+test('a rule nobody ships is reported and the others stay enabled', () => {
+  const read = stopsConfig({ rules: ['zzz', 'a'] }, OFFERED);
+  assert.deepEqual(read.rules, ['zzz', 'a']);
+  assert.deepEqual(read.unknown, ['unknown rule "zzz" in "rule-engine" (shipped: a)']);
+});
+
 test('stops and rules are read together', () => {
-  assert.deepEqual(stopsConfig({ stops: ['conductor-phase-open'], rules: ['a'] }, ['a']), {
-    stops: ['conductor-phase-open'],
-    rules: ['a'],
-    errors: [],
-  });
+  assert.deepEqual(stopsConfig({ stops: ['one'], rules: ['a'] }, OFFERED), section({ stops: ['one'], rules: ['a'] }));
 });

@@ -85,11 +85,12 @@ async function worktreeOf(r: any, opts: any = {}) {
   return wt;
 }
 
-// Installs hook-runtime and rule-engine through their CLIs, as onboarding does.
+// Installs hook-runtime, rule-engine and superspec-guards through their CLIs, as onboarding does.
 async function installRuleEngine(repoRoot: any) {
   for (const [tool, asset] of [
     ['hook-runtime', ASSETS.hookRuntime],
     ['rule-engine', ASSETS.ruleEngine],
+    ['superspec-guards', ASSETS.superspecGuards],
   ]) {
     const out = await runNode(join(asset, 'cli.mjs'), ['install', '--repo', repoRoot], { cwd: repoRoot });
     assert.equal(out.code, 0, `${tool} install failed: ${out.stderr}${out.stdout}`);

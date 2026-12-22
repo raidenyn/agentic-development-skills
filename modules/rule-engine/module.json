@@ -10,6 +10,8 @@
       "lib/git-layout.mts",
       "lib/mask.mts",
       "lib/mask.types.mts",
+      "lib/plugin-cli.mts",
+      "lib/plugin-cli.types.mts",
       "lib/plugin.types.mts",
       "lib/prompt.mts"
     ],
@@ -28,6 +30,7 @@
       "copy": [
         "rule-engine/api/lib/git-layout.mts",
         "rule-engine/api/lib/mask.mts",
+        "rule-engine/api/lib/plugin-cli.mts",
         "rule-engine/api/lib/prompt.mts",
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",

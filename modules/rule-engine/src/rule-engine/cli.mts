@@ -16,14 +16,19 @@ import {
   requireNode24,
 } from '../../../hook-runtime/api/lib/install.mts';
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mts';
+import { versionAtLeast } from '../../api/lib/plugin-cli.mts';
 import { execRunner } from './lib/exec-runner.mts';
 import { checkHeadReview } from './lib/head-review.mts';
-import { loadRules, ruleOptions, RULES_DIR, shippedNames } from './lib/rules.mts';
+import { loadRules, ruleOptions, RULES_DIR } from './lib/rules.mts';
+import { offered, setIssues } from './lib/plugin-set.mts';
+import { loadPlugins } from './lib/plugins.mts';
+import { withBuiltin } from './lib/builtin.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { Io } from './cli.types.mts';
 import { isWorkTree, showToplevel } from '../../../hook-runtime/api/lib/state.mts';
 import type { InstallMode } from '../../../hook-runtime/api/lib/install.mts';
 import type { RuleOptions } from './lib/rules.types.mts';
+import type { PluginSet } from './lib/plugin-set.types.mts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOL = 'rule-engine';
@@ -49,40 +54,15 @@ function defaultRepo(): string {
   return showToplevel(process.cwd()) ?? process.cwd();
 }
 
-// A locked version must be a complete major.minor.patch number before anything is compared, so a
-// partial or malformed entry can never satisfy the runtime prerequisite (MIN_RUNTIME).
-const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)$/;
-const PARTS = 3;
+// The plug-ins installed in the repository, as the handler loads them.
+const installed = async (repoRoot: string): Promise<PluginSet> =>
+  withBuiltin(await loadPlugins(join(repoRoot, '.agents', 'harness'), repoRoot));
 
-function versionParts(version: unknown): number[] | null {
-  if (typeof version !== 'string') return null;
-  const match = VERSION_RE.exec(version);
-  if (match === null) return null;
-  return match.slice(1, 1 + PARTS).map((part) => Number(part));
-}
-
-function versionAtLeast(version: unknown, minimum: string): boolean {
-  const a = versionParts(version);
-  const b = versionParts(minimum);
-  if (a === null || b === null) return false;
-  for (let index = 0; index < PARTS; index += 1) {
-    const x = a[index] as number;
-    const y = b[index] as number;
-    if (x !== y) return x > y;
-  }
-  return true;
-}
-
-// The config section checked against the rules this tool folder ships: `install` and `update` check
-// it against the version they copy, `check` and `pointers` against the installed one.
-function readConfig(section: unknown): ReturnType<typeof stopsConfig> {
-  return stopsConfig(section, shippedNames(HERE));
-}
-
-// The loader options of the repository's config section; a broken or absent section switches nothing
-// on and enables no shipped rule, as at runtime.
-function configOptions(repoRoot: string): RuleOptions {
-  return ruleOptions(readConfig(readHarnessConfig(repoRoot)[TOOL]), HERE);
+// The repository's config section against what the installed plug-ins ship and offer.
+function readConfig(repoRoot: string, set: PluginSet) {
+  const names = offered(set);
+  const config = stopsConfig(readHarnessConfig(repoRoot)[TOOL], names);
+  return { config, options: ruleOptions(config, names) };
 }
 
 // The rules folder must be a folder or absent; a regular file at its path is a repo error, not an
@@ -94,14 +74,6 @@ function rulesDirError(repoRoot: string): string | null {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return `${RULES_DIR} cannot be read: ${errText(err)}`;
   }
   return null;
-}
-
-// The issues of the enabled shipped rules in the merged set: `install` and `update` refuse them, and
-// keep passing over an invalid repository rule file as before.
-function shippedIssues(repoRoot: string, options: RuleOptions): string[] {
-  return loadRules(repoRoot, options)
-    .errors.filter((issue) => issue.shipped)
-    .map((issue) => `${issue.path}: ${issue.message}`);
 }
 
 function install(repoRoot: string, mode: InstallMode, io: Io): number {
@@ -117,13 +89,12 @@ function install(repoRoot: string, mode: InstallMode, io: Io): number {
   } catch (err) {
     return io.fail([errText(err)]);
   }
-  const section = readConfig(config[TOOL]);
+  // Only the section's shape is checked: plug-ins are installed after the engine.
+  const section = stopsConfig(config[TOOL]);
   if (section.errors.length) return io.fail(section.errors.map((e) => `.agents/harness.json: ${e}`));
   // Every refusal is decided before anything is written; the copies and the lock come last.
   const rulesFailure = rulesDirError(repoRoot);
   if (rulesFailure !== null) return io.fail([rulesFailure]);
-  const shippedFailures = shippedIssues(repoRoot, ruleOptions(section, HERE));
-  if (shippedFailures.length) return io.fail(shippedFailures);
   const res = installTool({ sourceDir: HERE, repoRoot, mode });
   if (res.code !== 0) return io.fail(res.messages);
   const messages = [...res.messages];
@@ -136,7 +107,7 @@ function install(repoRoot: string, mode: InstallMode, io: Io): number {
   return io.ok(messages);
 }
 
-function check(repoRoot: string, io: Io): number {
+async function check(repoRoot: string, io: Io): Promise<number> {
   const issues: string[] = [];
   let options: RuleOptions = {};
   try {
@@ -152,9 +123,11 @@ function check(repoRoot: string, io: Io): number {
     issues.push(errText(err));
   }
   try {
-    const config = readConfig(readHarnessConfig(repoRoot)[TOOL]);
-    issues.push(...config.errors.map((e) => `.agents/harness.json: ${e}`));
-    options = ruleOptions(config, HERE);
+    const set = await installed(repoRoot);
+    issues.push(...setIssues(set).map((issue) => `${issue.path}: ${issue.message}`));
+    const read = readConfig(repoRoot, set);
+    issues.push(...[...read.config.errors, ...read.config.unknown].map((e) => `.agents/harness.json: ${e}`));
+    options = read.options;
   } catch (err) {
     issues.push(errText(err));
   }
@@ -167,14 +140,20 @@ function check(repoRoot: string, io: Io): number {
   return io.ok([`${TOOL}: ok`]);
 }
 
-function pointers(repoRoot: string, checkOnly: boolean, io: Io): number {
-  let options: RuleOptions;
+async function pointers(repoRoot: string, checkOnly: boolean, io: Io): Promise<number> {
+  let read: ReturnType<typeof readConfig>;
   try {
-    options = configOptions(repoRoot);
+    read = readConfig(repoRoot, await installed(repoRoot));
   } catch (err) {
     return io.fail([errText(err)]);
   }
-  const { rules, errors } = loadRules(repoRoot, options);
+  const { rules, errors: all } = loadRules(repoRoot, read.options);
+  // A stop a rule lost changes no pointer line; an enabled rule nobody ships would drop one.
+  const missing = read.config.unknown.filter((line) => line.startsWith('unknown rule'));
+  const errors = [
+    ...all.filter((issue) => !issue.dropped),
+    ...missing.map((message) => ({ path: '.agents/harness.json', message })),
+  ];
   if (errors.length) {
     const lines = errors.map((issue) => `${issue.path}: ${issue.message}`);
     // A check must still name the fix, even when the rules themselves are invalid.

@@ -9,6 +9,6 @@ Its `rules/` holds the rules that need no other module (harness read-only, push 
 - Offers api: none
 - Offers contracts: none
 - Extension points: none
-- Tools: none
+- Tools: `hooked-rules` (skill `harness-setup`)
 - Specs: `generic-rule-set`
 <!-- /modules:generated -->

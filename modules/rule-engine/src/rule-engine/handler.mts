@@ -12,11 +12,13 @@ import {
   requiresDenial,
   PROOF_RESERVE_MS,
 } from './lib/deliver.mts';
-import { BUILTIN } from './lib/builtin.mts';
+import { dirname } from 'node:path';
+import { withBuiltin } from './lib/builtin.mts';
+import { loadPlugins } from './lib/plugins.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
 import { guardAfter, guardBefore, guardClose, guardUndo } from './lib/plugin-calls.mts';
-import { offers } from './lib/plugin-set.mts';
-import { loadRules, ruleOptions, ruleText, shippedNames } from './lib/rules.mts';
+import { offered, offers, setIssues } from './lib/plugin-set.mts';
+import { loadRules, ruleOptions, ruleText } from './lib/rules.mts';
 import {
   capStops,
   readSession,
@@ -54,6 +56,8 @@ const LOST = 'the ledger lock could not be won in time';
 const CONFIG = '.agents/harness.json';
 // The tool's own folder, whose `rules/` holds its shipped rules in `dist/` and in the installed copy.
 const TOOL_DIR = import.meta.dirname;
+// The folder of the installed tools: the one above the engine's own.
+const HARNESS_DIR = dirname(TOOL_DIR);
 // The release's own window from the moment it is called.
 const RELEASE_MS = 1000;
 
@@ -499,12 +503,11 @@ function report(
     (ledger, locked) => {
       if (!locked) return null;
       if (expired(env, ctx)) return null;
-      const { errors } = loadChecked(env.load, ctx, ruleOptions(config, TOOL_DIR));
+      const { errors } = loadChecked(env.load, ctx, ruleOptions(config, offered(env.plugins)));
       const issues = [
         ...errors,
-        ...config.errors.map((message) => ({ path: CONFIG, message })),
-        ...env.plugins.issues,
-        ...offers(env.plugins).issues,
+        ...[...config.errors, ...config.unknown].map((message) => ({ path: CONFIG, message })),
+        ...setIssues(env.plugins),
       ];
       const fresh = issues.filter((issue) => !ledger.reported.includes(issueKey(issue)));
       if (fresh.length === 0) return { ledger, value: null };
@@ -566,7 +569,7 @@ async function sessionStart(
   ctx: Ctx,
   config: ReturnType<typeof stopsConfig>,
 ): Promise<HandlerResult | null> {
-  await guardClose(guardCalls(env, ctx, ruleOptions(config, TOOL_DIR)), event);
+  await guardClose(guardCalls(env, ctx, ruleOptions(config, offered(env.plugins))), event);
   if (event.afterCompact) {
     await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline, clock: env.clock });
     return null;
@@ -583,8 +586,9 @@ async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<Han
   if (typeof stateDir !== 'string' || stateDir === '') return null;
   // The config section is read once per event: an invalid one switches nothing on and enables no
   // shipped rule, and the session-start report names its errors.
-  const config = stopsConfig(ctx.config, shippedNames(TOOL_DIR));
-  const options = ruleOptions(config, TOOL_DIR);
+  const names = offered(env.plugins);
+  const config = stopsConfig(ctx.config, names);
+  const options = ruleOptions(config, names);
   switch (event?.type) {
     case 'compact':
       await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline, clock: env.clock });
@@ -617,7 +621,7 @@ export function createRuleEngineHandler({
   withSession: useSession = withSession,
   ledgerHooks,
   clock,
-  plugins = BUILTIN,
+  plugins,
 }: {
   loadRules?: LoadRules;
   withSession?: UseSession;
@@ -625,13 +629,19 @@ export function createRuleEngineHandler({
   clock?: Clock;
   plugins?: PluginSet;
 } = {}): Handler {
-  const env: Env = { load, useSession, ledgerHooks, clock, plugins };
+  // The set is loaded once per worker, at the first event, and kept: see design D2.
+  let loaded: Promise<PluginSet> | undefined;
+  const pluginSet = (repoRoot: string): Promise<PluginSet> => {
+    loaded ??= plugins === undefined ? loadPlugins(HARNESS_DIR, repoRoot).then(withBuiltin) : Promise.resolve(plugins);
+    return loaded;
+  };
   return {
     name: 'rule-engine',
     events: [...EVENTS],
     timeouts: { 'tool.before': 20000 },
     manual: MANUAL,
-    handle(event: EventPayload, ctx: Ctx) {
+    async handle(event: EventPayload, ctx: Ctx) {
+      const env: Env = { load, useSession, ledgerHooks, clock, plugins: await pluginSet(ctx.repoRoot) };
       return handleEvent(env, event, ctx);
     },
   };

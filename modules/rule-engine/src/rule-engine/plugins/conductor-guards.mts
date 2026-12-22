@@ -1,10 +1,9 @@
 // The `conductor-guards` plug-in: the foreground check and the owner claim of a conductor run, the stop
 // that holds an open phase until the run mark records its hand-off, and the `head-review` proof.
-import { foregroundDeny } from '../lib/foreground.mts';
+import { CONDUCTOR_PHASE_OPEN, foregroundDeny } from '../lib/foreground.mts';
 import { HEAD_REVIEW } from '../lib/head-review.mts';
 import { headReviewProof, proofRunner, TIMED_OUT_TEXT } from '../lib/head-review-proof.mts';
 import { ownedElsewhere, ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from '../lib/run-mark.mts';
-import { CONDUCTOR_PHASE_OPEN } from '../lib/stops-config.mts';
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
 import type { Clock } from '../../../api/lib/clock.types.mts';
 import type { Runner } from '../lib/head-review.types.mts';

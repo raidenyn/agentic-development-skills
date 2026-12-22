@@ -8,6 +8,6 @@ Owns the specs of the Superspec guards. Their code still sits in `hooked-rules`,
 - Offers api: none
 - Offers contracts: none
 - Extension points: none
-- Tools: none
+- Tools: `superspec-guards` (skill `harness-setup`)
 - Specs: `openspec-stop-reminder`, `writable-child-guard`
 <!-- /modules:generated -->

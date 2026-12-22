@@ -51,7 +51,7 @@ async function setStops(r: any, stops: string[]): Promise<void> {
 /** A temp repo with both harness tools installed and the reminder template copied in. */
 async function installedRepo() {
   const r = await repo({ 'AGENTS.md': '' });
-  for (const tool of [ASSETS.hookRuntime, ASSETS.ruleEngine]) {
+  for (const tool of [ASSETS.hookRuntime, ASSETS.ruleEngine, ASSETS.superspecGuards]) {
     const out = await run(r, join(tool, 'cli.mjs'), 'install', '--repo', r.dir);
     assert.equal(out.code, 0, out.stderr);
   }

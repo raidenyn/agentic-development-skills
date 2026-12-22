@@ -6,8 +6,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseRule } from '../../modules/rule-engine/src/rule-engine/lib/rules.mts';
-import { STOP_PREDICATES } from '../../modules/rule-engine/src/rule-engine/lib/stops-config.mts';
 
+const STOPS = ['conductor-phase-open', 'superspec-finalize-pending'];
 const REPO = join(import.meta.dirname, '..', '..');
 const MODULES = join(REPO, 'modules');
 
@@ -52,9 +52,9 @@ test('the modules ship exactly these rules', () => {
   ]);
 });
 
-test('every shipped rule parses with the real stop predicates', () => {
+test('every shipped rule parses with its stops on', () => {
   for (const [name, path] of rules) {
-    assert.doesNotThrow(() => parseRule(name, read(path), { stops: STOP_PREDICATES }), path);
+    assert.doesNotThrow(() => parseRule(name, read(path), { stops: STOPS }), path);
   }
 });
 
@@ -78,7 +78,7 @@ test('this repository enables shipped rules and keeps no copy of them', () => {
 });
 
 test('harness-read-only is delivered at the setup skill', () => {
-  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOP_PREDICATES });
+  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOPS });
   const missing = ['harness-setup', 'harness-setup:harness-setup', 'agent-harness-commits'].filter(
     (name) => !parsed.skills.includes(name),
   );

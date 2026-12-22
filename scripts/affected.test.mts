@@ -483,6 +483,13 @@ const fixture2: Record<string, string> = {
   'modules/rule-engine/tests/integration/other.test.mts': '// loads no tool\n',
   'tests/unit/shipped-rules.test.mts': 'export {};\n',
   'modules/execution/rules/conductor-run.md': '# rule\n',
+  'modules/execution/module.json': manifest('execution', ['rule-engine'], {
+    'conductor-guards': { skill: 'guards-skill', copy: [] },
+  }),
+  'modules/execution/skills/guards-skill/SKILL.md': '---\nname: guards-skill\n---\n',
+  'modules/execution/src/conductor-guards/tool.json': '{ "name": "conductor-guards", "plugin": 1 }\n',
+  'modules/execution/src/conductor-guards/cli.mts': 'export const guards = 1;\n',
+  'modules/execution/tests/integration/guards.test.mts': "const G = join(ASSETS.conductorGuards, 'cli.mjs');\n",
   'modules/a/module.json': manifest('a', [], {}),
   'modules/a/api/lib/kept.mts': 'export const kept = 1;\n',
   'modules/b/module.json': manifest('b', ['a'], {}),
@@ -550,11 +557,11 @@ test('a commits source selects the wrapper tests and the skills integration test
   }
 });
 
-test('a shipped rule selects the build, the shipped-rules test and the tests of the rule-engine tool', () => {
+test("a shipped rule selects the build, the shipped-rules test and the tests of its module's plug-in tool", () => {
   const plan = planChecks(['modules/execution/rules/conductor-run.md'], 'full', root2) ?? [];
   assert.ok(hasCheck(plan, BUILD), plan.map((argv) => argv.join(' ')).join('\n'));
   assert.ok(hasCheck(plan, UNIT(['tests/unit/shipped-rules.test.mts'])));
-  assert.ok(hasCheck(plan, INTEGRATION(['modules/rule-engine/tests/integration/shipped-rules.test.mts'])));
+  assert.ok(hasCheck(plan, INTEGRATION(['modules/execution/tests/integration/guards.test.mts'])));
   assert.ok(hasCheck(editChecks('modules/execution/rules/conductor-run.md', root2), BUILD));
 });
 

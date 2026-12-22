@@ -6,3 +6,9 @@ export interface SectionParse {
   rules: string[];
   errors: string[];
 }
+
+// What the loaded plug-ins ship and offer, by name.
+export interface Offered {
+  rules: readonly string[];
+  stops: readonly string[];
+}

@@ -60,6 +60,14 @@ async function withRuntime(files: any = {}) {
   return r;
 }
 
+// The plug-ins that offer the two stops, installed beside the engine.
+async function installPlugins(r: any): Promise<void> {
+  for (const tool of [ASSETS.conductorGuards, ASSETS.superspecGuards]) {
+    const out = await runNode(join(tool, 'cli.mjs'), ['install', '--repo', r.dir], { cwd: r.dir });
+    assert.equal(out.code, 0, out.stderr);
+  }
+}
+
 const setLockVersion = (r: any, tool: any, version: any) => {
   const lock = json(r, LOCK);
   lock.tools[tool].version = version;
@@ -231,6 +239,7 @@ test('install, update and check: a key in the config section is refused and name
 test('check: an unknown stop predicate in the config section fails naming it and the known one', async () => {
   const r = await withRuntime();
   assert.equal((await hr(r, 'install')).code, 0);
+  await installPlugins(r);
   const config = json(r, CONFIG);
   config['rule-engine'] = { stops: ['nope'] };
   write(r, CONFIG, `${JSON.stringify(config, null, 2)}\n`);
@@ -269,6 +278,7 @@ test('check: a rule with stops fails while the config switches no predicate on',
 test('check: a rule with stops passes once the config switches the predicate on', async () => {
   const r = await withRuntime();
   assert.equal((await hr(r, 'install')).code, 0);
+  await installPlugins(r);
   const config = json(r, CONFIG);
   config['rule-engine'] = { stops: ['superspec-finalize-pending'] };
   write(r, CONFIG, `${JSON.stringify(config, null, 2)}\n`);
