@@ -140,6 +140,7 @@ Source: criteria
 
 - Review mode: per-artifact, by the criteria.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Names: module and tool `rule-engine`, tool `conductor-guards` in `execution`, tool `superspec-guards` in
   the module of that name. The `hooked-rules` module, tool and skill keep their names.
 - Settings: one section `rule-engine` with `rules` and `stops`, in place of the `hooked-rules` section.
