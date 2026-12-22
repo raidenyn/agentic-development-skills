@@ -25,10 +25,10 @@ Planning: detailed
 ## Order and intermediate states
 
 - Task 1 comes first: it changes no output (`dist/` stays byte for byte the same) and lets Task 3 happen.
-- Tasks 2.3 and 2.4 share one commit. Between Task 2 and Task 3 the setup references name `<skill>/assets/<tool>/`, which the build writes only from Task 3 on. That state exists on the branch alone and is never released.
+- Tasks 2.3 and 2.4 share one commit, which also carries the day-to-day tests written in 2.1. Between Task 2 and Task 3 the setup references name `<skill>/assets/<tool>/`, which the build writes only from Task 3 on. That state exists on the branch alone and is never released.
 - Tasks 3.1 and 3.2 share one commit: the manifests break the fixtures until those are moved.
 - Tasks 4 and 5 need Task 3 and do not depend on each other. Task 6 is last.
-- The verify gate blocks a turn end while tests fail, so finish a red-green pair before ending a turn.
+- The verify gate runs at a ticked task and at a turn end and blocks while tests fail. The day-to-day tests stay red from 2.1 until 2.4, so tick 2.1 to 2.4 together after the 2.4 commit, do not end a turn in between, and elsewhere finish a red-green pair before ending a turn.
 
 The single-file unit runner is `node scripts/unit-tests.mts <file>`. The integration runner, called INTEGRATION below, is `node scripts/build.mts && node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test <globs>`.
 
@@ -68,7 +68,7 @@ The single-file unit runner is `node scripts/unit-tests.mts <file>`. The integra
 
 ### 1.3 Derived paths (D2)
 
-- [ ] **Step 1:** In `scripts/affected.test.mts`, add "runtimeEdges takes the commits CLI from its manifest": with the file's fixture set, the edges of `scripts/skills/commit-msg.mts` are `['dist/skills/agent-harness-commits/assets/commits/cli.mjs']`. Add "runtimeEdges without a commits tool keeps the other edges": no edge from `scripts/skills/commit-msg.mts`, and the `supervisor.mts` edge is present.
+- [ ] **Step 1:** In `scripts/affected.test.mts`, add "runtimeEdges takes the commits CLI from its manifest": call `loadModules` on a temporary tree built from the commits and hooked-rules fixture files that the `root2` tests use (its commits tool ships from `agent-harness-commits`); the edges of `scripts/skills/commit-msg.mts` are `['dist/skills/agent-harness-commits/assets/commits/cli.mjs']`. Add "runtimeEdges without a commits tool keeps the other edges": the same tree with `tools: {}` in the commits manifest; no edge from `scripts/skills/commit-msg.mts`, and the `supervisor.mts` edge is present.
 - [ ] **Step 2:** Run `node scripts/unit-tests.mts scripts/affected.test.mts`. Expected: fails, `runtimeEdges` is not exported.
 - [ ] **Step 3:** Replace `RUNTIME_EDGES` and `COMMITS_CLI` with `runtimeEdges(set)`, reading `set.modules.get('commits')?.tools.commits?.skill`. In `readIndex`, call `loadModules(root)` first, hand the set to `addRuntimeEdges` and reuse it for `modules`.
 - [ ] **Step 4:** In `tests/support/assets.mts`, change `built` to `built(module: string, tool: string)`, which reads `modules/<module>/module.json` with `node:fs` and `JSON.parse` and joins `dist/skills/<skill>/assets/<tool>`. The module of each of the five tools has the tool's name.
@@ -103,7 +103,7 @@ The single-file unit runner is `node scripts/unit-tests.mts <file>`. The integra
 - [ ] **Step 2:** Move the setup text of the six skills into the references, unchanged where possible. Drop what `SKILL.md` now states once and the "In the skill's own source repo" paragraphs. Write commands with `<skill>`, meaning this skill's installed folder. "Install the hook runtime by its skill's Onboard" becomes a link to `hook-runtime.md`. `telemetry.md` names the `references/events.md` of the `agent-harness-telemetry` skill in words. `commits.md` holds the hook line, the PR-title workflow, the range step and both starting points, and sends the reader to the Config section of the `agent-harness-commits` skill for the settings table.
 - [ ] **Step 3:** Add the marketplace entry (source `./modules/onboarding/skills/harness-setup`, the same description, other keys as in the `harness-audit` entry), and a README row after `harness-audit`: "Sets up, updates and removes the harness tools in a repository, in the right order, so the day-to-day skills carry no setup text."
 - [ ] **Step 4:** Run `node scripts/unit-tests.mts modules/onboarding/tests/unit/harness-setup.test.mts` and `node scripts/skills.mts validate`. Expected: both pass.
-- [ ] **Step 5:** Commit: `feat(onboarding): add the harness-setup skill`.
+- [ ] **Step 5:** Commit `harness-setup.test.mts` with the skill: `feat(onboarding): add the harness-setup skill`. The six day-to-day test files stay uncommitted until 2.4, because they fail until then.
 
 ### 2.3 Slim the six skills (D4)
 
@@ -116,7 +116,7 @@ The single-file unit runner is `node scripts/unit-tests.mts <file>`. The integra
 
 - [ ] **Step 1:** Delete the three entries with `removedBy` `assembled onboarding skill` from `modules/crossings.json`.
 - [ ] **Step 2:** Run `node scripts/modules.mts check`, `node scripts/skills.mts validate`, `node scripts/unit-tests.mts "modules/*/tests/unit/*.test.mts"` and `pnpm run lint`. Expected: all pass.
-- [ ] **Step 3:** Commit 2.3 and 2.4 together: `refactor: keep only day-to-day text in the agent-harness skills`.
+- [ ] **Step 3:** Commit 2.3, 2.4 and the six day-to-day test files together: `refactor: keep only day-to-day text in the agent-harness skills`.
 
 ---
 
@@ -135,7 +135,7 @@ The single-file unit runner is `node scripts/unit-tests.mts <file>`. The integra
 ### 3.2 Tests that name an old home
 
 - [ ] **Step 1:** Change the paths in `scripts/verify.test.mts` and `tests/integrations/scripts/verify.test.mts` to `dist/skills/harness-setup/assets/…`. In `skills.test.mts`, the catalog test loops over `harness-setup` and `project-conductor`, and also asserts that no `agent-harness-*` skill lists a file under `assets/`.
-- [ ] **Step 2:** In `publish-built.test.mts` set `TOOL_SKILL = 'harness-setup'`, and in `harness-pin.test.mts` map both `TOOLS` to `harness-setup`. Add to `tests/support/` a helper `stubOnboarding(root: string, uses: string[]): void` in `stub-onboarding.mts`, called by both `copyModules`. It writes `modules/onboarding/module.json` (all manifest fields; `uses` as given; `specs`, `misplaced` and `external` empty; `tools` `{}`) and `modules/onboarding/skills/harness-setup/SKILL.md` with a valid frontmatter.
+- [ ] **Step 2:** In `publish-built.test.mts` set `TOOL_SKILL = 'harness-setup'`, and in `harness-pin.test.mts` map both `TOOLS` to `harness-setup`. The 0.2.2 release of `makeBase` must lack only the verify gate, so it removes `join(skills, TOOLS['verify-gate'], 'assets', 'verify-gate')` and no longer the whole skill folder; the test "a release without an installed tool is refused naming the tool" also asserts that the output does not say that `hook-runtime` is missing. Add to `tests/support/` a helper `stubOnboarding(root: string, uses: string[]): void` in `stub-onboarding.mts`, called by both `copyModules`. It writes `modules/onboarding/module.json` (all manifest fields; `uses` as given; `specs`, `misplaced` and `external` empty; `tools` `{}`) and `modules/onboarding/skills/harness-setup/SKILL.md` with a valid frontmatter.
 - [ ] **Step 3:** Leave the self-contained fixtures in `scripts/build.test.mts`, `scripts/affected.test.mts`, `scripts/modules/manifest.test.mts` and `scripts/harness-pin.test.mts` as they are. Run the `grep` of D2: it finds only what D2 lists as staying.
 - [ ] **Step 4:** Run `pnpm run test:unit`, `node scripts/modules.mts check`, and INTEGRATION with `"tests/integrations/scripts/**/*.test.mts" "tests/integrations/build/**/*.test.mts"`. Expected: all pass.
 - [ ] **Step 5:** Commit 3.1 and 3.2 together: `refactor!: ship the harness tools from the harness-setup skill`.
@@ -150,7 +150,7 @@ The single-file unit runner is `node scripts/unit-tests.mts <file>`. The integra
 
 ### 4.1 Messages
 
-- [ ] **Step 1:** Change the four expectations in the hooked-rules `cli.test.mts` to the new texts. In `cli-verify.test.mts`, extend "install refuses without hook-runtime": stderr contains the `NO_RUNTIME` text, and `.agents/` does not exist.
+- [ ] **Step 1:** Change the four expectations in the hooked-rules `cli.test.mts` to the new texts. In the same file add "install without the hook runtime is refused": exit 1 and the `NO_RUNTIME` text on stderr. In `cli-verify.test.mts`, extend "install refuses without hook-runtime": stderr contains the `NO_RUNTIME` text, and `.agents/` does not exist.
   - `NO_RUNTIME`: `hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install hook-runtime first, with the harness-setup skill.`
   - `RUNTIME_OLD`: `hooked-rules needs hook-runtime 0.8.0 or newer; update it first, with the harness-setup skill.`
 - [ ] **Step 2:** Run INTEGRATION with `"modules/hooked-rules/tests/integration/**/*.test.mts" "modules/verify-gate/tests/integration/**/*.test.mts"`. Expected: the changed assertions fail.

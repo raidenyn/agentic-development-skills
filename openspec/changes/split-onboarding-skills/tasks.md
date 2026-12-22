@@ -18,7 +18,7 @@
 
 ## 4. Tool messages and rules
 
-- [ ] 4.1 `NO_RUNTIME` and `RUNTIME_OLD` name hook-runtime and the `harness-setup` skill (design D6), tests first: the hooked-rules `cli.test.mts` and a new verify-gate integration test for a missing runtime. Bump the minor version in both `tool.json` files. Verify: `node scripts/build.mts && node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test "modules/hooked-rules/tests/integration/**/*.test.mts" "modules/verify-gate/tests/integration/**/*.test.mts"` passes.
+- [ ] 4.1 `NO_RUNTIME` and `RUNTIME_OLD` name hook-runtime and the `harness-setup` skill (design D6), tests first: the hooked-rules `cli.test.mts` and the verify-gate test "install refuses without hook-runtime", extended to the full message. Bump the minor version in both `tool.json` files. Verify: `node scripts/build.mts && node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test "modules/hooked-rules/tests/integration/**/*.test.mts" "modules/verify-gate/tests/integration/**/*.test.mts"` passes.
 - [ ] 4.2 Add `harness-setup` and `harness-setup:harness-setup` to `skills` of `modules/hooked-rules/rules/harness-read-only.md` and `.agents/hooked-rules/repo-harness-tools.md`, removing no entry, after an assertion in `tests/unit/shipped-rules.test.mts` that `harness-read-only` lists it. Verify: `node scripts/unit-tests.mts tests/unit/shipped-rules.test.mts` and `node .agents/harness/hooked-rules/cli.mjs pointers --check` pass.
 
 ## 5. The audit offers setup

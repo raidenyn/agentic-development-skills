@@ -71,6 +71,8 @@ the manifest where it is not. Known files: `scripts/build.test.mts`, `scripts/af
 manifests of a few modules into a fixture, and those manifests will name `harness-setup`. The fixture adds a
 stub `modules/onboarding/`: a `module.json` whose `uses` lists only the copied modules, with no `misplaced`
 entry and no spec, and a small `skills/harness-setup/SKILL.md`.
+In `harness-pin.test.mts`, the release that lacks the verify gate removes only that tool's folder under
+`assets/`, since the skill folder now holds the hook runtime too.
 
 Afterwards no file under `scripts/`, `tests/` or
 `modules/*/tests/` names one of the five old tool skills (`agent-harness-hook-runtime`, `-verify-gate`,
@@ -104,7 +106,7 @@ modules/onboarding/skills/harness-setup/
   instruction-files in any order the user picked; telemetry after hook-runtime. It holds once what every
   tool's update shares (replaces a copy that matches its lock, refuses on an edited, missing or extra
   file, `install` refuses a different version), so the references keep only what is particular to a tool.
-- Each reference runs commands as `node <harness-setup>/assets/<tool>/cli.mjs …`, where `<harness-setup>`
+- Each reference runs commands as `node <skill>/assets/<tool>/cli.mjs …`, where `<harness-setup>`
   is the installed skill folder.
 - Each reference names the day-to-day skill to read for the settings and checks it sets up ("see the
   `agent-harness-commits` skill, section Config"), in words, never as a link: the link rule counts a link
@@ -154,7 +156,7 @@ The map goes to `references/setup-modules.md` of `harness-audit`, so `SKILL.md` 
 lines. It has one row per setup target, and nothing else is offered. The starting map (the implementer
 may add an ID when the target covers a part of its `What` or `Add` that the row can name, and lists any addition in the PR):
 
-| Target | Set up by | Item: the part the target covers |
+| Target | Set up by | Items and the part covered |
 |---|---|---|
 | `hook-runtime` | `harness-setup` | D2: runs hook handlers on each lifecycle event; I6: one set of handlers for every host |
 | `verify-gate` | `harness-setup` | C1: the agent hooks run the repository's verify command on edits, ticked tasks and turn end (writing the command, pre-commit and CI stay with the repository); C5: tells the command which rung to run by trigger; D2: the turn-end gate |
@@ -166,7 +168,7 @@ may add an ID when the target covers a part of its `What` or `Add` that the row 
 
 B5, B6 and B7 have no target: `superspec-setup` sets up none of their parts. Each item is listed by its own ID,
 never as a range, so the unit test can check that every item has a named part. Most targets cover part of an
-item, so the map has the "part covered" column, the step shows that part with
+item, so the map has the last column, the step shows that part with
 the TODO ID, and the rest of the TODO stays for the repository to do.
 
 A target with no item is never offered by the step (no TODO it would cover); the step ends with one line
@@ -183,8 +185,9 @@ no items.
 
 - `NO_RUNTIME` in the hooked-rules and verify-gate CLIs: "… install hook-runtime first, with the
   harness-setup skill." `RUNTIME_OLD` in hooked-rules: "hooked-rules needs hook-runtime 0.8.0 or newer;
-  update it first, with the harness-setup skill." The hooked-rules integration test follows; the verify gate's message has no test today,
-  so an integration test of `verify-gate` is added for the "Runtime missing" scenario.
+  update it first, with the harness-setup skill." The hooked-rules integration test follows; the verify gate's test
+  "install refuses without hook-runtime" matches only the word hook-runtime today, so it is extended to the
+  full message for the "Runtime missing" scenario.
 - `harness-read-only` (`modules/hooked-rules/rules/`) and `.agents/hooked-rules/repo-harness-tools.md` add
   `harness-setup` and `harness-setup:harness-setup` to `skills`; no existing entry is removed.
 - `tool.json` versions: hooked-rules and verify-gate get a minor bump. Hooked-rules has two reasons, each
