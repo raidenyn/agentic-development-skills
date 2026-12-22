@@ -36,6 +36,6 @@
 ## 6. Proof
 
 - [x] 6.1 Rewrite the integration tests of the workflows, the board thread, the park and care texts and the onboarding for the new behaviour. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 18644f16)
-- [ ] 6.2 `node scripts/skills.mts validate`, `claude plugin validate .`, `openspec validate run-tasks-in-visible-threads` and `pnpm run check` pass, and an install into an empty folder followed by its check reports nothing missing or extra.
+- [x] 6.2 `node scripts/skills.mts validate`, `claude plugin validate .`, `openspec validate run-tasks-in-visible-threads` and `pnpm run check` pass, and an install into an empty folder followed by its check reports nothing missing or extra. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 0fce7896)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
