@@ -14,6 +14,10 @@ import type {
   WriteOutcome,
 } from './conductor.types.mts';
 
+/** What a care write needs of the claim. */
+type WriteFacts = Pick<ClaimFacts, 'repo' | 'owner' | 'agent'>;
+type MadeOutcome = Extract<WriteOutcome, { kind: 'done' | 'changed' | 'refused' }>;
+
 const FRESH_FIELDS = 'state,isDraft,mergeable,headRefOid,autoMergeRequest';
 
 /** The reason of a failed call, with secrets redacted before it enters a step value. */
@@ -58,7 +62,7 @@ function updateCondition(view: any): Pick<FreshCare, 'review' | 'mergeState'> {
 }
 
 /** One care write's fresh read of the pull request; any failed read throws. */
-async function readFresh(deps: Deps, facts: ClaimFacts, write: CareWrite, read: CareRead): Promise<FreshCare> {
+async function readFresh(deps: Deps, facts: WriteFacts, write: CareWrite, read: CareRead): Promise<FreshCare> {
   const r = await deps.gh(['pr', 'view', read.url, '--json', freshFields(write)]);
   const view = decodeJson('gh pr view', r) as any;
   const ok =
@@ -128,7 +132,7 @@ async function mergeMethod(deps: Deps, repo: string): Promise<string | null> {
   return null;
 }
 
-async function updateWrite(deps: Deps, facts: ClaimFacts, read: CareRead): Promise<WriteOutcome> {
+async function updateWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<MadeOutcome> {
   const call = await deps.gh([
     'api',
     '-X',
@@ -144,7 +148,7 @@ async function updateWrite(deps: Deps, facts: ClaimFacts, read: CareRead): Promi
   return head === read.head ? { kind: 'refused', reason } : { kind: 'changed' };
 }
 
-async function armWrite(deps: Deps, facts: ClaimFacts, read: CareRead): Promise<WriteOutcome> {
+async function armWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<MadeOutcome> {
   const method = await mergeMethod(deps, facts.repo);
   if (method === null) return { kind: 'refused', reason: 'the repository allows no merge method' };
   const call = await deps.gh([
@@ -167,7 +171,7 @@ async function armWrite(deps: Deps, facts: ClaimFacts, read: CareRead): Promise<
   };
 }
 
-async function autoOffWrite(deps: Deps, facts: ClaimFacts, read: CareRead): Promise<WriteOutcome> {
+async function autoOffWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<MadeOutcome> {
   let last: CallResult | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     last = await deps.gh(['pr', 'merge', String(read.number), '--repo', facts.repo, '--disable-auto']);
@@ -179,9 +183,25 @@ async function autoOffWrite(deps: Deps, facts: ClaimFacts, read: CareRead): Prom
   return { kind: 'refused', reason };
 }
 
-async function reviewerWrite(deps: Deps, facts: ClaimFacts, read: CareRead): Promise<WriteOutcome> {
+async function reviewerWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<MadeOutcome> {
   const call = await deps.gh(['pr', 'edit', String(read.number), '--repo', facts.repo, '--add-reviewer', facts.owner]);
   return call.code === 0 ? { kind: 'done' } : { kind: 'refused', reason: failedCall('gh pr edit', call) };
+}
+
+/** One care write without the claim's guard: fresh read, write and read back. */
+export async function makeWrite(deps: Deps, facts: WriteFacts, write: CareWrite, read: CareRead): Promise<MadeOutcome> {
+  const fresh = await readFresh(deps, facts, write, read);
+  if (!writeCondition(write, read, fresh)) return { kind: 'changed' };
+  switch (write) {
+    case 'update':
+      return updateWrite(deps, facts, read);
+    case 'arm':
+      return armWrite(deps, facts, read);
+    case 'auto-off':
+      return autoOffWrite(deps, facts, read);
+    case 'reviewer':
+      return reviewerWrite(deps, facts, read);
+  }
 }
 
 /** One care write: guard, fresh read, write and read back, all inside the caller's step. */
@@ -199,16 +219,5 @@ export async function careWrite(
 ): Promise<WriteOutcome> {
   const refused = await writeGuard(deps, io, v);
   if (refused !== null) return refused;
-  const fresh = await readFresh(deps, v.facts, v.write, v.read);
-  if (!writeCondition(v.write, v.read, fresh)) return { kind: 'changed' };
-  switch (v.write) {
-    case 'update':
-      return updateWrite(deps, v.facts, v.read);
-    case 'arm':
-      return armWrite(deps, v.facts, v.read);
-    case 'auto-off':
-      return autoOffWrite(deps, v.facts, v.read);
-    case 'reviewer':
-      return reviewerWrite(deps, v.facts, v.read);
-  }
+  return makeWrite(deps, v.facts, v.write, v.read);
 }

@@ -2091,6 +2091,23 @@ export interface ThreadVerdict {
   detail?: string;
 }
 
+/** The claim whose pull requests a tick keeps up, as the tick read it. */
+export interface PullFacts {
+  board: string;
+  projectId: string;
+  /** The board's run fields, or why they are not all there. */
+  fields: BoardFields;
+  /** The Run phase the tick read. */
+  runPhase: string | null;
+  repo: string;
+  issue: number;
+  attempt: number;
+  agent: string;
+  branch: string;
+  defaultBranch: string;
+  project: string;
+}
+
 /** One notice to the board thread about an item. */
 export interface Notice {
   board: string;

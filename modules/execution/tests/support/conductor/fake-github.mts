@@ -159,6 +159,8 @@ export interface FakeBoardState {
   prComments: Record<number, unknown[]>;
   /** Reviews by pull request number, as `repos/<repo>/pulls/<n>/reviews` prints them. */
   reviews: Record<number, unknown[]>;
+  /** Review threads by pull request number, as the GraphQL `reviewThreads` nodes; none when absent. */
+  reviewThreads?: Record<number, unknown[]>;
   /** Classic branch protection required check contexts by branch name, for `repos/<repo>/branches/<base>`. */
   branchProtection: Record<string, string[]>;
   /** Rules by branch name, as `repos/<repo>/rules/branches/<base>` prints them. */
@@ -962,6 +964,12 @@ const prIssueComments = (s: FakeBoardState, a: string[], m: RegExpExecArray): An
 const prReviews = (s: FakeBoardState, a: string[], m: RegExpExecArray): Answer =>
   pagedAnswer(s, a, s.reviews[Number(m[2])] ?? []);
 
+function reviewThreads(s: FakeBoardState, a: string[]): object {
+  const nodes = s.reviewThreads?.[Number(fieldArg(a, 'number'))] ?? [];
+  const pullRequest = { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } };
+  return { data: { repository: { pullRequest } } };
+}
+
 const permission = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => {
   const login = m[1]!;
   if (s.permissionBroken.some((l) => l.toLowerCase() === login.toLowerCase())) {
@@ -1033,6 +1041,16 @@ function prMergeOff(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer
   if (pr === undefined) return NOT_FOUND();
   pr.autoMergeRequest = null;
   return { message: 'Auto-merge disabled' };
+}
+
+/** `gh pr edit <url> --body-file -`: GitHub links the issue a closing line names when the base is the default branch. */
+function prEditBody(s: FakeBoardState, _a: string[], m: RegExpExecArray, input?: string): Answer {
+  const pr = s.prs.find((p) => p.url === m[1]);
+  if (pr === undefined) return NOT_FOUND();
+  pr.body = String(input ?? '');
+  const line = new RegExp(`^Closes #${s.item.issue.number}\\r?$`, 'm');
+  if (line.test(pr.body) && (pr.baseRefName ?? s.repo.defaultBranch) === s.repo.defaultBranch) pr.closes = true;
+  return pr.url;
 }
 
 /** `gh pr edit <n> --repo <repo> --add-reviewer <login>`: the author cannot be requested as reviewer. */
@@ -1221,6 +1239,7 @@ const TABLE: Entry[] = [
     answer: linkedBranch,
   },
   { name: 'board-items', match: /^api graphql -f query=[\s\S]*items\(first:[\s\S]*pageInfo/, answer: boardItems },
+  { name: 'review-threads', match: /^api graphql -f query=[\s\S]*reviewThreads\(/, answer: reviewThreads },
   { name: 'reread', match: /^api graphql -f query=[\s\S]*projectItems/, answer: rereadIssue },
   {
     name: 'issue-labels',
@@ -1346,6 +1365,7 @@ const TABLE: Entry[] = [
     writes: true,
     answer: prMergeOff,
   },
+  { name: 'pr-edit-body', match: /^pr edit (\S+) --body-file -$/, writes: true, answer: prEditBody },
   {
     name: 'pr-edit-reviewer',
     match: /^pr edit (\d+) --repo (\S+) --add-reviewer (\S+)$/,

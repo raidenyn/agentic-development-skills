@@ -28,6 +28,13 @@ export function sameOrNew(prev: unknown, state: string, now: Date): StateEntry {
   return { state, since: now.toISOString(), done: {}, tried: entry?.tried ?? [] };
 }
 
+/** Whether a once-only write was tried already. A store failure throws. */
+export async function wasTried(store: Store, key: string, what: string): Promise<boolean> {
+  const stored = await store.get(key);
+  if (isFailure(stored)) throw new CommandError(stored.failed);
+  return decode(stored)?.tried.includes(what) ?? false;
+}
+
 /** Records a once-only write before it is made; false when it was tried already. A store failure throws. */
 export async function markTried(store: Store, key: string, what: string): Promise<boolean> {
   let first = false;

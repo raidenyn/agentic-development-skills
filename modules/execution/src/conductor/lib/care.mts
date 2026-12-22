@@ -163,7 +163,8 @@ function reviewReady(review: string): boolean {
   return review === 'APPROVED' || review === '';
 }
 
-function mergeReady(read: CareRead): boolean {
+/** Whether GitHub would merge it but for the checks and the base: no draft, mergeable, not blocked, no review missing. */
+export function mergeReady(read: CareRead): boolean {
   if (read.draft || read.mergeable !== 'MERGEABLE' || !reviewReady(read.review)) return false;
   return !NOT_READY_MERGE_STATES.has(read.mergeState);
 }

@@ -3,7 +3,7 @@
 - [x] 1.1 Add `lib/launch.mts` (search, local branch and worktree check, `t3 thread start`, read-back) with unit tests for one match, a match on another branch, several matches, a branch left behind, a wrong title or branch, and a timeout. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at d4ca7894)
 - [x] 1.2 Add `lib/plan-check.mts` (the switch's plan check over the remote head) with unit tests for a complete plan, two folders, no `plan.md`, an archived folder, a moved head and a branch that changes 300 files or more. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 82f650c9)
 - [x] 1.3 Read a thread's facts from the answers T3 0.1.17 gives, and unanswered comments from GitHub; add `lib/thread-table.mts` and `lib/states.mts` (one row per item, one action per state) with a unit test for every row, the 60-minute waits and the crash order. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 5ba0ee47)
-- [ ] 1.4 Add `lib/notices.mts`: notices keyed by item and reason, from the sender in `lib/owner.mts`, with unit tests for once per reason and no board thread.
+- [x] 1.4 Add `lib/notices.mts`: notices keyed by item and reason, from the sender in `lib/owner.mts`, with unit tests for once per reason and no board thread. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at fc1164d6)
 - [ ] 1.5 Add `lib/pulls.mts` (link pull requests to the issue; Run phase `care`; branch update, auto-merge off, reviewer) with unit tests of each write and of its refusal after a competing change.
 
 ## 2. The start run and the switch run
