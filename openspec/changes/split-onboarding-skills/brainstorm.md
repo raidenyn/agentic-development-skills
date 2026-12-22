@@ -56,6 +56,7 @@ Source: criteria
 
 - Reviewer: claudeAgent/claude-opus-5-5#medium for planning reviews (conductor instruction: "Use claudeAgent/claude-opus-5-5#medium for review.")
 - Review mode: per-artifact, by criteria (Reversible and Downstream cost fail).
+- Planning reviews: proposal 3 rounds, clean; design 3 rounds, clean; their low findings are fixed.
 - Only the six `agent-harness-*` skills are split. `project-conductor` (board onboarding is its day-to-day job) and `skill-authoring` (its tool is the everyday validator) keep their tools and text; `superspec-setup` is already an onboarding skill.
 - The build rule: a tool's skill is in the tool's module or in a module that lists it in `uses`; hard-coded asset paths are derived from the manifests instead of renamed.
 - Day-to-day skills do not name `harness-setup` (it would cross a boundary); they say "set up by the onboarding module" in words where needed, and `harness-setup` names them.

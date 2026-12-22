@@ -68,8 +68,8 @@ the manifest where it is not. Known files: `scripts/build.test.mts`, `scripts/af
 `tests/integrations/scripts/skills.test.mts`. Afterwards no file under `scripts/`, `tests/` or
 `modules/*/tests/` names one of the five old tool skills (`agent-harness-hook-runtime`, `-verify-gate`,
 `-hooked-rules`, `-commits`, `-instruction-files`) as the home of a tool's assets, whether as a joined path,
-path segments or a bare name, except: self-contained manifest fixtures in `build.test.mts` and
-`affected.test.mts` that build their own tree, and the release fixtures in `scripts/harness-pin.test.mts`,
+path segments or a bare name, except: self-contained manifest fixtures in `build.test.mts`,
+`affected.test.mts` and `scripts/modules/manifest.test.mts`, and the release fixtures in `scripts/harness-pin.test.mts`,
 which keep the old layout on purpose as the "an older release still pins" case. Tests about the day-to-day
 skills themselves (their own unit tests, the skill-path tests of hook-runtime) are not affected.
 
@@ -111,7 +111,7 @@ without "onboarding a repository". Applied per skill:
 
 | Skill | Moves to `harness-setup` | Stays |
 |---|---|---|
-| hook-runtime | Onboard (with its "run the verify-gate Onboard" step), Update, Remove, setup When-to-use bullets | the rest; lines 8 and 102 name the verify gate in words, not its skill, so the crossing goes |
+| hook-runtime | Onboard (with its "run the verify-gate Onboard" step), Update, Remove, setup When-to-use bullets | the rest; lines 8 and 102 name the verify gate in words, not its skill, so the crossing goes; line 102 points to the installed `.agents/harness/verify-gate/` (`handler.mjs`, `tool.json`) as the reference and drops the install clause |
 | verify-gate | Onboard, Update, Remove, setup When-to-use bullets | the rest, its config keys and the one command |
 | hooked-rules | Onboard, Update, Remove, setup When-to-use bullet | rule files, config, gates, `references/head-review.md` (CLI call and workflow) and `references/function-size-rule.md` |
 | commits | Onboard (install, hook line, PR-title workflow, CI range, and the per-repository starting points with the veles-android and line-mcp sections and the differences paragraph), Update, Remove, setup and wiring When-to-use bullets; the `commit-validation` delta moves the starting-point requirement to `harness-setup` | What it checks, Lint output, Check; Onboard step 2's settings table becomes `## Config` |
@@ -139,7 +139,7 @@ may add an ID whose `Add` the target clearly does, and lists any addition in the
 |---|---|---|
 | `hook-runtime` | `harness-setup` | D2, I6 |
 | `verify-gate` | `harness-setup` | C1, C5, D2 |
-| `hooked-rules` | `harness-setup` | A3, C15, C16, D2 |
+| `hooked-rules` | `harness-setup` | C15, C16, D2 |
 | `instruction-files` | `harness-setup` | A1, A2, A5 |
 | `telemetry` | `harness-setup` | H3 |
 | `commits` | `harness-setup` | none |
@@ -150,7 +150,7 @@ saying that `harness-setup` also sets up the commits checker on request.
 
 `planning`, `execution`, `skill-authoring` and `superspec-guards` are not offered: no onboarding skill sets
 them up (the guards come with `superspec-setup`). A unit test in `modules/onboarding/tests/unit/` checks
-that each module row names a folder under `modules/`, each row's skill exists under
+that each row set up by `harness-setup` names a folder under `modules/` (Superspec is no module), each row's skill exists under
 `modules/onboarding/skills/`, and each item ID exists in the checklist, parsing the IDs from both
 `harness-audit/SKILL.md` and `references/state-evaluation-automation.md`; only the `commits` row may have
 no items.
