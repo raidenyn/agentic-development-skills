@@ -136,7 +136,7 @@ The conductor part of a block SHALL be the line "Conductor run `<launchKey>` is 
 The conductor part of a block SHALL be the line, one blank line, then the texts of the rules that list the predicate in name order, capped at 9000 UTF-8 bytes with the line counted against the cap. It SHALL NOT mark the rules as delivered.
 
 #### Scenario: Rule text in the block
-- **WHEN** `.agents/hooked-rules/repo-conductor-run.md` lists `conductor-phase-open` and the phase is open
+- **WHEN** the enabled shipped rule `conductor-run` lists `conductor-phase-open` and the phase is open
 - **THEN** the block holds the conductor line, a blank line and that rule's text
 
 ### Requirement: Run stop records and release

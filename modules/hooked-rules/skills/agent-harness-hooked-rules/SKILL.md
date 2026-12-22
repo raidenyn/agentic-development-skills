@@ -294,8 +294,7 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
   check returns no deny, and the existing handling still decides the call. The deny text is
   `hooked-rules: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.`
 
-A repository where `task-run` runs adds a rule such as this one as
-`.agents/hooked-rules/repo-conductor-run.md`, as this repository does:
+A repository where `task-run` runs enables the shipped rule `conductor-run` ([Shipped rules](#shipped-rules)):
 
 ```markdown
 ---

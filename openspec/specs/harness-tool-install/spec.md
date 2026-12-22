@@ -142,7 +142,7 @@ The repository SHALL publish the skill `agent-harness-instruction-files` with it
 - **THEN** `opencode/index.json` lists `agent-harness-instruction-files` with every file under its `assets/`
 
 #### Scenario: Update leaves no diff
-- **WHEN** `node scripts/harness-pin.mts --check --allow-unpinned` runs on the merged tree
+- **WHEN** `node scripts/harness-pin.mts --check` runs on the merged tree
 - **THEN** it exits 0
 
 ### Requirement: Host timeout check
@@ -198,5 +198,5 @@ The repository SHALL publish the skill `agent-harness-commits` with its tool bui
 - **THEN** each behaves as it does for `instruction-files`
 
 #### Scenario: Update leaves no diff
-- **WHEN** `node scripts/harness-pin.mts --check --allow-unpinned` runs on the merged tree
+- **WHEN** `node scripts/harness-pin.mts --check` runs on the merged tree
 - **THEN** it exits 0

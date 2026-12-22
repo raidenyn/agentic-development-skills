@@ -31,7 +31,7 @@ const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial,
   await lib('deliver.mjs');
 const { maskCommand } = await lib('mask.mjs');
 const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE, LOCK_FILE } = await lib('ledger.mjs');
-const { loadRules, parseRule, RULES_DIR } = await lib('rules.mjs');
+const { loadRules, parseRule, ruleOptions, RULES_DIR } = await lib('rules.mjs');
 const { sessionDir, SESSION_FILE } = await lib('session.mjs');
 const { readTarget } = await lib('selector.mjs');
 const { createRuntime } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href);
@@ -55,9 +55,9 @@ const empty = () => ({ version: 1, generation: 0, entries: {}, reported: [] });
 const clone = (value: any) => structuredClone(value);
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-// A rule this repository ships, loaded with its installed stops so the reminder's `stops` parses.
+// A rule this repository uses, its own or a shipped one it enables, loaded with its installed settings.
 const repoRule = (name: string) => {
-  const rule = loadRules(ROOT, { stops: installedStops(ROOT) }).rules.find((item: any) => item.name === name);
+  const rule = loadRules(ROOT, installedOptions(ROOT)).rules.find((item: any) => item.name === name);
   assert.ok(rule, `${name} loads`);
   return rule;
 };
@@ -469,7 +469,7 @@ test('requires denial is truncated, never dropped', () => {
 // ---- the regex speed checks without timing (design D2, task 5.5) --------------------------------
 
 // V8's backtrack budget for the counter. Design D2 starts at 300 000; the rewritten
-// `repo-search-first.md` gate counts about 450 000 backtracks on `';a'.repeat(30000)` (one bounded
+// `search-first.md` gate counts about 450 000 backtracks on `';a'.repeat(30000)` (one bounded
 // prefix try at each of the 30 000 separators), the highest of every pattern and input here, so K
 // is more than twice the measured maximum. It stays far below the control's ~2^30 backtracks, so a
 // pattern whose work is exponential in the input cannot hide under it.
@@ -529,6 +529,7 @@ const COUNTER_INPUTS: readonly string[] = [
 ];
 
 const RULES_FOLDER = join(ROOT, RULES_DIR);
+const SHIPPED_FOLDER = join(ASSETS.hookedRules, 'rules');
 const REMINDER_TEMPLATE = join(
   ROOT,
   'modules',
@@ -673,14 +674,19 @@ function guidePrefix(): string {
 }
 
 function ruleFilePatterns(): PatternSource[] {
-  const found: PatternSource[] = [];
-  for (const name of readdirSync(RULES_FOLDER)
-    .filter((file) => file.endsWith('.md'))
-    .sort()) {
-    const label = `.agents/hooked-rules/${name}`;
-    found.push(...patternsOf(label, patternLists(readFileSync(join(RULES_FOLDER, name), 'utf8'), label)));
-  }
-  return found;
+  const folders: [string, string][] = [
+    [RULES_FOLDER, '.agents/hooked-rules'],
+    [SHIPPED_FOLDER, 'shipped rules'],
+  ];
+  return folders.flatMap(([folder, where]) =>
+    readdirSync(folder)
+      .filter((file) => file.endsWith('.md'))
+      .sort()
+      .flatMap((name) => {
+        const label = `${where}/${name}`;
+        return patternsOf(label, patternLists(readFileSync(join(folder, name), 'utf8'), label));
+      }),
+  );
 }
 
 function copyPatterns(): PatternSource[] {
@@ -760,7 +766,7 @@ function counterResults(lines: string[], patterns: PatternSource[]): (boolean | 
 
 /** The sources that match the many-pushes input: the push gate and the reminder's git push command. */
 function pushGatingSources(): Set<string> {
-  const push = patternLists(readFileSync(join(RULES_FOLDER, 'repo-push-verified.md'), 'utf8'), 'repo-push-verified.md');
+  const push = patternLists(readFileSync(join(SHIPPED_FOLDER, 'push-verified.md'), 'utf8'), 'push-verified.md');
   const reminder = patternLists(
     readFileSync(join(RULES_FOLDER, 'superspec-reminder.md'), 'utf8'),
     'superspec-reminder.md',
@@ -803,8 +809,8 @@ test('backtrack counter finds no fallback', () => {
   // The pinned exempt is not counted, so its result stays checked here, as before: no dry-run
   // option is present on the many pushes, so it does not exempt the command and the rule applies.
   assert.deepEqual(
-    requiredRules([repoRule('repo-push-verified.md')], MANY_PUSHES).map((item: any) => item.name),
-    ['repo-push-verified.md'],
+    requiredRules([repoRule('push-verified.md')], MANY_PUSHES).map((item: any) => item.name),
+    ['push-verified.md'],
   );
 });
 
@@ -819,7 +825,7 @@ test('the counter control falls back', () => {
 });
 
 test('shipped anchored patterns pass the shape check', () => {
-  const push = patternLists(readFileSync(join(RULES_FOLDER, 'repo-push-verified.md'), 'utf8'), 'repo-push-verified.md');
+  const push = patternLists(readFileSync(join(SHIPPED_FOLDER, 'push-verified.md'), 'utf8'), 'push-verified.md');
   const pushGate = push.gates[0];
   assert.ok(pushGate !== undefined, 'the push rule has a gate');
   for (const pattern of shippedPatterns().filter((item) => item.gateOrCommand)) {
@@ -841,15 +847,15 @@ test('shipped anchored patterns pass the shape check', () => {
 
 test('copies stay identical', () => {
   const headReview = patternLists(
-    readFileSync(join(RULES_FOLDER, 'repo-head-review-ready.md'), 'utf8'),
-    'repo-head-review-ready.md',
+    readFileSync(join(SHIPPED_FOLDER, 'head-review-ready.md'), 'utf8'),
+    'head-review-ready.md',
   );
   const example = patternLists(readFileSync(HEAD_REVIEW_EXAMPLE, 'utf8'), 'the head-review rule example');
   assert.deepEqual(example.gates, headReview.gates, 'the head-review example gate matches its rule file');
   assert.deepEqual(example.exempt, headReview.exempt, 'the head-review example exempts match their rule file');
   assert.equal(GATE_SOURCE, headReview.gates[0], 'GATE_SOURCE matches the head-review rule gate');
   assert.deepEqual(EXEMPT, headReview.exempt, 'EXEMPT matches the head-review rule exempts');
-  const push = patternLists(readFileSync(join(RULES_FOLDER, 'repo-push-verified.md'), 'utf8'), 'repo-push-verified.md');
+  const push = patternLists(readFileSync(join(SHIPPED_FOLDER, 'push-verified.md'), 'utf8'), 'push-verified.md');
   assert.equal(REPO_PUSH_GATE, push.gates[0], 'REPO_PUSH_GATE matches the push rule gate');
   assert.equal(REPO_PUSH_EXEMPT, push.exempt[0], 'REPO_PUSH_EXEMPT matches the push rule exempt');
   assert.equal(
@@ -888,7 +894,7 @@ interface PatternTable {
 // patterns (tasks 5.2 to 5.4). `requires` gates run per segment, as `requiredRules` splits them;
 // every other gate and command runs on the whole masked command.
 const PATTERN_TABLES: Record<string, PatternTable> = {
-  'repo-commit-types.md': {
+  'commit-types.md': {
     kind: 'gate',
     rows: [
       { command: 'pnpm run check && git commit -m "fix: x"', matches: true },
@@ -959,7 +965,7 @@ const PATTERN_TABLES: Record<string, PatternTable> = {
       { command: 'pnpm\nrun build', matches: false, changes: true },
     ],
   },
-  'repo-head-review-ready.md': {
+  'head-review-ready.md': {
     kind: 'requires',
     rows: [
       { command: 'gh pr ready 5', matches: true },
@@ -993,7 +999,7 @@ const PATTERN_TABLES: Record<string, PatternTable> = {
       { command: `gh pr ${'-R x '.repeat(26)}`, matches: false },
     ],
   },
-  'repo-search-first.md': {
+  'search-first.md': {
     kind: 'gate',
     rows: [
       { command: 'grep -rn foo .', matches: true },
@@ -1083,7 +1089,7 @@ test('rewritten patterns match the same commands', () => {
 });
 
 test('head-review rule gates ready and merge, in every segment shape', () => {
-  const rule = repoRule('repo-head-review-ready.md');
+  const rule = repoRule('head-review-ready.md');
   assert.deepEqual(rule.requires, ['head-review']);
   assert.equal(rule.gates.length, 1);
   assert.equal(rule.gates[0].source, GATE_SOURCE);
@@ -1098,7 +1104,7 @@ test('head-review rule gates ready and merge, in every segment shape', () => {
     'gh -Ra/b pr merge 5',
     'echo --undo $(gh pr merge 5 --auto)',
   ]) {
-    assert.deepEqual(names(command), ['repo-head-review-ready.md'], command);
+    assert.deepEqual(names(command), ['head-review-ready.md'], command);
   }
   for (const command of [
     'gh pr ready 5 --undo',
@@ -1213,7 +1219,7 @@ test('a push on a heredoc opener continuation line still applies', () => {
 });
 
 test('a heredoc that closes inside a substitution still gates the commit after it', () => {
-  const rule = repoRule('repo-commit-types.md');
+  const rule = repoRule('commit-types.md');
   const command = ["MSG=$(cat <<'EOF'", 'feat: x', 'EOF)', 'git commit -m "$MSG"'].join('\n');
   assert.equal(typeof decide([rule], empty(), shellBefore(command)).result?.deny, 'string');
 });
@@ -1227,7 +1233,7 @@ test('a heredoc that closes inside a substitution still applies the push rule', 
 });
 
 test('a hash after an escaped space does not hide a commit', () => {
-  const rule = repoRule('repo-commit-types.md');
+  const rule = repoRule('commit-types.md');
   const out = decide([rule], empty(), shellBefore('echo a\\ #b; git commit -m x'));
   assert.equal(typeof out.result?.deny, 'string');
 });
@@ -1245,7 +1251,7 @@ test('a hash right after a substitution or arithmetic closer does not hide a pus
 // ---- shipped patterns at a command position (design D3) ------------------------------------------
 
 test('the repo commit gate denies at a command position', () => {
-  const rule = repoRule('repo-commit-types.md');
+  const rule = repoRule('commit-types.md');
   for (const command of [
     'pnpm run check && git commit -m "fix: x"',
     'git -C sub commit -m "fix: x"',
@@ -1263,15 +1269,23 @@ test('the repo commit gate denies at a command position', () => {
 });
 
 test('the repo commit gate denies a PR create or edit', () => {
-  const rule = repoRule('repo-commit-types.md');
+  const rule = repoRule('commit-types.md');
   for (const command of ['gh pr create --title x', 'gh pr edit']) {
     const out = decide([rule], empty(), shellBefore(command));
     assert.equal(typeof out.result?.deny, 'string', command);
   }
 });
 
+test('the release rule arrives with the commit rule, in one denial', () => {
+  const [commit, release] = [repoRule('commit-types.md'), repoRule('repo-release-bump.md')];
+  const triggers = (rule: any) => [rule.skills, rule.gates.map((gate: any) => gate.source)];
+  assert.deepEqual(triggers(release), triggers(commit));
+  const { deny } = decide([commit, release], empty(), shellBefore('git commit -m x')).result;
+  assert.ok(deny.includes(commit.body.trim()) && deny.includes(release.body.trim()));
+});
+
 test('the repo commit gate ignores mentions', () => {
-  const rule = repoRule('repo-commit-types.md');
+  const rule = repoRule('commit-types.md');
   const heredoc = ["python3 - <<'EOF'", 'print("run git log -S X to find the commit")', 'EOF'].join('\n');
   for (const command of ['git log --grep commit', heredoc, 'echo "git log, then pick a commit"']) {
     assert.equal(decide([rule], empty(), shellBefore(command)).result, null, command);
@@ -2425,15 +2439,15 @@ test('a missing rules folder means no rules and no error', async () => {
   assert.equal(existsSync(ledgerPath(r)), false);
 });
 
-function installedStops(repoRoot: string): string[] {
+function installedOptions(repoRoot: string) {
   const config = JSON.parse(readFileSync(join(repoRoot, '.agents/harness.json'), 'utf8'));
-  return config['hooked-rules'].stops;
+  return ruleOptions(config['hooked-rules'], ASSETS.hookedRules);
 }
 
 // This repository onboards its own rules (design D9, "Hooked rules installed in this repository").
 test("this repository's rules load and its harness command matches the build", () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-  const { rules, errors } = loadRules(repoRoot, { stops: installedStops(repoRoot) });
+  const { rules, errors } = loadRules(repoRoot, installedOptions(repoRoot));
   assert.deepEqual(errors, []);
   const tools = rules.find((rule: any) => rule.name === 'repo-harness-tools.md');
   assert.ok(tools, 'repo-harness-tools.md loads');
@@ -2441,12 +2455,12 @@ test("this repository's rules load and its harness command matches the build", (
   assert.equal(pattern.regex.test('pnpm run build'), true);
   assert.equal(pattern.regex.test('pnpm build'), true);
   assert.equal(pattern.regex.test('pnpm run build:check'), false);
-  const finalize = rules.find((rule: any) => rule.name === 'repo-superspec-finalize.md');
-  assert.ok(finalize, 'repo-superspec-finalize.md loads');
+  const finalize = rules.find((rule: any) => rule.name === 'superspec-finalize.md');
+  assert.ok(finalize, 'superspec-finalize.md loads');
   assert.deepEqual(finalize.stops, ['superspec-finalize-pending']);
   assert.deepEqual(finalize.skills, ['openspec-apply-change', 'openspec-verify-change', 'openspec-archive-change']);
-  const conductor = rules.find((rule: any) => rule.name === 'repo-conductor-run.md');
-  assert.ok(conductor, 'repo-conductor-run.md loads');
+  const conductor = rules.find((rule: any) => rule.name === 'conductor-run.md');
+  assert.ok(conductor, 'conductor-run.md loads');
   assert.deepEqual(conductor.stops, ['conductor-phase-open']);
   assert.deepEqual(conductor.skills, []);
   assert.match(conductor.body, /Ending the turn is the correct way to wait for work whose end the host reports/);
@@ -2474,9 +2488,9 @@ test("this repository's rules load and its harness command matches the build", (
   ];
   for (const phrase of waiting) assert.ok(taskRun.includes(phrase), phrase);
   assert.ok(taskRun.trimEnd().split('\n').length <= 85, 'task-run stays at most 85 lines');
-  const file = readFileSync(join(repoRoot, '.agents/hooked-rules/repo-conductor-run.md'), 'utf8');
+  const file = readFileSync(join(repoRoot, 'modules/execution/rules/conductor-run.md'), 'utf8');
   const skill = readFileSync(join(repoRoot, 'modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md'), 'utf8');
-  const lead = '`.agents/hooked-rules/repo-conductor-run.md`, as this repository does:\n\n```markdown\n';
+  const lead = 'enables the shipped rule `conductor-run` ([Shipped rules](#shipped-rules)):\n\n```markdown\n';
   const start = skill.indexOf(lead);
   assert.ok(start >= 0, 'the example block is found');
   const example = skill.slice(start + lead.length, skill.indexOf('\n```', start + lead.length));
@@ -2487,10 +2501,10 @@ test("this repository's rules load and its harness command matches the build", (
 // the verify-pass proof, before any proof is resolved.
 test('the repository push rule applies only to a real git push', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-  const { rules, errors } = loadRules(repoRoot, { stops: installedStops(repoRoot) });
+  const { rules, errors } = loadRules(repoRoot, installedOptions(repoRoot));
   assert.deepEqual(errors, []);
-  const push = rules.find((rule: any) => rule.name === 'repo-push-verified.md');
-  assert.ok(push, 'repo-push-verified.md loads');
+  const push = rules.find((rule: any) => rule.name === 'push-verified.md');
+  assert.ok(push, 'push-verified.md loads');
   assert.deepEqual(push.requires, ['verify-pass']);
   const applies = [
     'git push',

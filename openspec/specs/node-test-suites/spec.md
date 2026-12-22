@@ -242,10 +242,10 @@ A test that guards a regular expression against a backtracking blow-up SHALL NOT
 
 #### Scenario: A rewritten pattern
 - **WHEN** a pattern in this repository's rule files or their copies is rewritten for the linear engine or the shape check
-- **THEN** a must-match and must-not-match table on the new source passes, and the existing delivery tests pass; the only commands whose result changed are those with an unquoted `;`, `&` or `|` in a prefix word or option value, a newline between the command's words, a quoted value spanning a newline, and, except in `repo-search-first.md`, a backtick substitution or a plain `(` or `)` in a value or a `$(…)` value holding a separator or a nested substitution (no longer matched), and a `$(…)` in any value or path prefix, such as `env A=$(b) git commit` or `$(npm bin)/rg x` (now matched), and, in `repo-search-first.md`, a value that ends in a lone `$` or holds a `$(` opening neither `$((` nor a substitution free of separators and parentheses (no longer matched)
+- **THEN** a must-match and must-not-match table on the new source passes, and the existing delivery tests pass; the only commands whose result changed are those with an unquoted `;`, `&` or `|` in a prefix word or option value, a newline between the command's words, a quoted value spanning a newline, and, except in `search-first.md`, a backtick substitution or a plain `(` or `)` in a value or a `$(…)` value holding a separator or a nested substitution (no longer matched), and a `$(…)` in any value or path prefix, such as `env A=$(b) git commit` or `$(npm bin)/rg x` (now matched), and, in `search-first.md`, a value that ends in a lone `$` or holds a `$(` opening neither `$((` nor a substitution free of separators and parentheses (no longer matched)
 
 ### Requirement: Backtrack counter for nested quantifiers
-The regex test SHALL run each pattern on adversarial inputs in a spawned `node` with V8's fallback on excessive backtracks, a fixed backtrack budget and the fallback trace on, and SHALL fail when any execution falls back. Each pattern SHALL compile under V8's linear engine (flag `l`), except one pinned by its exact source with its reason. The test SHALL check each match result: every pattern returns false on every input except the many-pushes input, on which the push-gating patterns (of `repo-push-verified.md`, `superspec-reminder.md` and its template) match; that the push rule still applies after its pinned exempt is checked outside the counter, as today.
+The regex test SHALL run each pattern on adversarial inputs in a spawned `node` with V8's fallback on excessive backtracks, a fixed backtrack budget and the fallback trace on, and SHALL fail when any execution falls back. Each pattern SHALL compile under V8's linear engine (flag `l`), except one pinned by its exact source with its reason. The test SHALL check each match result: every pattern returns false on every input except the many-pushes input, on which the push-gating patterns (of `push-verified.md`, `superspec-reminder.md` and its template) match; that the push rule still applies after its pinned exempt is checked outside the counter, as today.
 
 #### Scenario: The control
 - **WHEN** the counter runs the control pattern `^(a+)+$` on 30 `a`s and a `b`
@@ -287,7 +287,7 @@ For a gate or command pattern that starts with a command-position anchor `(?:^|[
 - **THEN** no repeat is reported
 
 #### Scenario: A substitution in a value
-- **WHEN** the rewritten `git … commit` gate of `repo-commit-types.md` is tested on the masked command `git -C "$(git rev-parse --show-toplevel)" commit -m x`
+- **WHEN** the rewritten `git … commit` gate of `commit-types.md` is tested on the masked command `git -C "$(git rev-parse --show-toplevel)" commit -m x`
 - **THEN** it matches, as the old gate did
 
 ### Requirement: Matcher speed checks count steps

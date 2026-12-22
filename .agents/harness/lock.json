@@ -62,10 +62,10 @@
       }
     },
     "hooked-rules": {
-      "version": "0.15.2",
+      "version": "0.16.0",
       "files": {
-        "cli.mjs": "1ed700180d811d9945bb44cc979540a65bb5712314cb17cba356b652feeb2929",
-        "handler.mjs": "4e333f9d1a07b31cc9c40be9c764605a72778501f1b01815f96063d97c171958",
+        "cli.mjs": "4dba57370cd604c6d0fa054f88b401cbdecad49fb6757b0c1e17ee63bf176343",
+        "handler.mjs": "480ddda4c138f04cba6d0116642a0164678f8637dcff1998adda07f539961970",
         "lib/children-close.mjs": "b25f7d26cc3dc58f0f1fdf6e2008edffdbcf8b2198544b2ec7b00756a282d2ec",
         "lib/children-state.mjs": "ea4dccdf8536c3c767bdea7c4e576996745516638c8a045102794b3762398c46",
         "lib/children.mjs": "39756c91ade9a74db3acf191392cd6e6e1b2c3818bba1e23d6c2353e63f64441",
@@ -78,16 +78,23 @@
         "lib/install.mjs": "fcfd643b8fdfcb35331d6356855783e2306d883a9a5ff03f68058e01c7da9cdb",
         "lib/ledger.mjs": "c7109ee6cba8d389b7a0ba98b9c39c2ba4938f95b3f2eb3da1b513478b05a024",
         "lib/mask.mjs": "b274925903d9199e13db8b6027deba159666d6bfb74c177d200c308a5aa65812",
-        "lib/pointers.mjs": "c060e54fe343793cc0af9977350c63b4afe3b35b331a5d43aefa2f75dc97611a",
-        "lib/rules.mjs": "2cab7f5fe1fe0d562d2aaa537b68592b036175044a8ec3367d7de113797dcd9b",
+        "lib/pointers.mjs": "b577e62ce58c1ab48a11b6df56e9b5cdaa7cbf86a874d553243b5a0befaddf18",
+        "lib/rules.mjs": "4e5b9c4d3fa366a64faf3345b52db2a08e1844e40a10854748f18759ebcb1fd4",
         "lib/run-mark.mjs": "253eaae5b34b7de5f2c63d5b391af479100839f9bc9bd1e6a98c30259afd258c",
         "lib/selector.mjs": "c83565ab645d822ff835e2551e155387a89319d558ea9ed5e5fa27f7a85ced7c",
         "lib/session.mjs": "4ea3f76fda946684d80d613f0ddde66c8590f1679d487b627a170ad4c9aba91c",
         "lib/state.mjs": "5ae7deee1b0d7b05ab21602ff0e4b4496911d5e0e3d9c50ea9a4208c0bddae2d",
-        "lib/stops-config.mjs": "a9654446c73bcf1a79bb6fe4ffcdcebf960c2d6c98fd9c7d3cc19335c8c4beb5",
+        "lib/stops-config.mjs": "c9d80f0afc764d1389b2af9ba5757868a99b5e6bb9e64a1e95921fe3203b4a19",
         "lib/stops.mjs": "22e7ea623beb4361058995ce63a2bd2416c61ef9f3e1fd2ba0d6509afcfcbed6",
         "lib/telemetry.mjs": "3d5d97763324a2258bc28cdfe8d6728e76d04b60817f52ab10ed188c3320b3ac",
-        "tool.json": "ef89c50ad142e25a26e9d932dd32bf4fdaad2f02d8802dfe8aba02618e3cc38d"
+        "rules/commit-types.md": "bb25796bd95576c09abfcb54dfea3df49fe12001ffd3664ab2490c6ab5896626",
+        "rules/conductor-run.md": "b568cee5a0b2ea9b1658f0d9377d767bf55bf31c1c7559780a64747a0dfc9403",
+        "rules/harness-read-only.md": "a2f0f78d56ed7ea62e8baf676a51f4fa120a5445977958a9b6e74ed57162c048",
+        "rules/head-review-ready.md": "46176af28bb24eb43cad17e85559ddc80840eb0ea41bf1f3f695b76a5e013632",
+        "rules/push-verified.md": "b0475675496289113e48533f829e2676924a649b23829914a944179039d28ce2",
+        "rules/search-first.md": "365bbbe9b45cd03557ae8ff41339a282050fa693acb4386e481c9f198e2114a4",
+        "rules/superspec-finalize.md": "3d501ef660d8d4df8f562b75589bf42417e63bc776822e5da53697e6cf3d6ef5",
+        "tool.json": "8c210249662a2d198799e8553f50d63a5ce38ac1e30f9af1a69d9cb4d46da088"
       }
     },
     "instruction-files": {
