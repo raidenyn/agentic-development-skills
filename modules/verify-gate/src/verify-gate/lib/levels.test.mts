@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { configErrors, configHash, normalizeConfig } from './gate.mts';
-import { isTiered, levelErrors, parseLevels, policyHash, select } from './levels.mts';
+import { hookTimeoutSeconds, isTiered, levelErrors, parseLevels, policyHash, select } from './levels.mts';
 
 const APPROVED = {
   base: 'origin/main',
@@ -148,4 +148,12 @@ test('the single-command form keeps its defaults, its hash and its errors', () =
     '899c762b150c69259a0a28b1541fdc8ef44f424571ce3fdebb1800b3c749e4df',
   );
   assert.deepEqual(configErrors({ command: ['x'] }), []);
+});
+
+test('hooks budget for the fast level only, and for the one command in the single-command form', () => {
+  assert.equal(hookTimeoutSeconds(section((s) => (fast(s).timeoutSeconds = 7))), 7);
+  assert.equal(hookTimeoutSeconds(section((s) => delete fast(s).timeoutSeconds)), 10);
+  assert.equal(hookTimeoutSeconds({ gates: 'broken' }), 10);
+  assert.equal(hookTimeoutSeconds({ command: ['x'], timeoutSeconds: 40 }), 40);
+  assert.equal(hookTimeoutSeconds(undefined), 900);
 });

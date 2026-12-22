@@ -1,7 +1,7 @@
 // The tiered form of the config: `gates` with the levels turn-end and task-end. The raw section is
 // validated before any default applies, so a mistake never falls through to the single-command form.
 import { createHash } from 'node:crypto';
-import { DEFAULTS } from './gate.mts';
+import { DEFAULTS, normalizeConfig } from './gate.mts';
 import type { Check, Gate, Level, Policy } from './tier.types.mts';
 
 export const LEVELS: readonly Level[] = Object.freeze(['turn-end', 'task-end'] as const);
@@ -156,4 +156,12 @@ export const policyHash = (policy: Policy): string => {
       JSON.stringify([policy.base, policy.taskFiles, policy.maxBlocks, ...LEVELS.map((level: Level) => gate(level))]),
     )
     .digest('hex');
+};
+
+/** The seconds a hook may spend on checks: hooks run the fast level or the one command. */
+export const hookTimeoutSeconds = (section: unknown): number => {
+  if (!isTiered(section)) return normalizeConfig(section).timeoutSeconds;
+  return levelErrors(section).length
+    ? LEVEL_TIMEOUTS['turn-end']
+    : parseLevels(section).gates['turn-end'].timeoutSeconds;
 };

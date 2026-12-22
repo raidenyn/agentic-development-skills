@@ -40,6 +40,8 @@ export interface Failure {
 interface Charge {
   id: string;
   key: string;
+  // A tiered entry's failures, `key` being the first; the single-command form counts by `key` alone.
+  keys?: string[];
   confirmed: boolean;
 }
 interface Ledger {
@@ -369,7 +371,7 @@ const readLedger = (dir: string): Ledger => {
   return v && Array.isArray(v.charges) ? { version: 1, charges: v.charges } : { version: 1, charges: [] };
 };
 
-async function withLedger<T>(
+export async function withLedger<T>(
   lock: Lock,
   dir: string,
   fn: (ledger: Ledger) => { write?: boolean; value?: T } | null,

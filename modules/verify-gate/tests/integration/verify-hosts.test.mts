@@ -10,6 +10,7 @@ import { readHarnessConfig } from '../../../hook-runtime/api/lib/config.mts';
 import { ASSETS } from '../../../../tests/support/assets.mts';
 import { fakeOpencodeCtx, fakeOpencodeServer } from '../../../../tests/support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until } from '../../../../tests/support/process.mts';
+import { tieredRepo } from '../../../../tests/support/tiered.mts';
 import { installBoth, markAgentEdited, toolStateDir, verifyRepo } from '../../../../tests/support/verify.mts';
 import { slowClockEnv, withStretchedTimers, stretchChildTimeouts } from '../../../../tests/support/test-clock.mts';
 
@@ -741,4 +742,49 @@ test('a Read of a skill file loads the handlers and the rules-style stub sees th
   const t = traceLines(r).at(-1)!;
   assert.equal(typeof t.handlersLoadedAt, 'number');
   assert.equal(t.outcomes['skill-stub'], 'result');
+});
+
+// ---- the tiered form on both hosts --------------------------------------------------------------
+
+async function installedTiers() {
+  const r = await tieredRepo();
+  cleanups.push(r.cleanup);
+  await installBoth(r);
+  await r.setSection(r.section);
+  r.git('add', '-A');
+  r.git('commit', '-q', '-m', 'harness');
+  return r;
+}
+
+test('tiered, Claude Code: a failing Stop blocks once for the group, and the fixed one passes', async () => {
+  const r = await installedTiers();
+  markAgentEdited(r, { sessionId: SID });
+  r.on('lint', 'exit 1');
+  r.on('unit', 'exit 2');
+  const blocked = await stop(r);
+  assert.equal(out(blocked).decision, 'block', blocked.stdout + blocked.stderr);
+  assert.match(out(blocked).reason, /^verify: lint failed \(attempt 1 of 3\)/);
+  assert.match(out(blocked).reason, /unit: exit code 2\./);
+  const { charges } = r.blocks('claude-code', SID);
+  assert.equal(charges.length, 1);
+  assert.equal(charges[0].confirmed, true);
+  r.ran();
+  r.on('lint', '');
+  r.on('unit', '');
+  const fixed = await stop(r);
+  assert.equal(out(fixed), null, fixed.stdout);
+  assert.deepEqual(r.ids(), ['lint', 'unit']);
+});
+
+test('tiered, OpenCode: a failing turn end resumes the agent with the block', async () => {
+  const r = await installedTiers();
+  markAgentEdited(r, { host: 'opencode', sessionId: ROOT });
+  r.on('unit', 'exit 2');
+  const f = await opencode(r);
+  turn(f.emit, ROOT);
+  await until(() => f.calls.synthetic.some((s: any) => s.sessionID === ROOT && s.resume), HANG_GUARD_MS, 'the block');
+  const { text } = f.calls.synthetic.find((s: any) => s.sessionID === ROOT);
+  assert.match(text, /verify: unit failed \(attempt 1 of 3\)/);
+  assert.deepEqual(r.ids(), ['lint', 'unit']);
+  await f.close();
 });
