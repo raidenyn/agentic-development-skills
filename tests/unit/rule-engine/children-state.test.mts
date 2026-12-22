@@ -49,9 +49,9 @@ const now = () => clock;
 const WRITER_END = 'before starting another writable child. A search (an Explore agent) may still start.';
 const REVIEW_END = 'before starting another review.';
 const AMPERSAND =
-  "rule-engine: a child started with a trailing & cannot be tracked; run it in the foreground or with the host's background option (run_in_background on Claude Code).";
+  "superspec-guards: a child started with a trailing & cannot be tracked; run it in the foreground or with the host's background option (run_in_background on Claude Code).";
 const notice = (reason: string) =>
-  `rule-engine: the writable-child guard could not run (${reason}); start one writable child at a time by hand.`;
+  `superspec-guards: the writable-child guard could not run (${reason}); start one writable child at a time by hand.`;
 const NOT_RECORDED = notice('the start was not recorded');
 const NO_LAUNCH = notice('the launch result had no launch field');
 const NOT_UPDATED = notice('the session file could not be updated');
@@ -218,7 +218,7 @@ describe('Denial of a second child', () => {
     const root = await repo();
     seed(root, { children: [entry()] });
     const text = denyOf(await childBefore(env, agentBefore('c1'), ctx(root), now));
-    assert.ok(text.startsWith('rule-engine: writer Agent started '), text);
+    assert.ok(text.startsWith('superspec-guards: writer Agent started '), text);
     assert.ok(text.endsWith(WRITER_END), text);
     assert.equal(childrenOf(root).length, 1);
   });
@@ -227,7 +227,7 @@ describe('Denial of a second child', () => {
     const root = await repo();
     seed(root, { children: [entry({ role: 'review', tool: 'Bash', shell: true })] });
     const text = denyOf(await childBefore(env, agentBefore('c1'), ctx(root), now));
-    assert.ok(text.startsWith('rule-engine: review Bash started '), text);
+    assert.ok(text.startsWith('superspec-guards: review Bash started '), text);
     assert.ok(text.endsWith(WRITER_END), text);
   });
 
@@ -349,7 +349,7 @@ describe('Deny text', () => {
       .join(':');
     assert.equal(
       denyText(entry({ startedAt: started }), 'review', T0),
-      `rule-engine: writer Agent started ${hms} (4m12s ago) is still running in this session; wait until it finishes ${REVIEW_END}`,
+      `superspec-guards: writer Agent started ${hms} (4m12s ago) is still running in this session; wait until it finishes ${REVIEW_END}`,
     );
   });
 
@@ -363,9 +363,9 @@ describe('Deny text', () => {
       ],
     });
     const review = denyOf(await childBefore(env, shellBefore('c1', REVIEW_CMD), ctx(root), now));
-    assert.ok(review.startsWith('rule-engine: writer subagent started '), review);
+    assert.ok(review.startsWith('superspec-guards: writer subagent started '), review);
     const writer = denyOf(await childBefore(env, agentBefore('c2'), ctx(root), now));
-    assert.ok(writer.startsWith('rule-engine: review Bash started '), writer);
+    assert.ok(writer.startsWith('superspec-guards: review Bash started '), writer);
   });
 });
 
@@ -388,7 +388,7 @@ describe('Deny text: times', () => {
 describe('Deny text: added sentences', () => {
   test('a writer denied by a writer adds only the search sentence', () => {
     const text = denyText(entry(), 'writer', T0);
-    assert.ok(text.startsWith('rule-engine: writer Agent started '), text);
+    assert.ok(text.startsWith('superspec-guards: writer Agent started '), text);
     assert.ok(text.includes('wait until it finishes'), text);
     assert.ok(text.endsWith(`still running in this session; wait until it finishes ${WRITER_END}`), text);
   });
@@ -1022,7 +1022,7 @@ describe('Continuing a child: known children', () => {
       tool: { name: 'subagent', kind: 'other', input: { sessionID: 'c1', prompt: 'more' }, callId: 'k1' },
     };
     const text = denyOf(await childBefore(env, event, ctx(root, { host: 'opencode' }), now));
-    assert.ok(text.startsWith('rule-engine: review bash started '), text);
+    assert.ok(text.startsWith('superspec-guards: review bash started '), text);
     assert.ok(text.endsWith(WRITER_END), text);
   });
 });

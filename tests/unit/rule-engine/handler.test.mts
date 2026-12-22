@@ -465,7 +465,7 @@ const GATE_TEXT = 'Gate body.';
 const GATE_RULE = RULE('gates: ["claude", "git status"]', `${GATE_TEXT}\n`);
 const REQUIRES_RULE = RULE('gates: ["claude"]\nrequires: ["verify-pass"]', `${GATE_TEXT}\n`);
 const STILL_RUNNING =
-  /^rule-engine: writer Agent started \d\d:\d\d:\d\d \(\dm\d\ds ago\) is still running in this session/;
+  /^superspec-guards: writer Agent started \d\d:\d\d:\d\d \(\dm\d\ds ago\) is still running in this session/;
 
 const child = (over: Record<string, any> = {}) => ({
   callId: 'c0',
@@ -537,7 +537,7 @@ describe('writable-child guard', () => {
       },
     };
     const out = await h.handle(structuredClone(bash('tool.before', WRITER_CMD, 'c1')), ctx);
-    assert.match((out as any)?.deny ?? '', /^rule-engine: writer Agent started .* another writable child\./);
+    assert.match((out as any)?.deny ?? '', /^superspec-guards: writer Agent started .* another writable child\./);
     assert.equal(proofs, 0, 'no proof is resolved');
     assert.equal(existsSync(ledgerPath(r)), false, 'the gates do not run');
   });
@@ -712,7 +712,7 @@ describe('foreground subagents in a conductor run: completion ids and failures',
     const out = await call(r, toolCall('tool.before', 'SendMessage', 'other', { to: 'a1', message: 'go on' }, 'c3'), {
       config: CONDUCTOR_CONFIG,
     });
-    assert.match(out?.deny ?? '', /^rule-engine: review Agent started .* another writable child\./);
+    assert.match(out?.deny ?? '', /^superspec-guards: review Agent started .* another writable child\./);
     assert.notEqual(out?.deny, FOREGROUND_DENY);
   });
 });

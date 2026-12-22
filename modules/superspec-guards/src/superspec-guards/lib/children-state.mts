@@ -30,7 +30,7 @@ import type { ChildEntry, GuardState } from './session.types.mts';
 export { MAX_CHILD_AGE_MS } from './children-close.mts';
 
 const AMPERSAND =
-  "rule-engine: a child started with a trailing & cannot be tracked; run it in the foreground or with the host's background option (run_in_background on Claude Code).";
+  "superspec-guards: a child started with a trailing & cannot be tracked; run it in the foreground or with the host's background option (run_in_background on Claude Code).";
 const NOT_RECORDED = 'the start was not recorded';
 const NO_LAUNCH = 'the launch result had no launch field';
 const NOT_UPDATED = 'the session file could not be updated';
@@ -43,7 +43,7 @@ const agentOf = (ctx: GuardCtx) => ctx.agentId ?? 'main';
 const isRoot = (ctx: GuardCtx) => agentOf(ctx) === 'main';
 const expired = (ctx: GuardCtx) => ctx.signal.aborted || ctx.clock.now() >= ctx.deadline;
 const notice = (reason: string): HandlerResult => ({
-  context: `rule-engine: the writable-child guard could not run (${reason}); start one writable child at a time by hand.`,
+  context: `superspec-guards: the writable-child guard could not run (${reason}); start one writable child at a time by hand.`,
 });
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -90,7 +90,7 @@ export function denyText(entry: ChildEntry, role: 'writer' | 'review', now: numb
   const date = new Date(entry.startedAt);
   const started = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
   const another = role === 'writer' ? 'writable child' : 'review';
-  const text = `rule-engine: ${entry.role} ${entry.tool} started ${started} (${formatAge(now - entry.startedAt)} ago) is still running in this session; wait until it finishes before starting another ${another}.`;
+  const text = `superspec-guards: ${entry.role} ${entry.tool} started ${started} (${formatAge(now - entry.startedAt)} ago) is still running in this session; wait until it finishes before starting another ${another}.`;
   return role === 'writer' ? `${text}${SEARCH_LINE}` : text;
 }
 
