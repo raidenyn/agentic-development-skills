@@ -74,6 +74,8 @@ Source: criteria
 - `groups` becomes a reserved skill name, because the group catalogs live under `opencode/groups/`.
 - The settings snippet on the Pages index keeps listing the single skills: that a group enabled only through `settings.json` installs its members was not tested.
 - The six low findings of the batched review were fixed in the planning files.
+- Reviewer: claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: round 1 of 5 at 7ca08c2 had no critical or high finding. Deferred low findings: `new` writes the skill before it finds an already broken group manifest; group descriptions repeat their members by hand; two README sentences are slightly inexact; one header comment in `publish-built.mts` is not wrapped.
 
 ## Open Questions
 
