@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `fix/executor-visible-task-threads`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/213`
+- **Archive**: `openspec/changes/archive/2026-12-22-run-tasks-in-visible-threads/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/t3-96b8953b-94b2218ced4205c6`
