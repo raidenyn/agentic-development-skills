@@ -61,9 +61,10 @@ const settings = (r: TempRepo, section: Record<string, unknown>) =>
   r.write('.agents/harness.json', JSON.stringify({ 'hooked-rules': section }));
 
 // One Claude Code hook event through the installed runtime entry.
-async function hook(r: TempRepo, name: string, command?: string) {
+async function hook(r: TempRepo, name: string, command?: string, filePath?: string) {
   const payload = claudePayload(name, r.dir);
   if (command !== undefined) payload.tool_input.command = command;
+  if (filePath !== undefined) payload.tool_input.file_path = filePath;
   const out = await runNode(join(r.dir, '.agents', 'harness', 'hook-runtime', 'claude.mjs'), [], {
     cwd: r.dir,
     input: JSON.stringify(payload),
@@ -159,4 +160,16 @@ test('the real shipped set: the stop-gated rule passes check with its switch and
   const off = await check(r);
   assert.equal(off.code, 1, off.stdout);
   assert.ok(off.stderr.includes('.agents/harness/hooked-rules/rules/conductor-run.md'), off.stderr);
+});
+
+test('an edit of a protected path is denied through the installed entry, every time', async () => {
+  const rule = '---\npointer: "Read keep"\nprotects: ["kept/"]\n---\nKeep this folder as it is.\n';
+  const r = await installed({}, { '.agents/hooked-rules/keep.md': rule });
+  const editOf = (path: string) => hook(r, 'PreToolUse-Edit', undefined, path);
+  for (const path of [`${r.dir}/kept/a.md`, `${r.dir}/kept/a.md`, `${r.dir}/src/../kept/a.md`]) {
+    const out = JSON.parse(await editOf(path));
+    assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+    assert.ok(out.hookSpecificOutput.permissionDecisionReason.includes('kept/a.md'), path);
+  }
+  assert.equal(await editOf(`${r.dir}/src/a.md`), '');
 });
