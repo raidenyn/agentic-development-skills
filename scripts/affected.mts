@@ -51,22 +51,33 @@ const ISOLATE_HOME_FILE = 'tests/support/isolate-home.mts';
 const BUILD_GUARDS = ['tests/integrations/build/no-tests-shipped.test.mts'];
 const SHIPPED_RULES_TEST = 'tests/unit/shipped-rules.test.mts';
 const HOOK_RUNTIME_LIB = 'modules/hook-runtime/src/hook-runtime/lib';
-const COMMITS_CLI = 'dist/skills/agent-harness-commits/assets/commits/cli.mjs';
 // Runtime module loads the static import scanner cannot see. Every module path built at run
 // time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script)
 // must be listed here.
-const RUNTIME_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
+const STATIC_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
   [`${HOOK_RUNTIME_LIB}/supervisor.mts`, [`${HOOK_RUNTIME_LIB}/worker-entry.mts`]],
   [`${HOOK_RUNTIME_LIB}/send-start.mts`, ['modules/hook-runtime/src/hook-runtime/send.mts']],
   [
     'tests/support/source-tool.mts',
     ['modules/hooked-rules/src/hooked-rules/handler.mts', 'modules/verify-gate/src/verify-gate/handler.mts'],
   ],
-  // The wrapper loads the installed commits copy through pathToFileURL, and the skills integration
-  // test's fixtures copy and run it; the build's mapping ties the built file to modules/commits/src/commits/cli.mts.
-  ['scripts/skills/commit-msg.mts', [COMMITS_CLI]],
-  ['tests/integrations/scripts/skills.test.mts', [COMMITS_CLI]],
 ];
+
+/**
+ * Every runtime edge of the repository. The wrapper loads the installed commits copy through
+ * pathToFileURL, and the skills integration test's fixtures copy and run it; the build's mapping ties the
+ * built file to modules/commits/src/commits/cli.mts, so both edges come from the commits tool plan.
+ */
+export function runtimeEdges(set: ModuleSet): ReadonlyArray<readonly [string, readonly string[]]> {
+  const skill = set.modules.get('commits')?.tools.commits?.skill;
+  if (skill === undefined) return STATIC_EDGES;
+  const commitsCli = `${DIST}/${skill}/assets/commits/cli.mjs`;
+  return [
+    ...STATIC_EDGES,
+    ['scripts/skills/commit-msg.mts', [commitsCli]],
+    ['tests/integrations/scripts/skills.test.mts', [commitsCli]],
+  ];
+}
 
 interface Index {
   root: string;
@@ -228,8 +239,8 @@ function scanSources(root: string): SourceScan {
  * Adds the module loads that happen at run time, which the static scanner cannot see. A target holds
  * when it exists or when the build writes it, so an edge to a built file holds without a build.
  */
-function addRuntimeEdges(root: string, scan: SourceScan, outputs: Map<string, string>): void {
-  for (const [from, targets] of RUNTIME_EDGES) {
+function addRuntimeEdges(root: string, set: ModuleSet, scan: SourceScan, outputs: Map<string, string>): void {
+  for (const [from, targets] of runtimeEdges(set)) {
     if (!scan.files.has(from)) continue;
     const deps = scan.imports.get(from) ?? [];
     for (const target of targets) if (outputs.has(target) || existsSync(join(root, target))) deps.push(target);
@@ -275,7 +286,8 @@ export const isIntegrationPath = (file: string): boolean =>
 function readIndex(root: string): Index {
   const scan = scanSources(root);
   const outputs = readOutputs(root);
-  addRuntimeEdges(root, scan, outputs);
+  const modules = loadModules(root);
+  addRuntimeEdges(root, modules, scan, outputs);
   const assets = assetRoots(outputs);
   const assetSource = scanAssets(assets, outputs, scan);
   const sourceCopies = new Map<string, string[]>();
@@ -285,7 +297,7 @@ function readIndex(root: string): Index {
   const fileAssets = new Map(scan.mts.map((file) => [file, assetRefs(root, file, assets)]));
   return {
     root,
-    modules: loadModules(root),
+    modules,
     files: scan.files,
     imports: scan.imports,
     assets: fileAssets,

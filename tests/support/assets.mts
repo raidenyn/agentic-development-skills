@@ -3,7 +3,7 @@
 // tool's own folder (design D5). Each path is checked when it is read, so a test that runs before
 // the build fails naming the command that writes it. Unit tests never import this file: they read
 // nothing under dist/.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -15,24 +15,30 @@ export function requireBuilt(dir: string): string {
   return dir;
 }
 
-const built = (skill: string, tool: string): string =>
-  requireBuilt(join(root, 'dist', 'skills', skill, 'assets', tool));
+/** The built folder of `tool`, in the skill its module manifest names. */
+const built = (module: string, tool: string): string => {
+  const path = join(root, 'modules', module, 'module.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8')) as { tools?: Record<string, { skill?: string }> };
+  const skill = manifest.tools?.[tool]?.skill;
+  if (skill === undefined) throw new Error(`${path} has no tool ${tool}`);
+  return requireBuilt(join(root, 'dist', 'skills', skill, 'assets', tool));
+};
 
 export const ASSETS = {
   get hookRuntime(): string {
-    return built('agent-harness-hook-runtime', 'hook-runtime');
+    return built('hook-runtime', 'hook-runtime');
   },
   get verifyGate(): string {
-    return built('agent-harness-verify-gate', 'verify-gate');
+    return built('verify-gate', 'verify-gate');
   },
   get hookedRules(): string {
-    return built('agent-harness-hooked-rules', 'hooked-rules');
+    return built('hooked-rules', 'hooked-rules');
   },
   get instructionFiles(): string {
-    return built('agent-harness-instruction-files', 'instruction-files');
+    return built('instruction-files', 'instruction-files');
   },
   get commits(): string {
-    return built('agent-harness-commits', 'commits');
+    return built('commits', 'commits');
   },
 };
 

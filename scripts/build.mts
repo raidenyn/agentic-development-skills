@@ -52,7 +52,6 @@ const API = /^modules\/([^/]+)\/api\/(.+)$/;
 const TOOL_SRC = /^modules\/([^/]+)\/src\/([^/]+)\/(.+)$/;
 const RELATIVE = /^\.\.?\//;
 export const RULE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const RULES_DIR = `${DIST}/agent-harness-hooked-rules/assets/hooked-rules/rules`;
 
 const header = (sourcePath: string) => `// Generated from ${sourcePath} by scripts/build.mts. Do not edit.\n`;
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -272,12 +271,22 @@ function checkCopy(
   return valid;
 }
 
+/** True when the skill folder is in the tool's module or in a module that lists the tool's module in `uses`. */
+function shipsFrom(root: string, set: ModuleSet, module: string, skill: string): boolean {
+  const owners = [...set.modules.keys()].filter(
+    (name) => name === module || set.modules.get(name)!.uses.includes(module),
+  );
+  return owners.some((owner) => existsSync(join(root, MODULES, owner, 'skills', skill, 'SKILL.md')));
+}
+
 function toolPlan(root: string, set: ModuleSet, module: string, tool: string, tolerant: boolean): ToolPlan {
   const entry = set.modules.get(module)!.tools[tool]!;
   const sourceDir = `${MODULES}/${module}/src/${tool}`;
   if (!isDir(join(root, sourceDir))) throw new BuildError(`${sourceDir} not found`);
-  if (!existsSync(join(root, MODULES, module, 'skills', entry.skill, 'SKILL.md'))) {
-    throw new BuildError(`tool ${tool} names skill ${entry.skill}, which ${MODULES}/${module}/skills/ does not hold`);
+  if (!shipsFrom(root, set, module, entry.skill)) {
+    throw new BuildError(
+      `tool ${tool} names skill ${entry.skill}, which neither ${module} nor a module that uses ${module} holds`,
+    );
   }
   const copy = checkCopy(root, set, module, tool, entry.copy, tolerant);
   return { module, tool, skill: entry.skill, copy, sourceDir, assetsDir: `${DIST}/${entry.skill}/assets/${tool}` };
@@ -454,16 +463,21 @@ const entryKind = (abs: string): 'file' | 'link' | 'other' => {
 };
 
 /**
- * Hook-delivered rules: modules/<module>/rules/<name>.md, mapped from the path in the hooked-rules tool
- * (dist/skills/agent-harness-hooked-rules/assets/hooked-rules/rules/<name>.md) to its source. A rule the
- * build cannot ship throws BuildError naming the file; `tolerant` skips it (and a repeated name) instead. Dotfiles are not exempt.
+ * Hook-delivered rules: modules/<module>/rules/<name>.md, mapped into the rules folder `rulesDir` of the
+ * hooked-rules tool plan to its source. A rule the build cannot ship throws BuildError naming the file, and so
+ * does a rule file when no tool ships rules; `tolerant` skips it (and a repeated name) instead. Dotfiles are not exempt.
  */
-export function collectRules(root: string, set: ModuleSet, tolerant = false): Map<string, string> {
+export function collectRules(
+  root: string,
+  set: ModuleSet,
+  tolerant = false,
+  rulesDir: string | null = null,
+): Map<string, string> {
   const found = new Map<string, string>();
   for (const module of [...set.modules.keys()].sort()) {
     const dir = `${MODULES}/${module}/rules`;
     if (!isDir(join(root, dir))) continue;
-    for (const name of readdirSync(join(root, dir)).sort()) addRule(root, set, found, module, name, tolerant);
+    for (const name of readdirSync(join(root, dir)).sort()) addRule(root, set, found, module, name, tolerant, rulesDir);
   }
   return found;
 }
@@ -475,9 +489,14 @@ function addRule(
   module: string,
   name: string,
   tolerant: boolean,
+  rulesDir: string | null,
 ): void {
   const source = `${MODULES}/${module}/rules/${name}`;
-  const out = `${RULES_DIR}/${name}`;
+  if (rulesDir === null) {
+    if (tolerant) return;
+    throw new BuildError(`no hooked-rules tool to ship ${source}`);
+  }
+  const out = `${rulesDir}/${name}`;
   const problem = ruleProblem(set, module, name, entryKind(join(root, source)));
   const clash = found.get(out);
   if (problem === null && clash === undefined) found.set(out, source);
@@ -499,11 +518,15 @@ export function outputSources(root: string, opts: SourceOptions = {}): Map<strin
     if (!map.has(out)) map.set(out, source);
     else if (!tolerant) throw new BuildError(`${out} would be written from both ${map.get(out)} and ${source}`);
   };
-  for (const plan of readTools(root, tolerant)) {
+  const tools = readTools(root, tolerant);
+  for (const plan of tools) {
     for (const [rel, source] of toolSources(root, plan, tolerant)) put(posix.join(plan.assetsDir, rel), source);
   }
-  for (const [out, source] of collectRules(root, loadModules(root), tolerant)) put(out, source);
-  const built = readTools(root, tolerant).map((plan) => `${plan.assetsDir}/`);
+  const rulesDir = tools.find((plan) => plan.tool === 'hooked-rules')?.assetsDir ?? null;
+  for (const [out, source] of collectRules(root, loadModules(root), tolerant, rulesDir && `${rulesDir}/rules`)) {
+    put(out, source);
+  }
+  const built = tools.map((plan) => `${plan.assetsDir}/`);
   for (const [skill, dir] of skillFolders(root, tolerant)) {
     for (const rel of skillFileList(root, dir)) {
       const out = posix.join(DIST, skill, rel);
