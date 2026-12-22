@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change restructure-repo-around-modules. Update Purpose after archive.
+The module, skill and tool that create an Agent Skill from a template and check skill folders against the conventions in any repository, and the shared convention code and frontmatter reader that this repository uses as well.
 
 ## Requirements
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change restructure-repo-around-modules. Update Purpose after archive.
+How this repository installs its own harness tools: a named published release is copied into `.agents/harness/` and recorded, and a check reports a copy that differs from that release.
 
 ## Requirements
 
