@@ -701,3 +701,46 @@ describe('foreground subagents in a conductor run: completion ids and failures',
     assert.notEqual(out?.deny, FOREGROUND_DENY);
   });
 });
+
+// ---- protected paths (spec "Denial of an edit of a protected path") ------------------------------
+
+const PROTECT_RULE = RULE('skills: ["setup"]\nprotects: [".agents/harness/"]');
+const PROTECTED = '.agents/harness/lock.json';
+
+const edit = (files: string[] | undefined, callId: string): any =>
+  toolCall('tool.before', 'Edit', 'edit', {}, callId, { files });
+
+const protectedRepo = (files: Record<string, string> = {}) =>
+  repo({ '.agents/hooked-rules/keep.md': PROTECT_RULE, ...files });
+
+describe('protected paths', () => {
+  test('every edit of a protected path is denied, without state', async () => {
+    const r = await protectedRepo();
+    for (const [callId, opts] of [['c1'], ['c2'], ['c3', { agentId: 'sub' }]] as const) {
+      const out = await call(r, edit([PROTECTED], callId), opts ?? {});
+      assert.ok(out?.deny?.includes(PROTECTED), callId);
+    }
+    for (const path of [ledgerPath(r), ledgerPath(r, 'sub'), sessionPath(r)]) assert.equal(existsSync(path), false);
+  });
+
+  test('a rule delivered at its skill still denies', async () => {
+    const r = await protectedRepo();
+    assert.ok((await call(r, skill('setup')))?.context, 'the skill delivers the rule');
+    assert.ok((await call(r, edit([PROTECTED], 'c1')))?.deny);
+  });
+
+  test('an edit without protected files passes', async () => {
+    const r = await protectedRepo();
+    for (const files of [['src/a.ts'], [], undefined]) assert.equal(await call(r, edit(files, 'c1')), null);
+  });
+
+  test('a shell write is not denied', async () => {
+    const r = await protectedRepo();
+    assert.equal(await call(r, bash('tool.before', `sed -i s/a/b/ ${PROTECTED}`, 'c1')), null);
+  });
+
+  test('an invalid rule leaves the others in force', async () => {
+    const r = await protectedRepo({ '.agents/hooked-rules/bad.md': 'no frontmatter\n' });
+    assert.ok((await call(r, edit([PROTECTED], 'c1')))?.deny);
+  });
+});
