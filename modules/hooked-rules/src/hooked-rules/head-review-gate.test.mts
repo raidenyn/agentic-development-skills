@@ -9,6 +9,7 @@ import { HANG_GUARD_MS } from '../../../../tests/support/process.mts';
 import { fakeRepo } from '../../../../tests/support/temp.mts';
 import { EXEMPT, GATE_SOURCE } from '../../../../tests/support/head-review-gate.mts';
 import { createHookedRulesHandler } from './handler.mts';
+import { createConductorGuards } from './plugins/conductor-guards.mts';
 import { PROOF_RESERVE_MS } from './lib/deliver.mts';
 import { RECOVERY, RECOVERY_NO_PR } from './lib/head-review.mts';
 import { spawnRunner } from './lib/head-review-proof.mts';
@@ -104,7 +105,10 @@ async function gate(command: string, opts: CallOptions = {}) {
   const armed: string[] = [];
   const handler = createHookedRulesHandler({
     loadRules: () => ({ rules: opts.rules ?? [rule()], errors: [] }),
-    runner: opts.runner,
+    plugins: {
+      plugins: [{ tool: 'conductor-guards', rules: [], plugin: createConductorGuards({ runner: opts.runner }) }],
+      issues: [],
+    },
     clock: opts.clock,
   });
   const ctx: any = {

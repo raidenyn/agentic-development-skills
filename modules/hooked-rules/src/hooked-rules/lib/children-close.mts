@@ -1,8 +1,8 @@
 // The writable-child guard's pure session transforms (design D4, D6, D6c): the close rules, the
 // cascade and the `known` and `ended` upkeep. Each returns the state it was given when nothing
 // changes, so the locked operation writes nothing then.
-import { CHILD_CAP } from './session.mts';
-import type { ChildEntry, EndedChild, KnownChild, SessionState } from './session.types.mts';
+import { CHILD_CAP } from '../plugins/superspec-state.mts';
+import type { ChildEntry, EndedChild, GuardState, KnownChild } from '../plugins/superspec-state.types.mts';
 
 /** Age over which an entry is dropped: 3 hours, above the 2-hour longest host timeout (rule 5). */
 export const MAX_CHILD_AGE_MS = 10_800_000;
@@ -36,11 +36,7 @@ function cascade(kept: ChildEntry[], closed: ChildEntry[], known: KnownChild[]):
 }
 
 /** Close the entries `match` selects, with the cascade when `withCascade` (rules 1, 3, 4, 4b). */
-export function closeWhere(
-  state: SessionState,
-  match: (entry: ChildEntry) => boolean,
-  withCascade: boolean,
-): SessionState {
+export function closeWhere(state: GuardState, match: (entry: ChildEntry) => boolean, withCascade: boolean): GuardState {
   const children = state.children ?? [];
   const closed = children.filter(match);
   if (closed.length === 0) return state;
@@ -49,7 +45,7 @@ export function closeWhere(
 }
 
 /** Record a seen child end; a `notice` is kept over a `turn`, and an unchanged list is the same state. */
-export function addEnded(state: SessionState, id: string, by: EndedChild['by']): SessionState {
+export function addEnded(state: GuardState, id: string, by: EndedChild['by']): GuardState {
   const ended = state.ended ?? [];
   const seen = ended.find((item) => item.id === id);
   if (seen !== undefined && (seen.by === by || seen.by === 'notice')) return state;
@@ -57,7 +53,7 @@ export function addEnded(state: SessionState, id: string, by: EndedChild['by']):
 }
 
 /** Rule 4: a finished notice closes the entry with that id, with the cascade, and is remembered. */
-export function noticeEnd(state: SessionState, id: string): SessionState {
+export function noticeEnd(state: GuardState, id: string): GuardState {
   return addEnded(
     closeWhere(state, (entry) => entry.id === id, true),
     id,
@@ -66,7 +62,7 @@ export function noticeEnd(state: SessionState, id: string): SessionState {
 }
 
 /** Mark the open entries the interim notices name as waiting; they add nothing to `ended`. */
-export function markWaiting(state: SessionState, ids: string[]): SessionState {
+export function markWaiting(state: GuardState, ids: string[]): GuardState {
   const children = state.children ?? [];
   const marks = (entry: ChildEntry) => entry.waiting !== true && isText(entry.id) && ids.includes(entry.id);
   if (!children.some(marks)) return state;
@@ -74,7 +70,7 @@ export function markWaiting(state: SessionState, ids: string[]): SessionState {
 }
 
 /** Rule 5: drop entries older than the maximum age. */
-export function dropExpired(state: SessionState, now: number): SessionState {
+export function dropExpired(state: GuardState, now: number): GuardState {
   return closeWhere(state, (entry) => now - entry.startedAt > MAX_CHILD_AGE_MS, false);
 }
 
@@ -89,7 +85,7 @@ const unlisted = (entry: ChildEntry, ids: string[]) =>
  * Rules 3 and 3b at a root `turn.end`: root-started entries begun before `limit` close when they never
  * recorded `background`, and, only when the host gave `backgroundIds`, when that list leaves them out.
  */
-export function rootTurnEnd(state: SessionState, backgroundIds: string[] | undefined, limit: number): SessionState {
+export function rootTurnEnd(state: GuardState, backgroundIds: string[] | undefined, limit: number): GuardState {
   const early = (entry: ChildEntry) => entry.starter === ROOT && entry.startedAt < limit;
   const next = closeWhere(state, (entry) => early(entry) && entry.background !== true, false);
   if (backgroundIds === undefined) return next;
@@ -100,7 +96,7 @@ export function rootTurnEnd(state: SessionState, backgroundIds: string[] | undef
  * Rules 2 and 3a at the `turn.end` of subagent context `agent`: a subagent-started entry with that id,
  * and the shell and id-less entries that context started, close; the end is remembered as a `turn`.
  */
-export function childTurnEnd(state: SessionState, agent: string): SessionState {
+export function childTurnEnd(state: GuardState, agent: string): GuardState {
   const own = closeWhere(state, (entry) => entry.starter !== ROOT && entry.id === agent, false);
   const started = closeWhere(
     own,
@@ -111,18 +107,18 @@ export function childTurnEnd(state: SessionState, agent: string): SessionState {
 }
 
 /** Whether a launch id was already seen ending: a `notice` for any entry, a `turn` for a subagent's. */
-export function endedBefore(state: SessionState, id: string, starter: string): boolean {
+export function endedBefore(state: GuardState, id: string, starter: string): boolean {
   return (state.ended ?? []).some((item) => item.id === id && (item.by === 'notice' || starter !== ROOT));
 }
 
 /** Patch the entry with this call id. */
-export function patchEntry(state: SessionState, callId: string, patch: Partial<ChildEntry>): SessionState {
+export function patchEntry(state: GuardState, callId: string, patch: Partial<ChildEntry>): GuardState {
   const children = (state.children ?? []).map((entry) => (entry.callId === callId ? { ...entry, ...patch } : entry));
   return { ...state, children };
 }
 
 /** Give the known child of this call id its id, adding it when `known` lost it. */
-export function knownWithId(state: SessionState, entry: ChildEntry, id: string): SessionState {
+export function knownWithId(state: GuardState, entry: ChildEntry, id: string): GuardState {
   const known = state.known ?? [];
   const index = known.findIndex((child) => child.callId === entry.callId);
   if (index >= 0 && known[index]?.id === id) return state;
@@ -131,7 +127,7 @@ export function knownWithId(state: SessionState, entry: ChildEntry, id: string):
 }
 
 /** Record a new entry, its `known` item and, for a continuation, forget the target's end. */
-export function addEntry(state: SessionState, entry: ChildEntry): SessionState {
+export function addEntry(state: GuardState, entry: ChildEntry): GuardState {
   const target = entry.continued === true ? entry.id : undefined;
   const others = (state.known ?? []).filter((child) => target === undefined || child.id !== target);
   const item: KnownChild = { callId: entry.callId, role: entry.role, ...(target === undefined ? {} : { id: target }) };
@@ -145,7 +141,7 @@ export function addEntry(state: SessionState, entry: ChildEntry): SessionState {
 }
 
 /** Remove a start the gates denied, with its `known` item. */
-export function removeEntry(state: SessionState, callId: string): SessionState {
+export function removeEntry(state: GuardState, callId: string): GuardState {
   const next = closeWhere(state, (entry) => entry.callId === callId, false);
   if (next === state) return state;
   return { ...next, known: (next.known ?? []).filter((child) => child.callId !== callId) };

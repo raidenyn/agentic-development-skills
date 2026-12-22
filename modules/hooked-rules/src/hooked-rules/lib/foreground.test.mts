@@ -73,7 +73,7 @@ const context = (r: any, over: any = {}) => ({
   ...over,
 });
 const check = (r: any, e: any = event(), ctx: any = context(r), stops: readonly string[] = STOPS) =>
-  foregroundDeny(e, ctx, stops);
+  foregroundDeny(e, { agentId: 'main', ...ctx, stopOn: (name: string) => stops.includes(name) });
 
 test('denies a background subagent in a conductor run', async () => {
   const r = await repo();

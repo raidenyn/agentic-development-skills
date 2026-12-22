@@ -140,12 +140,6 @@
     {
       "path": "modules/hooked-rules/src/hooked-rules/lib/stops.mts",
       "target": "superspec-guards",
-      "reason": "The change-root scan behind the finalize stop.",
-      "marker": "export function changeRoots"
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/stops.mts",
-      "target": "superspec-guards",
       "reason": "The pending-finalize test behind the finalize stop.",
       "marker": "export function finalizePending"
     },
@@ -160,36 +154,6 @@
       "target": "superspec-guards",
       "reason": "The finalize stop predicate.",
       "marker": "'superspec-finalize-pending'"
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/handler.mts",
-      "target": "execution",
-      "reason": "The conductor stop part and its rule filter.",
-      "marker": "function conductorPart("
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/handler.mts",
-      "target": "superspec-guards",
-      "reason": "The finalize stop predicate name.",
-      "marker": "const FINALIZE_PENDING = 'superspec-finalize-pending';"
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/handler.mts",
-      "target": "superspec-guards",
-      "reason": "The finalize stop part.",
-      "marker": "function finalizePart("
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/deliver.mts",
-      "target": "execution",
-      "reason": "The conductor stop line.",
-      "marker": "export const CONDUCTOR_LINE ="
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/deliver.mts",
-      "target": "superspec-guards",
-      "reason": "The finalize stop line.",
-      "marker": "export const STOP_LINE ="
     }
   ]
 }

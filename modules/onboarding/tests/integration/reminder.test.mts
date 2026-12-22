@@ -260,8 +260,10 @@ test('the reminder fires at a PR command, a push, an instructions call and the f
   const r = await installedRepo();
   await setStops(r, [STOP]);
   const { loadRules } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/rules.mjs')).href);
-  const { decide, stopText } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/deliver.mjs')).href);
-  const { changeRoots, finalizePending } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/stops.mjs')).href);
+  const { decide, blockText } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/deliver.mjs')).href);
+  const { changeRoots, finalizePending, STOP_LINE } = await import(
+    pathToFileURL(join(ASSETS.hookedRules, 'lib/stops.mjs')).href
+  );
   const { rules, errors } = loadRules(r.dir, { stops: [STOP] });
   assert.deepEqual(errors, []);
   assert.equal(rules.length, 1);
@@ -289,7 +291,7 @@ test('the reminder fires at a PR command, a push, an instructions call and the f
     [['x', 1]],
     'a change with an apply receipt and no finalize receipt is pending',
   );
-  const block = stopText([rule], 'x');
+  const block = blockText([rule], STOP_LINE('x'));
   assert.ok(block.includes('no finalize receipt'), 'the stop block names the finalize receipt');
   assert.ok(block.includes(first), 'the stop block carries the reminder body');
 });

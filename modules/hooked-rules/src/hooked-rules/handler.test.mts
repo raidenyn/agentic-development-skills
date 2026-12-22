@@ -13,11 +13,12 @@ import { HANG_GUARD_MS } from '../../../../tests/support/process.mts';
 import { fakeRepo } from '../../../../tests/support/temp.mts';
 
 import handlerMod, { createHookedRulesHandler } from './handler.mts';
-import { CONTEXT_CAP, STOP_LINE, stopText } from './lib/deliver.mts';
+import { blockText, CONTEXT_CAP } from './lib/deliver.mts';
+import { STOP_LINE } from './lib/stops.mts';
 import { FOREGROUND_DENY } from './lib/foreground.mts';
 import { holdLock } from './lib/ledger.mts';
 import { sessionDir, SESSION_FILE, withSession } from './lib/session.mts';
-import { StopError } from './lib/stops.mts';
+import { StopError } from './lib/git-layout.mts';
 const h = handlerMod;
 
 const STOPPED = 'superspec-finalize-pending';
@@ -59,7 +60,15 @@ const ledgerPath = (r: any, agent = 'main') => join(stateDirOf(r, agent), 'ledge
 const lockPath = (r: any) => join(sessionDirOf(r), 'ledger.lock');
 const stored = (r: any) => JSON.parse(readFileSync(sessionPath(r), 'utf8'));
 const storedLedger = (r: any, agent = 'main') => JSON.parse(readFileSync(ledgerPath(r, agent), 'utf8'));
-const empty = () => ({ version: 1, changes: [], applied: false, stops: [] });
+const empty = () => ({ version: 1, stops: [] as any[], plugins: {} as Record<string, any> });
+const GUARDS = 'superspec-guards';
+const withGuards = (slot: any) => ({ ...empty(), plugins: { [GUARDS]: { changes: [], applied: false, ...slot } } });
+const armed = (changes: string[], stops: any[] = []) => ({ ...withGuards({ changes, applied: true }), stops });
+// What one finalize record's key says.
+const phaseOf = ({ key }: any) => {
+  const [change, iteration, verify] = key.split('\0');
+  return { change, iteration: Number(iteration), verify };
+};
 
 // An armed session, as arming and the `openspec --change` calls would have left it.
 function seed(r: any, state: any) {
@@ -85,7 +94,7 @@ async function stopRepo({
     [changePath('add-x', 'apply.md')]: APPLY,
     ...files,
   });
-  seed(r, state ?? { ...empty(), changes, applied: true });
+  seed(r, state ?? armed(changes));
   return r;
 }
 
@@ -149,9 +158,8 @@ test('first stop blocks', async () => {
   assert.equal(typeof out.release, 'function');
   const { stops } = stored(r);
   assert.equal(stops.length, 1);
-  assert.equal(stops[0].change, 'add-x');
-  assert.equal(stops[0].iteration, 1);
-  assert.equal(stops[0].verify, 'none');
+  assert.equal(stops[0].stop, 'superspec-finalize-pending');
+  assert.deepEqual(phaseOf(stops[0]), { change: 'add-x', iteration: 1, verify: 'none' });
   assert.equal(typeof stops[0].id, 'string');
   assert.notEqual(stops[0].id, '');
 });
@@ -172,13 +180,10 @@ test('verify pass blocks again', async () => {
   assert.ok(out.block.startsWith(stopLine('add-x')));
   const { stops } = stored(r);
   assert.equal(stops.length, 2, 'the pass phase is its own record');
-  assert.deepEqual(
-    stops.map(({ iteration, verify }: any) => ({ iteration, verify })),
-    [
-      { iteration: 1, verify: 'none' },
-      { iteration: 1, verify: 'pass' },
-    ],
-  );
+  assert.deepEqual(stops.map(phaseOf), [
+    { change: 'add-x', iteration: 1, verify: 'none' },
+    { change: 'add-x', iteration: 1, verify: 'pass' },
+  ]);
 });
 
 test('subagent passes', async () => {
@@ -205,7 +210,7 @@ test('unarmed passes', async () => {
 
 test('not switched on passes', async () => {
   const r = await repo({ [changePath('add-x', 'apply.md')]: APPLY });
-  seed(r, { ...empty(), changes: ['add-x'], applied: true });
+  seed(r, armed(['add-x']));
   assert.equal(await call(r, turnEnd(), { config: {} }), null);
   assert.deepEqual(stored(r).stops, []);
 });
@@ -272,13 +277,17 @@ test('nothing fits under the cap', async () => {
     exempt: [],
     body: 'x'.repeat(LIMIT),
   };
-  assert.equal(stopText([rule], 'add-x'), stopLine('add-x'), 'the block is the stop line alone');
+  assert.equal(blockText([rule], STOP_LINE('add-x')), stopLine('add-x'), 'the block is the stop line alone');
   const line = stopLine('add-x');
   const room = LIMIT - Buffer.byteLength(line, 'utf8') - 2;
   const fits = { ...rule, name: 'fits.md', body: 'y'.repeat(room) };
-  assert.equal(stopText([fits], 'add-x'), `${line}\n\n${'y'.repeat(room)}`, 'a rule that just fits is included');
+  assert.equal(
+    blockText([fits], STOP_LINE('add-x')),
+    `${line}\n\n${'y'.repeat(room)}`,
+    'a rule that just fits is included',
+  );
   const over = { ...rule, name: 'over.md', body: 'y'.repeat(room + 1) };
-  assert.equal(stopText([over], 'add-x'), line, 'the stop line and the blank line count against the cap');
+  assert.equal(blockText([over], STOP_LINE('add-x')), line, 'the stop line and the blank line count against the cap');
 });
 
 test('two pending changes block one per turn end, in name order', async () => {
@@ -287,7 +296,7 @@ test('two pending changes block one per turn end, in name order', async () => {
     [changePath('b-change', 'apply.md')]: APPLY,
     [changePath('a-change', 'apply.md')]: APPLY,
   });
-  seed(r, { ...empty(), changes: ['b-change', 'a-change'], applied: true });
+  seed(r, armed(['b-change', 'a-change']));
   const first = await call(r, turnEnd());
   assert.ok(first?.block);
   assert.ok(first.block.startsWith(stopLine('a-change')), 'the first pending change by name blocks');
@@ -299,12 +308,11 @@ test('two pending changes block one per turn end, in name order', async () => {
 
 test('the 40 newest stop records are kept', async () => {
   const records = Array.from({ length: 40 }, (_, i) => ({
-    change: `c${String(i).padStart(2, '0')}`,
-    iteration: 1,
-    verify: 'none',
+    stop: 'superspec-finalize-pending',
+    key: `c${String(i).padStart(2, '0')}\x001\x00none`,
     id: `id-${i}`,
   }));
-  const r = await stopRepo({ state: { ...empty(), changes: ['add-x'], applied: true, stops: records } });
+  const r = await stopRepo({ state: armed(['add-x'], records) });
   const out = await call(r, turnEnd());
   assert.ok(out?.block);
   const { stops } = stored(r);
@@ -315,7 +323,7 @@ test('the 40 newest stop records are kept', async () => {
     'the oldest record is dropped',
   );
   assert.equal(stops[0].id, 'id-1', 'the rest keep their order');
-  assert.equal(stops.at(-1).change, 'add-x', 'the new record is the newest');
+  assert.equal(phaseOf(stops.at(-1)).change, 'add-x', 'the new record is the newest');
 });
 
 test('block does not mark delivered', async () => {
@@ -328,7 +336,7 @@ test('block does not mark delivered', async () => {
 
 test('unreadable receipt fails open', async () => {
   const r = await repo({ '.agents/hooked-rules/z-stop.md': STOP_RULE });
-  seed(r, { ...empty(), changes: ['add-x'], applied: true });
+  seed(r, armed(['add-x']));
   mkdirSync(join(r.dir, changePath('add-x', 'apply.md')), { recursive: true });
   await assert.rejects(call(r, turnEnd()), (error: any) => {
     assert.ok(error instanceof StopError);
@@ -343,7 +351,7 @@ test('stop-only rule never delivered at moments', async () => {
     '.agents/hooked-rules/z-stop.md': STOP_ONLY,
     [changePath('add-x', 'apply.md')]: APPLY,
   });
-  seed(r, { ...empty(), changes: ['add-x'], applied: true });
+  seed(r, armed(['add-x']));
   assert.equal(await call(r, prompt('/anything')), null, 'a prompt does not deliver it');
   assert.equal(await call(r, skill('openspec-verify-change')), null, 'a skill does not deliver it');
   assert.equal(existsSync(ledgerPath(r)), false, 'no moment writes the ledger');
@@ -463,7 +471,7 @@ const child = (over: Record<string, any> = {}) => ({
   startedAt: Date.now() - 1000,
   ...over,
 });
-const childrenIn = (r: any) => stored(r).children ?? [];
+const childrenIn = (r: any) => stored(r).plugins[GUARDS]?.children ?? [];
 
 // A handler over the real session lock that counts its calls.
 function spied() {
@@ -495,7 +503,7 @@ const bash = (type: string, command: string, callId: string, extra: any = {}) =>
 describe('writable-child guard', () => {
   test('an unrelated other call returns null and takes no lock', async () => {
     const r = await repo();
-    seed(r, { ...empty(), children: [child()] });
+    seed(r, withGuards({ children: [child()] }));
     const { run, calls } = spied();
     for (const type of ['tool.before', 'tool.after']) {
       const event = toolCall(type, 'mcp__x__y', 'other', {}, 'm1', type === 'tool.after' ? { ok: true } : {});
@@ -506,7 +514,7 @@ describe('writable-child guard', () => {
 
   test('a writer Agent while a writer is open is denied', async () => {
     const r = await repo();
-    seed(r, { ...empty(), children: [child()] });
+    seed(r, withGuards({ children: [child()] }));
     const out = await call(r, agent('tool.before', 'c1'));
     assert.match(out?.deny ?? '', STILL_RUNNING);
     assert.equal(childrenIn(r).length, 1, 'the denied start is not recorded');
@@ -514,7 +522,7 @@ describe('writable-child guard', () => {
 
   test('a guard deny on a gated shell call is returned and the gates are never reached', async () => {
     const r = await repo({ '.agents/hooked-rules/gate.md': REQUIRES_RULE });
-    seed(r, { ...empty(), children: [child()] });
+    seed(r, withGuards({ children: [child()] }));
     let proofs = 0;
     const ctx = {
       ...context(r),
@@ -531,7 +539,7 @@ describe('writable-child guard', () => {
 
   test("a writer's failed tool.after closes its entry", async () => {
     const r = await repo();
-    seed(r, { ...empty(), children: [child({ callId: 'c1' })] });
+    seed(r, withGuards({ children: [child({ callId: 'c1' })] }));
     const out = await call(r, agent('tool.after', 'c1', { ok: false, launch: { background: false } }));
     assert.equal(out, null);
     assert.deepEqual(childrenIn(r), []);
@@ -549,14 +557,14 @@ describe('writable-child guard', () => {
 
   test('a root prompt with finishedIds closes the named entry', async () => {
     const r = await repo();
-    seed(r, { ...empty(), children: [child({ id: 'a1', background: true })] });
+    seed(r, withGuards({ children: [child({ id: 'a1', background: true })] }));
     assert.equal(await call(r, { ...prompt('next'), host: 'claude-code', finishedIds: ['a1'] }), null);
     assert.deepEqual(childrenIn(r), []);
   });
 
   test('a git status carrying finishedIds closes the entry and still reaches the gates', async () => {
     const r = await repo({ '.agents/hooked-rules/gate.md': GATE_RULE });
-    seed(r, { ...empty(), children: [child({ id: 'a1', background: true })] });
+    seed(r, withGuards({ children: [child({ id: 'a1', background: true })] }));
     const out = await call(r, bash('tool.before', 'git status', 'g1', { finishedIds: ['a1'] }));
     assert.ok((out as any)?.deny?.includes(GATE_TEXT), 'the deny-once gate denies');
     assert.deepEqual(childrenIn(r), []);
@@ -564,14 +572,14 @@ describe('writable-child guard', () => {
 
   test('a root session start clears the entries and returns the report unchanged', async () => {
     const r = await repo({ '.agents/hooked-rules/bad.md': 'no frontmatter\n' });
-    seed(r, { ...empty(), children: [child()] });
+    seed(r, withGuards({ children: [child()] }));
     const out = await call(r, { type: 'session.start', host: 'claude-code', afterCompact: false });
     assert.match(out?.context ?? '', /^hooked-rules: 1 issue found; fix it so the rules deliver again:/);
     assert.deepEqual(childrenIn(r), []);
   });
 
   test('a root turn end closes a foreground entry and still blocks', async () => {
-    const r = await stopRepo({ state: { ...empty(), changes: ['add-x'], applied: true, children: [child()] } });
+    const r = await stopRepo({ state: withGuards({ changes: ['add-x'], applied: true, children: [child()] }) });
     const out = await call(r, turnEnd());
     assert.ok(out?.block?.startsWith(stopLine('add-x')), 'the stop block is returned');
     assert.deepEqual(childrenIn(r), []);
@@ -627,7 +635,7 @@ describe('foreground subagents in a conductor run: completion ids and failures',
   test('a denied call still applies finished ids', async () => {
     const r = await repo();
     foregroundMark(r);
-    seed(r, { ...empty(), children: [child({ callId: 'c0', id: 'a1', background: true })] });
+    seed(r, withGuards({ children: [child({ callId: 'c0', id: 'a1', background: true })] }));
     const out = await call(r, agent('tool.before', 'c1', { finishedIds: ['a1'] }), {
       config: CONDUCTOR_CONFIG,
     });
@@ -640,7 +648,7 @@ describe('foreground subagents in a conductor run: completion ids and failures',
   test('a background Explore is denied and its foreground retry passes unrecorded while a writer is open', async () => {
     const r = await repo();
     foregroundMark(r);
-    seed(r, { ...empty(), children: [child({ callId: 'c0' })] });
+    seed(r, withGuards({ children: [child({ callId: 'c0' })] }));
     const explore = (input: any, callId: string): any =>
       toolCall('tool.before', 'Agent', 'other', { subagent_type: 'Explore', prompt: 'p', ...input }, callId);
     assert.deepEqual(await call(r, explore({}, 'c1'), { config: CONDUCTOR_CONFIG }), { deny: FOREGROUND_DENY });
@@ -655,7 +663,7 @@ describe('foreground subagents in a conductor run: completion ids and failures',
   test('a denied call still marks waiting ids', async () => {
     const r = await repo();
     foregroundMark(r);
-    seed(r, { ...empty(), children: [child({ callId: 'c0', id: 'a2', background: true })] });
+    seed(r, withGuards({ children: [child({ callId: 'c0', id: 'a2', background: true })] }));
     const out = await call(r, agent('tool.before', 'c1', { waitingIds: ['a2'] }), { config: CONDUCTOR_CONFIG });
     assert.deepEqual(out, { deny: FOREGROUND_DENY });
     assert.equal(
@@ -668,7 +676,7 @@ describe('foreground subagents in a conductor run: completion ids and failures',
   test('a failed session update still returns the deny', async () => {
     const r = await repo();
     foregroundMark(r);
-    seed(r, { ...empty(), children: [child({ callId: 'c0', id: 'a1', background: true })] });
+    seed(r, withGuards({ children: [child({ callId: 'c0', id: 'a1', background: true })] }));
     let updates = 0;
     const handler = createHookedRulesHandler({
       withSession: () => {
@@ -688,11 +696,13 @@ describe('foreground subagents in a conductor run: completion ids and failures',
   test('a SendMessage continuation gets no foreground deny and the guard still decides it', async () => {
     const r = await repo();
     foregroundMark(r);
-    seed(r, {
-      ...empty(),
-      known: [{ callId: 'c1', role: 'writer', id: 'a1' }],
-      children: [child({ callId: 'r1', role: 'review' })],
-    });
+    seed(
+      r,
+      withGuards({
+        known: [{ callId: 'c1', role: 'writer', id: 'a1' }],
+        children: [child({ callId: 'r1', role: 'review' })],
+      }),
+    );
     const out = await call(r, toolCall('tool.before', 'SendMessage', 'other', { to: 'a1', message: 'go on' }, 'c3'), {
       config: CONDUCTOR_CONFIG,
     });

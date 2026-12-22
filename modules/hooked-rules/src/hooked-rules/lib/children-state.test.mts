@@ -9,18 +9,21 @@ import { after, describe, test } from 'node:test';
 import { fakeRepo } from '../../../../../tests/support/temp.mts';
 
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
+import * as guard from './children-state.mts';
+import { denyText, formatAge, MAX_CHILD_AGE_MS } from './children-state.mts';
 import {
-  applyFinished,
-  childAfter,
-  childBefore,
-  childClose,
-  childUndo,
-  denyText,
-  formatAge,
-  MAX_CHILD_AGE_MS,
-} from './children-state.mts';
-import { readSession, SESSION_FILE, SESSION_LOST, sessionDir, withSession, writeSession } from './session.mts';
-import type { ChildEntry, SessionState, UseSession } from './session.types.mts';
+  readSession,
+  readSlot,
+  SESSION_FILE,
+  SESSION_LOST,
+  sessionDir,
+  slotOf,
+  withSession,
+  writeSession,
+} from './session.mts';
+import { emptyGuardState, parseGuardState, recordGuardState } from '../plugins/superspec-state.mts';
+import type { ChildEntry, GuardState } from '../plugins/superspec-state.types.mts';
+import type { UseSession } from './session.types.mts';
 import { HANG_GUARD_MS } from '../../../../../tests/support/process.mts';
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -60,13 +63,44 @@ const rawOf = (root: string): string | null => {
     return null;
   }
 };
-const stateOf = (root: string, host = 'claude-code'): SessionState => readSession(dirOf(root, host)).state;
+const TOOL = 'superspec-guards';
+const PART = { empty: emptyGuardState, parse: parseGuardState, record: recordGuardState };
+const stateOf = (root: string, host = 'claude-code'): GuardState =>
+  readSlot(PART, readSession(dirOf(root, host)).state, TOOL).state;
+
+// The guard over the real session file: each call gets the context the engine would build, with `env`'s
+// session lock.
+type Env = { useSession: UseSession };
+const slotted = (env: Env, c: any) => {
+  const live = () => !c.signal.aborted && Date.now() < c.deadline;
+  return {
+    ...c,
+    clock: { now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout },
+    live,
+    session: slotOf({
+      dir: () => sessionDir(c),
+      part: PART,
+      tool: TOOL,
+      useSession: env.useSession,
+      lock: { lock: c.lock },
+      live,
+    }),
+  };
+};
+const childBefore = (env: Env, event: EventPayload, c: any, now?: () => number) =>
+  guard.childBefore(event, slotted(env, c), now);
+const childAfter = (env: Env, event: EventPayload, c: any, now?: () => number) =>
+  guard.childAfter(event, slotted(env, c), now);
+const childClose = (env: Env, event: EventPayload, c: any, now?: () => number) =>
+  guard.childClose(event, slotted(env, c), now);
+const childUndo = (env: Env, c: any, callId: string) => guard.childUndo(slotted(env, c), callId);
+const applyFinished = (env: Env, event: EventPayload, c: any) => guard.applyFinished(event, slotted(env, c));
 const childrenOf = (root: string): ChildEntry[] => stateOf(root).children ?? [];
 
-function seed(root: string, extra: Partial<SessionState>, host = 'claude-code'): void {
+function seed(root: string, extra: Partial<GuardState>, host = 'claude-code'): void {
   const dir = dirOf(root, host);
   mkdirSync(dir, { recursive: true });
-  writeSession(dir, { version: 1, changes: [], applied: false, stops: [], ...extra });
+  writeSession(dir, { version: 1, stops: [], plugins: { [TOOL]: { changes: [], applied: false, ...extra } } });
 }
 
 const entry = (over: Partial<ChildEntry> = {}): ChildEntry => ({

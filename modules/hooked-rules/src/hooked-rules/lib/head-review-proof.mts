@@ -1,13 +1,12 @@
 // The built-in `head-review` proof of the handler (spec "Built-in head-review proof", design D5, D6,
 // D11): one check per distinct PR the gated segments name, run in parallel through a runner that is
-// the factory's or wraps the supervisor's `ctx.spawn`, raced against the proof cutoff. The worker
+// given or wraps the supervisor's `ctx.spawn`. The worker
 // never starts a process itself.
-import { headReviewSegments, PROOF_RESERVE_MS } from './deliver.mts';
 import { checkHeadReview, HEAD_REVIEW, RECOVERY_NO_PR } from './head-review.mts';
 import { readTarget } from './selector.mts';
 import type { Clock } from './clock.types.mts';
-import type { ProofContext, RunResult, Runner, SpawnContext } from './head-review.types.mts';
-import type { Rule } from './rules.types.mts';
+import type { RunResult, Runner, SpawnContext } from './head-review.types.mts';
+import type { GatedSegment } from './plugin.types.mts';
 import type { TargetRead } from './selector.types.mts';
 
 const MAX_BYTES = 1048576;
@@ -79,15 +78,12 @@ export function spawnRunner(ctx: SpawnContext, clock: Clock = realClock()): Runn
 
 // The distinct targets of the gated segments of every rule that requires `head-review`, in command
 // order; the key is the selector plus the `-R` value, and an unreadable segment by its text.
-function targets(rules: Rule[], command: string): TargetRead[] {
+function targets(segments: readonly GatedSegment[]): TargetRead[] {
   const seen = new Map<string, TargetRead>();
-  for (const rule of rules.filter((r) => r.requires.includes(HEAD_REVIEW))) {
-    const gates = rule.gates.map((pattern) => pattern.regex);
-    for (const segment of headReviewSegments(rule, command)) {
-      const read = readTarget(gates, segment.masked, segment.original);
-      const key = 'error' in read ? `error\0${read.error}` : JSON.stringify([read.selector, read.ghRepo]);
-      if (!seen.has(key)) seen.set(key, read);
-    }
+  for (const segment of segments) {
+    const read = readTarget([...segment.gates], segment.masked, segment.original);
+    const key = 'error' in read ? `error\0${read.error}` : JSON.stringify([read.selector, read.ghRepo]);
+    if (!seen.has(key)) seen.set(key, read);
   }
   return [...seen.values()];
 }
@@ -112,51 +108,36 @@ async function checkOne(
   return result.ok ? null : result.text;
 }
 
-// Every target checked in parallel; the distinct failures joined in command order, or null.
-async function checkAll(
-  rules: Rule[],
-  command: string,
-  ctx: ProofContext,
-  runner: Runner | null,
-  now: () => number,
-): Promise<string | null> {
-  const deadline = ctx.deadline - PROOF_RESERVE_MS - CHECK_RESERVE_MS;
-  const texts = await Promise.all(targets(rules, command).map((read) => checkOne(read, runner, deadline, now)));
-  const failures = [...new Set(texts.filter((text): text is string => text !== null))];
-  return failures.length === 0 ? null : failures.join('\n\n');
-}
+/** The text of a check that was still running at the proof cutoff. */
+export const TIMED_OUT_TEXT = failure('proof timed out');
 
 /**
  * The `head-review` proof of a gated command: null when every PR its gated segments name is covered,
- * otherwise their failure texts in command order, blank-line separated. It owns the only race for
- * the name, at the proof cutoff; a check still running then is `head-review: proof timed out`.
+ * otherwise their failure texts in command order, blank-line separated. The engine races it against
+ * `cutoff`; the check itself ends earlier, so its own text arrives first.
  */
-export async function resolveHeadReview(
-  rules: Rule[],
-  command: string,
-  ctx: ProofContext,
+export async function headReviewProof(
+  segments: readonly GatedSegment[],
+  cutoff: number,
   runner: Runner | null,
-  clock: Clock = realClock(),
+  now: () => number,
 ): Promise<string | null> {
-  let timer: unknown;
-  const cutoff = new Promise<string>((resolve) => {
-    timer = clock.setTimer(
-      () => resolve(failure('proof timed out')),
-      Math.max(0, ctx.deadline - PROOF_RESERVE_MS - clock.now()),
-    );
-  });
-  const checks = Promise.resolve()
-    .then(() => checkAll(rules, command, ctx, runner, clock.now))
-    .catch((error) => failure(`unexpected error: ${errText(error)}`));
   try {
-    return await Promise.race([checks, cutoff]);
-  } finally {
-    clock.clearTimer(timer);
+    const deadline = cutoff - CHECK_RESERVE_MS;
+    const texts = await Promise.all(targets(segments).map((read) => checkOne(read, runner, deadline, now)));
+    const failures = [...new Set(texts.filter((text): text is string => text !== null))];
+    return failures.length === 0 ? null : failures.join('\n\n');
+  } catch (error) {
+    return failure(`unexpected error: ${errText(error)}`);
   }
 }
 
-/** The runner of the built-in proof: the factory's, else one over the supervisor's spawn, else none. */
-export function proofRunner(runner: Runner | undefined, ctx: ProofContext, clock?: Clock): Runner | null {
+/** The runner of the proof: the given one, else one over the supervisor's spawn, else none. */
+export function proofRunner(
+  runner: Runner | undefined,
+  ctx: { repoRoot: string; signal: AbortSignal; spawn?: SpawnContext['spawn'] },
+  clock?: Clock,
+): Runner | null {
   if (runner !== undefined) return runner;
   const spawn = ctx.spawn;
   if (spawn === undefined) return null;

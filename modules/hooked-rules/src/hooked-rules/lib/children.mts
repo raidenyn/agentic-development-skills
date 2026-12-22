@@ -18,7 +18,7 @@ import type {
   Word,
 } from './children.types.mts';
 import { maskCommand } from './mask.mts';
-import type { KnownChild } from './session.types.mts';
+import type { KnownChild } from '../plugins/superspec-state.types.mts';
 
 const SUBAGENT_TOOLS: Record<string, readonly string[]> = {
   'claude-code': ['Agent', 'Task'],

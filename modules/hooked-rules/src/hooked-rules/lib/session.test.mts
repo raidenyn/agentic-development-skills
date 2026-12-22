@@ -12,14 +12,16 @@ import { HANG_GUARD_MS } from '../../../../../tests/support/process.mts';
 
 import { holdLock, WAIT_MS } from './ledger.mts';
 import {
-  CHILD_CAP,
+  capStops,
   readSession,
-  recordSession,
+  readSlot,
   sessionDir,
   SESSION_FILE,
+  STOP_CAP,
   withSession,
   writeSession,
 } from './session.mts';
+import { CHILD_CAP, emptyGuardState, parseGuardState, recordGuardState, tidy } from '../plugins/superspec-state.mts';
 import h from '../handler.mts';
 
 const cleanups: any = [];
@@ -29,7 +31,13 @@ after(async () => {
 
 // A rule file: `---` frontmatter with a pointer, then a body.
 const RULE = (frontmatter: any, body = 'Rule body.\n') => `---\npointer: "see AGENTS.md"\n${frontmatter}\n---\n${body}`;
-const empty = (): any => ({ version: 1, changes: [], applied: false, stops: [] });
+const empty = (): any => ({ version: 1, stops: [], plugins: {} });
+const GUARDS = 'superspec-guards';
+const PART = { empty: emptyGuardState, parse: parseGuardState, record: recordGuardState };
+const withGuards = (slot: any = {}): any => ({
+  ...empty(),
+  plugins: { [GUARDS]: { changes: [], applied: false, ...slot } },
+});
 
 async function repo(files: Record<string, string> = {}) {
   const r = await fakeRepo({ files });
@@ -44,6 +52,7 @@ const sessionPath = (r: any) => join(sessionDirOf(r), SESSION_FILE);
 const ledgerPath = (r: any, agent = 'main') => join(stateDirOf(r, agent), 'ledger.json');
 const stored = (r: any) => JSON.parse(readFileSync(sessionPath(r), 'utf8'));
 const sessionOf = (r: any) => readSession(sessionDirOf(r));
+const guardOf = (r: any) => readSlot(PART, sessionOf(r).state, GUARDS).state;
 // The session lock is the ledger's lock primitive, taken in the session directory.
 const sessionLock = (r: any) => join(sessionDirOf(r), 'ledger.lock');
 
@@ -102,57 +111,57 @@ const read = (name: any) => ({
 const prompt = (text: any): any => ({ type: 'prompt', host: 'opencode', prompt: text });
 const compact = () => ({ type: 'compact', host: 'claude-code' });
 
-// ---- recordSession ------------------------------------------------------------------------------
+// ---- recordGuardState ------------------------------------------------------------------------------
 
 test('a successful openspec command records each --change name, quoted or not', () => {
-  const state = empty();
-  const first = recordSession(state, shellAfter('openspec status --change "add-x" --json'));
+  const state = emptyGuardState();
+  const first = recordGuardState(state, shellAfter('openspec status --change "add-x" --json'));
   assert.deepEqual(first.changes, ['add-x']);
   assert.equal(first.applied, false);
-  assert.deepEqual(state, empty(), 'recordSession does not mutate its argument');
+  assert.deepEqual(state, emptyGuardState(), 'recordGuardState does not mutate its argument');
 
-  const both = recordSession(
-    recordSession(first, shellAfter("openspec status --change=add-y --change 'add-z'")),
+  const both = recordGuardState(
+    recordGuardState(first, shellAfter("openspec status --change=add-y --change 'add-z'")),
     shellAfter('openspec list --change add-w'),
   );
   assert.deepEqual(both.changes, ['add-x', 'add-y', 'add-z', 'add-w']);
-  assert.equal(recordSession(state, shellAfter('echo --change add-q')), state, 'no word openspec, no record');
+  assert.equal(recordGuardState(state, shellAfter('echo --change add-q')), state, 'no word openspec, no record');
 });
 
 test('a failed call or a prompt records no change', () => {
-  const state = empty();
-  assert.equal(recordSession(state, shellAfter('openspec status --change add-x', false)), state);
-  assert.equal(recordSession(state, prompt('run openspec status --change add-x')), state);
+  const state = emptyGuardState();
+  assert.equal(recordGuardState(state, shellAfter('openspec status --change add-x', false)), state);
+  assert.equal(recordGuardState(state, prompt('run openspec status --change add-x')), state);
 });
 
 test('a name is at most 64 characters and ends before any further name character', () => {
-  const state = empty();
+  const state = emptyGuardState();
   const name = 'a'.repeat(64);
-  assert.deepEqual(recordSession(state, shellAfter(`openspec status --change ${name}`)).changes, [name]);
-  assert.equal(recordSession(state, shellAfter(`openspec status --change ${'a'.repeat(65)}`)), state);
-  assert.equal(recordSession(state, shellAfter(`openspec status --change ${name}-more`)), state);
+  assert.deepEqual(recordGuardState(state, shellAfter(`openspec status --change ${name}`)).changes, [name]);
+  assert.equal(recordGuardState(state, shellAfter(`openspec status --change ${'a'.repeat(65)}`)), state);
+  assert.equal(recordGuardState(state, shellAfter(`openspec status --change ${name}-more`)), state);
 });
 
 test('only the 20 newest changes are kept and a recorded name moves to the newest end', () => {
-  let state = empty();
-  for (let i = 0; i < 21; i += 1) state = recordSession(state, shellAfter(`openspec status --change n${i}`));
+  let state = emptyGuardState();
+  for (let i = 0; i < 21; i += 1) state = recordGuardState(state, shellAfter(`openspec status --change n${i}`));
   assert.deepEqual(
     state.changes,
     Array.from({ length: 20 }, (_, i) => `n${i + 1}`),
     'the oldest name is dropped',
   );
-  const moved = recordSession(state, shellAfter('openspec status --change n5'));
+  const moved = recordGuardState(state, shellAfter('openspec status --change n5'));
   assert.deepEqual(moved.changes.slice(0, 4), ['n1', 'n2', 'n3', 'n4']);
   assert.equal(moved.changes.length, 20);
   assert.equal(moved.changes.at(-1), 'n5', 'the repeat is the newest');
   assert.equal(moved.changes.includes('n0'), false);
-  assert.equal(recordSession(moved, shellAfter('openspec status --change n5')), moved, 'already newest');
+  assert.equal(recordGuardState(moved, shellAfter('openspec status --change n5')), moved, 'already newest');
 });
 
 test('an event that restores the original order writes nothing', () => {
-  const state = { ...empty(), changes: ['a', 'b'] };
-  assert.equal(recordSession(state, shellAfter('openspec status --change a --change b')), state);
-  assert.deepEqual(recordSession(state, shellAfter('openspec status --change b --change a')).changes, ['b', 'a']);
+  const state = { ...emptyGuardState(), changes: ['a', 'b'] };
+  assert.equal(recordGuardState(state, shellAfter('openspec status --change a --change b')), state);
+  assert.deepEqual(recordGuardState(state, shellAfter('openspec status --change b --change a')).changes, ['b', 'a']);
 });
 
 // ---- withSession --------------------------------------------------------------------------------
@@ -249,18 +258,21 @@ test('withSession writes the state fn returns and hands back its value', async (
   const r = await repo();
   const value = await withSession(sessionDirOf(r), (state, locked) => {
     assert.equal(locked, true);
-    return { state: { ...state, changes: ['add-x'] }, value: 'recorded' };
+    return { state: { ...state, plugins: { x: ['add-x'] } }, value: 'recorded' };
   });
   assert.equal(value, 'recorded');
-  assert.deepEqual(stored(r).changes, ['add-x']);
+  assert.deepEqual(stored(r).plugins, { x: ['add-x'] });
 });
 
 test('two concurrent withSession calls do not lose an update', async () => {
   const r = await repo();
   const add = (name: any) =>
-    withSession(sessionDirOf(r), (state) => ({ state: { ...state, changes: [...state.changes, name] }, value: name }));
+    withSession(sessionDirOf(r), (state) => ({
+      state: { ...state, plugins: { x: [...((state.plugins.x as string[]) ?? []), name] } },
+      value: name,
+    }));
   assert.deepEqual(await Promise.all([add('a'), add('b')]), ['a', 'b']);
-  assert.deepEqual(stored(r).changes, ['a', 'b']);
+  assert.deepEqual(stored(r).plugins, { x: ['a', 'b'] });
 });
 
 test('withSession repairs a broken file even when fn returns the same state', async () => {
@@ -304,25 +316,24 @@ test('withSession rejects when its lock is taken over after it is won', async ()
 test('a subagent apply call arms the whole session', async () => {
   const r = await repo();
   assert.equal(await call(h, r, skill('openspec-apply-change'), { agentId: 'sub' }), null);
-  assert.equal(stored(r).applied, true);
-  assert.equal(sessionOf(r).state.applied, true, 'the main context reads the same file');
+  assert.equal(guardOf(r).applied, true, 'the main context reads the same file');
   assert.equal(existsSync(ledgerPath(r, 'sub')), false, 'the unread event writes no ledger');
 });
 
 test('a namespaced apply call arms the session', async () => {
   const r = await repo();
   assert.equal(await call(h, r, skill('superspec:openspec-apply-change')), null);
-  assert.equal(stored(r).applied, true);
+  assert.equal(guardOf(r).applied, true);
 });
 
 test('a prompt arms the session and records no change', async () => {
   const r = await repo();
   assert.equal(await call(h, r, prompt('/openspec-apply-change add-x')), null);
-  assert.deepEqual(stored(r), { ...empty(), applied: true });
+  assert.deepEqual(stored(r), withGuards({ applied: true }));
 
   const namespaced = await repo();
   assert.equal(await call(h, namespaced, prompt('/superspec:openspec-apply-change')), null);
-  assert.equal(stored(namespaced).applied, true);
+  assert.equal(guardOf(namespaced).applied, true);
 });
 
 test('a SKILL.md read does not arm the session', async () => {
@@ -332,7 +343,7 @@ test('a SKILL.md read does not arm the session', async () => {
   writeFileSync(sessionPath(r), seeded);
   assert.equal(await call(h, r, read('openspec-apply-change')), null);
   assert.equal(readFileSync(sessionPath(r), 'utf8'), seeded, 'nothing is written');
-  assert.equal(stored(r).applied, false);
+  assert.equal(guardOf(r).applied, false);
 });
 
 // ---- recording through the handler --------------------------------------------------------------
@@ -340,7 +351,7 @@ test('a SKILL.md read does not arm the session', async () => {
 test('a successful status call records the change through the handler', async () => {
   const r = await repo();
   assert.equal(await call(h, r, shellAfter('openspec status --change "add-x" --json')), null);
-  assert.deepEqual(stored(r), { ...empty(), changes: ['add-x'] });
+  assert.deepEqual(stored(r), withGuards({ changes: ['add-x'] }));
 });
 
 test('a broken session file is rewritten as valid JSON holding the change', async () => {
@@ -348,7 +359,7 @@ test('a broken session file is rewritten as valid JSON holding the change', asyn
   mkdirSync(sessionDirOf(r), { recursive: true });
   writeFileSync(sessionPath(r), '{');
   assert.equal(await call(h, r, shellAfter('openspec status --change add-x')), null);
-  assert.deepEqual(stored(r), { ...empty(), changes: ['add-x'] });
+  assert.deepEqual(stored(r), withGuards({ changes: ['add-x'] }));
 });
 
 test('a broken session file is repaired by an event that records nothing', async () => {
@@ -359,66 +370,64 @@ test('a broken session file is repaired by an event that records nothing', async
   assert.deepEqual(stored(r), empty());
 });
 
-test('a session file with a malformed change set is corrupt and is repaired', async () => {
+test('a malformed change set empties that slot only, and the next change replaces it', async () => {
   const r = await repo();
   mkdirSync(sessionDirOf(r), { recursive: true });
   const malformed = [
-    { ...empty(), changes: ['add-x', 'add-x'] },
-    { ...empty(), changes: ['Add-X'] },
-    { ...empty(), changes: ['a'.repeat(65)] },
-    { ...empty(), changes: Array.from({ length: 21 }, (_, i) => `n${i}`) },
+    { changes: ['add-x', 'add-x'] },
+    { changes: ['Add-X'] },
+    { changes: ['a'.repeat(65)] },
+    { changes: Array.from({ length: 21 }, (_, i) => `n${i}`) },
   ];
-  for (const state of malformed) {
-    writeFileSync(sessionPath(r), JSON.stringify(state));
-    assert.equal(readSession(sessionDirOf(r)).corrupt, true, `${JSON.stringify(state.changes)} is corrupt`);
+  for (const slot of malformed) {
+    const file = { ...withGuards(slot), stops: [{ stop: 's', key: 'k', id: 'i' }] };
+    file.plugins.other = { kept: true };
+    writeFileSync(sessionPath(r), JSON.stringify(file));
+    assert.equal(sessionOf(r).corrupt, false, 'the file stays valid');
+    assert.deepEqual(guardOf(r), emptyGuardState(), `${JSON.stringify(slot.changes)} reads as empty`);
     assert.equal(await call(h, r, shellAfter('ls')), null);
-    assert.deepEqual(stored(r), empty(), 'the next event replaces it with valid state');
+    assert.deepEqual(stored(r), file, 'an event that records nothing repairs nothing');
+    assert.equal(await call(h, r, shellAfter('openspec status --change add-x')), null);
+    assert.deepEqual(stored(r), {
+      ...file,
+      plugins: { ...file.plugins, [GUARDS]: { changes: ['add-x'], applied: false } },
+    });
   }
 });
 
-// ---- run stop records ---------------------------------------------------------------------------
+// ---- stop records -------------------------------------------------------------------------------
 
-test('a version-1 file without runStops reads as no run stop records', async () => {
-  const r = await repo();
-  mkdirSync(sessionDirOf(r), { recursive: true });
-  writeFileSync(sessionPath(r), JSON.stringify({ version: 1, changes: [], applied: true, stops: [] }));
-  const { state, corrupt } = readSession(sessionDirOf(r));
-  assert.equal(corrupt, false);
-  assert.deepEqual(state.runStops ?? [], []);
-});
-
-test('a bad runStops value or entry is corrupt', async () => {
+test('a bad stops value or entry is corrupt and the file is replaced whole', async () => {
   const r = await repo();
   mkdirSync(sessionDirOf(r), { recursive: true });
   const malformed = [
-    { ...empty(), runStops: {} },
-    { ...empty(), runStops: [{ launchKey: '', phase: 'plan', id: 'x' }] },
-    { ...empty(), runStops: [{ launchKey: 'o/r#38 attempt 1', phase: 'done', id: 'x' }] },
+    { ...empty(), stops: {} },
+    { ...empty(), stops: [{ stop: '', key: 'k', id: 'x' }] },
+    { ...empty(), stops: [{ stop: 's', key: 7, id: 'x' }] },
+    { ...empty(), stops: [{ stop: 's', key: 'k' }] },
+    { version: 1, stops: [], plugins: [] },
   ];
   for (const state of malformed) {
     writeFileSync(sessionPath(r), JSON.stringify(state));
-    assert.equal(readSession(sessionDirOf(r)).corrupt, true, `${JSON.stringify(state.runStops)} is corrupt`);
+    assert.equal(sessionOf(r).corrupt, true, `${JSON.stringify(state)} is corrupt`);
   }
+  assert.equal(await call(h, r, shellAfter('ls')), null);
+  assert.deepEqual(stored(r), empty());
 });
 
-test('runStops round-trips through the session file', async () => {
+test('stop records and unknown slots round-trip through the session file', async () => {
   const r = await repo();
   mkdirSync(sessionDirOf(r), { recursive: true });
-  const runStops = [
-    { launchKey: 'o/r#38 attempt 1', phase: 'plan', id: 'a' },
-    { launchKey: 'o/r#38 attempt 1', phase: 'implement', id: 'b' },
-  ];
-  writeSession(sessionDirOf(r), { ...empty(), runStops });
-  const { state, corrupt } = readSession(sessionDirOf(r));
-  assert.equal(corrupt, false);
-  assert.deepEqual(state.runStops, runStops);
+  const file = { ...empty(), stops: [{ stop: 's', key: 'k\0plan', id: 'a' }], plugins: { gone: [1] } };
+  writeSession(sessionDirOf(r), file);
+  assert.deepEqual(sessionOf(r), { state: file, corrupt: false });
 });
 
-test('an empty runStops is not written', async () => {
-  const r = await repo();
-  mkdirSync(sessionDirOf(r), { recursive: true });
-  writeSession(sessionDirOf(r), { ...empty(), runStops: [] });
-  assert.equal(Object.hasOwn(stored(r), 'runStops'), false);
+test('the newest records of one stop are kept and another stop stays', () => {
+  const other = { stop: 'b', key: 'k', id: 'other' };
+  const many = Array.from({ length: STOP_CAP + 1 }, (_, i) => ({ stop: 'a', key: `k${i}`, id: `${i}` }));
+  const kept = capStops([other, ...many]);
+  assert.deepEqual(kept, [other, ...many.slice(1)]);
 });
 
 // ---- open child entries -------------------------------------------------------------------------
@@ -431,10 +440,9 @@ const child = (extra: any = {}) => ({
   startedAt: 1,
   ...extra,
 });
+const guardState = (extra: any) => ({ changes: [], applied: false, ...extra });
 
-test('valid children, known and ended round-trip through the session file', async () => {
-  const r = await repo();
-  mkdirSync(sessionDirOf(r), { recursive: true });
+test('valid children, known and ended parse as they are stored', () => {
   const lists = {
     children: [child({ background: true, id: 'a1', shell: false, continued: true, waiting: true })],
     known: [{ callId: 'c1', id: 'a1', role: 'writer' }, { role: 'review' }],
@@ -443,15 +451,10 @@ test('valid children, known and ended round-trip through the session file', asyn
       { id: 'a2', by: 'notice' },
     ],
   };
-  writeSession(sessionDirOf(r), { ...empty(), ...lists });
-  const { state, corrupt } = readSession(sessionDirOf(r));
-  assert.equal(corrupt, false);
-  assert.deepEqual({ children: state.children, known: state.known, ended: state.ended }, lists);
+  assert.deepEqual(parseGuardState(guardState(lists)), guardState(lists));
 });
 
-test('an invalid children, known or ended list is corrupt', async () => {
-  const r = await repo();
-  mkdirSync(sessionDirOf(r), { recursive: true });
+test('an invalid children, known or ended list is not parsed', () => {
   const many = (item: any) => Array.from({ length: CHILD_CAP + 1 }, () => item);
   const malformed = [
     { children: 'x' },
@@ -470,29 +473,22 @@ test('an invalid children, known or ended list is corrupt', async () => {
     { ended: many({ id: 'a', by: 'turn' }) },
   ];
   for (const extra of malformed) {
-    writeFileSync(sessionPath(r), JSON.stringify({ ...empty(), ...extra }));
-    assert.equal(readSession(sessionDirOf(r)).corrupt, true, `${JSON.stringify(extra).slice(0, 60)} is corrupt`);
+    assert.equal(parseGuardState(guardState(extra)), null, `${JSON.stringify(extra).slice(0, 60)} is refused`);
   }
 });
 
-test('lists at the cap are valid', async () => {
-  const r = await repo();
-  mkdirSync(sessionDirOf(r), { recursive: true });
+test('lists at the cap are valid', () => {
   const children = Array.from({ length: CHILD_CAP }, () => child());
-  writeFileSync(sessionPath(r), JSON.stringify({ ...empty(), children }));
-  assert.equal(readSession(sessionDirOf(r)).corrupt, false);
+  assert.notEqual(parseGuardState(guardState({ children })), null);
 });
 
-test('empty children, known and ended are not written', async () => {
-  const r = await repo();
-  mkdirSync(sessionDirOf(r), { recursive: true });
-  writeSession(sessionDirOf(r), { ...empty(), children: [], known: [], ended: [] });
-  for (const key of ['children', 'known', 'ended']) assert.equal(Object.hasOwn(stored(r), key), false, key);
+test('empty children, known and ended are dropped from a slot', () => {
+  assert.deepEqual(tidy(guardState({ children: [], known: [], ended: [] }) as any), guardState({}));
 });
 
 test('recording a change name keeps open child entries', () => {
-  const state: any = { ...empty(), children: [child()], known: [{ role: 'writer' }], ended: [{ id: 'a', by: 'turn' }] };
-  const next = recordSession(state, shellAfter('openspec status --change add-x'));
+  const state: any = guardState({ children: [child()], known: [{ role: 'writer' }], ended: [{ id: 'a', by: 'turn' }] });
+  const next = recordGuardState(state, shellAfter('openspec status --change add-x'));
   assert.deepEqual(next.changes, ['add-x']);
   assert.deepEqual(next.children, state.children);
   assert.deepEqual(next.known, state.known);
@@ -505,7 +501,7 @@ test('a compaction leaves the session file byte-identical', async () => {
   const before = readFileSync(sessionPath(r), 'utf8');
   await call(h, r, compact());
   assert.equal(readFileSync(sessionPath(r), 'utf8'), before);
-  assert.equal(stored(r).applied, true, 'the arming survives the compaction');
+  assert.equal(guardOf(r).applied, true, 'the arming survives the compaction');
 });
 
 test('an event that changes nothing writes no session file', async () => {
@@ -560,7 +556,7 @@ describe('lock windows', { concurrency: true }, () => {
       rmSync(held, { force: true });
     }
     assert.deepEqual(await call(h, r, skill('openspec-apply-change')), { context: 'Apply.' });
-    assert.equal(stored(r).applied, true);
+    assert.equal(guardOf(r).applied, true);
     const recorded = JSON.parse(readFileSync(ledgerPath(r), 'utf8'));
     assert.equal(recorded.entries['apply.md'].state, 'delivered', 'the retry recorded the delivery');
     assert.equal(await call(h, r, skill('openspec-apply-change')), null, 'the rule is not delivered again');

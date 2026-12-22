@@ -9,7 +9,7 @@ import { tempRepo } from '../../../../tests/support/temp.mts';
 import { holdLock, WAIT_MS } from '../../src/hooked-rules/lib/ledger.mts';
 import { sessionDir, SESSION_FILE, withSession } from '../../src/hooked-rules/lib/session.mts';
 
-const empty = (): any => ({ version: 1, changes: [], applied: false, stops: [] });
+const empty = (): any => ({ version: 1, stops: [], plugins: {} });
 const stateDirOf = (r: any, agent = 'main'): string => join(r.dir, '.state', agent);
 const sessionDirOf = (r: any): string => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
 const sessionPath = (r: any): string => join(sessionDirOf(r), SESSION_FILE);
@@ -51,7 +51,7 @@ test('withSession on a lost lock calls fn unlocked and rejects without writing',
     await assert.rejects(
       withSession(sessionDirOf(r), (state, locked) => {
         seen = locked;
-        return { state: { ...state, applied: true }, value: 'unlocked' };
+        return { state: { ...state, plugins: { x: 1 } }, value: 'unlocked' };
       }),
       (error) => {
         assert.ok(error instanceof Error);

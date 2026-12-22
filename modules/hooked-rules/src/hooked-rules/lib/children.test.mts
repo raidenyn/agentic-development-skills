@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
 import { classifyChild, isChildTool, shellChildRole, splitSegments } from './children.mts';
 import { maskCommand } from './mask.mts';
-import type { KnownChild } from './session.types.mts';
+import type { KnownChild } from '../plugins/superspec-state.types.mts';
 
 const roots: string[] = [];
 after(() => {

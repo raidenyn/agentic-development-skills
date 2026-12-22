@@ -27,8 +27,8 @@ import { EXEMPT, GATE_SOURCE } from '../../support/head-review-gate.mts';
 import { hasAnchor, shapeReports } from '../../support/regex-shape.mts';
 
 const lib = (file: any) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
-const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } =
-  await lib('deliver.mjs');
+const { decide, capped, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } = await lib('deliver.mjs');
+const { promptSkill } = await lib('prompt.mjs');
 const { maskCommand } = await lib('mask.mjs');
 const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE, LOCK_FILE } = await lib('ledger.mjs');
 const { loadRules, parseRule, ruleOptions, RULES_DIR } = await lib('rules.mjs');

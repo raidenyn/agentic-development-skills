@@ -1,6 +1,6 @@
 ## 1. The plug-in contract, inside the tool of today
 
-- [ ] 1.1 Teach `scripts/build.mts` the `plugin` key of `tool.json`: a positive integer, never together with `"handler": true`. Outcome: build tests prove that a valid key passes and that each wrong form fails naming the tool; the output of the present tools does not change.
+- [x] 1.1 Teach `scripts/build.mts` the `plugin` key of `tool.json`: a positive integer, never together with `"handler": true`. Outcome: build tests prove that a valid key passes and that each wrong form fails naming the tool; the output of the present tools does not change. (evidence: pnpm run check, 1224 pass at 170ae3b7)
 - [ ] 1.2 Add the contract types (design D3) and make the handler drive its two guards through them as in-process plug-ins: guards, stops, the `head-review` proof, session slots and `session.record`, in the order and with the locks of design D4, on the session file of design D5. Outcome: every existing handler, session, stop, child, foreground and gate test passes with changes only in imports, in how the handler is built, and where it reads the session file's shape; new tests with fake plug-ins prove the order, the undo, the three lock cases, a throwing guard, a broken slot, a kept slot, two owners of one name, and one release for two parts.
 
 ## 2. One module per owner

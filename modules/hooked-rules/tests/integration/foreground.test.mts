@@ -71,7 +71,7 @@ test("a background Agent in a linked worktree's conductor run is denied by the i
       `claude-code-${payload.session_id}`,
       'session.json',
     );
-    const children = JSON.parse(readFileSync(session, 'utf8')).children ?? [];
+    const children = JSON.parse(readFileSync(session, 'utf8')).plugins['superspec-guards']?.children ?? [];
     assert.deepEqual(
       children.map((entry: any) => entry.callId),
       [payload.tool_use_id],

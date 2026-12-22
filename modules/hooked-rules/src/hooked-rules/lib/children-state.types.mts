@@ -1,14 +1,12 @@
 // The writable-child guard's seams (design D4–D6c, D8). Type-only: never emitted.
-import type { HandlerContext, WorkerContext } from '../../../../hook-runtime/api/lib/handler.types.mts';
-import type { UseSession } from './session.types.mts';
+import type { GuardState } from '../plugins/superspec-state.types.mts';
+import type { PluginContext } from './plugin.types.mts';
 
-/** The handler context the guard reads: the handler's own, with its state directory. */
-export type GuardCtx = HandlerContext & Partial<Pick<WorkerContext, 'lock'>> & { stateDir: string };
+/** The plug-in context the guard reads, with its session slot. */
+export type GuardCtx = PluginContext<GuardState>;
 
-/** The session lock the guard takes, the handler's injectable `useSession`. */
-export interface GuardEnv {
-  useSession: UseSession;
-}
+/** A slot update: null writes nothing; returning the state it was given writes nothing either. */
+export type SlotOperation<T> = (state: GuardState, owned: boolean) => { state: GuardState; value: T } | null;
 
 /** The clock entries are stamped and aged with; injectable so a test can fix it. */
 export type Clock = () => number;

@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkoutRoot, readLayout, StopError } from './stops.mts';
+import { checkoutRoot, readLayout, StopError } from './git-layout.mts';
 import type { Handoff, MarkFile, MarkId, MarkRead, RunMark, RunOwner } from './run-mark.types.mts';
 
 export const RUN_MARK = ['agent-harness', 'conductor-run.json'];
@@ -227,4 +227,15 @@ export function writeRunOwner(gitDir: string, owner: RunOwner): void {
     } catch {}
     throw error;
   }
+}
+
+/**
+ * Whether the run mark is owned by another host or session: the owner record matches this mark and
+ * names someone else. A missing, unreadable, invalid or stale record matches no mark and is no owner,
+ * so the run is checked as the caller's own. It never throws.
+ */
+export function ownedElsewhere(read: MarkRead, ctx: { host: string; sessionId?: string }): boolean {
+  const owner = readRunOwner(read.gitDir);
+  if (owner === null || !ownerMatches(owner, read)) return false;
+  return owner.host !== ctx.host || owner.sessionId !== ctx.sessionId;
 }

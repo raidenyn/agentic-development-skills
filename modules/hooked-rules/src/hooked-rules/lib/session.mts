@@ -1,43 +1,23 @@
-// The session-wide state (spec "Session state", "Session change set", "Arming by the apply skill"):
-// one `session.json` in the Git-common session directory, so every agent context of a session, in
-// every worktree of the repository, and the main context's turn end share it. It holds the change
-// names of successful `openspec` calls and the apply flag, recorded at moments, and the stop and run
-// stop records the turn end writes. It takes the ledger's lock primitive in the same directory, so a
-// write is guarded and serialized the same way a ledger write is; a broken file reads as empty and is
-// replaced. The delivery ledgers stay checkout-local, in the runtime's per-checkout state directory.
+// The session file (design D5): one `session.json` in the Git-common session directory, so every agent
+// context of a session, in every worktree of the repository, and the main context's turn end share it.
+// It holds the turn end's stop records and one slot per plug-in. It takes the ledger's lock primitive
+// in the same directory, so a write is guarded and serialized the same way a ledger write is; a broken
+// file reads as empty and is replaced. The delivery ledgers stay checkout-local.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { promptSkill } from './deliver.mts';
 import { holdLock } from './ledger.mts';
 import { writeJsonAtomic } from '../../../../hook-runtime/api/lib/state.mts';
-import { commonGitDir } from './stops.mts';
-import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
+import { commonGitDir } from './git-layout.mts';
 import type { HoldLockOptions } from './ledger.types.mts';
-import type {
-  ChildEntry,
-  EndedChild,
-  KnownChild,
-  RunStopRecord,
-  SessionKey,
-  SessionOperation,
-  SessionState,
-  StopRecord,
-} from './session.types.mts';
+import type { SessionPart, SessionSlot } from './plugin.types.mts';
+import type { SessionFile, SessionKey, SessionOperation, StopRecord, UseSession } from './session.types.mts';
 
 export const SESSION_FILE = 'session.json';
-const CHANGE_CAP = 20; // the newest change names kept
-export const CHILD_CAP = 32; // each of `children`, `known` and `ended`
-const APPLY = 'openspec-apply-change';
-// A change name: `[a-z0-9][a-z0-9-]{0,63}`. The `--change` argument carries one in either spelling
-// and with or without a quote, and a name ends before any further name character, so a longer name
-// never matches a prefix of itself.
-const NAME = '[a-z0-9][a-z0-9-]{0,63}';
-const NAME_FULL = new RegExp(`^${NAME}$`);
-const CHANGE_ARG = new RegExp(`--change(?:=|\\s+)["']?(${NAME})(?![a-z0-9-])`, 'g');
-const OPENSPEC = /\bopenspec\b/;
+export const STOP_CAP = 40; // records kept per stop
 
-const empty = (): SessionState => ({ version: 1, changes: [], applied: false, stops: [] });
+const empty = (): SessionFile => ({ version: 1, stops: [], plugins: {} });
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
 
 // How the shared state names a session, identical to the runtime's `sessions/<host>-<session>`:
 // every character outside the safe set becomes `_`, and an empty or all-dot name gains a leading `_`.
@@ -58,72 +38,16 @@ export function sessionDir({ repoRoot, host, sessionId }: SessionKey): string {
   return join(common, 'agent-harness', 'hooked-rules', 'sessions', `${clean(host)}-${clean(sessionId)}`);
 }
 
-// The change names of a successful shell `openspec` call in the command line, in order. Only a call
-// that succeeded records: a failed one tells nothing about the change it named.
-function changeNames(event: EventPayload): string[] {
-  if (event.type !== 'tool.after' || event.ok !== true) return [];
-  if (event.tool?.kind !== 'shell' || typeof event.command !== 'string') return [];
-  if (!OPENSPEC.test(event.command)) return [];
-  return [...event.command.matchAll(CHANGE_ARG)].map((match) => match[1] as string);
-}
-
-// `superspec:openspec-apply-change` arms too, so only the part after the last `:` is compared.
-const isApply = (skill: string | null) => skill !== null && skill.slice(skill.lastIndexOf(':') + 1) === APPLY;
-
-// The apply flag is set by a Skill call, never by a read of the SKILL.md, nor by a failed call.
-function arms(event: EventPayload): boolean {
-  if (event.type === 'prompt') return isApply(promptSkill(event.prompt ?? ''));
-  if (event.type !== 'tool.after' || event.ok !== true || event.skillVia !== 'call') return false;
-  return isApply(event.skill ?? null);
-}
-
-// The 20 newest names, with a recorded name moved to the newest end. The rebuilt list is compared to
-// the original as a whole, so an event that restores the same order (for example `--change a
-// --change b` on `['a', 'b']`) writes nothing.
-function withChanges(state: SessionState, names: string[]): SessionState {
-  if (names.length === 0) return state;
-  let changes = [...state.changes];
-  for (const name of names) changes = [...changes.filter((change) => change !== name), name];
-  const kept = changes.length > CHANGE_CAP ? changes.slice(changes.length - CHANGE_CAP) : changes;
-  const same = kept.length === state.changes.length && kept.every((change, i) => change === state.changes[i]);
-  return same ? state : { ...state, changes: kept };
-}
-
-/**
- * The session after one event: the change names of a successful shell `openspec` call, and the apply
- * flag of an apply skill call or a `/openspec-apply-change` prompt (a namespaced name arms too). It is
- * pure, and returns the same object when the event records nothing. Stop records are left alone.
- */
-export function recordSession(state: SessionState, event: EventPayload): SessionState {
-  const next = withChanges(state, changeNames(event));
-  if (!next.applied && arms(event)) return { ...next, applied: true };
-  return next;
-}
-
 // A stop record, or null when the stored value is not one. A file holding an unreadable record is
 // corrupt rather than partly trusted, since the turn end writes the records as one list.
 function readStop(value: unknown): StopRecord | null {
   if (!isObject(value)) return null;
-  if (typeof value.change !== 'string' || value.change === '') return null;
-  if (typeof value.iteration !== 'number' || !Number.isInteger(value.iteration) || value.iteration < 0) return null;
-  if (value.verify !== 'none' && value.verify !== 'pass') return null;
-  if (typeof value.id !== 'string' || value.id === '') return null;
-  return { change: value.change, iteration: value.iteration, verify: value.verify, id: value.id };
+  const { stop, key, id } = value;
+  return isText(stop) && isText(key) && isText(id) ? { stop, key, id } : null;
 }
 
-// A run stop record, or null when the stored value is not one. Like `readStop`, a bad entry makes
-// the whole file corrupt, since the turn end writes the records as one list.
-function readRunStop(value: unknown): RunStopRecord | null {
-  if (!isObject(value)) return null;
-  if (typeof value.launchKey !== 'string' || value.launchKey === '') return null;
-  if (value.phase !== 'plan' && value.phase !== 'implement') return null;
-  if (typeof value.id !== 'string' || value.id === '') return null;
-  return { launchKey: value.launchKey, phase: value.phase, id: value.id };
-}
-
-// The stop records of a session value, or null when an entry is not one. Kept beside `readRunStops`
-// so `parseSession` stays inside the lint complexity limit.
-function readStops(value: unknown[]): StopRecord[] | null {
+function readStops(value: unknown): StopRecord[] | null {
+  if (!Array.isArray(value)) return null;
   const stops: StopRecord[] = [];
   for (const item of value) {
     const record = readStop(item);
@@ -133,83 +57,8 @@ function readStops(value: unknown[]): StopRecord[] | null {
   return stops;
 }
 
-// The run stop records of a session value: undefined when the key is absent (an older file has
-// none), null when the key is not a list of valid records. A non-array value is as corrupt as a bad
-// entry, exactly as for `stops`.
-function readRunStops(value: unknown): RunStopRecord[] | null | undefined {
-  if (!isObject(value) || !Object.hasOwn(value, 'runStops')) return undefined;
-  if (!Array.isArray(value.runStops)) return null;
-  const runStops: RunStopRecord[] = [];
-  for (const item of value.runStops) {
-    const record = readRunStop(item);
-    if (record === null) return null;
-    runStops.push(record);
-  }
-  return runStops;
-}
-
-const isRole = (v: unknown): v is 'writer' | 'review' => v === 'writer' || v === 'review';
-const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
-const optionalOf = (v: unknown, type: 'string' | 'boolean') => v === undefined || typeof v === type;
-
-// An open child entry, or null when the stored value is not one.
-function readChild(value: unknown): ChildEntry | null {
-  if (!isObject(value)) return null;
-  const { callId, role, tool, starter, startedAt, id } = value;
-  if (!isText(callId) || !isRole(role) || !isText(tool) || !isText(starter)) return null;
-  if (typeof startedAt !== 'number' || !Number.isFinite(startedAt) || !optionalOf(id, 'string')) return null;
-  for (const flag of ['background', 'shell', 'continued', 'waiting'])
-    if (!optionalOf(value[flag], 'boolean')) return null;
-  return value as unknown as ChildEntry;
-}
-
-// A known child: a role, with an optional call id and id.
-function readKnown(value: unknown): KnownChild | null {
-  if (!isObject(value) || !isRole(value.role)) return null;
-  if (!optionalOf(value.callId, 'string') || !optionalOf(value.id, 'string')) return null;
-  return value as unknown as KnownChild;
-}
-
-// An ended child: a non-empty id and how its end was seen.
-function readEnded(value: unknown): EndedChild | null {
-  if (!isObject(value) || !isText(value.id)) return null;
-  return value.by === 'turn' || value.by === 'notice' ? (value as unknown as EndedChild) : null;
-}
-
-// One optional child list of a session value, like `readRunStops`: undefined when the key is absent,
-// null when it is not a list of at most CHILD_CAP valid items.
-function readList<T>(value: unknown, key: string, read: (item: unknown) => T | null): T[] | null | undefined {
-  if (!isObject(value) || !Object.hasOwn(value, key)) return undefined;
-  const list = value[key];
-  if (!Array.isArray(list) || list.length > CHILD_CAP) return null;
-  const items: T[] = [];
-  for (const item of list) {
-    const parsed = read(item);
-    if (parsed === null) return null;
-    items.push(parsed);
-  }
-  return items;
-}
-
-// The three child lists of a session value, as the keys to add to the state, or null when one is
-// invalid. An absent list adds no key.
-function readChildLists(value: unknown): Pick<SessionState, 'children' | 'known' | 'ended'> | null {
-  const children = readList(value, 'children', readChild);
-  const known = readList(value, 'known', readKnown);
-  const ended = readList(value, 'ended', readEnded);
-  if (children === null || known === null || ended === null) return null;
-  return {
-    ...(children === undefined ? {} : { children }),
-    ...(known === undefined ? {} : { known }),
-    ...(ended === undefined ? {} : { ended }),
-  };
-}
-
-// The session text, or null when it is not this version's JSON with this version's shape. The change
-// set is held to the invariants a write produces — valid names, no duplicates, at most 20 — so a file
-// hand-edited or written by another version takes the corrupt-file repair path rather than being
-// trusted with a set the turn end would then reason wrongly about.
-function parseSession(text: string): SessionState | null {
+// The session text, or null when it is not this version's JSON with this version's shape.
+function parseSession(text: string): SessionFile | null {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -217,29 +66,66 @@ function parseSession(text: string): SessionState | null {
     return null;
   }
   if (!isObject(value) || value.version !== 1) return null;
-  const changes = value.changes;
-  if (!Array.isArray(changes) || changes.length > CHANGE_CAP) return null;
-  const seen = new Set<string>();
-  for (const change of changes) {
-    if (typeof change !== 'string' || !NAME_FULL.test(change) || seen.has(change)) return null;
-    seen.add(change);
-  }
-  if (typeof value.applied !== 'boolean' || !Array.isArray(value.stops)) return null;
   const stops = readStops(value.stops);
-  if (stops === null) return null;
-  const runStops = readRunStops(value);
-  if (runStops === null) return null;
-  const lists = readChildLists(value);
-  if (lists === null) return null;
-  const state: SessionState = { version: 1, changes, applied: value.applied, stops, ...lists };
-  return runStops === undefined ? state : { ...state, runStops };
+  if (stops === null || !isObject(value.plugins)) return null;
+  return { version: 1, stops, plugins: value.plugins };
+}
+
+/** The newest `STOP_CAP` records of each stop, in their order. */
+export function capStops(stops: StopRecord[]): StopRecord[] {
+  const kept = new Map<string, number>();
+  const newest = [...stops].reverse().filter((record) => {
+    const count = (kept.get(record.stop) ?? 0) + 1;
+    kept.set(record.stop, count);
+    return count <= STOP_CAP;
+  });
+  return newest.reverse();
+}
+
+/** The slot of one plug-in in a session file; `broken` when the plug-in cannot parse what is stored. */
+export function readSlot<S>(part: SessionPart<S>, file: SessionFile, tool: string): { state: S; broken: boolean } {
+  if (!Object.hasOwn(file.plugins, tool)) return { state: part.empty(), broken: false };
+  const state = part.parse(file.plugins[tool]);
+  return state === null ? { state: part.empty(), broken: true } : { state, broken: false };
+}
+
+export const withSlot = (file: SessionFile, tool: string, state: unknown): SessionFile => ({
+  ...file,
+  plugins: { ...file.plugins, [tool]: state },
+});
+
+/** The slot a `PluginContext` carries; `dir` is read only when the slot is used. */
+export function slotOf<S>(options: {
+  dir: () => string;
+  part: SessionPart<S>;
+  tool: string;
+  useSession: UseSession;
+  lock?: HoldLockOptions;
+  live: () => boolean;
+}): SessionSlot<S> {
+  const { dir, part, tool, useSession } = options;
+  return {
+    read: () => readSlot(part, readSession(dir()).state, tool).state,
+    update: (fn, updateOptions) =>
+      useSession(
+        dir(),
+        (file, owned) => {
+          const { state } = readSlot(part, file, tool);
+          const result = fn(state, owned);
+          if (result === null) return null;
+          const next = result.state === state ? file : withSlot(file, tool, result.state);
+          return { state: next, value: result.value };
+        },
+        { ...options.lock, live: updateOptions?.live ?? options.live },
+      ),
+  };
 }
 
 /**
  * The session at its directory. A missing file is empty and not corrupt; a broken file is empty and
  * corrupt, so the caller repairs it under the lock even when the event records nothing.
  */
-export function readSession(dir: string): { state: SessionState; corrupt: boolean } {
+export function readSession(dir: string): { state: SessionFile; corrupt: boolean } {
   let text: string;
   try {
     text = readFileSync(join(dir, SESSION_FILE), 'utf8');
@@ -251,17 +137,9 @@ export function readSession(dir: string): { state: SessionState; corrupt: boolea
   return state === null ? { state: empty(), corrupt: true } : { state, corrupt: false };
 }
 
-/**
- * Write the session atomically. Only a caller that owns the session lock may call it. The `runStops`,
- * `children`, `known` and `ended` keys are omitted when their list is empty, so a state that never met a run keeps the older file shape.
- */
-export function writeSession(dir: string, state: SessionState): void {
-  const value: SessionState = { ...state };
-  if (value.runStops?.length === 0) delete value.runStops;
-  if (value.children?.length === 0) delete value.children;
-  if (value.known?.length === 0) delete value.known;
-  if (value.ended?.length === 0) delete value.ended;
-  writeJsonAtomic(join(dir, SESSION_FILE), value);
+/** Write the session atomically. Only a caller that owns the session lock may call it. */
+export function writeSession(dir: string, state: SessionFile): void {
+  writeJsonAtomic(join(dir, SESSION_FILE), state);
 }
 
 /** The session lock's failure text, shared by the handler so every path reports it identically. */

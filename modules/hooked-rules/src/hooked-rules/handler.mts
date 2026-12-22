@@ -6,24 +6,29 @@
 // under a cutoff 1.5 s before its deadline, and declares a 20 s `tool.before` budget.
 import {
   blockText,
-  CONDUCTOR_LINE,
   decide,
+  headReviewSegments,
   requiredRules,
   requiresDenial,
-  stopText,
   PROOF_RESERVE_MS,
 } from './lib/deliver.mts';
-import { shellChildRole } from './lib/children.mts';
-import { applyFinished, childAfter, childBefore, childClose, childUndo } from './lib/children-state.mts';
-import { foregroundDeny } from './lib/foreground.mts';
-import { HEAD_REVIEW } from './lib/head-review.mts';
-import { proofRunner, resolveHeadReview } from './lib/head-review-proof.mts';
+import { BUILTIN } from './lib/builtin.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
-import { ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from './lib/run-mark.mts';
+import { guardAfter, guardBefore, guardClose, guardUndo } from './lib/plugin-calls.mts';
+import { offers } from './lib/plugin-set.mts';
 import { loadRules, ruleOptions, ruleText, shippedNames } from './lib/rules.mts';
-import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writeSession } from './lib/session.mts';
-import { changeRoots, finalizePending } from './lib/stops.mts';
-import { CONDUCTOR_PHASE_OPEN, stopsConfig } from './lib/stops-config.mts';
+import {
+  capStops,
+  readSession,
+  readSlot,
+  SESSION_LOST,
+  sessionDir,
+  slotOf,
+  withSession,
+  withSlot,
+  writeSession,
+} from './lib/session.mts';
+import { stopsConfig } from './lib/stops-config.mts';
 import type { Decision, DecisionResult, Ledger } from './lib/deliver.types.mts';
 import type {
   EventPayload,
@@ -33,12 +38,13 @@ import type {
   WorkerContext,
 } from '../../../hook-runtime/api/lib/handler.types.mts';
 import type { Clock } from './lib/clock.types.mts';
-import type { Runner } from './lib/head-review.types.mts';
 import type { LedgerOperation, LedgerOptions } from './lib/ledger.types.mts';
-import type { MarkRead, RunOwner } from './lib/run-mark.types.mts';
+import type { GuardCall } from './lib/plugin-calls.mts';
+import type { PluginSet } from './lib/plugin-set.types.mts';
+import type { GatedSegment, PluginContext, SessionPart } from './lib/plugin.types.mts';
 import type { Rule, RuleIssue, RuleLoad, RuleOptions } from './lib/rules.types.mts';
-import type { SessionOperation, SessionState, StopRecord, UseSession } from './lib/session.types.mts';
-import type { ConductorInput, Env, LoadRules, StopBlock, StopPart } from './handler.types.mts';
+import type { SessionFile, SessionOperation, StopRecord, UseSession } from './lib/session.types.mts';
+import type { Env, LoadRules, StopBlock } from './handler.types.mts';
 
 type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'lock' | 'spawn'>> & { stateDir: string };
 
@@ -48,10 +54,7 @@ const LOST = 'the ledger lock could not be won in time';
 const CONFIG = '.agents/harness.json';
 // The tool's own folder, whose `rules/` holds its shipped rules in `dist/` and in the installed copy.
 const TOOL_DIR = import.meta.dirname;
-// The finalize predicate's name, the newest record kept in each stop list, and the release's own
-// window from the moment it is called.
-const FINALIZE_PENDING = 'superspec-finalize-pending';
-const STOP_CAP = 40;
+// The release's own window from the moment it is called.
 const RELEASE_MS = 1000;
 
 const issueKey = (issue: RuleIssue) => `${issue.path}: ${issue.message}`;
@@ -65,11 +68,6 @@ const isRoot = (ctx: Ctx) => (ctx.agentId ?? 'main') === 'main';
 // worktrees; it is read from the filesystem, so the handler never runs git.
 const sessionOf = (ctx: Ctx) => sessionDir({ repoRoot: ctx.repoRoot, host: ctx.host, sessionId: ctx.sessionId });
 
-// A stop record's phase: the change name, the newest apply iteration and the verify state. The NUL
-// separates the fields, so no name and number pair can spell another pair.
-const phaseKey = (change: string, iteration: number, verify: StopRecord['verify']): string =>
-  `${change}\0${iteration}\0${verify}`;
-
 // A stop record id that is unique within and across dispatches; the release removes by exactly this.
 let stopCounter = 0;
 const newStopId = (): string =>
@@ -77,42 +75,42 @@ const newStopId = (): string =>
 
 const errText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/**
- * Resolve each distinct proof name once, in parallel, racing every call against one timer at the
- * deadline's proof reserve (design D3). A proof still pending at the cutoff becomes
- * `<name>: proof timed out`, and a rejected or synchronously throwing call becomes `<name>: <error>`.
- * Both handlers are attached before the race, so a proof that settles after the cutoff can never
- * reject unhandled; the timer is cleared once every race has settled.
- */
-async function resolveProofs(names: string[], ctx: Ctx, clock: Clock): Promise<Map<string, string | null>> {
-  if (names.length === 0) return new Map();
-  let timer: unknown;
-  const cutoff = new Promise<null>((resolve) => {
-    timer = clock.setTimer(() => resolve(null), Math.max(0, ctx.deadline - PROOF_RESERVE_MS - clock.now()));
-  });
-  try {
-    const entries = await Promise.all(
-      names.map(async (name) => {
-        // `Promise.resolve().then` catches a proof that throws synchronously; the rejection handler
-        // below makes a late rejection a value instead of an unhandled rejection.
-        const proof = Promise.resolve()
-          .then(() => ctx.proof(name))
-          .then(
-            (value) => value ?? null,
-            (error) => `${name}: ${errText(error)}`,
-          );
-        const value = await Promise.race([proof, cutoff.then(() => `${name}: proof timed out`)]);
-        return [name, value] as const;
-      }),
+// One proof raced against the shared cutoff: a proof still pending becomes its `timedOut` text, and a
+// rejected or synchronously throwing call becomes `<name>: <error>`. Both handlers are attached before
+// the race, so a proof that settles after the cutoff can never reject unhandled.
+async function raced(
+  name: string,
+  run: () => Promise<string | null | undefined>,
+  cutoff: Promise<null>,
+  timedOut: string,
+): Promise<readonly [string, string | null]> {
+  const proof = Promise.resolve()
+    .then(run)
+    .then(
+      (value) => value ?? null,
+      (error) => `${name}: ${errText(error)}`,
     );
-    return new Map(entries);
-  } finally {
-    clock.clearTimer(timer);
-  }
+  return [name, await Promise.race([proof, cutoff.then(() => timedOut)])] as const;
 }
 
-// Every proof the applying rules name: the runtime ones through `resolveProofs`, and the reserved
-// `head-review` by the built-in check in parallel, so `ctx.proof('head-review')` is never called.
+// The segments every applying rule that requires `name` gates, as a plug-in's proof receives them.
+function gatedSegments(rules: Rule[], name: string, command: string): GatedSegment[] {
+  return rules
+    .filter((rule) => rule.requires.includes(name))
+    .flatMap((rule) =>
+      headReviewSegments(rule, command).map(({ masked, original }) => ({
+        gates: rule.gates.map((pattern) => pattern.regex),
+        masked,
+        original,
+      })),
+    );
+}
+
+/**
+ * Resolve each distinct proof name once, in parallel, racing every call against one timer at the
+ * deadline's proof reserve (design D4): a plug-in's proof when one offers the name, else the runtime's.
+ * The timer is cleared once every race has settled.
+ */
 async function resolveAll(
   env: Env,
   applied: Rule[],
@@ -120,17 +118,32 @@ async function resolveAll(
   command: string,
   ctx: Ctx,
 ): Promise<Map<string, string | null>> {
-  const builtIn = names.includes(HEAD_REVIEW);
-  const [proofs, headReview] = await Promise.all([
-    resolveProofs(
-      names.filter((name) => name !== HEAD_REVIEW),
-      ctx,
-      clockOf(env),
-    ),
-    builtIn ? resolveHeadReview(applied, command, ctx, proofRunner(env.runner, ctx, env.clock), clockOf(env)) : null,
-  ]);
-  if (builtIn) proofs.set(HEAD_REVIEW, headReview);
-  return proofs;
+  if (names.length === 0) return new Map();
+  const clock = clockOf(env);
+  const at = ctx.deadline - PROOF_RESERVE_MS;
+  let timer: unknown;
+  const cutoff = new Promise<null>((resolve) => {
+    timer = clock.setTimer(() => resolve(null), Math.max(0, at - clock.now()));
+  });
+  try {
+    const { proofs } = offers(env.plugins);
+    const entries = await Promise.all(
+      names.map((name) => {
+        const offered = proofs.get(name);
+        if (offered === undefined) return raced(name, () => ctx.proof(name), cutoff, `${name}: proof timed out`);
+        const pctx = contextFor(env, ctx, offered.tool, {});
+        return raced(
+          name,
+          () => offered.proof.check(pctx, gatedSegments(applied, name, command), at),
+          cutoff,
+          offered.proof.timedOut ?? `${name}: proof timed out`,
+        );
+      }),
+    );
+    return new Map(entries);
+  } finally {
+    clock.clearTimer(timer);
+  }
 }
 
 // A folder that cannot be read at all is not an invalid rule among valid siblings: it rejects, so the
@@ -150,6 +163,69 @@ function reportText(errors: RuleIssue[]): string {
   const fix = errors.length === 1 ? 'it' : 'them';
   const lines = errors.map((issue) => `- ${issueKey(issue)}`).join('\n');
   return `hooked-rules: ${what} found; fix ${fix} so the rules deliver again:\n\n${lines}\n\n${MANUAL}`;
+}
+
+// The context one plug-in's hooks, stops and proofs get.
+function contextFor(
+  env: Env,
+  ctx: Ctx,
+  tool: string,
+  view: { options?: RuleOptions; part?: SessionPart<unknown> },
+): PluginContext<any> {
+  const stopOn = (name: string) => (view.options?.stops ?? []).includes(name);
+  const part = view.part ?? { empty: () => ({}), parse: (value: unknown) => value };
+  const live = () => !expired(env, ctx);
+  return {
+    repoRoot: ctx.repoRoot,
+    host: ctx.host,
+    sessionId: ctx.sessionId,
+    agentId: ctx.agentId ?? 'main',
+    deadline: ctx.deadline,
+    receivedAt: ctx.receivedAt,
+    signal: ctx.signal,
+    spawn: ctx.spawn,
+    clock: clockOf(env),
+    live,
+    stopOn,
+    stopListed: (name) =>
+      stopOn(name) && loadChecked(env.load, ctx, view.options!).rules.some((rule) => rule.stops.includes(name)),
+    session: slotOf({
+      dir: () => sessionOf(ctx),
+      part,
+      tool,
+      useSession: env.useSession,
+      lock: { lock: ctx.lock, clock: env.clock },
+      live,
+    }),
+  };
+}
+
+// The guards of the loaded plug-ins, in tool order, each with its context.
+function guardCalls(env: Env, ctx: Ctx, options: RuleOptions): GuardCall[] {
+  return env.plugins.plugins.flatMap(({ tool, plugin }) => {
+    if (plugin?.guard === undefined) return [];
+    return [{ tool, guard: plugin.guard, ctx: contextFor(env, ctx, tool, { options, part: plugin.session }) }];
+  });
+}
+
+// The plug-ins' `record`s applied to a session: the file to write, and whether a change calls for one.
+// A broken slot is replaced by a write that some change causes, never on its own.
+function recordAll(
+  plugins: PluginSet,
+  file: SessionFile,
+  event: EventPayload,
+): { next: SessionFile; changed: boolean } {
+  let next = file;
+  let changed = false;
+  for (const { tool, plugin } of plugins.plugins) {
+    const part = plugin?.session;
+    if (part?.record === undefined) continue;
+    const { state, broken } = readSlot(part, file, tool);
+    const recorded = part.record(state, event);
+    if (recorded !== state) changed = true;
+    if (recorded !== state || broken) next = withSlot(next, tool, recorded);
+  }
+  return { next, changed };
 }
 
 const resultOf = (value: DecisionResult): HandlerResult | null => {
@@ -193,9 +269,9 @@ async function deliver(
   const ledgerPeek = readLedgerState(stateDir);
   const sessionPeek = readSession(session);
   const decision = check(ledgerPeek.ledger);
-  const recorded = recordSession(sessionPeek.state, event);
+  const recorded = recordAll(env.plugins, sessionPeek.state, event);
   const ledgerChanges = ledgerPeek.corrupt || decision.ledger !== ledgerPeek.ledger;
-  const sessionChanges = sessionPeek.corrupt || recorded !== sessionPeek.state;
+  const sessionChanges = sessionPeek.corrupt || recorded.changed;
   if (!sessionChanges && !ledgerChanges) return resultOf(decision.result);
   if (expired(env, ctx)) return null;
   // The session holds the facts that cannot be recovered, and a ledger write lost after it only
@@ -258,13 +334,13 @@ async function writeSessionThenLedger(
     // Recomputed under the lock: the unlocked result only decided that a lock was needed, so two
     // parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
     const current = readSession(session);
-    const next = recordSession(current.state, event);
+    const { next, changed } = recordAll(env.plugins, current.state, event);
     // Ownership and then liveness are the last reads before the write: a lock another dispatch took
     // over rejects here, and an event that expired during the lock or the recomputation writes
     // nothing. Liveness is last so a slow ownership read cannot let an expired event write.
     if (!held.owned()) throw new Error(SESSION_LOST);
     if (expired(env, ctx)) return null;
-    if (current.corrupt || next !== current.state) writeSession(session, next);
+    if (current.corrupt || changed) writeSession(session, next);
     return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
   } finally {
     await held.release();
@@ -306,62 +382,10 @@ async function gatedCommand(
   }
 }
 
-// The newest stop or run stop records kept, as `STOP_CAP` bounds both lists.
-const keepNewest = <T,>(records: T[]): T[] =>
-  records.length > STOP_CAP ? records.slice(records.length - STOP_CAP) : records;
-
-// A run stop record's phase: the launch key and phase, NUL-separated so no pair can spell another.
-const runKey = (launchKey: string, phase: string): string => `${launchKey}\0${phase}`;
-
-// Whether the run is owned elsewhere: the owner record matches this mark and names another host or
-// session. The record is read only for an open phase, and a missing, unreadable, invalid or stale
-// record is no owner, so the predicate holds as before. It never throws.
-function ownedElsewhere(read: MarkRead, ctx: Ctx): boolean {
-  if (read.mark.handoff !== null) return false;
-  const owner = readRunOwner(read.gitDir);
-  if (owner === null || !ownerMatches(owner, read)) return false;
-  return owner.host !== ctx.host || owner.sessionId !== ctx.sessionId;
-}
-
-// The conductor predicate's part: the open run phase when its key has no run stop record, and the
-// record the same write adds. The mark is the arming, so the session's apply flag is not consulted.
-function conductorPart(state: SessionState, conductor: ConductorInput): StopPart | null {
-  const { mark, rules } = conductor;
-  if (mark === null || mark.handoff !== null) return null;
-  const key = runKey(mark.launchKey, mark.phase);
-  const recorded = new Set((state.runStops ?? []).map((record) => runKey(record.launchKey, record.phase)));
-  if (recorded.has(key)) return null;
-  const id = newStopId();
-  const record = { launchKey: mark.launchKey, phase: mark.phase, id };
-  return {
-    text: blockText(rules, CONDUCTOR_LINE(mark.launchKey, mark.phase)),
-    add: (current) => ({ ...current, runStops: keepNewest([...(current.runStops ?? []), record]) }),
-    ids: [id],
-  };
-}
-
-// The finalize predicate's part: only when a rule names it and the session is armed, the next
-// pending change the session has not recorded, and the record the same write adds.
-function finalizePart(state: SessionState, ctx: Ctx, rules: Rule[]): StopPart | null {
-  if (rules.length === 0 || !state.applied) return null;
-  const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
-  const target = finalizePending(changeRoots(ctx.repoRoot), state.changes).find(
-    (change) => !recorded.has(phaseKey(change.name, change.iteration, change.verify)),
-  );
-  if (target === undefined) return null;
-  const id = newStopId();
-  const record = { change: target.name, iteration: target.iteration, verify: target.verify, id };
-  return {
-    text: stopText(rules, target.name),
-    add: (current) => ({ ...current, stops: keepNewest([...current.stops, record]) }),
-    ids: [id],
-  };
-}
-
 // OpenCode releases a superseded block after the event has ended, so the release takes its own
 // window from the moment it is called, never the event's deadline or signal. It removes exactly
-// the records its block wrote, from both lists; a lost lock, whether at acquisition or at the
-// write, keeps them and resolves, which errs toward one missed reminder over a repeated one.
+// the records its block wrote; a lost lock, whether at acquisition or at the write, keeps them and
+// resolves, which errs toward one missed reminder over a repeated one.
 async function releaseStop(env: Env, session: string, ids: string[], lock: Ctx['lock']): Promise<void> {
   const now = env.clock?.now ?? Date.now;
   const until = now() + RELEASE_MS;
@@ -372,9 +396,8 @@ async function releaseStop(env: Env, session: string, ids: string[], lock: Ctx['
       (current, owned) => {
         if (!owned) return null;
         const stops = current.stops.filter((record) => !remove.has(record.id));
-        const runStops = (current.runStops ?? []).filter((record) => !remove.has(record.id));
-        if (stops.length === current.stops.length && runStops.length === (current.runStops ?? []).length) return null;
-        return { state: { ...current, stops, runStops }, value: undefined };
+        if (stops.length === current.stops.length) return null;
+        return { state: { ...current, stops }, value: undefined };
       },
       { live: () => now() < until, lock, clock: env.clock },
     );
@@ -383,29 +406,60 @@ async function releaseStop(env: Env, session: string, ids: string[], lock: Ctx['
   }
 }
 
-// The locked turn-end write: one part per predicate in predicate-name order, joined with one blank
-// line, every record added in the same write, and the one release that removes exactly those ids.
-function stopWrite(
-  env: Env,
-  session: string,
-  ctx: Ctx,
-  finalizeRules: Rule[],
-  conductor: ConductorInput,
-): SessionOperation<StopBlock> {
-  return (state, locked) => {
+// A switched-on stop that a rule lists, with what its unlocked `peek` saw.
+interface Candidate {
+  name: string;
+  tool: string;
+  rules: Rule[];
+  ctx: PluginContext<any>;
+  peeked: unknown;
+}
+
+// The stops that can block this turn end, in name order: offered, switched on, listed by a rule and
+// with a non-null `peek`. `peek` is read-only, so a turn end that cannot block takes no lock.
+function candidates(env: Env, ctx: Ctx, options: RuleOptions): Candidate[] {
+  const { stops } = offers(env.plugins);
+  const on = (options.stops ?? []).filter((name) => stops.has(name));
+  if (on.length === 0) return [];
+  const rules = loadChecked(env.load, ctx, options).rules;
+  const found: Candidate[] = [];
+  for (const name of [...on].sort()) {
+    const listing = rules.filter((rule) => rule.stops.includes(name));
+    if (listing.length === 0) continue;
+    const { tool } = stops.get(name)!;
+    const part = env.plugins.plugins.find((entry) => entry.tool === tool)?.plugin?.session;
+    const pctx = contextFor(env, ctx, tool, { options, part });
+    const peeked = stops.get(name)!.stop.peek(pctx);
+    if (peeked !== null) found.push({ name, tool, rules: listing, ctx: pctx, peeked });
+  }
+  return found;
+}
+
+// One candidate's part of the block: the line and rules, and the record the same write adds.
+function partOf(env: Env, candidate: Candidate, file: SessionFile): { text: string; record: StopRecord } | null {
+  const { name, tool, rules, peeked } = candidate;
+  const part = env.plugins.plugins.find((entry) => entry.tool === tool)?.plugin?.session;
+  const state = part === undefined ? undefined : readSlot(part, file, tool).state;
+  const seen = new Set(file.stops.filter((record) => record.stop === name).map((record) => record.key));
+  const next = offers(env.plugins).stops.get(name)!.stop.next(candidate.ctx, peeked, state, seen);
+  if (next === null) return null;
+  return { text: blockText(rules, next.line), record: { stop: name, key: next.key, id: newStopId() } };
+}
+
+// The locked turn-end write: one part per stop in stop-name order, joined with one blank line, every
+// record added in the same write, and the one release that removes exactly those ids.
+function stopWrite(env: Env, session: string, ctx: Ctx, list: Candidate[]): SessionOperation<StopBlock> {
+  return (file, locked) => {
     // An event that expired while its queue turn was pending passes without a block.
     if (expired(env, ctx)) return null;
     if (!locked) throw new Error(SESSION_LOST);
-    const parts = [conductorPart(state, conductor), finalizePart(state, ctx, finalizeRules)].filter(
-      (part): part is StopPart => part !== null,
-    );
+    const parts = list.map((candidate) => partOf(env, candidate, file)).filter((part) => part !== null);
     if (parts.length === 0) return null;
     // As for a moment, a result the runtime drops is not recorded as delivered.
     if (expired(env, ctx)) return null;
-    const next = parts.reduce((current, part) => part.add(current), state);
-    const ids = parts.flatMap((part) => part.ids);
+    const ids = parts.map((part) => part.record.id);
     return {
-      state: next,
+      state: { ...file, stops: capStops([...file.stops, ...parts.map((part) => part.record)]) },
       value: {
         block: parts.map((part) => part.text).join('\n\n'),
         release: () => releaseStop(env, session, ids, ctx.lock),
@@ -414,78 +468,22 @@ function stopWrite(
   };
 }
 
-// The turn-end stop reminder: one part per switched-on predicate that has something to say, then
-// the records for both. The cheap checks run unlocked and write nothing, so a turn end that cannot
-// block costs no lock. The decision and the write are made under the session lock alone; the ledger
-// is never touched, so the stop rules stay undelivered and the next matching moment still delivers
-// them. The run mark is read once with its identity, outside the lock, and for an open phase its
-// owner record: a damaged mark propagates as a StopError, while a damaged owner record is no owner
-// and a run owned elsewhere passes as no mark, so a non-owner takes no lock for the conductor. A
-// lost lock throws, so the runtime shows the manual notice and neither a block nor a record is
-// made; an unreadable receipt propagates for the same reason.
+// The turn-end stop reminder: one part per stop that has something to say, then the records. The
+// decision and the write are made under the session lock alone; the ledger is never touched, so the
+// stop rules stay undelivered and the next matching moment still delivers them. A lost lock throws, so
+// the runtime shows the manual notice and neither a block nor a record is made; a `peek` or `next`
+// that throws fails the turn end open for the same reason.
 async function stop(env: Env, event: EventPayload, ctx: Ctx, options: RuleOptions): Promise<HandlerResult | null> {
   if (!isRoot(ctx)) return null;
   if (event.background !== 0) return null;
-  const stops = options.stops ?? [];
-  if (stops.length === 0) return null;
-  const rules = loadChecked(env.load, ctx, options).rules;
-  const conductorRules = rules.filter((rule) => rule.stops.includes(CONDUCTOR_PHASE_OPEN));
-  const finalizeRules = rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
-  // No rule lists either switched-on predicate: nothing can block, so the turn end must not need the
-  // git common dir just to find a session it will not write.
-  if (conductorRules.length === 0 && finalizeRules.length === 0) return null;
-  // Only `task-run` writes the mark and only the claim writes the owner record, so one read outside
-  // the lock is enough. A damaged mark fails the whole turn end open; a run owned elsewhere is held
-  // by no session and records nothing in `runStops`.
-  const read = conductorRules.length > 0 ? readRunMarkWithId(ctx.repoRoot) : null;
-  const mark = read !== null && !ownedElsewhere(read, ctx) ? read.mark : null;
+  const list = candidates(env, ctx, options);
+  if (list.length === 0) return null;
   const session = sessionOf(ctx);
-  // The unlocked peeks only decide whether a lock is needed; both are read again under the lock.
-  const finalizePeek = finalizeRules.length > 0 && readSession(session).state.applied;
-  const conductorPeek = mark !== null && mark.handoff === null;
-  if (!finalizePeek && !conductorPeek) return null;
-  const conductor: ConductorInput = { mark, rules: conductorRules };
-  return env.useSession<StopBlock>(session, stopWrite(env, session, ctx, finalizeRules, conductor), {
+  return env.useSession<StopBlock>(session, stopWrite(env, session, ctx, list), {
     live: () => !expired(env, ctx),
     lock: ctx.lock,
     clock: env.clock,
   });
-}
-
-// Whether a `tool.after` may claim the run (design D2): a successful shell call of the main context
-// with a session, while the conductor predicate is switched on. `event.ok` is already checked by the
-// event switch. The rule that lists the predicate is checked by the claim itself.
-function claimable(event: EventPayload, ctx: Ctx, options: RuleOptions): boolean {
-  if (!isRoot(ctx)) return false;
-  if (event.tool?.kind !== 'shell') return false;
-  if (typeof ctx.sessionId !== 'string' || ctx.sessionId === '') return false;
-  return (options.stops ?? []).includes(CONDUCTOR_PHASE_OPEN);
-}
-
-// The owner claim (design D2): the session whose shell command wrote the current run mark owns the
-// run. A matching record is never replaced, so a reviewer's shell call cannot take the run the task
-// thread owns; a stale record, or none, is replaced by the event's session. The claim is best effort:
-// the rule load, the mark read and the write all sit in one try, and every failure is dropped, so the
-// result of the `tool.after` is always the one `deliver` gives without the claim.
-function claimRun(env: Env, event: EventPayload, ctx: Ctx, options: RuleOptions): void {
-  const sessionId = ctx.sessionId;
-  if (!claimable(event, ctx, options) || sessionId === undefined || sessionId === '') return;
-  try {
-    const listed = loadChecked(env.load, ctx, options).rules.some((rule) => rule.stops.includes(CONDUCTOR_PHASE_OPEN));
-    if (!listed) return;
-    const read = readRunMarkWithId(ctx.repoRoot);
-    if (read === null) return;
-    if (ownerMatches(readRunOwner(read.gitDir), read)) return;
-    if (expired(env, ctx)) return;
-    const owner: RunOwner = {
-      launchKey: read.mark.launchKey,
-      phase: read.mark.phase,
-      mark: read.id,
-      host: ctx.host,
-      sessionId,
-    };
-    writeRunOwner(read.gitDir, owner);
-  } catch {}
 }
 
 // The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock
@@ -502,7 +500,12 @@ function report(
       if (!locked) return null;
       if (expired(env, ctx)) return null;
       const { errors } = loadChecked(env.load, ctx, ruleOptions(config, TOOL_DIR));
-      const issues = [...errors, ...config.errors.map((message) => ({ path: CONFIG, message }))];
+      const issues = [
+        ...errors,
+        ...config.errors.map((message) => ({ path: CONFIG, message })),
+        ...env.plugins.issues,
+        ...offers(env.plugins).issues,
+      ];
       const fresh = issues.filter((issue) => !ledger.reported.includes(issueKey(issue)));
       if (fresh.length === 0) return { ledger, value: null };
       const value: DecisionResult = { context: reportText(fresh) };
@@ -522,11 +525,8 @@ function withNotice(result: HandlerResult | null, notice: HandlerResult | null):
   return { ...result, context: `${result.context}\n\n${notice.context}` };
 }
 
-// `tool.before`: the foreground check for a conductor run's background subagent call first, whose deny
-// is returned after the writable-child guard's best-effort `finishedIds`/`waitingIds` update and before
-// any start is recorded; then the writable-child guard, whose deny is returned as is; then the gates of
-// a shell command. A start the guard recorded and a gate then denied is removed again (spec "Undo after
-// a gate deny"); only a shell call with a child segment can have been recorded on this path.
+// `tool.before`: each plug-in's guard in tool order, whose first deny ends the call; then the gates of
+// a shell command. A start a guard recorded and a gate then denied is taken back by its `undo`.
 async function toolBefore(
   env: Env,
   stateDir: string,
@@ -534,24 +534,17 @@ async function toolBefore(
   ctx: Ctx,
   options: RuleOptions,
 ): Promise<HandlerResult | null> {
-  const foreground = foregroundDeny(event, ctx, options.stops ?? []);
-  if (foreground !== null) {
-    await applyFinished(env, event, ctx);
-    return foreground;
-  }
-  const guard = await childBefore(env, event, ctx);
-  if (guard !== null) return guard;
+  const calls = guardCalls(env, ctx, options);
+  const denied = await guardBefore(calls, event);
+  if (denied !== null) return denied;
   // A gate is checked on a shell command only; an edit or read call never denies.
   if (event.tool?.kind !== 'shell') return null;
   const result = await gatedCommand(env, stateDir, event, ctx, options);
-  const callId = event.tool.callId;
-  if (result !== null && 'deny' in result && typeof callId === 'string' && shellChildRole(event.command ?? '') !== null)
-    await childUndo(env, ctx, callId);
+  if (result !== null && 'deny' in result) await guardUndo(calls, event);
   return result;
 }
 
-// `tool.after`: the guard closes or updates the call's entry whatever the call's outcome, then a
-// successful call claims the run and delivers.
+// `tool.after`: each guard's `after` whatever the call's outcome, then a successful call delivers.
 async function toolAfter(
   env: Env,
   stateDir: string,
@@ -559,9 +552,8 @@ async function toolAfter(
   ctx: Ctx,
   options: RuleOptions,
 ): Promise<HandlerResult | null> {
-  const notice = await childAfter(env, event, ctx);
+  const notice = await guardAfter(guardCalls(env, ctx, options), event);
   if (event.ok !== true) return notice;
-  claimRun(env, event, ctx, options);
   return withNotice(await deliver(env, stateDir, event, ctx, options), notice);
 }
 
@@ -574,7 +566,7 @@ async function sessionStart(
   ctx: Ctx,
   config: ReturnType<typeof stopsConfig>,
 ): Promise<HandlerResult | null> {
-  await childClose(env, event, ctx);
+  await guardClose(guardCalls(env, ctx, ruleOptions(config, TOOL_DIR)), event);
   if (event.afterCompact) {
     await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline, clock: env.clock });
     return null;
@@ -584,8 +576,8 @@ async function sessionStart(
 }
 
 // The event switch: each event reaches its one delivery path, in the order the host sends them. The
-// writable-child guard runs first on every event but `compact`, whose repeated delivery reaches a
-// later event; `childClose` never returns a result of its own.
+// plug-ins' guards run first on every event but `compact`, whose repeated delivery reaches a later
+// event.
 async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<HandlerResult | null> {
   const stateDir = ctx?.stateDir;
   if (typeof stateDir !== 'string' || stateDir === '') return null;
@@ -604,10 +596,10 @@ async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<Han
     case 'tool.after':
       return toolAfter(env, stateDir, event, ctx, options);
     case 'prompt':
-      await childClose(env, event, ctx);
+      await guardClose(guardCalls(env, ctx, options), event);
       return deliver(env, stateDir, event, ctx, options);
     case 'turn.end':
-      await childClose(env, event, ctx);
+      await guardClose(guardCalls(env, ctx, options), event);
       return stop(env, event, ctx, options);
     default:
       return null;
@@ -617,23 +609,23 @@ async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<Han
 /**
  * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, `withSession` lets it
  * drive the session lock's late-takeover path without a real race, `ledgerHooks` passes the
- * ledger's test seam into its locked operation, `runner` runs the head-review check's processes
- * instead of the supervisor's `ctx.spawn`, and `clock` replaces the real timers and readings.
+ * ledger's test seam into its locked operation, `plugins` replaces the plug-ins and `clock` replaces
+ * the real timers and readings.
  */
 export function createHookedRulesHandler({
   loadRules: load = loadRules,
   withSession: useSession = withSession,
   ledgerHooks,
-  runner,
   clock,
+  plugins = BUILTIN,
 }: {
   loadRules?: LoadRules;
   withSession?: UseSession;
   ledgerHooks?: LedgerOptions['hooks'];
-  runner?: Runner;
   clock?: Clock;
+  plugins?: PluginSet;
 } = {}): Handler {
-  const env: Env = { load, useSession, ledgerHooks, runner, clock };
+  const env: Env = { load, useSession, ledgerHooks, clock, plugins };
   return {
     name: 'hooked-rules',
     events: [...EVENTS],

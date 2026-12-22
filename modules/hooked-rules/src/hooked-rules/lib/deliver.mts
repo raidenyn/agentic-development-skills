@@ -2,6 +2,7 @@
 // the capped join (design D2, D4, ported from veles's scripts/agent_rules.py: _moment_rules,
 // _capped_texts, _gate, _live). Pure: `decide` returns the next ledger and never mutates its arguments.
 import { maskCommand } from './mask.mts';
+import { promptSkill } from './prompt.mts';
 import { ruleText } from './rules.mts';
 import type { Decision, Denied, Entry, Ledger, SegmentText, Span } from './deliver.types.mts';
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
@@ -12,16 +13,6 @@ export const CONTEXT_CAP = 9000; // UTF-8 bytes of the emitted text
 // (design D3); the handler owns the timer, this module only publishes the reserve.
 export const PROOF_RESERVE_MS = 1500;
 const RULE_SEPARATOR = '\n\n'; // one blank line between two rule texts
-
-/** The `<name>` of a prompt whose first word is `/<name>`, or null. */
-export function promptSkill(prompt: string): string | null {
-  if (!prompt) return null;
-  const match = /^\s*(\S+)/.exec(prompt);
-  if (match === null) return null;
-  const word = match[1] as string;
-  if (!word.startsWith('/') || word.length < 2) return null;
-  return word.slice(1);
-}
 
 /**
  * The included rules and their joined text: a prefix, then each whole rule text in rule-name order,
@@ -54,25 +45,12 @@ export function capped(items: [Rule, string][], prefix = ''): { included: Rule[]
   return { included, text };
 }
 
-/** The stop line naming the change: the reminder's first line, counted against CONTEXT_CAP. */
-export const STOP_LINE = (change: string): string =>
-  `Change \`${change}\` has an apply receipt and no finalize receipt. Run verify if it has not run, then finalize now. If a rule requires you to ask the user, or the user told you to stop, say which and end your turn; the next stop is not blocked.`;
-
-/** The conductor phase line: the reminder that a run phase is open, counted against CONTEXT_CAP. */
-export const CONDUCTOR_LINE = (launchKey: string, phase: string): string =>
-  `Conductor run \`${launchKey}\` is in phase \`${phase}\` and has not handed it off. Go on by the schema's steps (\`openspec instructions <step> --change <name>\`) and \`openspec/decision-policy.md\`. If the phase is done, record the hand-off in the run mark as \`task-run\` says; if you are waiting for the owner, say so and end the turn. The next stop in this phase is not blocked.`;
-
 /** A stop block for one predicate: the line, one blank line, then the rule texts that fit. */
 export function blockText(rules: Rule[], line: string): string {
   return capped(
     rules.map((rule) => [rule, ruleText(rule.body)] as [Rule, string]),
     line,
   ).text;
-}
-
-/** The stop block for a change: the stop line, one blank line, then the rule texts that fit. */
-export function stopText(rules: Rule[], change: string): string {
-  return blockText(rules, STOP_LINE(change));
 }
 
 const byName = (a: Rule, b: Rule): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);

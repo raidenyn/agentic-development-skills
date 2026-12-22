@@ -13,7 +13,7 @@ import { after, test } from 'node:test';
 import { fakeRepo, tempDir } from '../../../../tests/support/temp.mts';
 
 import handlerMod from './handler.mts';
-import { CONDUCTOR_LINE } from './lib/deliver.mts';
+import { CONDUCTOR_LINE } from './plugins/conductor-guards.mts';
 import { holdLock } from './lib/ledger.mts';
 import { sessionDir, SESSION_FILE } from './lib/session.mts';
 import { StopError } from './lib/stops.mts';
@@ -58,6 +58,21 @@ const sessionDirOf = (r: any, sessionId = 's1', host = 'claude-code') =>
 const sessionPath = (r: any, sessionId = 's1', host = 'claude-code') =>
   join(sessionDirOf(r, sessionId, host), SESSION_FILE);
 const stored = (r: any, sessionId = 's1') => JSON.parse(readFileSync(sessionPath(r, sessionId), 'utf8'));
+// The conductor stop's records, each with the launch key and phase its key holds.
+const runStopsOf = (r: any) =>
+  stored(r)
+    .stops.filter((record: any) => record.stop === 'conductor-phase-open')
+    .map(({ key, id }: any) => {
+      const [launchKey, phase] = key.split('\0');
+      return { launchKey, phase, id };
+    });
+
+const sessionWith = (slot: any, stops: any[] = []) => ({
+  version: 1,
+  stops,
+  plugins: { 'superspec-guards': { changes: [], applied: false, ...slot } },
+});
+const finalizeOf = (r: any) => stored(r).stops.filter((record: any) => record.stop === 'superspec-finalize-pending');
 
 // An armed or unarmed session, as arming and the `openspec --change` calls would have left it.
 function seed(r: any, state: any, sessionId = 's1') {
@@ -150,7 +165,7 @@ test('open phase blocks', async () => {
   const out = await call(r, turnEnd());
   assert.ok(out !== null && typeof out.block === 'string', 'the turn end is blocked');
   assert.equal(out.block, `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}`);
-  const { runStops } = stored(r);
+  const runStops = runStopsOf(r);
   assert.equal(runStops.length, 1, 'one run stop record');
   assert.equal(runStops[0].launchKey, LAUNCH);
   assert.equal(runStops[0].phase, 'plan');
@@ -163,7 +178,7 @@ test('same phase is released', async () => {
   writeMark(r, openMark());
   assert.ok((await call(r, turnEnd()))?.block, 'the phase blocks once');
   assert.equal(await call(r, turnEnd()), null, 'the same phase does not block again');
-  assert.equal(stored(r).runStops.length, 1, 'no second record');
+  assert.equal(runStopsOf(r).length, 1, 'no second record');
 });
 
 test('implement phase blocks again', async () => {
@@ -174,7 +189,7 @@ test('implement phase blocks again', async () => {
   const out = await call(r, turnEnd());
   assert.ok(out !== null, 'a new phase blocks again');
   assert.ok(out.block.startsWith(conductorLine(LAUNCH, 'implement')));
-  const { runStops } = stored(r);
+  const runStops = runStopsOf(r);
   assert.equal(runStops.length, 2, 'the implement phase is its own record');
   assert.deepEqual(
     runStops.map(({ launchKey, phase }: any) => ({ launchKey, phase })),
@@ -252,11 +267,11 @@ test('malformed mark rejects', async () => {
 });
 
 test('unarmed session still blocks for the conductor', async () => {
-  const r = await conductorRepo({}, { version: 1, changes: [], applied: false, stops: [] });
+  const r = await conductorRepo({}, sessionWith({}));
   writeMark(r, openMark());
   const out = await call(r, turnEnd());
   assert.ok(out?.block, 'the conductor predicate does not depend on the apply flag');
-  assert.equal(stored(r).runStops.length, 1);
+  assert.equal(runStopsOf(r).length, 1);
 });
 
 test('release re-arms', async () => {
@@ -264,9 +279,9 @@ test('release re-arms', async () => {
   writeMark(r, openMark());
   const out = await call(r, turnEnd());
   assert.ok(out?.block);
-  assert.equal(stored(r).runStops.length, 1);
+  assert.equal(runStopsOf(r).length, 1);
   await out.release();
-  assert.deepEqual(stored(r).runStops ?? [], [], 'the release removes the run stop record');
+  assert.deepEqual(runStopsOf(r), [], 'the release removes the run stop record');
   assert.ok((await call(r, turnEnd()))?.block, 'the same phase blocks again');
 });
 
@@ -276,7 +291,7 @@ test('both predicates join', async () => {
       '.agents/hooked-rules/z-finalize.md': FINALIZE_RULE,
       [changePath('add-x', 'apply.md')]: APPLY,
     },
-    { version: 1, changes: ['add-x'], applied: true, stops: [] },
+    sessionWith({ changes: ['add-x'], applied: true }),
   );
   writeMark(r, openMark());
   const out = await call(r, turnEnd());
@@ -286,19 +301,17 @@ test('both predicates join', async () => {
     `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}\n\n${stopLine('add-x')}\n\n${FINALIZE_TEXT}`,
     'the conductor part comes first, then the finalize part',
   );
-  const state = stored(r);
-  assert.equal(state.stops.length, 1, 'one finalize record');
-  assert.equal(state.stops[0].change, 'add-x');
-  assert.equal(state.runStops.length, 1, 'one run stop record');
+  assert.equal(finalizeOf(r).length, 1, 'one finalize record');
+  assert.equal(finalizeOf(r)[0].key.split('\0')[0], 'add-x');
+  assert.equal(runStopsOf(r).length, 1, 'one run stop record');
   await out.release();
-  assert.deepEqual(stored(r).stops, [], 'the release removes the finalize record');
-  assert.deepEqual(stored(r).runStops ?? [], [], 'and the run stop record');
+  assert.deepEqual(stored(r).stops, [], 'the one release removes both records');
 });
 
 test('a finalize part needs a finalize rule', async () => {
   const r = await conductorRepo(
     { [changePath('add-x', 'apply.md')]: APPLY },
-    { version: 1, changes: ['add-x'], applied: true, stops: [] },
+    sessionWith({ changes: ['add-x'], applied: true }),
   );
   writeMark(r, openMark());
   const out = await call(r, turnEnd(), { config: { stops: [CONDUCTOR] } });
@@ -308,19 +321,18 @@ test('a finalize part needs a finalize rule', async () => {
     `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}`,
     'the switched-off predicate contributes no part',
   );
-  const state = stored(r);
-  assert.deepEqual(state.stops, [], 'the switched-off predicate records nothing');
-  assert.equal(state.runStops.length, 1, 'the conductor phase is still recorded');
+  assert.deepEqual(finalizeOf(r), [], 'the switched-off predicate records nothing');
+  assert.equal(runStopsOf(r).length, 1, 'the conductor phase is still recorded');
 });
 
 test('only the unrecorded part blocks', async () => {
-  const seeded = { launchKey: LAUNCH, phase: 'plan', id: 'seed-id' };
+  const seeded = { stop: 'conductor-phase-open', key: `${LAUNCH}\0plan`, id: 'seed-id' };
   const r = await conductorRepo(
     {
       '.agents/hooked-rules/z-finalize.md': FINALIZE_RULE,
       [changePath('add-x', 'apply.md')]: APPLY,
     },
-    { version: 1, changes: ['add-x'], applied: true, stops: [], runStops: [seeded] },
+    sessionWith({ changes: ['add-x'], applied: true }, [seeded]),
   );
   writeMark(r, openMark());
   const out = await call(r, turnEnd());
@@ -328,8 +340,7 @@ test('only the unrecorded part blocks', async () => {
   assert.equal(out.block, `${stopLine('add-x')}\n\n${FINALIZE_TEXT}`, 'the recorded phase contributes no part');
   await out.release();
   const state = stored(r);
-  assert.deepEqual(state.stops, [], 'the finalize record is released');
-  assert.deepEqual(state.runStops, [seeded], 'the seeded run stop record is left alone');
+  assert.deepEqual(state.stops, [seeded], 'the finalize record is released and the seeded run stop record left alone');
 });
 
 test('mark in a sibling worktree only', async () => {
@@ -343,14 +354,15 @@ test('mark in a sibling worktree only', async () => {
 });
 
 test('older session file keeps its fields', async () => {
-  const seeded = { version: 1, changes: ['add-x'], applied: true, stops: [] };
+  const seeded = sessionWith({ changes: ['add-x'], applied: true });
   const r = await conductorRepo({}, seeded);
   writeMark(r, openMark());
   assert.ok((await call(r, turnEnd()))?.block);
   const after = stored(r);
+  assert.deepEqual(after.plugins, seeded.plugins, 'the slot is kept');
   assert.deepEqual(
-    { ...after, runStops: after.runStops.map(({ launchKey, phase }: any) => ({ launchKey, phase })) },
-    { ...seeded, runStops: [{ launchKey: LAUNCH, phase: 'plan' }] },
+    runStopsOf(r).map(({ launchKey, phase }: any) => ({ launchKey, phase })),
+    [{ launchKey: LAUNCH, phase: 'plan' }],
   );
 });
 
@@ -367,19 +379,19 @@ test('lock held at turn end', async () => {
   } finally {
     await held.release();
   }
-  assert.deepEqual(existsSync(sessionPath(r)) ? (stored(r).runStops ?? []) : [], [], 'no run stop record is written');
+  assert.deepEqual(existsSync(sessionPath(r)) ? stored(r).stops : [], [], 'no run stop record is written');
 });
 
 test('the 40 newest run records are kept', async () => {
   const records = Array.from({ length: 40 }, (_, i) => ({
-    launchKey: `other/r#${i} attempt 1`,
-    phase: 'plan',
+    stop: 'conductor-phase-open',
+    key: `other/r#${i} attempt 1\0plan`,
     id: `id-${i}`,
   }));
-  const r = await conductorRepo({}, { version: 1, changes: [], applied: false, stops: [], runStops: records });
+  const r = await conductorRepo({}, sessionWith({}, records));
   writeMark(r, openMark());
   assert.ok((await call(r, turnEnd()))?.block);
-  const { runStops } = stored(r);
+  const runStops = runStopsOf(r);
   assert.equal(runStops.length, 40, 'the write keeps 40 records');
   assert.equal(
     runStops.some((record: any) => record.id === 'id-0'),
@@ -512,7 +524,7 @@ test("a rules-folder error is deliver's alone", async () => {
 // "Conductor-phase-open predicate: turn ends that pass") ------------------------------------------
 
 // An armed session state, as arming and the `openspec --change` calls would have left it.
-const armedState = () => ({ version: 1, changes: ['add-x'], applied: true, stops: [] });
+const armedState = () => sessionWith({ changes: ['add-x'], applied: true });
 
 test('a nested reviewer is not held', async () => {
   const r = await conductorRepo();
@@ -578,7 +590,7 @@ test('a broken owner record still blocks', async () => {
     const out = await call(r, turnEnd(), { sessionId: 'rev' });
     assert.ok(out !== null, name);
     assert.equal(out.block, `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}`, name);
-    assert.equal(stored(r, 'rev').runStops.length, 1, name);
+    assert.equal(stored(r, 'rev').stops.length, 1, name);
   }
 });
 
@@ -596,5 +608,9 @@ test('finalize still applies to a non-owner', async () => {
   const out = await call(r, turnEnd(), { sessionId: 'rev' });
   assert.ok(out !== null, 'the finalize predicate still blocks');
   assert.equal(out.block, `${stopLine('add-x')}\n\n${FINALIZE_TEXT}`, 'the finalize part alone');
-  assert.deepEqual(stored(r, 'rev').runStops ?? [], [], 'the non-owner records no run stop');
+  assert.equal(
+    stored(r, 'rev').stops.some((record: any) => record.stop === 'conductor-phase-open'),
+    false,
+    'the non-owner records no run stop',
+  );
 });
