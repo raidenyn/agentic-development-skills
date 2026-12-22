@@ -93,6 +93,7 @@ Batched review: 5 rounds, owner cleared
 - Review mode after the revision: per-artifact
 - Catch-up review: 2 rounds, owner cleared (owner, 2026-12-22, while round 3 checked the round 2 fixes: "Go to code"). Round 3 was cancelled, so the round 2 fixes had no planning review.
 - Reviewer: claude-opus-5-6 (effort medium) for all reviews (owner instruction: "Use Opus 5.6 Medium for review")
+- Apply, task 8.1: the PyYAML number and boolean tags were dropped instead of moved to `scripts/skills/yaml.mts` (review finding: nothing reads their result). A `SKILL.md` with lone CR line endings is now refused.
 - Finalize (owner, 2026-12-22): "yes, push and open the PR once it's verified".
 - Catch-up review, round 2 (openai/gpt-6.3-astra): 0 critical, 2 high, 2 low, all accepted and fixed: `build-pages` loads `yaml` before it builds (`specs/repo-script-tooling`, `design.md`, `plan.md`); the fenced-code promise covers no indentation of an indented fence (`specs/code-quality-checks`, `design.md`, `plan.md`); the write scope (`brainstorm.md`); the escaped `—` (`specs/repo-script-tooling`).
 - Catch-up review, round 1 (openai/gpt-6.3-astra): 1 critical, 3 high, 2 low, all accepted and fixed: the verify command's own list of lint paths (`plan.md`, `design.md`, `tasks.md`); `validate` without `node_modules` and the README turn end stated two ways (`specs/repo-script-tooling`, `specs/code-quality-checks`); the promise about fenced code limited to what Biome keeps (`specs/code-quality-checks`, `design.md`); the Pages tests and the help text (`plan.md`).
