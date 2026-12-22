@@ -210,6 +210,17 @@ Batched review: 3 rounds, every finding fixed; no check round, by the owner's li
 - Reviewer: openai/gpt-6.3-astra for planning reviews (owner instruction: "review all of them with Astra. Max 3 times")
 - Review cap: 3 for planning reviews (owner instruction: "Max 3 times.")
 - Batched review: 3 rounds, every finding fixed; no check round, by the owner's limit of 3 reviews. Round 3 had 6 high and 1 low finding; their fixes were checked by the author only.
+- An item whose starts keep failing is tried again with a growing pause: 10 minutes after two failures within a day, doubled each time, at most an hour. Its slot goes to the next Ready item, and a hand tick that names it does not wait. A hold until you act would also stop on a fault that passes.
+- No notice goes to the board thread while that thread asks you something, since T3 would take the notice for your answer; a later tick sends it.
+- A "continue" message is skipped when anything happened in the thread since the tick read it, and after the tick updated a branch the item is judged on the next tick.
+- A notice whose send failed is not repeated; one that found no board thread, or a busy one, is.
+- The pull request of a task whose thread is gone is still linked, updated and guarded.
+- An empty "Attempt" counts as 1.
+- A restart of a task with an empty "Run phase" leaves it empty; its switch then stops and says so.
+- A restart is refused when a remote branch of the name it would create exists and is not linked to the issue.
+- The status lists unfinished ticks and smoke runs of every board, since such a run names no board.
+- Apply reviews ran on the session's own model, since your Astra instruction names the planning reviews: round 1 had 2 high and 5 low findings, round 2 none. Both high ones and four low ones are fixed.
+- Deferred: a missing thread gives no notice while its repository's T3 project entry does not verify or the branch cannot be read; the tick's result names that failure instead.
 
 ## Open Questions
 
