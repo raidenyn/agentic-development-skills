@@ -490,7 +490,7 @@ function addRule(
  * Every file the build writes under dist/skills/, mapped to the root-relative source it comes from. It
  * reads the manifests and the tree only: no Biome call, no write. Throws BuildError on a collision, an
  * invalid manifest or tool, or a symlink in a skill; `tolerant` skips what it cannot resolve and keeps
- * the first source of a collision instead.
+ * the first source of a collision instead, but still throws on a symlink in a skill and on a skill name used twice.
  */
 export function outputSources(root: string, opts: SourceOptions = {}): Map<string, string> {
   const tolerant = opts.tolerant === true;

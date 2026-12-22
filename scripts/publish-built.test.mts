@@ -158,7 +158,7 @@ test('two release tags at HEAD fail and name both, before anything is built or p
   const h = harness({ tags: 'v0.3.0\nv0.4.0\ndist-v0.3.0\n' });
   const out = capture(() => publishBuilt(h.root, h.deps));
   assert.equal(out.code, 1);
-  assert.match(out.stderr, /v0\.3\.0, v0\.4\.0/);
+  assert.match(out.stderr, /v0\.3\.0, v0\.4\.0\nSee README → Releasing → Recovery/);
   assert.deepEqual(
     h.calls.map((call) => call.args[0]),
     ['tag'],

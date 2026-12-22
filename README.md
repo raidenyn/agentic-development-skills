@@ -212,6 +212,8 @@ The dry run shows the next version and notes; it needs a token with push access 
 
   Never fill the gap with `gh release create --notes-from-tag`: the tag is lightweight, so the notes would be the squash commit message.
 
+- **One commit has two release tags.** Someone added a tag by hand, because a release makes only one. The run fails, names both and prints `See README → Releasing → Recovery`. Delete the tag that has no GitHub release, as above, and run Release again.
+
 ### Settings for forks
 
 - The repository is public, and Settings → Pages → Source is **GitHub Actions**.

@@ -34,7 +34,8 @@ class StepError extends Error {}
 export function releaseVersion(tagsAtHead: readonly string[]): string | null {
   const versions = tagsAtHead.map((tag) => RELEASE_RE.exec(tag)?.[1]).filter((v) => v !== undefined);
   if (versions.length > 1) {
-    throw new StepError(`HEAD has more than one release tag: ${versions.map((v) => `v${v}`).join(', ')}`);
+    const tags = versions.map((v) => `v${v}`).join(', ');
+    throw new StepError(`HEAD has more than one release tag: ${tags}\nSee README → Releasing → Recovery`);
   }
   return versions[0] ?? null;
 }
