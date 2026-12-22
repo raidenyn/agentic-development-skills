@@ -67,7 +67,7 @@ Design: detailed — the built layout, the release order, the pin record and the
 Planning: detailed — `openspec/decision-policy.md` has no "Planning depth of a change" row, and the work has ordering constraints and intermediate states.
 Execution: delegated — seven task groups with an order between them; a fresh implementer per task keeps each one's context small, and the plan names the files and interfaces a child needs.
 
-Tasks run one after another; the session is the integrator and owns every shared edit (`tasks.md`, `brainstorm.md`).
+The Files list of each task in `plan.md` is the binding write scope; the table names only the main places. Tasks run one after another; the session is the integrator and owns every shared edit (`tasks.md`, `brainstorm.md`).
 
 | Deliverable | Inputs | Write scope | Check |
 |---|---|---|---|
@@ -76,7 +76,7 @@ Tasks run one after another; the session is the integrator and owns every shared
 | 3.1–3.5 built tag release | `writeBuild`, design D4–D6 | `scripts/skills/pages.mts`, `scripts/publish-built.mts`, `scripts/check-refs.mts`, `release.yml`, `README.md` | unit tests; `tests/integrations/scripts/publish-built.test.mts` |
 | 4.1–4.3 pin command | `builtTag`, `Run`, design D7 | `scripts/harness-pin.mts`, its tests, `validate.yml` | unit and integration tests; `--check --allow-unpinned` |
 | 5.1–5.2 skill-authoring | `scripts/skills/validate.mts`, `new.mts`, design D8 | `modules/skill-authoring/`, `scripts/skills/`, `template/` | module tests; `skills validate`; `plugin validate` |
-| 8.1–8.4 one reader, Markdown | design D8, D10 | `modules/skill-authoring/`, `scripts/skills/`, `scripts/affected.mts`, `biome.json`, `package.json`, every `.md` file in lint scope | unit and integration tests; final checks |
+| 8.1–8.4 one reader, Markdown | design D8, D10 | `modules/skill-authoring/`, `scripts/skills/`, `scripts/skills.mts`, `scripts/affected.mts`, `scripts/verify.mts`, their tests, `biome.json`, `package.json`, the reminder test of `onboarding`, every `.md` file in lint scope | unit and integration tests; final checks |
 | 6.1–7.2 docs and instructions | earlier tasks | `scripts/modules/map.mts`, `docs/`, `AGENTS.md` files, `README.md` | `map --check`; instruction-file lint; final `pnpm run check` |
 
 ## Review mode
@@ -91,6 +91,8 @@ Batched review: 5 rounds, owner cleared
 - Review mode: batch, from the owner's input ("Review with Astra after creating all openspec artifacts").
 - Revision: proposal.md, design.md, specs, tasks.md, plan.md after Batched review (owner request of 2026-12-22: format all Markdown with Biome; one frontmatter reader), receipt iteration 1
 - Review mode after the revision: per-artifact
+- Finalize (owner, 2026-12-22): "yes, push and open the PR once it's verified".
+- Catch-up review, round 2 (openai/gpt-6.3-astra): 0 critical, 2 high, 2 low, all accepted and fixed: `build-pages` loads `yaml` before it builds (`specs/repo-script-tooling`, `design.md`, `plan.md`); the fenced-code promise covers no indentation of an indented fence (`specs/code-quality-checks`, `design.md`, `plan.md`); the write scope (`brainstorm.md`); the escaped `—` (`specs/repo-script-tooling`).
 - Catch-up review, round 1 (openai/gpt-6.3-astra): 1 critical, 3 high, 2 low, all accepted and fixed: the verify command's own list of lint paths (`plan.md`, `design.md`, `tasks.md`); `validate` without `node_modules` and the README turn end stated two ways (`specs/repo-script-tooling`, `specs/code-quality-checks`); the promise about fenced code limited to what Biome keeps (`specs/code-quality-checks`, `design.md`); the Pages tests and the help text (`plan.md`).
 - Reviewer: openai/gpt-6.3-astra for all reviews (owner instruction: "Review with Astra after creating all openspec artifacts.")
 - Reviewer: opus (claude-opus-5-5, effort medium) for apply reviews (owner instruction: "use Opus medium for review")

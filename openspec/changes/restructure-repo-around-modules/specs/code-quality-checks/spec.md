@@ -20,7 +20,7 @@
 - **THEN** no file under `dist/skills/*/assets/` or `.agents/harness/` is part of the check
 
 ### Requirement: Lint and format with one tool
-`pnpm run lint` SHALL run Biome's lint and format check over `modules/`, `scripts/`, `tests/`, `contracts/`, `.agents/hooked-rules/`, `README.md` and `CLAUDE.md`, Markdown included, and exit non-zero on any finding. `pnpm run format` SHALL apply the fixes over the same paths. Neither SHALL read or write files under `dist/`, `.agents/harness/`, `openspec/`, `tests/**/fixtures/` or `modules/*/tests/**/fixtures/`, nor the root `AGENTS.md`, `contracts/harness-events/contract.json`, `modules/*/skills/*/templates/`. Formatting a Markdown file with LF line endings SHALL leave its frontmatter and the text inside its fenced code blocks as written; the fence markers themselves are Markdown and MAY be normalized.
+`pnpm run lint` SHALL run Biome's lint and format check over `modules/`, `scripts/`, `tests/`, `contracts/`, `.agents/hooked-rules/`, `README.md` and `CLAUDE.md`, Markdown included, and exit non-zero on any finding. `pnpm run format` SHALL apply the fixes over the same paths. Neither SHALL read or write files under `dist/`, `.agents/harness/`, `openspec/`, `tests/**/fixtures/` or `modules/*/tests/**/fixtures/`, nor the root `AGENTS.md`, `contracts/harness-events/contract.json`, `modules/*/skills/*/templates/`. Formatting SHALL NOT format frontmatter, or the code inside a fenced block with the formatter of its language. Markdown's own layout MAY be normalized: fence markers, line endings, and the indentation and trailing spaces of a fence that is indented or inside a list.
 
 #### Scenario: A badly formatted file
 - **WHEN** a file under `modules/` uses double quotes and four-space indentation
@@ -35,7 +35,7 @@
 - **THEN** `pnpm run lint` exits non-zero, and after `pnpm run format` it exits 0
 
 #### Scenario: Frontmatter and code blocks survive formatting
-- **WHEN** `pnpm run format` runs on a Markdown file with LF line endings whose frontmatter holds a regular expression with `*` and whose body has a fenced example that starts with `---`
+- **WHEN** `pnpm run format` runs on a Markdown file with LF line endings whose frontmatter holds a regular expression with `*` and whose body has an unindented fenced example that starts with `---`
 - **THEN** the frontmatter and the lines between the fence markers are byte for byte what they were
 
 #### Scenario: Files whose layout a program reads
