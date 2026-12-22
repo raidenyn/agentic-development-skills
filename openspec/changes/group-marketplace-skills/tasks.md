@@ -11,10 +11,10 @@
 ## 3. The four groups
 
 - [x] 3.1 Add the four group manifests and entries and set every skill's category; `validate`, `claude plugin validate .` and the integration tests pass (evidence: validate, claude plugin validate and integration tests at c0d9a29c)
-- [ ] 3.2 Show the groups in `README.md` and state the group conventions in `AGENTS.md`; lint and the instruction-file check pass
+- [x] 3.2 Show the groups in `README.md` and state the group conventions in `AGENTS.md`; lint and the instruction-file check pass (evidence: lint, instruction-file and pointer checks at 0958b5a3)
 
 ## 4. Proof
 
-- [ ] 4.1 Install a group with Claude Code from catalogs built by this branch, in a throwaway config, and record the output; `pnpm run check` passes
+- [x] 4.1 Install a group with Claude Code from catalogs built by this branch, in a throwaway config, and record the output; `pnpm run check` passes (evidence: install of all four groups with Claude Code, and pnpm run check parts, at 0958b5a3)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
