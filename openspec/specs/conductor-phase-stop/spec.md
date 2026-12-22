@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Hold the session that owns a conductor run open until its phase is handed off. The `task-run` skill writes a run mark in the task's worktree, and the session that writes it owns the run; the hooked-rules stop predicate `conductor-phase-open` reads the mark and the owner record at each main-context turn end and blocks the owner once per phase while no hand-off is recorded. Another session in the same checkout ends its turn normally. A checkout with no run mark is never held, and a hand-started session writes none in its own checkout.
+Hold the session that owns a conductor run open until its phase is handed off. The `task-run` skill writes a run mark in the task's worktree, and the session that writes it owns the run; the stop predicate `conductor-phase-open` of the `conductor-guards` plug-in, which the rule engine loads, reads the mark and the owner record at each main-context turn end and blocks the owner once per phase while no hand-off is recorded. Another session in the same checkout ends its turn normally. A checkout with no run mark is never held, and a hand-started session writes none in its own checkout.
 
 ## Requirements
 

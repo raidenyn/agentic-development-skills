@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The hooked-rules handler keeps one writer on a session's worktree at a time: it denies starting a writable child (an implementer or fixer subagent, or a writable `claude -p`/`opencode run`) while another writer or a review of the same session is open, and a review while a writer is open. It classifies child starts by host and role, records open children in the session file and closes them from the hosts' own launch, turn-end and completion reports.
+The `superspec-guards` plug-in of the rule engine keeps one writer on a session's worktree at a time: it denies starting a writable child (an implementer or fixer subagent, or a writable `claude -p`/`opencode run`) while another writer or a review of the same session is open, and a review while a writer is open. It classifies child starts by host and role, records open children in the session file and closes them from the hosts' own launch, turn-end and completion reports.
 
 ## Requirements
 

@@ -3,9 +3,10 @@
 ## Purpose
 
 A pull request that carries a Superspec change merges only the commits its head review covered. The
-hooked-rules tool ships the `head-review` check, which reads the PR body's `Head review:` record and
-fails while a later commit other than the change's own records or a clean merge of the base sits on
-the PR head; the hooked-rules gate and a CI workflow run it before an agent marks a PR ready or merges.
+`conductor-guards` plug-in of the rule engine ships the `head-review` check, which reads the PR body's
+`Head review:` record and fails while a later commit other than the change's own records or a clean merge
+of the base sits on the PR head; the rule engine's gate and a CI workflow run it before an agent marks a
+PR ready or merges.
 
 ## Requirements
 

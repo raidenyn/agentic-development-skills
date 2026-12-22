@@ -3,7 +3,7 @@
 ## Purpose
 
 Give a repository's harness one place to be set up, updated and removed: the `harness-setup` skill holds a
-reference per harness module, ships the five harness tools' assets, states the install order and the rules
+reference per harness module, ships the harness tools' assets, states the install order and the rules
 every tool's install and update share. The `agent-harness-*` skills keep only the text an agent needs while
 it works with an installed tool, and a harness tool that finds the runtime missing or too old names this
 skill for the fix.

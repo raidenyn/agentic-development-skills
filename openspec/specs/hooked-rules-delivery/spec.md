@@ -5,7 +5,7 @@
 Rules written as files under `.agents/hooked-rules/` are delivered to the agent at the
 moments they name (a skill, a successful command) and once as a denial before a gated
 command, with a per-context ledger so each rule is shown once per context and again after
-an edit or a compaction. The tool also installs itself, checks its copy and rule files,
+an edit or a compaction. The rule engine delivers them, installs itself, checks its copy and rule files,
 and maintains the pointer block in the repository's `AGENTS.md`.
 
 ## Requirements
