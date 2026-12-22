@@ -426,7 +426,7 @@ const lostStops = (rule: Rule): RuleIssue[] =>
   }));
 
 /**
- * The rules of repoRoot's rule-engine folder merged with the enabled shipped rules, a repository
+ * The rules of repoRoot's `.agents/hooked-rules/` folder merged with the enabled shipped rules, a repository
  * file winning over a shipped rule of the same file name, sorted by name, with one error per invalid
  * file. A failure to read the folder itself is the only error then.
  */

@@ -43,3 +43,15 @@ test('the open paths name a plug-in that is missing, differs from the lock or ca
   for (const text of ['a plug-in that is missing, differs from the lock or cannot be loaded', 'CI is the backstop'])
     assert.ok(PROSE.includes(text), `the skill lacks ${text}`);
 });
+
+test('SKILL.md documents the pointer block and every fence in it closes', () => {
+  for (const text of ['<!-- hooked-rules:begin -->', '<!-- hooked-rules:end -->', 'Duplicate or unpaired markers'])
+    assert.ok(TEXT.includes(text), `SKILL.md does not mention ${text}`);
+  let open = '';
+  for (const [, fence = '', info = ''] of TEXT.matchAll(/^(`{3,})(.*)$/gm)) {
+    if (!open) open = fence;
+    else if (fence.length >= open.length && !info.trim()) open = '';
+  }
+  assert.equal(open, '', 'a code fence is never closed');
+  assert.doesNotMatch(TEXT, /^````/m, 'a four-backtick fence would swallow the sections after it');
+});

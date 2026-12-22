@@ -50,7 +50,7 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
   `handoff` of `null`, `plan-reported`, `waiting`, `pr-armed`, `item-closed`, `step-done`, `step-question`,
   `step-waiting` or `step-stopped`. Every other field is ignored. A missing file is no mark.
 - **Once per phase.** A phase is the pair `launchKey` and `phase`. The block records it in the session
-  file's `runStops`, keeping the 40 newest, so the next turn end in the same phase passes. A mark
+  file's `stops` list, keeping the 40 newest of each stop, so the next turn end in the same phase passes. A mark
   rewritten with `phase` `implement` and `handoff` `null` blocks again.
 - **No arming.** The mark is the trigger, so the predicate does not consult the session's apply flag.
   Only `task-run` writes the mark. A checkout with no mark is never held; only the run's owner is held,

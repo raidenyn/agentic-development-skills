@@ -309,7 +309,21 @@ a plug-in's skill describes what its predicates, proofs and guards do.
 `node .agents/harness/rule-engine/cli.mjs pointers` writes one line per rule, in name order, under a
 generated heading in the root `AGENTS.md`:
 
-````markdown
+```markdown
+## Hook-delivered rules
+<!-- hooked-rules:begin -->
+- <pointer> — .agents/hooked-rules/<file>
+<!-- hooked-rules:end -->
+```
+
+- A missing block is appended; an existing block is replaced in place, keeping the file's line endings.
+- The heading must be the line right before the begin marker. `pointers` writes it there when it is
+  missing or separated by blank lines.
+- Duplicate or unpaired markers, or any invalid rule file, make it exit 1 and write nothing.
+- `pointers --check` exits non-zero when the block is missing, stale or not under its heading, and prints
+  the fix command. `check` covers the install and the rule files only, not the block, so a repo can also
+  run `pointers --check` from its own instruction-file check.
+
 ## Config
 
 The section is `rule-engine` in `.agents/harness.json`. Its keys are `rules` (shipped rules) and `stops`,
@@ -319,7 +333,7 @@ and a predicate no plug-in offers:
 
 ```json
 "rule-engine": {"rules": ["push-verified"], "stops": []}
-````
+```
 
 A missing `stops` key or an empty list switches no predicate on, and no turn end blocks.
 

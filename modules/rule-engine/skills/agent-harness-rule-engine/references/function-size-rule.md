@@ -81,7 +81,7 @@ name matches the plugin's, so listing both keeps the rule working whichever way 
 
 Keep the pointer line as written. It carries the instruction and it is the only part an agent sees in a
 session that never runs apply. After writing the file, run
-`node .agents/harness/hooked-rules/cli.mjs pointers`, then `pointers --check`, and commit the regenerated
+`node .agents/harness/rule-engine/cli.mjs pointers`, then `pointers --check`, and commit the regenerated
 block in `AGENTS.md`. The file and frontmatter rules are under "Rule files" in the skill.
 
 ## Path-scoped form
@@ -111,7 +111,7 @@ use the form that host documents. If hosts read different keys, give each host's
 globs. Every host the repository uses must deliver the rule: a host without path-scoped delivery needs a
 mechanism for it, or the repository uses the hooked-rule form instead. A module's instruction file should
 list the rule, so it stays discoverable when the agent has not opened one of the module's files. This
-form needs no hooked-rules installation and no pointer block.
+form needs no rule-engine installation and no pointer block.
 
 ## Keeping it true
 
