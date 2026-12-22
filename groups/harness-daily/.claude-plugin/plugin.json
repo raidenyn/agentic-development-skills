@@ -1,0 +1,11 @@
+{
+  "name": "harness-daily",
+  "dependencies": [
+    "agent-harness-commits",
+    "agent-harness-hook-runtime",
+    "agent-harness-hooked-rules",
+    "agent-harness-instruction-files",
+    "agent-harness-telemetry",
+    "agent-harness-verify-gate"
+  ]
+}

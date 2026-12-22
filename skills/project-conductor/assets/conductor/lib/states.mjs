@@ -1,0 +1,106 @@
+// Generated from modules/execution/src/conductor/lib/states.mts by scripts/build.mts. Do not edit.
+import { CommandError } from './github.mjs';
+import { isFailure } from './ops.mjs';
+
+/** How long a thread and its state must be unchanged before a row that waits acts. */
+export const WAIT_MS = 60 * 60 * 1000;
+
+export const stateKey = (repo, issue) => `project-conductor/state/${repo}#${issue}`;
+
+export function stateOf(attempt, head, row, need) {
+  return `${attempt}/${head ?? 'none'}/${row}${need === undefined ? '' : `:${need}`}`;
+}
+
+const isObject = (value) => typeof value === 'object' && value !== null;
+
+/** The stored entry, or null when it is missing or not one. */
+function decode(value) {
+  if (!isObject(value) || typeof value.state !== 'string' || typeof value.since !== 'string') return null;
+  if (value.state !== '' && Number.isNaN(Date.parse(value.since))) return null;
+  if (!isObject(value.done) || !Array.isArray(value.tried)) return null;
+  return value.tried.every((what) => typeof what === 'string') ? value : null;
+}
+
+/** The entry of `state`: the stored one while the state holds, else a new one that keeps what was tried. */
+export function sameOrNew(prev, state, now) {
+  const entry = decode(prev);
+  if (entry?.state === state) return entry;
+  return { state, since: now.toISOString(), done: {}, tried: entry?.tried ?? [] };
+}
+
+/** Whether a once-only write was tried already. A store failure throws. */
+export async function wasTried(store, key, what) {
+  return (await readTried(store, key)).includes(what);
+}
+
+/** Records a once-only write before it is made; false when it was tried already. A store failure throws. */
+export async function markTried(store, key, what) {
+  let first = false;
+  const stored = await store.update(key, (prev) => {
+    const entry = decode(prev) ?? { state: '', since: '', done: {}, tried: [] };
+    first = !entry.tried.includes(what);
+    return first ? { ...entry, tried: [...entry.tried, what] } : entry;
+  });
+  if (isFailure(stored)) throw new CommandError(stored.failed);
+  return first;
+}
+
+/** Every once-only write the entry says was tried, oldest first. A store failure throws. */
+export async function readTried(store, key) {
+  const stored = await store.get(key);
+  if (isFailure(stored)) throw new CommandError(stored.failed);
+  return decode(stored)?.tried ?? [];
+}
+
+/** Forgets the state and its actions, so the next tick judges the item anew; what was tried stays. A store failure throws. */
+export async function resetState(store, key) {
+  const stored = await store.update(key, (prev) => ({
+    state: '',
+    since: '',
+    done: {},
+    tried: decode(prev)?.tried ?? [],
+  }));
+  if (isFailure(stored)) throw new CommandError(stored.failed);
+}
+
+/** Records an action of `state` before it is made; false when it was made already or the item moved on. A store failure throws. */
+export async function markDone(store, key, state, action, now) {
+  let first = false;
+  const stored = await store.update(key, (prev) => {
+    const entry = decode(prev);
+    first = entry?.state === state && entry.done[action] === undefined;
+    return first ? { ...entry, done: { ...entry.done, [action]: now.toISOString() } } : prev;
+  });
+  if (isFailure(stored)) throw new CommandError(stored.failed);
+  return first;
+}
+
+/** Whether WAIT_MS passed since the latest of the times; one that is missing does not count. */
+function waited(now, ...times) {
+  const known = times.map((time) => Date.parse(time ?? '')).filter((time) => !Number.isNaN(time));
+  return now.getTime() - Math.max(...known) >= WAIT_MS;
+}
+
+function needsAction(entry, last, now) {
+  if (entry.done.continue === undefined) return waited(now, entry.since, last) ? 'continue' : null;
+  return waited(now, entry.done.continue, last) ? 'notice' : null;
+}
+
+/** The action of a row that is due now: each once per state, and the switch on every tick that finds its row. */
+export function dueAction(row, entry, last, now) {
+  if (row === 'switch') return 'switch';
+  if (entry.done.notice !== undefined) return null;
+  switch (row) {
+    case 'gone':
+    case 'foreign':
+      return 'notice';
+    case 'needs':
+      return needsAction(entry, last, now);
+    case 'failed':
+      return entry.done.continue === undefined ? 'continue' : 'notice';
+    case 'quiet':
+      return waited(now, entry.since, last) ? 'notice' : null;
+    default:
+      return null;
+  }
+}
