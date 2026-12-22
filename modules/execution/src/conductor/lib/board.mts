@@ -266,7 +266,7 @@ export async function readReadmeById(gh: Caller, projectId: string): Promise<str
   return typeof board.readme === 'string' ? board.readme : '';
 }
 
-/** The board's node id and its readme: what a notice's fresh read and the takeover guard need. */
+/** The board's node id and its readme, without its fields and items: what a fresh read of the settings needs. */
 export async function readBoardHead(gh: Caller, board: string): Promise<{ projectId: string; readme: string }> {
   const { root, login, number } = parseBoardUrl(board);
   const projectId = await readProjectId(gh, root, login, number);
