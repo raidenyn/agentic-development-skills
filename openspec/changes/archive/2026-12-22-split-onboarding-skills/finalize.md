@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `refactor/206-split-onboarding-skills-from-day-to-day`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/216`
+- **Archive**: `openspec/changes/archive/2026-12-22-split-onboarding-skills/, specs synced: yes`
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/refactor-206-split-onbo-f827093e23049ffc`
