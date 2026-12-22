@@ -65,7 +65,14 @@ Tests that assert a concrete built path use `harness-setup` where the path is th
 the manifest where it is not. Known files: `scripts/build.test.mts`, `scripts/affected.test.mts`,
 `scripts/verify.test.mts`, `scripts/harness-pin.test.mts`, `tests/integrations/scripts/verify.test.mts`,
 `tests/integrations/scripts/publish-built.test.mts`, `tests/integrations/scripts/harness-pin.test.mts`,
-`tests/integrations/scripts/skills.test.mts`. Afterwards no file under `scripts/`, `tests/` or
+`tests/integrations/scripts/skills.test.mts`.
+
+`harness-pin.test.mts` and `publish-built.test.mts` under `tests/integrations/scripts/` copy the real
+manifests of a few modules into a fixture, and those manifests will name `harness-setup`. The fixture adds a
+stub `modules/onboarding/`: a `module.json` whose `uses` lists only the copied modules, with no `misplaced`
+entry and no spec, and a small `skills/harness-setup/SKILL.md`.
+
+Afterwards no file under `scripts/`, `tests/` or
 `modules/*/tests/` names one of the five old tool skills (`agent-harness-hook-runtime`, `-verify-gate`,
 `-hooked-rules`, `-commits`, `-instruction-files`) as the home of a tool's assets, whether as a joined path,
 path segments or a bare name, except: self-contained manifest fixtures in `build.test.mts`,
@@ -107,15 +114,20 @@ bullets about installing, updating, removing or wiring are dropped; install-prer
 (hooked-rules "The hook runtime must be installed first, at 0.8.0 …", verify-gate "The gate's install
 refuses without it") keep only what explains a refusal an agent may see at run time; the Telemetry sections
 of hook-runtime and verify-gate name `agent-harness-telemetry` for host wiring and metric definitions,
-without "onboarding a repository". Applied per skill:
+without "onboarding a repository".
+
+Text inside a moved section that explains how an *installed* tool behaves stays, or is repeated, in the
+day-to-day skill, because an agent meets it at work. Each of the five tool skills has a `## Check` section
+with `node .agents/harness/<tool>/cli.mjs check` and what makes it fail (commits has one today). The table
+names the rest. Applied per skill:
 
 | Skill | Moves to `harness-setup` | Stays |
 |---|---|---|
-| hook-runtime | Onboard (with its "run the verify-gate Onboard" step), Update, Remove, setup When-to-use bullets | the rest; lines 8 and 102 name the verify gate in words, not its skill, so the crossing goes; line 102 points to the installed `.agents/harness/verify-gate/` (`handler.mjs`, `tool.json`) as the reference and drops the install clause |
-| verify-gate | Onboard, Update, Remove, setup When-to-use bullets | the rest, its config keys and the one command |
-| hooked-rules | Onboard, Update, Remove, setup When-to-use bullet | rule files, config, gates, `references/head-review.md` (CLI call and workflow) and `references/function-size-rule.md` |
-| commits | Onboard (install, hook line, PR-title workflow, CI range, and the per-repository starting points with the veles-android and line-mcp sections and the differences paragraph), Update, Remove, setup and wiring When-to-use bullets; the `commit-validation` delta moves the starting-point requirement to `harness-setup` | What it checks, Lint output, Check; Onboard step 2's settings table becomes `## Config` |
-| instruction-files | Onboard, Update, Remove, setup When-to-use bullet | What it checks, Config, Lint output |
+| hook-runtime | Onboard (with its "run the verify-gate Onboard" step), Update, Remove, setup When-to-use bullets | the rest; lines 8 and 102 name the verify gate in words, not its skill, so the crossing goes; line 102 points to the installed `.agents/harness/verify-gate/` (`handler.mjs`, `tool.json`) as the reference and drops the install clause. `## Check` includes the timeout drift of hook entries. Kept: the restart notice after a changed timeout, that `AGENT_HARNESS_SEND_BUDGET_MS` is for tests only, `AGENT_HARNESS_TRACE`, the `capabilities` command, and the `hook ... failed` and `was not loaded` notices |
+| verify-gate | Onboard, Update, Remove, setup When-to-use bullets | the rest, its config keys and the one command; `## Check` says it fails until `command` is set; the trace outcomes (`no-change`, `ran`, `contended`, `edit-skipped`) and `cli.mjs run` by hand |
+| hooked-rules | Onboard, Update, Remove, setup When-to-use bullet | rule files, config, gates, `references/head-review.md` (CLI call and workflow) and `references/function-size-rule.md`; `## Check` has `check` and `pointers --check`; the handler-failure paragraph that today follows Remove ("A handler failure never blocks the host …"); that OpenCode loads handlers once per process; how to write the pointer block after a rule changes; the `opsx:` entry error with its OpenSpec 2 replacement; "keep each body short" |
+| commits | Onboard (install, hook line, PR-title workflow, CI range, and the per-repository starting points with the veles-android and line-mcp sections and the differences paragraph), Update, Remove, setup and wiring When-to-use bullets; the `commit-validation` delta moves the starting-point requirement to `harness-setup` | What it checks, Lint output, Check; Onboard step 2's settings table, with its paragraph on config errors, becomes `## Config` |
+| instruction-files | Onboard, Update, Remove, setup When-to-use bullet | What it checks, Config, Lint output; a new `## Check` |
 | telemetry | "Onboard a repository", the onboarding When-to-use bullet | Host wiring, Check it works, When nothing is sent, Reference (without the two skill names) |
 
 Each description drops its setup triggers ("onboarding, updating or removing …", "wiring its git hook,
@@ -133,17 +145,22 @@ nothing. Names are in words, never links into the onboarding skills.
 
 The map goes to `references/setup-modules.md` of `harness-audit`, so `SKILL.md` stays under about 500
 lines. It has one row per setup target, and nothing else is offered. The starting map (the implementer
-may add an ID whose `Add` the target clearly does, and lists any addition in the PR):
+may add an ID when the target covers a part of its `What` or `Add` that the row can name, and lists any addition in the PR):
 
-| Target | Set up by | Checklist items |
+| Target | Set up by | Item: the part the target covers |
 |---|---|---|
-| `hook-runtime` | `harness-setup` | D2, I6 |
-| `verify-gate` | `harness-setup` | C1, C5, D2 |
-| `hooked-rules` | `harness-setup` | C15, C16, D2 |
-| `instruction-files` | `harness-setup` | A1, A2, A5 |
-| `telemetry` | `harness-setup` | H3 |
+| `hook-runtime` | `harness-setup` | D2: runs hook handlers on each lifecycle event; I6: one set of handlers for every host |
+| `verify-gate` | `harness-setup` | C1: the agent hooks run the repository's verify command on edits, ticked tasks and turn end (writing the command, pre-commit and CI stay with the repository); C5: tells the command which rung to run by trigger; D2: the turn-end gate |
+| `hooked-rules` | `harness-setup` | C15: delivers the notice of step 3; C16: the agent-side gate of step 1; D2: delivers a rule as a one-time denial before a matching command (it is no block list) |
+| `instruction-files` | `harness-setup` | A1: checks the root file's line cap and required lines; A2: checks that each listed folder has its file |
+| `telemetry` | `harness-setup` | H3: host and harness records to one receiver |
 | `commits` | `harness-setup` | none |
-| Superspec | `superspec-setup` | B1 to B6 (B7, golden principles and scheduled cleanup, is not something Superspec sets up) |
+| Superspec | `superspec-setup` | B1: one `openspec/` tree with one workflow, validated once at setup (the CI step stays with the repository); B2: tasks carry an independently verifiable outcome; B3: apply works test-first; B4: the ship flow archives the change before the merge |
+
+B5, B6 and B7 have no target: `superspec-setup` sets up none of their parts. Each item is listed by its own ID,
+never as a range, so the unit test can check that every item has a named part. Most targets cover part of an
+item, so the map has the "part covered" column, the step shows that part with
+the TODO ID, and the rest of the TODO stays for the repository to do.
 
 A target with no item is never offered by the step (no TODO it would cover); the step ends with one line
 saying that `harness-setup` also sets up the commits checker on request.
@@ -159,7 +176,8 @@ no items.
 
 - `NO_RUNTIME` in the hooked-rules and verify-gate CLIs: "… install hook-runtime first, with the
   harness-setup skill." `RUNTIME_OLD` in hooked-rules: "hooked-rules needs hook-runtime 0.8.0 or newer;
-  update it first, with the harness-setup skill." Their integration tests follow.
+  update it first, with the harness-setup skill." The hooked-rules integration test follows; the verify gate's message has no test today,
+  so an integration test of `verify-gate` is added for the "Runtime missing" scenario.
 - `harness-read-only` (`modules/hooked-rules/rules/`) and `.agents/hooked-rules/repo-harness-tools.md` add
   `harness-setup` and `harness-setup:harness-setup` to `skills`; no existing entry is removed.
 - `tool.json` versions: hooked-rules and verify-gate get a minor bump. Hooked-rules has two reasons, each
@@ -181,9 +199,16 @@ no items.
   note that setting up or updating a harness tool needs `harness-setup`.
 - The tests that require setup headings in a day-to-day skill
   (`modules/commits/tests/unit/agent-harness-commits.test.mts`,
-  `modules/instruction-files/tests/unit/agent-harness-instruction-files.test.mts`) move those checks to a
-  unit test of `harness-setup` in `modules/onboarding/tests/unit/` and assert their absence from the
-  day-to-day skill.
+  `modules/instruction-files/tests/unit/agent-harness-instruction-files.test.mts`) move those checks to
+  `modules/onboarding/tests/unit/harness-setup.test.mts`. The map test of D5 is
+  `modules/onboarding/tests/unit/harness-audit.test.mts`. The verify gate selects a unit test by the skill's
+  name, so the "no setup headings, no `harness-setup`, has `check`" assertions sit in each day-to-day
+  skill's own `modules/<module>/tests/unit/agent-harness-*.test.mts`, new for hook-runtime, verify-gate and
+  hooked-rules.
+- A delta cannot change a spec's Purpose, so the archive step edits these by hand in `openspec/specs/`:
+  `instruction-file-check` ("onboarding, update and remove guidance"), `commit-message-convention`
+  ("the copied agent-harness-commits checker"), `telemetry-guidance` ("onboard a repository in the right
+  order") and `harness-tool-install` ("the skills' onboarding text").
 
 ## Risks / Trade-offs
 

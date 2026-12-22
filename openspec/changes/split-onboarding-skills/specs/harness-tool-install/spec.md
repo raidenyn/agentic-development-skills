@@ -30,7 +30,7 @@ Copied tool code SHALL be plain `.mjs` (or `.json` data), with no npm dependenci
 - **THEN** it exits non-zero saying to install `hook-runtime` first with the `harness-setup` skill, and changes nothing
 
 ### Requirement: Onboard and Update sections with the untrusted-checkout warning
-The `harness-setup` skill's references for `hook-runtime` and `verify-gate` SHALL each have an Onboard section (run `install`, set the config values that need judgement, add `check` to CI, verify live) an Update section (run `update`, review the diff, run `check`) and a Remove section. `harness-setup`'s `SKILL.md` and each of the two day-to-day skills SHALL carry the warning to read a checkout's hook config (`.claude/settings.json`, `opencode.json`, `.agents/harness.json`, `.agents/harness/`) and the scripts that `verify-gate.command` runs before starting an agent in an untrusted clone.
+The `harness-setup` skill's references for `hook-runtime` and `verify-gate` SHALL each have an Onboard section (run `install`, set the config values that need judgement, add `check` to CI, verify live), an Update section (run `update`, review the diff, run `check`) and a Remove section. `harness-setup`'s `SKILL.md` and each of the two day-to-day skills SHALL carry the warning to read a checkout's hook config (`.claude/settings.json`, `opencode.json`, `.agents/harness.json`, `.agents/harness/`) and the scripts that `verify-gate.command` runs before starting an agent in an untrusted clone.
 
 #### Scenario: Warning present
 - **WHEN** the `SKILL.md` of `harness-setup`, `agent-harness-hook-runtime` or `agent-harness-verify-gate` is read
@@ -41,7 +41,7 @@ The `harness-setup` skill's references for `hook-runtime` and `verify-gate` SHAL
 - **THEN** each has the Onboard, Update and Remove sections, and neither day-to-day `SKILL.md` has any of them
 
 ### Requirement: Instruction-file tool published and onboarded
-The repository SHALL publish the skill `agent-harness-instruction-files` and its tool, which the skill `harness-setup` ships at `dist/skills/harness-setup/assets/instruction-files/`, built from `modules/instruction-files/src/instruction-files/` and listed in the `tools` of `modules/instruction-files/module.json`, with a marketplace entry and a README row for the skill and the tool's files in the Pages catalog. This repository SHALL have the tool installed from its own `harness-setup` skill, with the section `instruction-files` setting `root.cap` to 60 and `claudeMd` to `import`; its installed copy SHALL change only through `node scripts/harness-pin.mts` (capability `harness-release-pin`); `test:tools` SHALL run its tests on Node 24.0.0; the validate workflow SHALL run its `check` and its `lint`; and the verify command SHALL include its `check` and `lint` in its full lists (`fullUnits()` and `FULL_CHECKS`), select `check` when `.agents/harness.json` or `.agents/harness/**` changes, and select `lint` in both modes when a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md`, `.agents/harness.json`, `.agents/harness/instruction-files/**`, `.agents/rules/**` or `.claude/**` changes.
+The repository SHALL publish the skill `agent-harness-instruction-files` and its tool, which the skill `harness-setup` ships at `dist/skills/harness-setup/assets/instruction-files/`, built from `modules/instruction-files/src/instruction-files/` and listed in the `tools` of `modules/instruction-files/module.json`, with a marketplace entry and a README row for the skill and the tool's files in the Pages catalog. This repository SHALL have the tool installed from a release's built skills through `node scripts/harness-pin.mts`, with the section `instruction-files` setting `root.cap` to 60 and `claudeMd` to `import`; its installed copy SHALL change only through `node scripts/harness-pin.mts` (capability `harness-release-pin`); `test:tools` SHALL run its tests on Node 24.0.0; the validate workflow SHALL run its `check` and its `lint`; and the verify command SHALL include its `check` and `lint` in its full lists (`fullUnits()` and `FULL_CHECKS`), select `check` when `.agents/harness.json` or `.agents/harness/**` changes, and select `lint` in both modes when a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md`, `.agents/harness.json`, `.agents/harness/instruction-files/**`, `.agents/rules/**` or `.claude/**` changes.
 
 #### Scenario: CI runs both commands
 - **WHEN** the validate workflow runs on a pull request
@@ -60,7 +60,7 @@ The repository SHALL publish the skill `agent-harness-instruction-files` and its
 - **THEN** it exits 0
 
 ### Requirement: Commits tool published and onboarded
-The repository SHALL publish the skill `agent-harness-commits` and its tool, which the skill `harness-setup` ships at `dist/skills/harness-setup/assets/commits/`, built from `modules/commits/src/commits/` and listed in the `tools` of `modules/commits/module.json`, with a marketplace entry and a README row for the skill and the tool's files in the Pages catalog. This repository SHALL have the tool installed from its own `harness-setup` skill with the section `"commits": {}`; its installed copy SHALL change only through `node scripts/harness-pin.mts` (capability `harness-release-pin`); `test:tools` SHALL run its tests on Node 24.0.0; the validate workflow SHALL run its `check`; and the verify command SHALL include its `check` with the other install checks, in its full lists (`fullUnits()` and `FULL_CHECKS`) and when `.agents/harness.json` or `.agents/harness/**` changes.
+The repository SHALL publish the skill `agent-harness-commits` and its tool, which the skill `harness-setup` ships at `dist/skills/harness-setup/assets/commits/`, built from `modules/commits/src/commits/` and listed in the `tools` of `modules/commits/module.json`, with a marketplace entry and a README row for the skill and the tool's files in the Pages catalog. This repository SHALL have the tool installed from a release's built skills through `node scripts/harness-pin.mts` with the section `"commits": {}`; its installed copy SHALL change only through `node scripts/harness-pin.mts` (capability `harness-release-pin`); `test:tools` SHALL run its tests on Node 24.0.0; the validate workflow SHALL run its `check`; and the verify command SHALL include its `check` with the other install checks, in its full lists (`fullUnits()` and `FULL_CHECKS`) and when `.agents/harness.json` or `.agents/harness/**` changes.
 
 #### Scenario: CI runs check
 - **WHEN** the validate workflow runs on a pull request
@@ -77,3 +77,14 @@ The repository SHALL publish the skill `agent-harness-commits` and its tool, whi
 #### Scenario: Update leaves no diff
 - **WHEN** `node scripts/harness-pin.mts --check` runs on the merged tree
 - **THEN** it exits 0
+
+### Requirement: This repository is onboarded
+This repository SHALL have both tools installed from a release's built skills through `node scripts/harness-pin.mts`, a `verify-gate.command` of `node scripts/verify.mts`, host configs for Claude Code and OpenCode, and CI steps running both tools' `check` and the tool tests on Node 24.0.0.
+
+#### Scenario: CI check
+- **WHEN** the validate workflow runs on a pull request
+- **THEN** it runs `check` for `hook-runtime` and `verify-gate` and fails if either fails
+
+#### Scenario: Verify command
+- **WHEN** `.agents/harness.json` is read
+- **THEN** `verify-gate.command` is `["node", "scripts/verify.mts"]`

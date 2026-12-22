@@ -34,11 +34,15 @@ The repository SHALL publish the skill `harness-setup` in `modules/onboarding/sk
 - **THEN** the skill has the agent install `hook-runtime` first, then `hooked-rules`
 
 ### Requirement: Day-to-day skills hold no setup
-The six `agent-harness-*` skills SHALL keep their names and SHALL have no Onboard, Update or Remove section, no built `assets/`, and no installing, updating, removing or git-hook and CI wiring trigger in their `SKILL.md` and marketplace descriptions. Each SHALL keep its settings reference, its `check` and `lint` commands, the explanation of its notices and output, telemetry's Host wiring, and its untrusted-checkout warning; `agent-harness-hooked-rules` SHALL also keep the wiring that comes with enabling a shipped rule. None SHALL name `harness-setup`; where a reader needs to know, the text SHALL say that setup and updates come from the onboarding module.
+The six `agent-harness-*` skills SHALL keep their names and SHALL have no Onboard, Update or Remove section, no built `assets/`, and no installing, updating, removing or git-hook and CI wiring trigger in their `SKILL.md` and marketplace descriptions. Each SHALL keep its settings reference, its `check` and `lint` commands with what makes them fail, the explanation of its notices and output, telemetry's Host wiring, and its untrusted-checkout warning; `agent-harness-hooked-rules` SHALL also keep the wiring that comes with enabling a shipped rule. None SHALL name `harness-setup`; where a reader needs to know, the text SHALL say that setup and updates come from the onboarding module.
 
 #### Scenario: Setup sections are gone
 - **WHEN** the unit test reads the six `SKILL.md` files
 - **THEN** none has a heading that starts with Onboard, Update or Remove, and none contains `harness-setup`
+
+#### Scenario: What an agent meets at work stays
+- **WHEN** the `SKILL.md` files of the five skills whose module has a tool are read
+- **THEN** each names `node .agents/harness/<tool>/cli.mjs check` and what makes it fail, `agent-harness-hook-runtime` explains the `hook ... failed` and `was not loaded` notices, and `agent-harness-hooked-rules` keeps the paragraph on a handler failure
 
 #### Scenario: The assembled crossings are gone
 - **WHEN** `node scripts/modules.mts check` runs on the merged tree

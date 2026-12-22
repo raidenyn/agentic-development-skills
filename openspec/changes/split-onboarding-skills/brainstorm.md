@@ -41,7 +41,7 @@ Considered and not chosen by the owner:
 ## Work decisions
 
 Design: detailed — two implementers could place the build rule, the reference layout and the hand-off from the audit in incompatible ways.
-Planning: detailed — decided at tasks; no tasks-only opt-in row in `openspec/decision-policy.md`.
+Planning: detailed — the decision policy has no tasks-only row, and tasks 2.3 to 3.2 depend on their order and shared commits.
 Execution: pending — decided at the end of plan.
 
 ## Review mode
@@ -56,7 +56,7 @@ Source: criteria
 
 - Reviewer: claudeAgent/claude-opus-5-5#medium for planning reviews (conductor instruction: "Use claudeAgent/claude-opus-5-5#medium for review.")
 - Review mode: per-artifact, by criteria (Reversible and Downstream cost fail).
-- Planning reviews: proposal 3 rounds, clean; design 3 rounds, clean; their low findings are fixed.
+- Planning reviews: proposal 3 rounds, clean; design 3 rounds, clean; their low findings are fixed. Specs 3 rounds, clean; its high findings also changed D2, D4, D5, D6 and D7 of the design; low findings fixed.
 - Only the six `agent-harness-*` skills are split. `project-conductor` (board onboarding is its day-to-day job) and `skill-authoring` (its tool is the everyday validator) keep their tools and text; `superspec-setup` is already an onboarding skill.
 - The build rule: a tool's skill is in the tool's module or in a module that lists it in `uses`; hard-coded asset paths are derived from the manifests instead of renamed.
 - Day-to-day skills do not name `harness-setup` (it would cross a boundary); they say "set up by the onboarding module" in words where needed, and `harness-setup` names them.
