@@ -132,21 +132,12 @@ export function* keeperModel(
   return outcome.value;
 }
 
-/** The flag one organize action sets, as `t3 thread show --json` reports it. */
-function flagSet(thread: { archived: boolean; settled: boolean }, action: 'settle' | 'archive'): boolean {
-  return action === 'archive' ? thread.archived : thread.settled;
-}
-
 /**
- * Settles or archives one thread with a keeper turn and reads `t3 thread show --json` back: `done` only when the
- * flag is set, so a helper turn that reports success without effect changes nothing.
+ * Settles one thread with a keeper turn and reads `t3 thread show --json` back: `done` only when it shows the thread
+ * settled, so a helper turn that reports success without effect changes nothing.
  */
-export function* organize(
-  ctx: TickCtx,
-  threadId: string,
-  action: 'settle' | 'archive',
-): Generator<Op, 'done' | 'undone' | StoreFailure, unknown> {
-  const subject = `organize ${action} ${threadId}`;
+export function* organize(ctx: TickCtx, threadId: string): Generator<Op, 'done' | 'undone' | StoreFailure, unknown> {
+  const subject = `organize settle ${threadId}`;
   const folder = yield* keeperFolder(ctx, subject);
   if (isFailure(folder) || 'gap' in folder) return isFailure(folder) ? folder : 'undone';
   const model = yield* keeperModel(ctx, subject);
@@ -154,10 +145,10 @@ export function* organize(
   const outcome = yield* keeper(`${subject} turn`, {
     project: folder.folder,
     model: model.engine,
-    call: { tool: 't3_thread_organize', threadId, action },
+    call: { tool: 't3_thread_organize', threadId, action: 'settle' },
   });
   if (outcome.outcome !== 'done') return 'undone';
   // A read-back that cannot be made, or a flag that is not set, leaves the step undone: code never trusts the turn.
   const shown = yield* attempt(`${subject} read-back`, () => threadShow(ctx.deps.t3, threadId));
-  return isFailure(shown) || !flagSet(shown, action) ? 'undone' : 'done';
+  return isFailure(shown) || !shown.settled ? 'undone' : 'done';
 }

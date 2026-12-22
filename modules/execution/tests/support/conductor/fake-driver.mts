@@ -464,9 +464,12 @@ function boardT3(world: ThreadWorld) {
   return fakeCaller([
     [
       /^thread list( --project \S+)? --json$/,
+      // As T3 does, the list leaves archived threads out.
       () => ({
         stdout: JSON.stringify(
-          [...world.threads.values()].map((t) => ({ threadId: t.id, title: t.title, projectId: PROJECT_ID })),
+          [...world.threads.values()]
+            .filter((t) => !t.archived)
+            .map((t) => ({ threadId: t.id, title: t.title, projectId: PROJECT_ID })),
         ),
       }),
     ],

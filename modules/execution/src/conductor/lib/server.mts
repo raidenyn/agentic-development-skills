@@ -1,5 +1,5 @@
 import { CommandError, decodeJson, fail } from './github.mts';
-import type { Caller, PauseInfo, RunView, ThreadPullRequest, ThreadShow } from './conductor.types.mts';
+import type { Caller, PauseInfo, RunView, ThreadPullRequest, ThreadRead, ThreadShow } from './conductor.types.mts';
 
 /** The task run's workflow: one run per task, admitted inside its board's lock. */
 export const TASK_WORKFLOW = 'project-conductor-task';
@@ -179,4 +179,33 @@ export async function claimEntries(t3: Caller): Promise<string[]> {
   const name = 't3 workflow store list';
   const list = rows(name, decodeJson(name, await t3(['workflow', 'store', 'list', CLAIM_PREFIX, '--json'])));
   return list.map((e) => String(e.key));
+}
+
+/** The literal, unescaped text of a regular expression. */
+function escapePattern(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Whether the error is T3's own confirmation that this very thread is gone: `thread_not_found`, `thread <id> not
+ * found` or `no such thread <id>`. The id must be the complete identifier, not a prefix or a substring of a longer one,
+ * so `no such thread thread-10` confirms nothing about `thread-1`. Any other failure, such as a missing
+ * configuration file, is an unknown read.
+ */
+export function threadMissing(text: string, id: string): boolean {
+  if (/(?<![A-Za-z0-9_])thread_not_found(?![A-Za-z0-9_])/i.test(text)) return true;
+  // The id's own characters delimit it on both sides: no other letter, digit, `_` or `-` may touch it.
+  const name = `(?<![A-Za-z0-9_-])${escapePattern(id)}(?![A-Za-z0-9_-])`;
+  return new RegExp(`thread ${name}(?: (?:was )?not found|: not found)|no such thread ${name}`, 'i').test(text);
+}
+
+/** One thread by its id: live, archived, `missing` only for T3's own "not found", and `unknown` for any other failure. */
+export async function readThread(t3: Caller, id: string): Promise<ThreadRead> {
+  try {
+    const thread = await threadShow(t3, id);
+    return { kind: thread.archived ? 'archived' : 'live', thread };
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    return threadMissing(text, id) ? { kind: 'missing' } : { kind: 'unknown', detail: text };
+  }
 }

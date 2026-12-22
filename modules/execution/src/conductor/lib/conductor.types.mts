@@ -529,30 +529,6 @@ export interface StatusRead {
   refused: StatusRefusal[];
 }
 
-/** Which row of "Restart" holds for one attempt: 1 to 6, or `unknown` for a read that decided nothing. */
-export type RestartRow = 1 | 2 | 3 | 4 | 5 | 6 | 'unknown';
-
-/** What one restart attempt's reads give; `restartRow` decides from it without touching the outside. */
-export interface RestartRead {
-  /** The item as the tick read it. */
-  item: BoardItem;
-  /** The attempt this restart makes; at least 2. */
-  attempt: number;
-  /** The agent's own comments, or null when the read failed. */
-  comments: IssueComment[] | null;
-  /** The issue's label events, or null when the read failed. */
-  labelEvents: LabelEvent[] | null;
-  /** The item's runs. */
-  runs: RunInfo[];
-  /** The live threads titled with the new launch key, or why the search decided nothing. */
-  search: string[] | { unknown: string };
-  /** The thread "Run thread" names, as the tick read it; null when it names none. */
-  named: ThreadShow | 'missing' | 'archived' | 'unknown' | null;
-}
-
-/** Where one restart write stands: made, not needed, or refused. */
-export type StepOutcome = 'written' | 'skipped' | 'failed';
-
 /** What one restart came to, for the status, the board thread's notice and the command line. */
 export interface RestartReport {
   /** The item, `<repo>#<n>`. */
@@ -593,12 +569,11 @@ export interface RepairResult {
   /** The item's repository and issue, `<repo>#<n>`. */
   issue: string;
   /**
-   * The action of Repair's table: `ok` nothing was needed, `recorded` the launch-key thread was written,
-   * `released` the claim was released, `dead` it went to the restart gate, `stopped` a stop was written,
-   * `unknown` a read or a write was not conclusive, `report-only` Repair could not act, `skipped` it was
-   * left out (a label, or an item run), and `failed` a write did not take.
+   * What Repair did: `recorded` the launch-key thread was written, `released` the claim was released, `notice` the
+   * owner was told and nothing was written, `unknown` a read was not conclusive, `report-only` Repair could not act,
+   * and `failed` a write did not take.
    */
-  action: 'ok' | 'recorded' | 'released' | 'dead' | 'stopped' | 'unknown' | 'report-only' | 'skipped' | 'failed';
+  action: 'recorded' | 'released' | 'notice' | 'unknown' | 'report-only' | 'failed';
   /** The thread, reason or error the action names. */
   detail?: string;
 }
@@ -610,34 +585,16 @@ export interface SettleResult {
   /**
    * The outcome Settle's report names: `done` after a trusted merge, `cancelled` for a closed issue with no
    * trusted merge, `already-settled` when the thread was settled before, `wait` for a merge newer than five
-   * minutes, `none` for nothing to do, `skip` for an item it left, `unknown` for a failed read, and `failed`
-   * for a stop that could not be written.
+   * minutes or a thread that works, `none` for nothing to do, `skip` for an item it left, and `unknown` for a
+   * failed read.
    */
-  action: 'done' | 'cancelled' | 'already-settled' | 'wait' | 'none' | 'skip' | 'unknown' | 'failed';
+  action: 'done' | 'cancelled' | 'already-settled' | 'wait' | 'none' | 'skip' | 'unknown';
   /** The merge, close reason, thread or error the action names. */
   detail?: string;
 }
 
-/** The step a stop's comment names: Repair's, Settle's or a restart's. */
-export type StopStep = 'Repair' | 'Settle' | 'Restart';
-
 /** Start's answer: its report, or the failure that ended the board's part. */
 export type StartResult = StartReport | StoreFailure;
-
-/** What the end-of-board check reads besides the board and its runs: its threads and the agent's login. */
-export interface BoardEnd {
-  /** By thread id; a thread the map lacks is unknown, and so not settled. */
-  threads: Map<string, ThreadState>;
-  /** The conductor's login: an assignment to it, and no other, keeps the board open. */
-  agent: string;
-}
-
-/** The end-of-board reads as a step journals them: JSON, so the thread states are a list. */
-export interface BoardEndRead {
-  runs: RunInfo[];
-  threads: [string, ThreadState][];
-  agent: string;
-}
 
 /** What the preflight of one board found. */
 export interface RepoGaps {
@@ -672,6 +629,21 @@ export type KeeperCall =
   | { tool: 't3_thread_interrupt'; threadId: string };
 
 /** The `ctx` of every phase of one board's tick, as the brief of tasks 12 to 17 hands it. */
+/** An item the tick may act on, with its thread; null when "Run thread" is empty. */
+export interface ClaimedItem {
+  item: BoardItem;
+  thread: ThreadRead | null;
+}
+/** The thread Settle acts on: the item's own, none with the branch it had, or why nothing may be decided. */
+export type ItemThread =
+  | { kind: 'one'; thread: ThreadShow }
+  | { kind: 'none'; branch: string | null }
+  | { kind: 'refused' | 'unknown'; reason: string };
+/** What a search for the launch key found; `unclear` needs the owner, `unknown` is a failed read. */
+export type LaunchSearch =
+  | { kind: 'one'; thread: ThreadShow }
+  | { kind: 'none' }
+  | { kind: 'unclear' | 'unknown' | 'no-project'; reason: string };
 export interface TickCtx {
   deps: Deps;
   runId: string;
@@ -685,12 +657,12 @@ export interface TickCtx {
   gapped: string[];
   /** The preflight's gap messages of those repositories, in the same repo keys. */
   repoGaps: RepoGaps[];
-  /** One read per claimed item, filled by `readItems` of task 11. */
-  items: ItemRead[];
-  /** The restart gate of task 15. */
-  gate: (item: BoardItem) => Generator<Op, void, unknown>;
-  /** Stuck's judgement of task 15. */
-  stuck: (item: BoardItem) => 'ok' | 'dead' | 'unknown';
+  /** The login of the agent's account. */
+  agent: string;
+  /** The claims of the board, each with its thread, read again after Repair and Settle. */
+  claimed: ClaimedItem[];
+  /** The item ids Settle handled in this tick; the thread table leaves them alone. */
+  settled: Set<string>;
   /** The restart reports of this board's part, filled by the gate and the restart phase. */
   reports?: RestartReport[];
   /** The lines this board's part reports besides the phases, such as an item Stuck skipped. */
@@ -727,22 +699,6 @@ export interface BoardRead {
   truncated: boolean;
 }
 
-/** What the classifier reads of one claimed item; a failed read of comments or label events is `null`. */
-export interface ItemRead {
-  item: BoardItem;
-  comments: IssueComment[] | null;
-  labelEvents: LabelEvent[] | null;
-  runs: RunInfo[];
-  records: { runId: string; record: RunRecord }[];
-  thread: ThreadShow | 'missing' | 'archived' | 'unknown' | null;
-  /** The agent's login: a takeover record's empty-Attempt exception needs the agent still assigned. */
-  agent: string;
-  /** The tick's own step-14 decisions, by restart comment id, for a restart the tick finished itself. */
-  restartDecisions: { comment: number; decision: 'removed' | 'kept' }[];
-  /** The pause facts of a paused run of the item, read by the tick before it judges it; absent for an ended one. */
-  pause?: PauseInfo | null;
-}
-
 /** The wait a run is held in, marked in its record while the wait lasts; the tick reads it and never guesses it. */
 export type WaitingFor = 'hold' | 'checks' | 'merge' | 'care';
 
@@ -773,25 +729,6 @@ export interface PauseInfo {
   resumesAt: string | null;
   failedAt: string;
 }
-
-/**
- * What "Ended and paused runs" decides for one run of the item's current claim that no longer runs: `settle` a closed
- * item's work, `release` the claim by the leftover release, `explained` by a takeover record or the owner's own stop,
- * `notice-only` when nothing else may be decided, `gate` the restart gate at once, `stuck` the idle-thread judgement,
- * `leftover` the release decision alone, and `nothing` when no rule acts.
- */
-export type EndedVerdict =
-  | 'settle'
-  | 'release'
-  | 'explained'
-  | 'notice-only'
-  | 'gate'
-  | 'stuck'
-  | 'leftover'
-  | 'nothing';
-
-/** What a leftover release came to on this tick: released, finished and kept for the owner, or unfinished. */
-export type LeftoverOutcome = 'released' | 'kept' | 'pending';
 
 /** One `Taken over by the owner.` record: the comment's id, its attempt and the run it names, when it names one. */
 export interface Takeover {
@@ -925,20 +862,6 @@ export interface CancelEntry {
 }
 /** A thread's state as the slot count reads it; `unknown` counts as in use. */
 export type ThreadState = 'live' | 'settled' | 'archived' | 'unknown';
-/** What the slot count reads: the board's items, the state of the threads they name, and the board's runs. */
-export interface InUseRead {
-  items: BoardItem[];
-  /** By thread id; a thread the map lacks counts as `unknown`. */
-  threads: Map<string, ThreadState>;
-  runs: RunInfo[];
-  /** The agent's login: an item counts as assigned only by it; without one any assignment counts. */
-  agent?: string;
-}
-/** The item and the run a recount leaves out: the run itself and the item it claims. */
-export interface RunLeaveOut {
-  runId?: string;
-  item?: string;
-}
 
 /** One row of a run list, the fields the engine returns; `detail` is `queue <pool>` or `<step>: <error>`. */
 export interface RunInfo {
@@ -1654,13 +1577,6 @@ export type InstallFiles = Record<string, string>;
 
 /** An op's fields without its `op` tag, as the op helpers take them. */
 export type OpOf<K extends Op['op']> = Omit<Extract<Op, { op: K }>, 'op'>;
-
-/** What step 14 read of the issue to decide on `blocked`; a failed read of one list is null. */
-export interface RestartLabelRead {
-  comments: IssueComment[] | null;
-  labels: string[] | null;
-  events: LabelEvent[] | null;
-}
 
 /** One check of a smoke run. */
 export interface SmokeCheck {

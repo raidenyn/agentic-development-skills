@@ -21,7 +21,7 @@ import { TRIGGERS_PREFIX } from './hooks.mts';
 import { readTakeovers } from './owner.mts';
 import { identityHolds, preflight } from './preflight.mts';
 import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.mts';
-import { issueName } from './repair.mts';
+import { issueName } from './items.mts';
 import { readRecord } from './run-record.mts';
 import { canonicalBoard } from './run-key.mts';
 import { isHeld, parseSettings } from './settings.mts';

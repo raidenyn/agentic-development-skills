@@ -1,10 +1,11 @@
 import { readBoardHead } from './board.mts';
 import { loadTemplates, render } from './messages.mts';
-import { isFailure } from './ops.mts';
+import { attempt, isFailure } from './ops.mts';
 import { clip } from './result.mts';
-import { sendMessage, threadShow } from './server.mts';
-import { parseSettings } from './settings.mts';
-import type { Deps, Notice, Store } from './conductor.types.mts';
+import { environmentId, sendMessage, threadShow } from './server.mts';
+import { namesServer, parseSettings } from './settings.mts';
+import { boardKey } from './run-key.mts';
+import type { BoardItem, Deps, Notice, Op, Store, TickCtx } from './conductor.types.mts';
 
 /** An entry keeps this many keys; an item that lives long must not grow it without end. */
 const MAX_KEYS = 50;
@@ -21,10 +22,12 @@ export function restartNeed(board: string, repo: string, issue: number, attempt:
   return `run \`cli.mjs restart --board ${board} ${repo}#${issue} attempt ${attempt}\` through the board thread`;
 }
 
-/** The board's thread, read fresh; null when the settings name none or it does not exist. A failed board read throws. */
+/** The board's thread, read fresh; null when the board names another server, no thread, or one that does not exist. */
 async function boardThread(deps: Deps, board: string): Promise<string | null> {
   const { readme } = await readBoardHead(deps.gh, board);
-  const thread = parseSettings(readme).settings.boardThread;
+  const { settings } = parseSettings(readme);
+  if (!namesServer(settings, await environmentId(deps.readFile, deps.t3Home))) return null;
+  const thread = settings.boardThread;
   if (thread === null) return null;
   try {
     await threadShow(deps.t3, thread);
@@ -77,4 +80,21 @@ export async function notifyItem(
   } catch {
     return 'failed';
   }
+}
+
+/** What a phase of the tick tells the owner about an item. */
+export type ItemNotice = Pick<Notice, 'attempt' | 'thread' | 'key' | 'reason' | 'need' | 'text'>;
+
+/** The step of one phase that sends a notice about an item; a failed one changes nothing about the tick. */
+export function* tellOwner(
+  ctx: TickCtx,
+  phase: string,
+  item: BoardItem,
+  notice: ItemNotice,
+): Generator<Op, void, unknown> {
+  const board = ctx.board.ref.url;
+  const at = { board, repo: item.content.repository.nameWithOwner, issue: item.content.number };
+  yield* attempt(`${phase}-notice ${at.repo}#${at.issue} ${boardKey(board)}`, (io) =>
+    notifyItem(ctx.deps, io.store, { ...at, ...notice }),
+  );
 }

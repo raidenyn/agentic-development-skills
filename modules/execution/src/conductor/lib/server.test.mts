@@ -7,6 +7,7 @@ import {
   claimEntries,
   environmentId,
   pauseOf,
+  readThread,
   runView,
   t3Home,
   threadShow,
@@ -237,4 +238,16 @@ test('WORKFLOWS holds the task, switch, tick and smoke workflows', () => {
     [...WORKFLOWS],
     ['project-conductor-task', 'project-conductor-switch', 'project-conductor-tick', 'project-conductor-smoke'],
   );
+});
+
+test('readThread: a thread-specific absence is missing, any other failure is unknown', async () => {
+  const kindOf = async (stderr: string) => {
+    const read = await readThread(fakeCaller([[/^thread show thread-1\b/, { code: 1, stderr }]]), 'thread-1');
+    return read.kind;
+  };
+  assert.equal(await kindOf('t3: configuration file not found'), 'unknown');
+  assert.equal(await kindOf('t3: no such thread thread-10'), 'unknown');
+  assert.equal(await kindOf('t3: thread thread-10 not found'), 'unknown');
+  assert.equal(await kindOf('t3: thread_not_found'), 'missing');
+  assert.equal(await kindOf('t3: thread thread-1 not found'), 'missing');
 });

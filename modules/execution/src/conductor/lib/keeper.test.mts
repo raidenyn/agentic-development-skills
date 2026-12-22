@@ -45,9 +45,9 @@ async function ctxOf(w: BoardWorld): Promise<TickCtx> {
     boardGaps: [],
     gapped: [],
     repoGaps: [],
-    items: [],
-    gate: () => (function* () {})(),
-    stuck: () => 'unknown',
+    agent: 'agent-bot',
+    claimed: [],
+    settled: new Set(),
   };
 }
 
@@ -93,7 +93,7 @@ test('the brief is the keeper template rendered with the one call it makes', asy
 test('Helper turn fails: the thread stays as it was and the step is undone', async () => {
   const w = world();
   w.threads.set('th-1', fakeThread({ id: 'th-1' }));
-  const done = await driveScript(w, organize(await ctxOf(w), 'th-1', 'settle'), {
+  const done = await driveScript(w, organize(await ctxOf(w), 'th-1'), {
     agent: anyAgent(() => ({ outcome: 'failed', reason: 'the model is down' })),
   });
   assert.equal(done.value, 'undone');
@@ -103,35 +103,37 @@ test('Helper turn fails: the thread stays as it was and the step is undone', asy
 test('Helper claims success without effect: the read-back decides', async () => {
   const w = world();
   w.threads.set('th-1', fakeThread({ id: 'th-1' }));
-  const done = await driveScript(w, organize(await ctxOf(w), 'th-1', 'settle'), {
+  const done = await driveScript(w, organize(await ctxOf(w), 'th-1'), {
     agent: anyAgent(() => ({ outcome: 'done', value: { done: true } })),
   });
   assert.equal(done.value, 'undone');
 });
 
-test('a thread the read-back shows settled or archived is done', async () => {
-  for (const action of ['settle', 'archive'] as const) {
+test('a thread the read-back shows settled is done; an archived one is not', async () => {
+  for (const [flags, outcome] of [
+    [{ settled: true }, 'done'],
+    [{ archived: true }, 'undone'],
+  ] as const) {
     const w = world();
-    const thread = fakeThread({ id: 'th-1', settled: action === 'settle', archived: action === 'archive' });
-    w.threads.set('th-1', thread);
-    const done = await driveScript(w, organize(await ctxOf(w), 'th-1', action), {
+    w.threads.set('th-1', fakeThread({ id: 'th-1', ...flags }));
+    const done = await driveScript(w, organize(await ctxOf(w), 'th-1'), {
       agent: anyAgent(() => ({ outcome: 'done', value: { done: true } })),
     });
-    assert.equal(done.value, 'done', action);
+    assert.equal(done.value, outcome);
   }
 });
 
 test('a store failure in organize is a failure of the tick, not an undone step', async () => {
   const w = world();
   w.failures.add('store');
-  const done = await driveScript(w, organize(await ctxOf(w), 'th-1', 'settle'));
+  const done = await driveScript(w, organize(await ctxOf(w), 'th-1'));
   assert.deepEqual(done.value, { failed: 'store failed' });
 });
 
 test('a failed read-back leaves the step undone', async () => {
   const w = world();
   w.threads.set('th-1', fakeThread({ id: 'th-1', unreadable: true }));
-  const done = await driveScript(w, organize(await ctxOf(w), 'th-1', 'archive'), {
+  const done = await driveScript(w, organize(await ctxOf(w), 'th-1'), {
     agent: anyAgent(() => ({ outcome: 'done', value: { done: true } })),
   });
   assert.equal(done.value, 'undone');

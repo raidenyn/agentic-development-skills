@@ -37,9 +37,9 @@ async function ctxOf(w: BoardWorld): Promise<TickCtx> {
     boardGaps: [],
     gapped: [],
     repoGaps: [],
-    items: [],
-    gate: () => (function* () {})(),
-    stuck: () => 'unknown',
+    agent: 'agent-bot',
+    claimed: [],
+    settled: new Set(),
   };
 }
 

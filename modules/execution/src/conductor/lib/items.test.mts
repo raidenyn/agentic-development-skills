@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
-import { ownThread, projectIdOf } from './items.mts';
+import { BRANCH, type FakeThread, type RunWorld } from '../../../tests/support/conductor/fake-driver.mts';
+import { addThread, tickCtx, tickWorld } from '../../../tests/support/conductor/tick-ctx.mts';
+import { itemThread, ownThread, projectIdOf } from './items.mts';
 import type { ThreadShow } from './conductor.types.mts';
 
 const KEY = 'o/r#7 attempt 2';
@@ -36,4 +38,105 @@ test('the project id is the one the threads of the folder name', async () => {
   const t3 = (list: unknown) => fakeCaller([[/^thread list --project \/p --json$/, { stdout: JSON.stringify(list) }]]);
   assert.equal(await projectIdOf(t3([{ threadId: 'a', projectId: 'p1' }]), '/p'), 'p1');
   assert.equal(await projectIdOf(t3([]), '/p'), null);
+});
+
+const threadOf = async (w: RunWorld) => {
+  const ctx = await tickCtx(w);
+  return itemThread(ctx, w.store, ctx.claimed[0]!);
+};
+const closed = (): RunWorld => {
+  const w = tickWorld();
+  Object.assign(w.state.item.issue, { state: 'CLOSED', closedAt: '2026-12-13T06:50:00.000Z' });
+  return w;
+};
+
+test('the item thread is the one Run thread names, renamed or not', async () => {
+  const w = closed();
+  w.threads.get('mcp:1')!.title = 'Greeting';
+  const found = await threadOf(w);
+  assert.equal(found.kind === 'one' && found.thread.id, 'mcp:1');
+});
+
+test('an empty, gone or earlier Run thread gives the one of the current launch key', async () => {
+  for (const change of [
+    (w: RunWorld) => {
+      w.state.item.fields.runThread = null;
+    },
+    (w: RunWorld) => void w.threads.delete('mcp:1'),
+    (w: RunWorld) => {
+      w.threads.get('mcp:1')!.archived = true;
+    },
+    (w: RunWorld) => {
+      w.state.item.fields.runThread = { text: 'workflow:1' };
+      addThread(w, { id: 'workflow:1', title: 'hidden' });
+    },
+    (_w: RunWorld) => {},
+  ]) {
+    const w = closed();
+    change(w);
+    w.state.item.fields.attempt = { number: 2 };
+    addThread(w, { id: 'mcp:2', title: 'o/r#7 attempt 2' });
+    const found = await threadOf(w);
+    assert.equal(found.kind === 'one' && found.thread.id, 'mcp:2');
+  }
+});
+
+test('without a match the branch of the earlier thread is kept', async () => {
+  const w = closed();
+  w.threads.get('mcp:1')!.archived = true;
+  assert.deepEqual(await threadOf(w), { kind: 'none', branch: BRANCH });
+  w.threads.delete('mcp:1');
+  assert.deepEqual(await threadOf(w), { kind: 'none', branch: null });
+});
+
+test('with no claimed branch a match must be on the branch of the earlier thread', async () => {
+  const w = closed();
+  w.state.item.issue.linkedBranches = [];
+  w.state.item.fields.attempt = { number: 2 };
+  addThread(w, { id: 'mcp:2', title: 'o/r#7 attempt 2', branch: 'main' });
+  const found = await threadOf(w);
+  assert.match('reason' in found ? found.reason : found.kind, /is on main/);
+});
+
+test('several matches are refused', async () => {
+  const w = closed();
+  w.state.item.fields.runThread = null;
+  addThread(w, { id: 'mcp:2' });
+  const found = await threadOf(w);
+  assert.match('reason' in found ? found.reason : found.kind, /several threads .*mcp:1, mcp:2/);
+});
+
+test('a live thread of another item, project or branch is refused, and so is a match on another branch', async () => {
+  const refused = async (change: (w: RunWorld) => void): Promise<string> => {
+    const w = closed();
+    change(w);
+    const found = await threadOf(w);
+    return found.kind === 'refused' ? found.reason : found.kind;
+  };
+  assert.match(await refused((w) => Object.assign(w.threads.get('mcp:1')!, { title: 'o/r#9 attempt 1' })), /o\/r#9/);
+  assert.match(await refused((w) => Object.assign(w.threads.get('mcp:1')!, { projectId: 'p2' })), /another T3 project/);
+  assert.match(await refused((w) => Object.assign(w.threads.get('mcp:1')!, { branch: 'main' })), /is on main/);
+  const match = (over: Partial<FakeThread>) => (w: RunWorld) => {
+    w.state.item.fields.runThread = null;
+    Object.assign(w.threads.get('mcp:1')!, over);
+  };
+  assert.match(await refused(match({ branch: 'main' })), /is on main/);
+  assert.match(await refused(match({ projectId: 'p2' })), /another T3 project/);
+});
+
+test('readClaimed reads the thread of a claim in progress and of a recent close, and of no other item', async () => {
+  const w = tickWorld();
+  const ids = async () => (await tickCtx(w)).claimed.map((c) => `${c.item.content.number} ${c.thread?.kind}`);
+  assert.deepEqual(await ids(), ['7 live']);
+  w.state.item.issue.assignees = ['someone'];
+  assert.deepEqual(await ids(), []);
+  w.state.item.issue.assignees = ['agent-bot'];
+  w.state.item.fields.status = { name: 'Backlog', updatedAt: 'x' };
+  w.t3.calls.length = 0;
+  assert.deepEqual(await ids(), []);
+  assert.deepEqual(w.t3.calls, []);
+  w.state.item.fields.runThread = null;
+  assert.deepEqual(await ids(), ['7 undefined']);
+  w.state.item.isArchived = true;
+  assert.deepEqual(await ids(), []);
 });

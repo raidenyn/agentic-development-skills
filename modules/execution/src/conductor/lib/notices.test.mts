@@ -57,7 +57,7 @@ function world(state: FakeBoardState = boardState({ readme: README }), send: Par
     gh: fakeGitHub(state),
     git: fakeCaller([]),
     t3,
-    readFile: (path) => readFile(path, 'utf8'),
+    readFile: async (path) => (path.startsWith('/t3/') ? 'env-1\n' : readFile(path, 'utf8')),
     now: fakeClock('2026-12-13T07:00:00.000Z'),
     nonce: () => 'nonce-1',
     open: async () => {
@@ -111,6 +111,12 @@ test('No board thread', async () => {
   assert.equal(await notifyItem(w.deps, w.store, notice()), 'no-thread');
   assert.deepEqual(w.sent(), []);
   assert.equal(w.store.values.size, 0);
+});
+
+test('a board that names another server gets nothing and records nothing', async () => {
+  const w = world(boardState({ readme: README.replace('env-1', 'env-2') }));
+  assert.equal(await notifyItem(w.deps, w.store, notice()), 'no-thread');
+  assert.deepEqual([w.sent(), w.store.values.has(KEY)], [[], false]);
 });
 
 test('a board thread that does not exist gets nothing and records nothing', async () => {

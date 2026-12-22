@@ -8,24 +8,21 @@ import {
   type BoardWorld,
   type FakeRun,
 } from '../../../tests/support/conductor/fake-driver.mts';
-import { boardState, fakeGitHub, fakeItem, type FakeItemOver } from '../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
+import { fakeItem, type FakeItemOver } from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
 import type {
   BoardItem,
   BoardRead,
-  Deps,
   Io,
   Op,
   RunEnd,
   RunInfo,
   Settings,
   StartResult,
-  ThreadState,
   TickCtx,
   TickInput,
 } from './conductor.types.mts';
-import { inUse, nextTry, readInUse, readyItems, start } from './ready.mts';
+import { nextTry, readyItems, start } from './ready.mts';
 import { noticeKey } from './notices.mts';
 import { runKey } from './run-key.mts';
 import { TASK_WORKFLOW } from './server.mts';
@@ -86,153 +83,6 @@ function item(over: {
 function run(over: Partial<RunInfo> & { title: string }): RunInfo {
   return { id: `run-${over.title}`, key: '', status: 'running', tags: [], startedAt: CLOCK, ...over };
 }
-
-const live = (entries: [string, ThreadState][]): Map<string, ThreadState> => new Map(entries);
-
-test('Blocked task keeps its slot', () => {
-  const blocked = item({ number: 7, assigned: true, runThread: 'thread-7', labels: ['blocked'] });
-  const waiting = item({ number: 8 });
-  const count = inUse({ items: [blocked, waiting], threads: live([['thread-7', 'live']]), runs: [], agent: AGENT });
-  assert.equal(count, 1);
-});
-
-test('Thread state cannot be read', () => {
-  const blocked = item({ number: 7, assigned: true, runThread: 'thread-7' });
-  const count = inUse({ items: [blocked], threads: live([['thread-7', 'unknown']]), runs: [], agent: AGENT });
-  assert.equal(count, 1);
-});
-
-test('a settled or archived thread frees the slot even while the agent is assigned', () => {
-  for (const state of ['settled', 'archived'] as const) {
-    const taken = item({ number: 7, assigned: true, runThread: 'thread-7' });
-    const ready = item({ number: 8 });
-    const count = inUse({ items: [taken, ready], threads: live([['thread-7', state]]), runs: [], agent: AGENT });
-    assert.equal(count, 0, state);
-  }
-});
-
-test('a stopped run keeps its slot while its thread is live', () => {
-  const claimed = item({ number: 7, assigned: true, runThread: 'thread-7' });
-  const ended = run({ title: 'o/r#7 attempt 1', status: 'stopped', endedAt: CLOCK });
-  const count = inUse({ items: [claimed], threads: live([['thread-7', 'live']]), runs: [ended], agent: AGENT });
-  assert.equal(count, 1);
-});
-
-test('an item that is not the agent, closed, archived or bare counts nothing', () => {
-  const items = [
-    item({ number: 1, assigned: true, assignee: 'someone' }),
-    item({ number: 2, assigned: true, state: 'CLOSED' }),
-    item({ number: 3, assigned: true, archived: true }),
-    item({ number: 4 }),
-  ];
-  assert.equal(inUse({ items, threads: live([]), runs: [], agent: AGENT }), 0);
-});
-
-test('an unfinished run counts its item once even when the thread is no longer there', () => {
-  const ready = item({ number: 8 });
-  const running = run({ title: 'o/r#8 attempt 1', status: 'waiting' });
-  const second = run({ id: 'run-x', title: 'o/r#8 attempt 1', key: 'o/r#8 attempt 1 ready x', status: 'paused' });
-  const count = inUse({ items: [ready], threads: live([]), runs: [running, second], agent: AGENT });
-  assert.equal(count, 1);
-});
-
-test('an unfinished run the board does not hold counts once', () => {
-  const running = run({ title: 'o/r#99 attempt 1' });
-  assert.equal(inUse({ items: [], threads: live([]), runs: [running], agent: AGENT }), 1);
-});
-
-test('only an unfinished run counts', () => {
-  const items = [item({ number: 8 })];
-  const ended = ['completed', 'stopped', 'skipped', 'cancelled'].map((status) =>
-    run({ id: `run-${status}`, title: 'o/r#8 attempt 1', status, endedAt: CLOCK }),
-  );
-  assert.equal(inUse({ items, threads: live([]), runs: ended, agent: AGENT }), 0);
-});
-
-test('leaveOut leaves out the run and its item', () => {
-  const claimed = item({ number: 7, assigned: true, runThread: 'thread-7' });
-  const own = run({ title: 'o/r#7 attempt 1', tags: ['board'] });
-  const read = { items: [claimed], threads: live([['thread-7', 'live']]), runs: [own], agent: AGENT };
-  assert.equal(inUse(read), 1);
-  assert.equal(inUse(read, { runId: own.id, item: claimed.id }), 0);
-});
-
-test('a run of the item left out is left out too', () => {
-  const claimed = item({ number: 7, assigned: true, runThread: 'thread-7' });
-  const own = run({ title: 'o/r#7 attempt 1', tags: ['board'] });
-  const again = run({ id: 'run-again', title: 'o/r#7 attempt 2', tags: ['board'] });
-  const read = { items: [claimed], threads: live([['thread-7', 'live']]), runs: [own, again], agent: AGENT };
-  assert.equal(inUse(read, { item: claimed.id }), 0);
-});
-
-test('several runs of one absent issue count once', () => {
-  const first = run({ title: 'o/r#99 attempt 1' });
-  const second = run({ id: 'run-other', title: 'o/r#99 attempt 1', key: 'o/r#99 attempt 1 ready x' });
-  assert.equal(inUse({ items: [], threads: live([]), runs: [first, second], agent: AGENT }), 1);
-});
-
-/** A board whose only item is the fixture issue 1, Ready at `READY`. */
-function board() {
-  const state = boardState();
-  state.item.fields.status = { name: 'Ready', updatedAt: READY };
-  return state;
-}
-
-function depsOf(state: ReturnType<typeof board>, t3: ReturnType<typeof fakeCaller>): Deps {
-  return {
-    gh: fakeGitHub(state),
-    git: fakeCaller([]),
-    t3,
-    readFile: async () => '',
-    now: fakeClock(CLOCK),
-    open: async () => {
-      throw new Error('no secret file');
-    },
-    uid: 0,
-    t3Home: '/t3',
-    templatesDir: '',
-    nonce: () => 'nonce-1',
-  };
-}
-
-test('a run under a Ready item’s run key counts though it is not tagged yet', async () => {
-  const state = board();
-  const io = { store: fakeKeyStore(), runs: async () => [run({ title: 'o/r#8 attempt 1', status: 'waiting' })] };
-  const count = await readInUse(depsOf(state, fakeCaller([])), io, `https://github.com/users/o/projects/1`, [
-    'o/r#8 attempt 1 ready x',
-  ]);
-  assert.equal(count, 1);
-});
-
-test('a thread that cannot be read counts the item', async () => {
-  const state = board();
-  state.item.issue.assignees = [AGENT];
-  state.item.fields.runThread = { text: 'thread-1' };
-  const t3 = fakeCaller([[/^thread show/, { code: 1, stderr: 'thread 1 not found' }]]);
-  const io = { store: fakeKeyStore(), runs: async () => [] };
-  const count = await readInUse(depsOf(state, t3), io, `https://github.com/users/o/projects/1`, []);
-  assert.equal(count, 1);
-});
-
-test('a settled thread frees the slot on a fresh board read', async () => {
-  const state = board();
-  state.item.issue.assignees = [AGENT];
-  state.item.fields.runThread = { text: 'thread-1' };
-  const t3 = fakeCaller([
-    [
-      /^thread show/,
-      {
-        stdout: JSON.stringify({
-          thread: { threadId: 'thread-1', title: 't', archived: false, settled: true },
-          messages: [],
-        }),
-      },
-    ],
-  ]);
-  const io = { store: fakeKeyStore(), runs: async () => [] };
-  const count = await readInUse(depsOf(state, t3), io, `https://github.com/users/o/projects/1`, []);
-  assert.equal(count, 0);
-});
 
 // ---- the Ready rule, start order and Start (tasks.md 5.5 to 5.9) ----
 
@@ -297,9 +147,9 @@ async function ctxOf(w: BoardWorld, input: TickInput = { trigger: 'timer' }): Pr
     boardGaps: [],
     gapped: [],
     repoGaps: [],
-    items: [],
-    gate: function* (): Generator<Op, void, unknown> {},
-    stuck: () => 'unknown',
+    agent: 'agent-bot',
+    claimed: [],
+    settled: new Set(),
   };
 }
 
@@ -508,6 +358,19 @@ test('Start starts a Ready task under its run key, its payload and its subject',
     admittedBy: 'tick-1',
   });
   assert.equal(w.runs.size, 1);
+});
+
+test('Board renamed before a start: no run is started', async () => {
+  const w = readyWorld();
+  addItem(w, 3);
+  const ctx = await ctxOf(w);
+  w.state.hooks = {
+    'readme-node': (state) => {
+      state.readme = state.readme.replace('server:env-1', 'server:env-2');
+    },
+  };
+  assert.deepEqual(startOps((await startOf(w, ctx)).ops), []);
+  assert.deepEqual(w.gh.writes(), []);
 });
 
 test('nextTry gives 1 with no run, then one more than every ended try', () => {

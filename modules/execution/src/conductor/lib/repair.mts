@@ -2,7 +2,6 @@ import {
   clearField,
   compareChanges,
   deleteBranch,
-  launchKeyThreads,
   readBack,
   readRepo,
   remoteHead,
@@ -11,39 +10,32 @@ import {
   setOption,
   setText,
 } from './board.mts';
-import { itemKind } from './admission.mts';
-import { classify, threadMissing } from './classify.mts';
-import { judgeEnded, judgedRun } from './ended.mts';
 import { fail } from './github.mts';
+import {
+  assignedTo,
+  attemptOf,
+  claimedBranch,
+  inProgress,
+  issueName,
+  keyed,
+  runThreadOf,
+  searchThread,
+  threadGone,
+} from './items.mts';
+import { leftBranchReason, localBranch } from './launch.mts';
+import { restartNeed, tellOwner } from './notices.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
 import { readProjectEntry } from './projects.mts';
-import { launchKey, boardKey } from './run-key.mts';
-import { threadShow } from './server.mts';
-import { writeStop } from './stop.mts';
-import type {
-  BoardItem,
-  Caller,
-  ItemRead,
-  Op,
-  RepairResult,
-  StoreFailure,
-  TickCtx,
-  ThreadRead,
-} from './conductor.types.mts';
+import { boardKey } from './run-key.mts';
+import type { BoardItem, Caller, ClaimedItem, Op, RepairResult, TickCtx } from './conductor.types.mts';
 
-/** The whole first line of a task key. */
-const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
-/** The whole first line of a plan marker. */
-const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
-/** The label that keeps an item out of Repair. */
-const BLOCKED = 'blocked';
 /** Why a write is refused: the board stopped naming this server after the phase decided. */
 const NAMES_OTHER_SERVER = 'the board no longer names this server';
 /** Why a write is refused: a fresh read shows its target field already written, so the write is someone else's. */
 const NO_LONGER_NEEDED = 'the write is no longer needed on the fresh read';
-/** The launch-key search's page size; an answer this full may hide more matches. */
-const SEARCH_LIMIT = 50;
+/** What a claim is called whose branch or pull request holds work that no thread owns. */
+const WORK = 'work without a thread';
 
 /** The item as the board holds it now, for a write's own check; a missing or duplicated item is no item. */
 async function rereadOne(ctx: TickCtx, item: BoardItem): Promise<BoardItem | null> {
@@ -56,45 +48,8 @@ async function rereadOne(ctx: TickCtx, item: BoardItem): Promise<BoardItem | nul
   return items.length === 1 ? items[0]! : null;
 }
 
-/** Whether the write it guarded still has to be made: the fresh item's "Run thread" is still empty. */
-async function threadStillEmpty(ctx: TickCtx, item: BoardItem): Promise<boolean> {
-  const fresh = await rereadOne(ctx, item);
-  return fresh !== null && (fresh.runThread?.text ?? '') === '';
-}
-
-/** The item's repository and issue, `<repo>#<n>`, as every report names it. */
-export function issueName(item: BoardItem): string {
-  return `${item.content.repository.nameWithOwner}#${item.content.number}`;
-}
-
-/** The whole number of the board's Attempt, or 1 when it is empty, as the launch key reads it. */
-export function attemptOf(item: BoardItem): number {
-  return Math.trunc(item.attempt?.number ?? 1);
-}
-
-/** The launch key `<repo>#<n> attempt <Attempt, or 1 when empty>`. */
-export function launchKeyOf(item: BoardItem): string {
-  return launchKey(item.content.repository.nameWithOwner, item.content.number, attemptOf(item));
-}
-
-/** Whether the whole first line of the issue is a task key or a plan marker. */
-export function keyed(item: BoardItem): boolean {
-  const line = (item.content.body.split('\n')[0] ?? '').replace(/\r$/, '');
-  return TASK_KEY.test(line) || PLAN_KEY.test(line);
-}
-
-/** Whether the item is an item run by the run kind table: a plan item, a Phase Planning item or a Phase Outline item. */
-export function isPlanningItem(item: BoardItem): boolean {
-  return itemKind(item) !== null;
-}
-
-/** Whether the item carries the label `blocked`, whatever its case. */
-export function blockedLabel(item: BoardItem): boolean {
-  return item.content.labels.nodes.some((label) => label.name.toLowerCase() === BLOCKED);
-}
-
 /** Whether a connection's list was cut: a page holds fewer nodes than the total the read counts. */
-export function overflow(connection: { totalCount: number; nodes: unknown[] }): boolean {
+function overflow(connection: { totalCount: number; nodes: unknown[] }): boolean {
   return connection.totalCount > connection.nodes.length;
 }
 
@@ -103,189 +58,128 @@ function repairSubject(ctx: TickCtx, item: BoardItem): string {
   return `repair ${issueName(item)} ${boardKey(ctx.board.ref.url)}`;
 }
 
-/** The item's Run thread text, or an empty string. */
-function runThreadOf(item: BoardItem): string {
-  return (item.runThread?.text ?? '').trim();
-}
-
-/** Whether the agent is among the item's assignees. */
-function assignedTo(item: BoardItem, agent: string): boolean {
-  return item.content.assignees.nodes.some((node) => node.login === agent);
-}
+/** What Repair decided for one claim; a null result is an item another phase judges. */
+type Decided = Omit<RepairResult, 'issue'> | null;
 
 /**
- * `t3 thread show` for one id: a live or archived thread, `missing` only for T3's own "not found" of this whole id,
- * and `unknown` for every other failure, so a read error never reads as a dead thread.
- */
-export function* readThreadState(ctx: TickCtx, id: string, subject: string): Generator<Op, ThreadRead, unknown> {
-  const shown = yield* attempt(subject, () => threadShow(ctx.deps.t3, id));
-  if (isFailure(shown)) {
-    return threadMissing(shown.failed, id) ? { kind: 'missing' } : { kind: 'unknown', detail: shown.failed };
-  }
-  return { kind: shown.archived ? 'archived' : 'live', thread: shown };
-}
-
-/** The repository's verified T3 project folder, or the reason the item can only be reported. */
-type ProjectRead = { folder: string } | { gap: string } | StoreFailure;
-
-/** The stored project entry of a repository, verified in code; a missing entry is reported, never guessed. */
-function* projectFolder(ctx: TickCtx, repo: string, subject: string): Generator<Op, ProjectRead, unknown> {
-  const folder = yield* attempt(`${subject} entry`, (io) => readProjectEntry(ctx.deps, io.store, repo));
-  if (isFailure(folder)) return folder;
-  if (folder === null) {
-    return {
-      gap: `no verified T3 project for ${repo}: the project phase records it, and the next tick repairs this item`,
-    };
-  }
-  return { folder };
-}
-
-/** What Repair's exact launch-key search found: one thread, none, several, or no answer to decide on. */
-export type LaunchSearch =
-  | { kind: 'one'; thread: string }
-  | { kind: 'none' }
-  | { kind: 'ambiguous'; detail: string }
-  | { kind: 'unknown'; detail: string }
-  | { kind: 'no-project'; detail: string };
-
-/**
- * The threads of one repository's T3 project titled exactly with the launch key: one, none, several, or the reason
- * nothing may be chosen. A failed read, a full page and several matches are `unknown` and `ambiguous` respectively.
- */
-export function* launchSearch(
-  ctx: TickCtx,
-  repo: string,
-  key: string,
-  subject: string,
-): Generator<Op, LaunchSearch, unknown> {
-  const project = yield* projectFolder(ctx, repo, subject);
-  if (isFailure(project)) return { kind: 'unknown', detail: project.failed };
-  if ('gap' in project) return { kind: 'no-project', detail: project.gap };
-  const found = yield* attempt(`${subject} search`, () => launchKeyThreads(ctx.deps.t3, project.folder, key));
-  if (isFailure(found)) return { kind: 'unknown', detail: found.failed };
-  if (found.length >= SEARCH_LIMIT) return { kind: 'unknown', detail: `${SEARCH_LIMIT} matches` };
-  if (found.length > 1)
-    return { kind: 'ambiguous', detail: `several threads have the launch key ${key}: ${found.join(' ')}` };
-  if (found.length === 1) return { kind: 'one', thread: found[0]! };
-  return { kind: 'none' };
-}
-
-/** Whether the item still belongs in Repair's scope: the agent assigned it, or its Run thread is set. */
-function inScope(item: BoardItem, agent: string): boolean {
-  return assignedTo(item, agent) || runThreadOf(item) !== '';
-}
-
-/**
- * Repair: today's rules over the item's claims, one line per item it judged. Items of an unfinished run, an unfinished
- * restart and a protected record are left to the owner table, Stuck and the gate (the classifier's rows 1 to 3), and an
- * item with no task key or plan marker is not touched at all.
+ * Repair: the agent's claims whose thread was never recorded, or whose recorded one is gone. It records the thread the
+ * launch key finds, releases a claim that has nothing, and tells the owner about everything else.
  */
 export function* repair(ctx: TickCtx): Generator<Op, RepairResult[], unknown> {
   const results: RepairResult[] = [];
-  for (const read of ctx.items) {
-    const result = yield* repairOne(ctx, read);
-    if (result !== null) results.push(result);
+  for (const claim of ctx.claimed) {
+    const { item, thread } = claim;
+    if (item.content.state !== 'OPEN' || !keyed(item)) continue;
+    if (thread !== null && !threadGone(item, thread) && thread.kind !== 'unknown') continue;
+    const decided = yield* repairClaim(ctx, claim);
+    if (decided === null) continue;
+    const result = { issue: issueName(item), ...decided };
+    results.push(result);
+    ctx.notes = [...(ctx.notes ?? []), `repair ${result.issue}: ${result.action}: ${result.detail}`];
   }
   return results;
 }
 
-/** One item's line, or null when Repair's scope leaves the item untouched and unlisted. */
-function* repairOne(ctx: TickCtx, read: ItemRead): Generator<Op, RepairResult | null, unknown> {
-  const item = read.item;
-  // Repair's scope is the board's open issues: a closed claim is Settle's, and is never released or restarted here.
-  if (item.content.state !== 'OPEN') return null;
-  if (!keyed(item)) return null;
-  const issue = issueName(item);
-  // A labelled issue is skipped and listed whatever its run: its label waits for the owner.
-  if (overflow(item.content.labels)) return { issue, action: 'unknown', detail: 'the labels overflow their page' };
-  if (blockedLabel(item)) return { issue, action: 'skipped', detail: BLOCKED };
-  if (!inScope(item, read.agent)) {
-    if (!overflow(item.content.assignees)) return null;
-    // An assignee list cut by its page may hide the agent: Repair judges nothing on it.
-    return { issue, action: 'unknown', detail: 'the assignees overflow their page' };
-  }
-  // Rows 1 to 3 are the protections', the run's and the restart's to decide, never Repair's.
-  const row = classify(read).row;
-  if (row !== 4 && row !== 5) return null;
-  return yield* repairClaim(ctx, read);
+/** One notice about a claim nothing may be written for. */
+function* tell(
+  ctx: TickCtx,
+  item: BoardItem,
+  notice: { key: string; reason: string; need: string; text: string },
+): Generator<Op, Decided, unknown> {
+  yield* tellOwner(ctx, 'repair', item, { attempt: attemptOf(item), thread: runThreadOf(item) || null, ...notice });
+  return { action: 'notice', detail: notice.text };
 }
 
-/** The launch key of the item's set thread or, without one, the exact search of the repository's project. */
-function* repairClaim(ctx: TickCtx, read: ItemRead): Generator<Op, RepairResult, unknown> {
-  const key = launchKeyOf(read.item);
-  const named = runThreadOf(read.item);
-  const issue = issueName(read.item);
-  if (named === '') return yield* searchClaim(ctx, read, key);
-  const found = yield* readThreadState(ctx, named, `${repairSubject(ctx, read.item)} thread`);
-  if (found.kind === 'unknown') return { issue, action: 'unknown', detail: found.detail };
-  if (found.kind === 'missing') return yield* dead(ctx, read, `Run thread ${named} is missing`);
-  if (found.thread.title !== key) {
-    return yield* stopped(ctx, read, `Run thread ${named} is titled ${found.thread.title}, not ${key}`);
-  }
-  return found.kind === 'archived'
-    ? yield* dead(ctx, read, `Run thread ${named} is archived`)
-    : { issue, action: 'ok' };
+/** The claim's launch key decides: its one thread, no thread, or a doubt. */
+function* repairClaim(ctx: TickCtx, claim: ClaimedItem): Generator<Op, Decided, unknown> {
+  const { item, thread } = claim;
+  if (thread?.kind === 'unknown' && !threadGone(item, thread)) return { action: 'unknown', detail: thread.detail };
+  const linked = item.content.linkedBranches;
+  if (overflow(linked)) return { action: 'unknown', detail: 'the linked branches overflow their page' };
+  const names = linked.nodes.flatMap((branch) => (branch.ref === null ? [] : [branch.ref.name]));
+  if (names.length > 1) return yield* unclear(ctx, item, `several linked branches: ${names.join(', ')}`);
+  const old = thread !== null && 'thread' in thread ? thread.thread.branch : null;
+  const branch = claimedBranch(item, item.content.repository.nameWithOwner) ?? old;
+  const found = yield* attempt(`${repairSubject(ctx, item)} search`, (io) =>
+    searchThread(ctx.deps, io.store, item, branch),
+  );
+  if (isFailure(found)) return { action: 'unknown', detail: found.failed };
+  if (found.kind === 'one') return yield* recordThread(ctx, item, found.thread.id);
+  if (found.kind === 'unclear') return yield* unclear(ctx, item, found.reason);
+  if (found.kind === 'no-project') return { action: 'report-only', detail: found.reason };
+  if (found.kind === 'unknown') return { action: 'unknown', detail: found.reason };
+  // A recorded thread that is gone was a real one: its claim is the thread table's, and is never released.
+  return thread === null ? yield* noThread(ctx, item, names[0] ?? null) : null;
 }
 
-/** The empty "Run thread": the one exact match, the claim's release or work, or the item's stop. */
-function* searchClaim(ctx: TickCtx, read: ItemRead, key: string): Generator<Op, RepairResult, unknown> {
-  const item = read.item;
-  const issue = issueName(item);
-  const found = yield* launchSearch(ctx, item.content.repository.nameWithOwner, key, repairSubject(ctx, item));
-  switch (found.kind) {
-    case 'unknown':
-      return { issue, action: 'unknown', detail: found.detail };
-    case 'no-project':
-      return { issue, action: 'report-only', detail: found.detail };
-    case 'ambiguous':
-      return yield* stopped(ctx, read, found.detail);
-    case 'one':
-      return yield* recordThread(ctx, read, found.thread);
-    case 'none':
-      return yield* noThread(ctx, read);
-  }
+/** A doubt only the owner can settle. */
+function* unclear(ctx: TickCtx, item: BoardItem, why: string): Generator<Op, Decided, unknown> {
+  return yield* tell(ctx, item, {
+    key: `repair ${why}`,
+    reason: 'the thread of the task is not clear',
+    need: 'leave one thread and one linked branch for the task, or write the id of its thread to "Run thread"',
+    text: why,
+  });
 }
 
-/** Row 9: the one exact match is written to "Run thread" and read back; no thread is launched here. */
-function* recordThread(ctx: TickCtx, read: ItemRead, threadId: string): Generator<Op, RepairResult, unknown> {
-  const item = read.item;
-  const issue = issueName(item);
+/** The one match is written to "Run thread" and read back, while the item is still In progress. */
+function* recordThread(ctx: TickCtx, item: BoardItem, threadId: string): Generator<Op, Decided, unknown> {
+  if (!inProgress(item)) return { action: 'report-only', detail: `its thread ${threadId} is not recorded` };
   const fields = ctx.board.fields;
-  if ('gap' in fields) return { issue, action: 'unknown', detail: fields.gap };
+  if ('gap' in fields) return { action: 'unknown', detail: fields.gap };
   const ref = { repo: item.content.repository.nameWithOwner, issue: item.content.number, projectId: ctx.board.ref.id };
   const written = yield* attempt(`${repairSubject(ctx, item)} record`, async () => {
     if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
-    // The write's own check of its target field: a "Run thread" someone else wrote stays theirs.
-    if (!(await threadStillEmpty(ctx, item))) throw new Error(NO_LONGER_NEEDED);
+    // The write's own check: a "Run thread" someone else wrote stays theirs, and so does an item the owner moved.
+    const fresh = await rereadOne(ctx, item);
+    if (fresh === null || runThreadOf(fresh) !== runThreadOf(item) || !inProgress(fresh)) {
+      throw new Error(NO_LONGER_NEEDED);
+    }
     await setText(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, fields.runThread, threadId);
-    await readBack(ctx.deps.gh, ref, (shown) => (shown.runThread?.text ?? '') === threadId, 'run-thread');
+    await readBack(ctx.deps.gh, ref, (shown) => runThreadOf(shown) === threadId, 'run-thread');
     return true;
   });
-  return isFailure(written)
-    ? { issue, action: 'failed', detail: written.failed }
-    : { issue, action: 'recorded', detail: threadId };
+  return isFailure(written) ? { action: 'failed', detail: written.failed } : { action: 'recorded', detail: threadId };
 }
 
-/** Rows 10 to 12: no thread, so the branch and its pull requests decide between a release and dead work. */
-function* noThread(ctx: TickCtx, read: ItemRead): Generator<Op, RepairResult, unknown> {
-  const item = read.item;
-  const issue = issueName(item);
-  const linked = item.content.linkedBranches;
-  if (overflow(linked)) return { issue, action: 'unknown', detail: 'the linked branches overflow their page' };
-  const names = linked.nodes.flatMap((branch) => (branch.ref === null ? [] : [branch.ref.name]));
-  if (names.length > 1) return yield* stopped(ctx, read, `several linked branches: ${names.join(' ')}`);
-  if (names.length === 0) {
+/** No thread was ever recorded or found: the branch and its pull requests decide between a release and work. */
+function* noThread(ctx: TickCtx, item: BoardItem, branch: string | null): Generator<Op, Decided, unknown> {
+  if (branch === null) {
     const closing = item.content.closedByPullRequestsReferences;
-    if (closing.nodes.some((pr) => !pr.isCrossRepository)) return yield* dead(ctx, read, 'work without a thread');
+    if (closing.nodes.some((pr) => !pr.isCrossRepository)) return yield* work(ctx, item);
     // A cut closing list cannot establish that no pull request closes the issue: a release could delete its work.
-    if (overflow(closing)) return { issue, action: 'unknown', detail: 'the closing pull requests overflow their page' };
-    return yield* release(ctx, read, null);
+    if (overflow(closing)) return { action: 'unknown', detail: 'the closing pull requests overflow their page' };
+    return yield* release(ctx, item, null);
   }
-  const verdict = yield* branchVerdict(ctx, read, names[0]!);
-  if (verdict.kind === 'unknown' || verdict.kind === 'report-only')
-    return { issue, action: verdict.kind, detail: verdict.detail };
-  if (verdict.kind === 'work') return yield* dead(ctx, read, 'work without a thread');
-  return yield* release(ctx, read, names[0]!, verdict.head);
+  const verdict = yield* branchVerdict(ctx, item, branch);
+  if (verdict.kind === 'work') return yield* work(ctx, item);
+  if (verdict.kind !== 'clear') return { action: verdict.kind, detail: verdict.detail };
+  const left = yield* attempt(`${repairSubject(ctx, item)} local`, async (io) => {
+    const project = await readProjectEntry(ctx.deps, io.store, item.content.repository.nameWithOwner);
+    if (project === null) throw new Error('the T3 project of the repository is gone');
+    return { reason: leftBranchReason(branch, await localBranch(ctx.deps, project, branch)) };
+  });
+  if (isFailure(left)) return { action: 'unknown', detail: left.failed };
+  if (left.reason === null) return yield* release(ctx, item, branch, verdict.head);
+  // A start opens a thread only when the branch is not here: its thread may live under a title the owner changed.
+  return yield* tell(ctx, item, {
+    key: `unrecorded ${branch}`,
+    reason: 'the thread of the task was never recorded',
+    need: 'write the id of its thread to "Run thread" or give it back its title; when there is no such thread, remove the worktree and the local branch',
+    text: left.reason,
+  });
+}
+
+/** Work that no thread owns is kept; only an item in progress is the agent's to ask about. */
+function* work(ctx: TickCtx, item: BoardItem): Generator<Op, Decided, unknown> {
+  if (!inProgress(item)) return { action: 'report-only', detail: WORK };
+  const { repository, number } = item.content;
+  return yield* tell(ctx, item, {
+    key: WORK,
+    reason: WORK,
+    need: restartNeed(ctx.board.ref.url, repository.nameWithOwner, number, attemptOf(item) + 1),
+    text: WORK,
+  });
 }
 
 /** What the branch checks decided for one linked branch: clear, with work, or why nothing may be decided. */
@@ -296,8 +190,7 @@ type BranchVerdict =
   | { kind: 'report-only'; detail: string };
 
 /** The two branch checks of a release: commits beyond the default branch, and pull requests from the branch. */
-function* branchVerdict(ctx: TickCtx, read: ItemRead, branch: string): Generator<Op, BranchVerdict, unknown> {
-  const item = read.item;
+function* branchVerdict(ctx: TickCtx, item: BoardItem, branch: string): Generator<Op, BranchVerdict, unknown> {
   const repo = item.content.repository.nameWithOwner;
   const subject = repairSubject(ctx, item);
   const facts = yield* attempt(`${subject} repository`, () => readRepo(ctx.deps.gh, repo));
@@ -353,24 +246,25 @@ interface ReleaseWrite {
 /** The release writes of the item's claim, in the spec's order, each skipped when the item already holds its target. */
 function releaseWrites(
   ctx: TickCtx,
-  read: ItemRead,
+  item: BoardItem,
   branch: string | null,
   head: string | null = null,
 ): ReleaseWrite[] {
-  const item = read.item;
   const fields = ctx.board.fields;
   if ('gap' in fields) return [];
   const repo = item.content.repository.nameWithOwner;
   const ref = { repo, issue: item.content.number, projectId: ctx.board.ref.id };
   const itemRef = { itemId: item.id, projectId: ctx.board.ref.id };
-  const at = (field: 'runPhase' | 'attempt' | 'runThread', value: boolean) => () =>
-    readBack(ctx.deps.gh, ref, (shown) => (shown[field] === null) === value, field);
+  const at = (field: 'runPhase' | 'attempt') => () =>
+    readBack(ctx.deps.gh, ref, (shown) => shown[field] === null, field);
   return [
     {
       what: 'delete branch',
       // A branch whose head the decision could not read, or that is already gone, is no branch to delete.
       needed: branch !== null && head !== null,
-      still: (fresh) => branch !== null && fresh.content.linkedBranches.nodes.some((b) => b.ref?.name === branch),
+      still: (fresh) =>
+        (fresh.attempt?.number ?? null) === (item.attempt?.number ?? null) &&
+        fresh.content.linkedBranches.nodes.some((b) => b.ref?.name === branch),
       write: () => deleteBranch(ctx.deps.gh, { repo, branch: branch! }),
       back: async () => {
         await readBack(
@@ -386,66 +280,56 @@ function releaseWrites(
       needed: item.runPhase !== null,
       still: (fresh) => fresh.runPhase?.name === item.runPhase?.name,
       write: () => clearField(ctx.deps.gh, itemRef, fields.runPhase),
-      back: at('runPhase', true),
+      back: at('runPhase'),
     },
     {
       what: 'clear Attempt',
       needed: item.attempt !== null,
       still: (fresh) => (fresh.attempt?.number ?? null) === (item.attempt?.number ?? null),
       write: () => clearField(ctx.deps.gh, itemRef, fields.attempt),
-      back: at('attempt', true),
+      back: at('attempt'),
     },
     {
       what: 'Status Ready',
-      needed: item.status?.name === 'In progress',
+      needed: inProgress(item),
       still: (fresh) => fresh.status?.name === item.status?.name && fresh.status?.updatedAt === item.status?.updatedAt,
       write: () => setOption(ctx.deps.gh, itemRef, fields.status, fields.ready),
       back: () => readBack(ctx.deps.gh, ref, (shown) => shown.status?.name === 'Ready', 'status'),
     },
     {
-      what: 'clear Run thread',
-      needed: item.runThread !== null,
-      still: (fresh) => (fresh.runThread?.text ?? null) === (item.runThread?.text ?? null),
-      write: () => clearField(ctx.deps.gh, itemRef, fields.runThread),
-      back: at('runThread', true),
-    },
-    {
       what: 'unassign',
-      needed: assignedTo(item, read.agent),
+      needed: assignedTo(item, ctx.agent),
       // The agent still among the same assignees; someone else's assignment is no target of this release.
       still: (fresh) =>
-        assignedTo(fresh, read.agent) && fresh.content.assignees.nodes.length === item.content.assignees.nodes.length,
-      write: () => removeAgent(ctx.deps.gh, repo, item.content.number, read.agent),
+        assignedTo(fresh, ctx.agent) && fresh.content.assignees.nodes.length === item.content.assignees.nodes.length,
+      write: () => removeAgent(ctx.deps.gh, repo, item.content.number, ctx.agent),
       back: () =>
         readBack(
           ctx.deps.gh,
           ref,
-          (shown) => !shown.content.assignees.nodes.some((a) => a.login === read.agent),
+          (shown) => !shown.content.assignees.nodes.some((a) => a.login === ctx.agent),
           'assignee',
         ),
     },
   ];
 }
 
-/** Row 11: the claimed branch is empty, so the claim is undone in the release order, each write read back. */
+/** The claimed branch is empty, so the claim is undone in the release order, each write read back. */
 function* release(
   ctx: TickCtx,
-  read: ItemRead,
+  item: BoardItem,
   branch: string | null,
   head: string | null = null,
-): Generator<Op, RepairResult, unknown> {
-  const item = read.item;
-  const issue = issueName(item);
-  if ('gap' in ctx.board.fields) return { issue, action: 'unknown', detail: ctx.board.fields.gap };
-  for (const entry of releaseWrites(ctx, read, branch, head)) {
+): Generator<Op, Decided, unknown> {
+  if ('gap' in ctx.board.fields) return { action: 'unknown', detail: ctx.board.fields.gap };
+  for (const entry of releaseWrites(ctx, item, branch, head)) {
     if (!entry.needed) continue;
     const done = yield* attempt(`${repairSubject(ctx, item)} release ${entry.what}`, () =>
-      guardedRelease(ctx, read, entry, branch, head),
+      guardedRelease(ctx, item, entry, branch, head),
     );
-    if (isFailure(done))
-      return { issue, action: 'failed', detail: `the release write ${entry.what} failed: ${done.failed}` };
+    if (isFailure(done)) return { action: 'failed', detail: `the release write ${entry.what} failed: ${done.failed}` };
   }
-  return { issue, action: 'released', detail: 'released' };
+  return { action: 'released', detail: 'released' };
 }
 
 /**
@@ -454,12 +338,11 @@ function* release(
  */
 async function guardedRelease(
   ctx: TickCtx,
-  read: ItemRead,
+  item: BoardItem,
   entry: ReleaseWrite,
   branch: string | null,
   head: string | null,
 ): Promise<true> {
-  const item = read.item;
   if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
   const fresh = await rereadOne(ctx, item);
   if (fresh === null || runThreadOf(fresh) !== runThreadOf(item) || !entry.still(fresh)) {
@@ -473,28 +356,4 @@ async function guardedRelease(
   await entry.write();
   await entry.back();
   return true;
-}
-
-/**
- * A dead item: an ended run's verdict is applied first, so an owner's stop, an unreadable stop or an item the owner
- * moved off "In progress" or unassigned never goes to the restart gate; only a dead verdict does, and every other item
- * goes to the gate, which writes its stop.
- */
-function* dead(ctx: TickCtx, read: ItemRead, why: string): Generator<Op, RepairResult, unknown> {
-  const issue = issueName(read.item);
-  const judged = judgedRun(read);
-  if (judged !== null) {
-    const verdict = judgeEnded(read, ctx.deps.now());
-    const dead = verdict === 'gate' || (verdict === 'stuck' && ctx.stuck(read.item) === 'dead');
-    if (!dead) return { issue, action: 'skipped', detail: why };
-  }
-  yield* ctx.gate(read.item);
-  return { issue, action: 'dead', detail: why };
-}
-
-/** A stopped item: the label and Repair's comment, or a failed report when the writes did not take. */
-function* stopped(ctx: TickCtx, read: ItemRead, reason: string): Generator<Op, RepairResult, unknown> {
-  const issue = issueName(read.item);
-  const outcome = yield* writeStop(ctx, read.item, reason);
-  return { issue, action: outcome === 'written' ? 'stopped' : 'failed', detail: reason };
 }
