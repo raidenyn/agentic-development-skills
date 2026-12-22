@@ -30,8 +30,9 @@ function prefixOf(host, state, folder) {
 }
 
 // Native paths are relative to the session's folder: the instance's own folder, or (on a
-// worktree-only host) the folder from the session's record, also via a known parent. `patch`
-// metadata keeps resolving against the repo root inside `toToolEvent`. A subagent result's
+// worktree-only host) the folder from the session's record, also via a known parent. A `patch`
+// call's own text resolves there too, while its result's metadata keeps resolving against the repo
+// root inside `toToolEvent`. A subagent result's
 // tool.after carries `launch`, from the lifecycle state `noteLaunch` just updated.
 function toolEvent(host, state, records, type, input, sid) {
   const folder = records.sessionFolder(sid);
