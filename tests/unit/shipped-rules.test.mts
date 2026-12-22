@@ -85,6 +85,12 @@ test('harness-read-only is delivered at the setup skill', () => {
   assert.deepEqual(missing, []);
 });
 
+test('harness-read-only protects the installed tools and says how to change them', () => {
+  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOP_PREDICATES });
+  assert.deepEqual(parsed.protects, ['.agents/harness']);
+  for (const way of ['`install`', '`update`', 'pins a release']) assert.ok(parsed.body.includes(way), way);
+});
+
 test('commit-types names no release rule of this repository', () => {
   const text = read(rules.get('commit-types')!);
   const body = text.slice(head(text).length);

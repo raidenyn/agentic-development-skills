@@ -173,3 +173,20 @@ test('an edit of a protected path is denied through the installed entry, every t
   }
   assert.equal(await editOf(`${r.dir}/src/a.md`), '');
 });
+
+test('the real harness-read-only denies an edit and lets update run', async () => {
+  const r = await tempRepo();
+  cleanups.push(r.cleanup);
+  for (const sourceDir of [ASSETS.hookRuntime, ASSETS.hookedRules]) {
+    const res = installTool({ sourceDir, repoRoot: r.dir, mode: 'install' });
+    assert.equal(res.code, 0, res.messages.join('\n'));
+  }
+  await settings(r, { rules: ['harness-read-only'] });
+  guardDeadlines(r.dir);
+  const out = JSON.parse(await hook(r, 'PreToolUse-Edit', undefined, `${r.dir}/.agents/harness/lock.json`));
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  const command = 'node .agents/harness/hooked-rules/cli.mjs update --repo .';
+  assert.equal(await hook(r, 'PreToolUse-Bash', command), '');
+  const update = await runNode(join(ASSETS.hookedRules, 'cli.mjs'), ['update', '--repo', r.dir], { cwd: r.dir });
+  assert.equal(update.code, 0, update.stderr);
+});
