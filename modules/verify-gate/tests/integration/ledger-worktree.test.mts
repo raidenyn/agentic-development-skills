@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { ASSETS } from '../../../../tests/support/assets.mts';
 import { linkedWorktree, tempRepo } from '../../../../tests/support/temp.mts';
 import { fire, markAgentEdited, turnEnd, verifyRepo } from '../../../../tests/support/verify.mts';
+import { tieredRepo } from '../../../../tests/support/tiered.mts';
 import { stretchChildTimeouts } from '../../../../tests/support/test-clock.mts';
 
 // This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
@@ -60,4 +61,17 @@ test('commonSessionDir is shared by a linked worktree and its main checkout', as
     realpathSync(rootSessionStateDir({ ...key, repoRoot: wt.dir })),
     realpathSync(commonSessionDir({ ...key, repoRoot: wt.dir })),
   );
+});
+
+test('tiered: a command keeps its count in a linked worktree', async () => {
+  const r = await tieredRepo();
+  cleanups.push(r.cleanup);
+  markAgentEdited(r);
+  r.on('unit', 'exit 1');
+  assert.match((await fire(h, r, turnEnd())).result.block, /unit failed \(attempt 1 of 3\)/);
+  const wt = await linkedWorktree(r);
+  cleanups.push(wt.cleanup);
+  const inWt = { ...r, dir: wt.dir };
+  markAgentEdited(inWt);
+  assert.match((await fire(h, inWt, turnEnd())).result.block, /unit failed \(attempt 2 of 3\)/);
 });

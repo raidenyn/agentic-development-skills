@@ -12,7 +12,7 @@ import { fakeClock, untilPending } from '../../../../tests/support/clock.mts';
 import { directSpawn, HANG_GUARD_MS, until } from '../../../../tests/support/process.mts';
 
 const { runCommand } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'run.mjs')).href);
-const { emptyPhaseFile, localLock, runGate } = await import(
+const { emptyPhaseFile, localLock, localSpawn, runGate } = await import(
   pathToFileURL(join(ASSETS.verifyGate, 'lib', 'gate.mjs')).href
 );
 const { readPhases } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'phases.mjs')).href);
@@ -127,6 +127,68 @@ test('a group member that ignores SIGTERM gets SIGKILL before the cleanup deadli
     }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Starts `script` (argv for node) through the manual run's own spawn on a fake clock, with a limit of
+// 300 ms, and resolves once the script wrote the pid that must be gone at the end.
+async function manualChild(dir: string, script: string) {
+  const pidFile = join(dir, 'pid');
+  const clock = fakeClock(Date.now());
+  const done = localSpawn([process.execPath, '-e', script, pidFile], { timeoutMs: 300 }, clock);
+  await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'), HANG_GUARD_MS, 'the child');
+  return { clock, done, pid: Number(readFileSync(pidFile, 'utf8')) };
+}
+
+test('a manual child that ignores SIGTERM is killed 5 s later', { timeout: HANG_GUARD_MS }, async () => {
+  const dir = scratch();
+  try {
+    const { clock, done, pid } = await manualChild(
+      dir,
+      "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);" +
+        "require('fs').writeFileSync(process.argv[1], process.pid + '\\n');",
+    );
+    await clock.advance(300 + 4999);
+    assert.equal(alive(pid), true, 'SIGTERM alone does not end it');
+    await clock.advance(1);
+    const r = await done;
+    assert.equal(r.timedOut, true);
+    assert.equal(r.signal, 'SIGKILL');
+    assert.equal(alive(pid), false);
+    assert.equal(clock.pending(), 0, 'no timer is left');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a detached helper that keeps the output open cannot hold a killed manual run', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
+  const dir = scratch();
+  let helper = 0;
+  try {
+    const { clock, done, pid } = await manualChild(
+      dir,
+      "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']," +
+        "{ detached: true, stdio: 'inherit' }); setInterval(() => {}, 1000);" +
+        "require('fs').writeFileSync(process.argv[1], c.pid + '\\n');",
+    );
+    helper = pid;
+    await clock.advance(300 + 5000);
+    assert.equal((await done).timedOut, true);
+  } finally {
+    if (helper) process.kill(helper, 'SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a manual command that cannot start is reported and nothing is signalled', async (t) => {
+  const kill = t.mock.method(process, 'kill', () => true);
+  const clock = fakeClock();
+  await assert.rejects(localSpawn(['no-such-program-xyz'], { timeoutMs: 300, signal: AbortSignal.abort() }, clock), {
+    code: 'ENOENT',
+  });
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(clock.pending(), 0);
 });
 
 test('abort kills the group and resolves after exit', async () => {

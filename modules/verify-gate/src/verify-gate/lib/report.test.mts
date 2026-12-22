@@ -2,9 +2,10 @@
 // command, its block fields, its trigger time and the report batch handed to the runtime.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runRecord, timeOf, withRecords } from './report.mts';
+import { aggregate, runRecord, timeOf, withRecords } from './report.mts';
 import type { HandlerContext } from '../../../../hook-runtime/api/lib/handler.types.mts';
 import type { GateResult } from './gate.mts';
+import type { Outcome, TierResult } from './tier.types.mts';
 import type { HarnessEventRecord } from '../../../../telemetry/api/lib/telemetry.types.mts';
 import { HANG_GUARD_MS } from '../../../../../tests/support/process.mts';
 
@@ -159,4 +160,80 @@ test('withRecords never changes the result when the report throws', async () => 
     }),
     7,
   );
+});
+
+// ---- a tiered run is one record -----------------------------------------------------------------
+
+const outcome = (id: string, from: number, to: number, extra: Partial<Outcome> = {}): Outcome => ({
+  id,
+  state: 'passed',
+  tail: 'secret output',
+  startedAt: from,
+  endedAt: to,
+  exitKind: 'exit',
+  ...extra,
+});
+const broken = (exitKind: 'exit' | 'signal' | 'spawn-error'): Partial<Outcome> => ({
+  state: 'failed',
+  exitKind,
+  failure: { argv: ['secret-argv'], exitKind, code: 1, signal: null, tail: '' },
+});
+const tier = (outcomes: Outcome[], extra: Partial<TierResult> = {}): TierResult => ({
+  level: 'turn-end',
+  status: 'passed',
+  outcomes,
+  elapsedMs: 900,
+  diagnostic: '',
+  ...extra,
+});
+const fields = (r: TierResult, charged: string[] = [], charge?: any) =>
+  record(aggregate(r, new Set(charged)), 'turn-end', {}, charge)?.fields;
+
+test('a tiered pass reports the group time and the phases in declaration order', () => {
+  const r = tier([
+    outcome('build-secret', 100, 1000, { phases: 'build:9:1' }),
+    { id: 'types-secret', state: 'cached', tail: '' },
+    outcome('lint-secret', 100, 200, { phases: 'lint:1:1,other:2:0' }),
+  ]);
+  const got = fields(r);
+  assert.equal(got?.status, 'passed');
+  assert.equal(got?.exit_kind, 'exit');
+  assert.equal(got?.duration_ms, 900);
+  assert.equal(got?.phases, 'build:9:1,lint:1:1,other:2:0');
+  assert.doesNotMatch(JSON.stringify(record(aggregate(r, new Set()))), /secret/);
+});
+
+test('a tiered failure is represented by the first charged command, else the first failed one', () => {
+  const r = tier([outcome('a', 0, 9, broken('signal')), outcome('b', 0, 1, broken('spawn-error'))], {
+    status: 'failed',
+  });
+  assert.equal(fields(r)?.exit_kind, 'signal');
+  const charged = fields(r, ['b'], { charged: true, n: 2 });
+  assert.equal(charged?.exit_kind, 'spawn-error');
+  assert.equal(charged?.block_n, 2);
+  assert.equal(fields(r, [], { charged: false, limit: 3 })?.block_limit, 3);
+});
+
+test('a tiered run keeps at most 32 phases over all commands', () => {
+  const many = (name: string) => Array.from({ length: 20 }, (_, i) => `${name}:${i}:1`).join(',');
+  const got = fields(
+    tier([outcome('a', 0, 1, { phases: many('lint') }), outcome('b', 0, 1, { phases: many('test') })]),
+  );
+  const phases = String(got?.phases).split(',');
+  assert.equal(phases.length, 32);
+  assert.equal(phases[19], 'lint:19:1');
+  assert.equal(phases[31], 'test:11:1');
+});
+
+test('only a level timeout after a command started reports an incomplete tiered run', () => {
+  const ran = [outcome('a', 0, 5)];
+  const timeout = fields(tier(ran, { status: 'incomplete', cause: 'deadline' }), [], { charged: true, n: 1 });
+  assert.equal(timeout?.status, 'failed');
+  assert.equal(timeout?.exit_kind, 'timeout');
+  assert.equal(timeout?.duration_ms, 900);
+  assert.equal(timeout?.block_n, 1);
+  assert.equal(fields(tier([], { status: 'incomplete', cause: 'deadline', elapsedMs: undefined })), undefined);
+  for (const cause of ['aborted', 'contended', 'unstable', 'base', 'path', 'state'] as const)
+    assert.equal(fields(tier(ran, { status: 'incomplete', cause })), undefined, cause);
+  assert.equal(fields(tier([], { status: 'skipped', elapsedMs: undefined })), undefined);
 });

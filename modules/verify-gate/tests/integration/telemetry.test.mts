@@ -13,6 +13,7 @@ import { fakeOpencodeServer } from '../../../../tests/support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until } from '../../../../tests/support/process.mts';
 import { tempDir } from '../../../../tests/support/temp.mts';
 import { lockSeenEnv } from '../support/lock-seen.mts';
+import { tieredRepo } from '../../../../tests/support/tiered.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../../../tests/support/verify.mts';
 import type { TempDir } from '../../../../tests/support/temp.mts';
 import {
@@ -771,4 +772,24 @@ test('worker retired at the hook deadline: no record, and the same result as wit
   assert.equal(normalize(result.stdout), normalize(baseline.stdout));
   await sleep(1500);
   assert.equal(verifyRecords(receiver).length, 0, 'the retired worker sent no record');
+});
+
+test('tiered: a turn end sends one record without command ids, and a manual run none', async () => {
+  const r = await tieredRepo();
+  cleanups.push(r.cleanup);
+  await installBoth(r);
+  await r.setSection(r.section);
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  const manual = await runNode(VG_CLI, ['run', 'task-end', '--repo', r.dir], { cwd: r.dir, env: { HOME: home.dir } });
+  assert.equal(manual.code, 0, manual.stderr);
+  await r.write('src/a.js', 'b\n');
+  const stop = await claude(r, home, stopPayload(r));
+  assert.equal(stop.code, 0, stop.stderr);
+  await waitForRecords(receiver, 1);
+  assert.equal(verifyRecords(receiver).length, 1);
+  assert.equal(valueText(verifyRecords(receiver)[0], 'trigger'), 'turn-end');
+  assert.doesNotMatch(JSON.stringify(receiver.requests), /check\.sh|\blint\b|src\/a\.js/);
 });

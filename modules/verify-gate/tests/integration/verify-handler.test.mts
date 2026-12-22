@@ -3,13 +3,22 @@
 // pass record rules and contention.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { chmodSync, existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../../../tests/support/assets.mts';
 import { fakeClock, untilPending } from '../../../../tests/support/clock.mts';
-import { directSpawn, HANG_GUARD_MS, until } from '../../../../tests/support/process.mts';
+import { directSpawn, HANG_GUARD_MS, runNode, until } from '../../../../tests/support/process.mts';
 import {
   edit,
   editBefore,
@@ -21,6 +30,7 @@ import {
   turnEnd,
   verifyRepo,
 } from '../../../../tests/support/verify.mts';
+import { tieredRepo } from '../../../../tests/support/tiered.mts';
 import { stretchChildTimeouts } from '../../../../tests/support/test-clock.mts';
 
 // This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
@@ -1032,8 +1042,10 @@ test('the handler declares its interface', () => {
     'editFiles',
     'timeoutSeconds',
     'maxBlocks',
+    'gates',
   ]);
-  assert.deepEqual(handlerMod.REQUIRED_KEYS, ['command']);
+  assert.deepEqual(handlerMod.REQUIRED_KEYS, [], 'a section has command or gates');
+  assert.equal(typeof h.proofs['verify-task-end-pass'], 'function');
   assert.deepEqual(createVerifyHandler({ timeoutSeconds: 5 }).timeouts, { 'tool.after': 15000, 'turn.end': 15000 });
 });
 
@@ -1296,4 +1308,343 @@ test('a read-only notice adds no block fields to the run record', async () => {
   assert.equal(records[0].fields.trigger, 'turn-end');
   assert.equal(records[0].fields.block_n, undefined);
   assert.equal(records[0].fields.block_limit, undefined);
+});
+
+// ---- the tiered form ----------------------------------------------------------------------------
+
+async function tiered(files: Record<string, string> = { [TASKS]: TASKS_TEXT, 'src/a.js': 'a\n' }) {
+  const r = await tieredRepo(files);
+  cleanups.push(r.cleanup);
+  return r;
+}
+const chargesOf = (r: any) => r.blocks()?.charges ?? [];
+const SESSION = ['agent-harness', 'verify-gate', 'sessions', 'claude-code-s1'];
+
+test('tiered: an ordinary edit starts no command and marks the agent; ticks and turn ends run the fast level', async () => {
+  const r = await tiered();
+  await r.write('src/a.js', 'b\n');
+  assert.equal((await fire(h, r, edit(['src/a.js']))).result, null);
+  assert.deepEqual(r.ids(), []);
+  await fire(h, r, shellBefore('c1'));
+  await r.write(TASKS, tick(TASKS_TEXT, '1.2'));
+  assert.equal((await fire(h, r, shellAfter('c1'))).result, null);
+  const ticked = r.ran();
+  assert.deepEqual(
+    ticked.map((e) => [e.id, e.trigger, e.file]),
+    [
+      ['lint', 'task', '<unset>'],
+      ['unit', 'task', '<unset>'],
+    ],
+  );
+  assert.notEqual(ticked[0]!.phasesFile, '<unset>');
+  await r.write('src/a.js', 'c\n');
+  const { result, traced } = await fire(h, r, turnEnd());
+  assert.equal(result, null);
+  assert.deepEqual(traced, ['ran']);
+  assert.deepEqual(
+    r.ran().map((e) => [e.id, e.trigger, e.pending]),
+    [
+      ['lint', 'turn-end', ['src/a.js']],
+      ['unit', 'turn-end', ['src/a.js']],
+    ],
+  );
+  assert.deepEqual((await fire(h, r, turnEnd())).traced, ['no-change']);
+  r.on('lint', 'exit 1');
+  await r.write('src/a.js', 'd\n');
+  assert.match((await fire(h, r, turnEnd())).result.block, /attempt 1 of 3/, 'the edit made this agent chargeable');
+});
+
+test('tiered: a turn end after a manual pass starts nothing', async () => {
+  const r = await tiered();
+  const cli = await runNode(join(ASSETS.verifyGate, 'cli.mjs'), ['run', '--repo', r.dir], { cwd: r.dir });
+  assert.equal(cli.code, 0, cli.stderr);
+  r.ran();
+  assert.deepEqual((await fire(h, r, turnEnd())).traced, ['no-change']);
+  assert.deepEqual(r.ids(), []);
+});
+
+test('tiered: a failing tick is a notice that names the first failed command and charges nothing', async () => {
+  const r = await tiered();
+  r.on('unit', 'echo "E5 broken"; exit 4');
+  await fire(h, r, editBefore([TASKS]));
+  await r.write(TASKS, tick(TASKS_TEXT, '1.2'));
+  const { result } = await fire(h, r, edit([TASKS]));
+  assert.equal(
+    result.context,
+    'verify: a task was ticked while verification fails. ' +
+      `Ticked: "1.2 Write the thing" in ${TASKS}. unit failed: unit: exit code 4.\n\nE5 broken\n`,
+  );
+  assert.deepEqual(chargesOf(r), []);
+});
+
+test('tiered: commands that fail together are one block, and the remaining one keeps its count', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  r.on('lint', 'echo L1; exit 1');
+  r.on('unit', 'echo U1; exit 2');
+  const first = (await fire(h, r, turnEnd())).result;
+  assert.equal(
+    first.block,
+    'verify: lint failed (attempt 1 of 3). Fix the failure before ending the turn: ' +
+      'lint: exit code 1.\n\nL1\n\n\nunit: exit code 2.\n\nU1\n',
+  );
+  assert.equal(
+    first.stale,
+    'verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ' +
+      'lint failed: lint: exit code 1.\n\nL1\n\n\nunit: exit code 2.\n\nU1\n',
+  );
+  r.on('lint', '');
+  const second = (await fire(h, r, turnEnd())).result;
+  assert.match(second.block, /^verify: unit failed \(attempt 2 of 3\)/);
+  const charges = chargesOf(r);
+  assert.equal(charges.length, 2, 'one ledger entry per turn');
+  assert.equal(charges[0].keys.length, 2);
+  assert.equal(charges[0].key, charges[0].keys[0]);
+  assert.deepEqual(charges[1].keys, [charges[0].keys[1]]);
+  await second.release();
+  assert.equal(chargesOf(r).length, 1);
+  await first.ack();
+  assert.equal(chargesOf(r)[0].confirmed, true);
+});
+
+test('tiered: an exhausted command yields the block to one that can still block, then to the notice', async () => {
+  const r = await tiered();
+  await r.setSection({ ...r.section, maxBlocks: 2 });
+  markAgentEdited(r);
+  r.on('lint', 'exit 1');
+  await fire(h, r, turnEnd());
+  await fire(h, r, turnEnd());
+  r.on('unit', 'exit 2');
+  await r.write('src/a.js', 'b\n');
+  const mixed = (await fire(h, r, turnEnd())).result;
+  assert.match(mixed.block, /^verify: unit failed \(attempt 1 of 2\)/);
+  assert.match(mixed.block, /lint: exit code 1\.\n\nunit: exit code 2\./);
+  assert.match(mixed.stale, /unit failed: lint: exit code 1/);
+  assert.doesNotMatch(mixed.stale, /attempt/);
+  assert.match((await fire(h, r, turnEnd())).result.block, /^verify: unit failed \(attempt 2 of 2\)/);
+  const done = (await fire(h, r, turnEnd())).result;
+  assert.equal(done.block, undefined);
+  assert.match(
+    done.context,
+    /^verify: still failing after 2 blocks; continuing\. Run node .* by hand\.\n\nlint failed: lint: /,
+  );
+});
+
+test('tiered: entries of the single-command form count toward the session cap', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  const charges = Array.from({ length: 9 }, (_, i) => ({ id: `old-${i}`, key: `k${i}`, confirmed: true }));
+  mkdirSync(join(r.gitDir, ...SESSION), { recursive: true });
+  writeFileSync(join(r.gitDir, ...SESSION, 'blocks.json'), JSON.stringify({ version: 1, charges }));
+  r.on('lint', 'exit 1');
+  assert.match((await fire(h, r, turnEnd())).result.block, /attempt 1 of 3/);
+  assert.match((await fire(h, r, turnEnd())).result.context, /still failing after 10 blocks/);
+  assert.equal(chargesOf(r).length, 10);
+});
+
+test('tiered: read-only agents and running subagents get the uncharged notices', async () => {
+  const r = await tiered();
+  r.on('lint', 'exit 1');
+  assert.match(
+    (await fire(h, r, turnEnd())).result.context,
+    /^verify: lint fails, but this agent edited no files, so this turn end is not blocked\. lint: exit code 1\./,
+  );
+  markAgentEdited(r);
+  assert.match((await fire(h, r, turnEnd(2))).result.context, /^verify: lint fails while 2 subagent\(s\) still run;/);
+  assert.deepEqual(chargesOf(r), []);
+});
+
+test('tiered: a blocked dependent uses up no attempt', async () => {
+  const r = await tiered();
+  r.section.gates['turn-end'].commands[1].dependsOn = ['lint'];
+  await r.setSection(r.section);
+  markAgentEdited(r);
+  r.on('lint', 'exit 1');
+  await fire(h, r, turnEnd());
+  assert.equal(chargesOf(r)[0].keys.length, 1);
+  assert.deepEqual(r.ids(), ['lint']);
+});
+
+// A run whose commands never finish in time: the clock jumps past every deadline while they run.
+function expiring(result: Record<string, unknown> = {}, during: () => void = () => {}) {
+  let ahead = 0;
+  const clock = { now: () => Date.now() + ahead, setTimer: setTimeout, clearTimer: clearTimeout };
+  const runCommand = async (opts: any) => {
+    during();
+    if (opts.argv[2] === 'unit') ahead = 3_600_000;
+    const passed = { code: 0, exitKind: 'exit', signal: null, timedOut: false, spawnError: null, tail: '' };
+    return opts.argv[2] === 'unit' ? { ...passed, code: null, exitKind: 'timeout', timedOut: true, ...result } : passed;
+  };
+  return createVerifyHandler({ clock, runCommand });
+}
+const TIMED_OUT =
+  'Verification timed out. Run node .agents/harness/verify-gate/cli.mjs run task-end to retry with the longer budget.';
+
+test('tiered: a fast timeout blocks against the level, publishes no sibling and is a notice on a tick', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  const { result, traced } = await fire(expiring(), r, turnEnd());
+  assert.equal(
+    result.block,
+    `verify: deadline:turn-end failed (attempt 1 of 3). Fix the failure before ending the turn: ${TIMED_OUT}\n\nunit: timeout.`,
+  );
+  assert.match(result.stale, /deadline:turn-end failed: Verification timed out\.$/);
+  assert.deepEqual(traced, ['timeout']);
+  assert.deepEqual(chargesOf(r)[0].keys, ['deadline:turn-end']);
+  await fire(h, r, editBefore([TASKS]));
+  await r.write(TASKS, tick(TASKS_TEXT, '1.2'));
+  const ticked = await fire(expiring(), r, edit([TASKS]));
+  assert.match(
+    ticked.result.context,
+    /^verify: a task was ticked while verification fails\. .* deadline:turn-end failed: /,
+  );
+  assert.equal(chargesOf(r).length, 1);
+  assert.match((await fire(expiring(), r, turnEnd())).result.block, /attempt 2 of 3/);
+  assert.match((await fire(expiring(), r, turnEnd())).result.block, /attempt 3 of 3/);
+  assert.match((await fire(expiring(), r, turnEnd())).result.context, /still failing after 3 blocks/);
+  await fire(h, r, turnEnd());
+  assert.deepEqual(r.ids(), ['lint', 'unit'], 'the sibling that finished in time runs again');
+});
+
+test('tiered: a timeout also shows what failed and what was still running', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  let ahead = 0;
+  const clock = { now: () => Date.now() + ahead, setTimer: setTimeout, clearTimer: clearTimeout };
+  const runCommand = async ({ argv }: any) => {
+    const base = { signal: null, spawnError: null };
+    if (argv[2] === 'lint') return { ...base, code: 1, exitKind: 'exit', timedOut: false, tail: 'LINT-ERROR' };
+    ahead = 3_600_000;
+    return { ...base, code: null, exitKind: 'timeout', timedOut: true, tail: 'HUNG-HERE' };
+  };
+  const { result } = await fire(createVerifyHandler({ clock, runCommand }), r, turnEnd());
+  assert.ok(
+    result.block.endsWith(`${TIMED_OUT}\n\nlint: exit code 1.\n\nLINT-ERROR\n\nunit: timeout.\n\nHUNG-HERE`),
+    result.block,
+  );
+  assert.match(result.stale, /deadline:turn-end failed: Verification timed out\.$/);
+  assert.deepEqual(chargesOf(r)[0].keys, ['deadline:turn-end']);
+});
+
+test('tiered: unusable input blocks with its remedy', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  await r.setSection({ ...r.section, base: 'nowhere' });
+  const { result, traced } = await fire(h, r, turnEnd());
+  assert.match(result.block, /^verify: input:base failed \(attempt 1 of 3\)\..*fetch it or correct verify-gate\.base/);
+  assert.deepEqual(traced, ['input']);
+  assert.deepEqual(chargesOf(r)[0].keys, ['input:base']);
+});
+
+test('tiered: moved input, contention and cancellation are never blocked or charged', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  r.on('unit', `echo late > "${join(r.dir, 'late.js')}"; exit 1`);
+  const moved = await fire(h, r, turnEnd());
+  assert.match(moved.result.context, /^verify: The content, HEAD, branch, base or config changed during verification;/);
+  assert.deepEqual(moved.traced, ['unstable']);
+  const held = await localLock.acquire(r.toolDir);
+  const busy = await fire(h, r, turnEnd(), { budgetMs: 0 });
+  await held.release();
+  assert.deepEqual(busy.result, { context: 'verify: verification already running; nothing was checked.' });
+  assert.deepEqual(busy.traced, ['contended']);
+  const ctl = new AbortController();
+  const gone = await fire(
+    expiring({ exitKind: 'aborted' }, () => ctl.abort()),
+    r,
+    turnEnd(),
+    { signal: ctl.signal },
+  );
+  assert.equal(gone.result.block, undefined);
+  assert.deepEqual(gone.traced, ['aborted']);
+  assert.deepEqual(chargesOf(r), []);
+});
+
+test('tiered: a busy block ledger says so', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  r.on('lint', 'exit 1');
+  mkdirSync(join(r.gitDir, ...SESSION, 'ledger'), { recursive: true });
+  const held = await localLock.acquire(join(r.gitDir, ...SESSION, 'ledger'));
+  const { result } = await fire(h, r, turnEnd());
+  await held.release();
+  assert.match(
+    result.context,
+    /^verify: lint failed, and the block counter was busy, so this turn end is not blocked\./,
+  );
+});
+
+test('tiered: an invalid graph fails the hook with the diagnosis', async () => {
+  const r = await tiered();
+  r.section.gates['turn-end'].commands[1].id = 'lint';
+  await r.setSection(r.section);
+  await assert.rejects(fire(h, r, turnEnd()), /duplicate command id "lint"/);
+});
+
+// The records a tiered turn end or tick hands to the runtime.
+async function reported(handler: any, r: any, event: any, extra: Record<string, unknown> = {}) {
+  const records: any[] = [];
+  const ctx = { ...proofCtx(r), trace: () => {}, report: (batch: any[]) => records.push(...batch), ...extra } as any;
+  const result = await handler.handle(event, ctx);
+  return { result, fields: records.map((x) => x.fields) };
+}
+
+test('tiered: a turn end sends one record for the group, with the charged command and both phase files', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  const phase = (name: string) => `echo '{"phase":"${name}","ms":5,"ok":true}' >> "$VERIFY_PHASES_FILE"`;
+  r.on('lint', `sleep 0.1; ${phase('lint')}; exit 1`);
+  r.on('unit', `${phase('test')}; kill -9 $$`);
+  const { fields } = await reported(h, r, turnEnd());
+  assert.equal(fields.length, 1);
+  const { duration_ms, ...rest } = fields[0];
+  assert.ok(Number.isInteger(duration_ms));
+  assert.deepEqual(rest, {
+    trigger: 'turn-end',
+    status: 'failed',
+    exit_kind: 'exit',
+    block_n: 1,
+    phases: 'lint:5:1,test:5:1',
+    time_source: 'receipt',
+  });
+});
+
+test('tiered: an exhausted turn end reports the limit, a busy or read-only one no block field', async () => {
+  const r = await tiered();
+  await r.setSection({ ...r.section, maxBlocks: 1 });
+  r.on('lint', 'exit 1');
+  const readOnly = await reported(h, r, turnEnd());
+  assert.equal('block_n' in readOnly.fields[0] || 'block_limit' in readOnly.fields[0], false);
+  markAgentEdited(r);
+  assert.equal((await reported(h, r, turnEnd())).fields[0].block_n, 1);
+  assert.equal((await reported(h, r, turnEnd())).fields[0].block_limit, 1);
+});
+
+test('tiered: a tick reports its trigger, and unchanged, moved, contended and proof runs report nothing', async () => {
+  const r = await tiered();
+  await fire(h, r, editBefore([TASKS]));
+  await r.write(TASKS, tick(TASKS_TEXT, '1.2'));
+  const ticked = await reported(h, r, edit([TASKS]));
+  assert.deepEqual(
+    ticked.fields.map((f: any) => [f.trigger, f.status]),
+    [['task', 'passed']],
+  );
+  assert.deepEqual((await reported(h, r, turnEnd())).fields, []);
+  r.on('unit', `echo late > "${join(r.dir, 'late.js')}"`);
+  await r.write('src/a.js', 'b\n');
+  assert.deepEqual((await reported(h, r, turnEnd())).fields, []);
+  const held = await localLock.acquire(r.toolDir);
+  assert.deepEqual((await reported(h, r, turnEnd(), { deadline: Date.now() })).fields, []);
+  await held.release();
+  await h.proofs['verify-pass'](proofCtx(r));
+});
+
+test('tiered: a timeout after a command started is one failed timeout record', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  const { fields } = await reported(expiring(), r, turnEnd());
+  assert.equal(fields.length, 1);
+  assert.equal(fields[0].exit_kind, 'timeout');
+  assert.equal(fields[0].status, 'failed');
+  assert.equal(fields[0].block_n, 1);
 });
