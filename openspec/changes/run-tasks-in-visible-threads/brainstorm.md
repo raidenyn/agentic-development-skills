@@ -194,6 +194,8 @@ The owner's words, 2026-12-22: "review all of them with Astra. Max 3 times." The
 - The claim keeps no ledger: the whole start run holds the board's lock, and Repair heals a claim that broke off.
 - The tick keeps two writes the brainstorm does not name, because no agent rule replaces them: auto-merge goes off for a head that is not covered, and the owner is asked once as reviewer.
 - A restart still leaves its comment on the issue; the second comment, that it is done, goes.
+- A restart of an item run keeps the old worktree, detached from the branch: its tasks folder is not in git, so "clean" would not protect it.
+- A draft whose required checks passed counts as a pull request with something to do; no row of the approved table covered it.
 - `remove` deletes every store entry of the conductor, since none outlives its use.
 - Reviewer: openai/gpt-6.3-astra for planning reviews (owner instruction: "review all of them with Astra. Max 3 times")
 - Review cap: 3 for planning reviews (owner instruction: "Max 3 times.")
