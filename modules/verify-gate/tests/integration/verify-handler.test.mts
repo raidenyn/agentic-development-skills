@@ -1486,7 +1486,7 @@ test('tiered: a fast timeout blocks against the level, publishes no sibling and 
   const { result, traced } = await fire(expiring(), r, turnEnd());
   assert.equal(
     result.block,
-    `verify: deadline:turn-end failed (attempt 1 of 3). Fix the failure before ending the turn: ${TIMED_OUT}`,
+    `verify: deadline:turn-end failed (attempt 1 of 3). Fix the failure before ending the turn: ${TIMED_OUT}\n\nunit: timeout.`,
   );
   assert.match(result.stale, /deadline:turn-end failed: Verification timed out\.$/);
   assert.deepEqual(traced, ['timeout']);
@@ -1504,6 +1504,26 @@ test('tiered: a fast timeout blocks against the level, publishes no sibling and 
   assert.match((await fire(expiring(), r, turnEnd())).result.context, /still failing after 3 blocks/);
   await fire(h, r, turnEnd());
   assert.deepEqual(r.ids(), ['lint', 'unit'], 'the sibling that finished in time runs again');
+});
+
+test('tiered: a timeout also shows what failed and what was still running', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  let ahead = 0;
+  const clock = { now: () => Date.now() + ahead, setTimer: setTimeout, clearTimer: clearTimeout };
+  const runCommand = async ({ argv }: any) => {
+    const base = { signal: null, spawnError: null };
+    if (argv[2] === 'lint') return { ...base, code: 1, exitKind: 'exit', timedOut: false, tail: 'LINT-ERROR' };
+    ahead = 3_600_000;
+    return { ...base, code: null, exitKind: 'timeout', timedOut: true, tail: 'HUNG-HERE' };
+  };
+  const { result } = await fire(createVerifyHandler({ clock, runCommand }), r, turnEnd());
+  assert.ok(
+    result.block.endsWith(`${TIMED_OUT}\n\nlint: exit code 1.\n\nLINT-ERROR\n\nunit: timeout.\n\nHUNG-HERE`),
+    result.block,
+  );
+  assert.match(result.stale, /deadline:turn-end failed: Verification timed out\.$/);
+  assert.deepEqual(chargesOf(r)[0].keys, ['deadline:turn-end']);
 });
 
 test('tiered: unusable input blocks with its remedy', async () => {

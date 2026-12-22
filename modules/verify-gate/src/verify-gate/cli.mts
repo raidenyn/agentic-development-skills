@@ -119,12 +119,13 @@ async function runLegacy(repoRoot: string, section: unknown, signal: AbortSignal
 
 function reportTier(r: TierResult, totalMs: number, io: Io): number {
   const lines = r.status === 'skipped' ? [] : outcomeLines(r.outcomes);
+  lines.push(...failureTails(r.outcomes).map((t) => `\n${t}`));
   switch (r.status) {
     case 'incomplete':
       if (lines.length) io.ok(lines);
       return io.fail([r.diagnostic]);
     case 'failed':
-      io.ok([...lines, ...failureTails(r.outcomes).map((t) => `\n${t}`), `verify: ${r.level} failed.`]);
+      io.ok([...lines, `verify: ${r.level} failed.`]);
       return 1;
     case 'skipped':
       lines.push(`verify: no change since the last ${r.level} pass.`);

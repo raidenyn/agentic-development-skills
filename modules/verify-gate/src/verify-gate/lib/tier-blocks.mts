@@ -52,14 +52,11 @@ const failureText = (o: Outcome): string => {
   return `${o.id}: ${failureDetail(o)}.${output}`;
 };
 
-/** Every failure in declaration order, or why the run is incomplete. */
-export const bodyOf = (r: TierResult): string =>
-  r.status === 'incomplete'
-    ? r.diagnostic
-    : r.outcomes
-        .filter((o) => o.state === 'failed')
-        .map(failureText)
-        .join('\n\n');
+/** Why the run is incomplete, if it is, then every failure in declaration order. */
+export const bodyOf = (r: TierResult): string => {
+  const failures = r.outcomes.filter((o) => o.state === 'failed').map(failureText);
+  return (r.status === 'incomplete' ? [r.diagnostic, ...failures] : failures).join('\n\n');
+};
 
 // A superseded result asks for nothing, so a timeout leaves out how to retry.
 const staleBody = (r: TierResult): string => (r.cause === 'deadline' ? 'Verification timed out.' : bodyOf(r));

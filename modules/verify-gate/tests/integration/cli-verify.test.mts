@@ -300,6 +300,16 @@ test('tiered: a failure exits 1, reports every command in order and is the only 
   assert.deepEqual(r.ids(), ['build', 'integration']);
 });
 
+test('tiered: an incomplete run still shows the output of what failed', async () => {
+  const r = await tiered();
+  r.on('lint', 'echo "E9 broken lint"; exit 1');
+  r.on('unit', `echo late > "${join(r.dir, 'late.js')}"`);
+  const out = await vg(r, 'run');
+  assert.equal(out.code, 1);
+  assert.match(out.stdout, /lint: failed \(exit code 1\) .*\nunit: passed .*\n\nlint output:\nE9 broken lint/);
+  assert.match(out.stderr, /changed during verification; nothing was recorded/);
+});
+
 test('tiered: a dirty task-end passes with a warning, and a clean rerun starts nothing', async () => {
   const r = await tiered();
   await r.write('src/new.js', 'n\n');
