@@ -1,6 +1,6 @@
 // The rules the modules ship (spec "Shipped rules"): the set, that each parses against the real stop
-// predicates, that the two stop-gated ones need their switch, and that the copies of this repository's
-// own rules stay byte-identical to them.
+// predicates, that the two stop-gated ones need their switch, and that this repository enables
+// shipped rules instead of keeping copies of them.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,7 +33,7 @@ function shipped(): Map<string, string> {
 
 const read = (path: string) => readFileSync(path, 'utf8');
 const rules = shipped();
-const own = (name: string) => read(join(REPO, '.agents', 'hooked-rules', `repo-${name}.md`));
+const OWN_RULES = join(REPO, '.agents', 'hooked-rules');
 function head(text: string): string {
   const close = text.indexOf('\n---\n', 4);
   assert.ok(close > 0, 'the rule has no closing --- line');
@@ -64,15 +64,21 @@ test('the stop-gated rules throw while their predicate is off', () => {
   }
 });
 
-test('the copied rules equal this repository own rules byte for byte', () => {
-  for (const name of ['push-verified', 'search-first', 'superspec-finalize', 'conductor-run', 'head-review-ready']) {
-    assert.equal(read(rules.get(name)!), own(name), rules.get(name));
+test('this repository enables shipped rules and keeps no copy of them', () => {
+  const config = JSON.parse(read(join(REPO, '.agents', 'harness.json')));
+  const enabled: string[] = config['hooked-rules'].rules;
+  assert.deepEqual(
+    enabled.filter((name) => !rules.has(name)),
+    [],
+  );
+  const own = readdirSync(OWN_RULES);
+  for (const name of rules.keys()) {
+    assert.ok(!own.includes(`${name}.md`) && !own.includes(`repo-${name}.md`), `${name} is shipped, not copied`);
   }
 });
 
-test('commit-types keeps the frontmatter and drops the repository-specific body', () => {
+test('commit-types names no release rule of this repository', () => {
   const text = read(rules.get('commit-types')!);
-  assert.equal(head(text), head(own('commit-types')));
   const body = text.slice(head(text).length);
   assert.doesNotMatch(body, /bump/i);
   assert.doesNotMatch(body, /\b92\b/);

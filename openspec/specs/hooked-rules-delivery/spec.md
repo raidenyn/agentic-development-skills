@@ -481,18 +481,18 @@ The list SHALL cover: a runtime hook registered in user or managed settings with
 - **THEN** it covers a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it) and pushes the gate pattern misses (wrapper options, command substitution, commands inside a quoted argument such as `bash -c`, `eval` or `ssh`, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree)
 
 ### Requirement: Shipped patterns at a command position
-The `gates` and `commands` patterns of `repo-commit-types.md`, `superspec-reminder.md` and `repo-harness-tools.md` in this repository, of the `superspec-setup` skill's `references/superspec-reminder.md`, and the example rule in the `agent-harness-hooked-rules` skill's `SKILL.md` SHALL match their program only at a command position: the start of the command, or after `;`, `&`, `|`, a newline, `(` or a backtick, optionally past the assignments and leading words `repo-search-first.md`'s gate allows plus `if`, `elif`, `while` and `until`, and a path before the program name. The `git` patterns SHALL allow git's global options before the subcommand. In these patterns and in that of `repo-harness-event-contract.md`, whose anchor includes `(` and a backtick, an assignment value, a prefix word's value (`timeout`, `nice -n`), an option value or a path SHALL be matched only when it holds no unquoted `;`, `&`, `|`, newline, backtick, `(` or `)`, a quoted value spans no newline, and any `$(…)` in it holds none of these and no nested substitution. In `repo-search-first.md`, whose anchor is `;`, `&`, `|` and newline only, such a value SHALL hold no unquoted `;`, `&`, `|` or newline and a quoted value no newline. In all of them the words of the command SHALL be separated by whitespace other than a newline (`[^\S\n]`).
+The `gates` and `commands` patterns of `commit-types.md`, `superspec-reminder.md`, `repo-harness-tools.md` and `repo-release-bump.md` in this repository, of the `superspec-setup` skill's `references/superspec-reminder.md`, and the example rule in the `agent-harness-hooked-rules` skill's `SKILL.md` SHALL match their program only at a command position: the start of the command, or after `;`, `&`, `|`, a newline, `(` or a backtick, optionally past the assignments and leading words `search-first.md`'s gate allows plus `if`, `elif`, `while` and `until`, and a path before the program name. The `git` patterns SHALL allow git's global options before the subcommand. In these patterns and in that of `repo-harness-event-contract.md`, whose anchor includes `(` and a backtick, an assignment value, a prefix word's value (`timeout`, `nice -n`), an option value or a path SHALL be matched only when it holds no unquoted `;`, `&`, `|`, newline, backtick, `(` or `)`, a quoted value spans no newline, and any `$(…)` in it holds none of these and no nested substitution. In `search-first.md`, whose anchor is `;`, `&`, `|` and newline only, such a value SHALL hold no unquoted `;`, `&`, `|` or newline and a quoted value no newline. In all of them the words of the command SHALL be separated by whitespace other than a newline (`[^\S\n]`).
 
 #### Scenario: Commit after `&&` is gated
-- **WHEN** `repo-commit-types.md` was not delivered and `pnpm run check && git commit -m "fix: x"` is about to run
+- **WHEN** `commit-types.md` was not delivered and `pnpm run check && git commit -m "fix: x"` is about to run
 - **THEN** the command is denied with that rule's text
 
 #### Scenario: Commit inside `if` is gated
-- **WHEN** `repo-commit-types.md` was not delivered and `if git commit -m "fix: x"; then :; fi` is about to run
+- **WHEN** `commit-types.md` was not delivered and `if git commit -m "fix: x"; then :; fi` is about to run
 - **THEN** the command is denied with that rule's text
 
 #### Scenario: Quoted config value before the subcommand
-- **WHEN** `repo-commit-types.md` was not delivered and `git -c user.name="A B" commit -m "fix: x"` is about to run
+- **WHEN** `commit-types.md` was not delivered and `git -c user.name="A B" commit -m "fix: x"` is about to run
 - **THEN** the command is denied with that rule's text
 
 #### Scenario: Long command stays fast
@@ -500,11 +500,11 @@ The `gates` and `commands` patterns of `repo-commit-types.md`, `superspec-remind
 - **THEN** the backtrack counter reports no fallback and the shape check reports no repeat (`node-test-suites`, Requirements: Backtrack counter for nested quantifiers, Shape check for separator-crossing prefixes)
 
 #### Scenario: Unquoted mention is not gated
-- **WHEN** `repo-commit-types.md` was not delivered and `git log --grep commit` is about to run
+- **WHEN** `commit-types.md` was not delivered and `git log --grep commit` is about to run
 - **THEN** the command is not denied
 
 #### Scenario: Global options before the subcommand
-- **WHEN** `repo-commit-types.md` was not delivered and `git -C sub commit -m "fix: x"` is about to run
+- **WHEN** `commit-types.md` was not delivered and `git -C sub commit -m "fix: x"` is about to run
 - **THEN** the command is denied with that rule's text
 
 ### Requirement: Shipped patterns at a command position: copies and guide
@@ -562,18 +562,18 @@ It SHALL say that the limit must already fail the repository's verify command be
 - **THEN** it says that the limit must already fail the repository's verify command before the rule is added
 
 ### Requirement: Hooked rules installed in this repository
-This repository SHALL have hooked-rules installed with at least one rule delivered at a skill, one after a command, one before a gated command and one at a stop. It SHALL have a generated pointer block in `AGENTS.md`. CI and `scripts/verify.mts` SHALL run `check` and `pointers --check`.
+This repository SHALL enable the shipped rules it uses by name and SHALL keep no copy of them; its own rule `repo-release-bump.md` SHALL hold its version-bump and title-length rules and SHALL have the triggers of `commit-types`. It SHALL have hooked-rules installed with at least one rule delivered at a skill, one after a command, one before a gated command and one at a stop. It SHALL have a generated pointer block in `AGENTS.md`. CI and `scripts/verify.mts` SHALL run `check` and `pointers --check`.
 
 #### Scenario: Gate in this repository
-- **WHEN** an agent in this repository runs `git commit` in a context where `repo-commit-types.md` was not delivered
-- **THEN** the commit is denied once with that rule's text, on Claude Code and on OpenCode
+- **WHEN** an agent in this repository runs `git commit` in a context where `commit-types.md` was not delivered
+- **THEN** the commit is denied once with the texts of that rule and of `repo-release-bump.md`, on Claude Code and on OpenCode
 
 #### Scenario: Install check
 - **WHEN** `node .agents/harness/hooked-rules/cli.mjs check` and `pointers --check` run in this repository
 - **THEN** both pass
 
 ### Requirement: Push rule in this repository
-This repository SHALL install `repo-push-verified.md`. It SHALL gate the `git push` subcommand, anchored per command segment, with `requires: ["verify-pass"]`, and SHALL exempt the `--dry-run` and `-n` options as whole words after `push`.
+This repository SHALL enable the shipped rule `push-verified`. It SHALL gate the `git push` subcommand, anchored per command segment, with `requires: ["verify-pass"]`, and SHALL exempt the `--dry-run` and `-n` options as whole words after `push`.
 
 #### Scenario: Push before a passing verify
 - **WHEN** an agent in this repository edits a file after the last full verify pass and runs `git push`
@@ -588,37 +588,37 @@ This repository SHALL install `repo-push-verified.md`. It SHALL gate the `git pu
 - **THEN** the push is denied, because `-n` before `git` is not the dry-run flag
 
 ### Requirement: Stop rules in this repository
-This repository's `.agents/harness.json` SHALL switch on `superspec-finalize-pending` and `conductor-phase-open`. The rules at the finalize stop SHALL be `repo-superspec-finalize.md`, which only points to `openspec instructions apply` and, for when every task is ticked and the CLI omits the block, to the top-level `apply:` instruction in `openspec/schemas/superspec/schema.yaml`, and `superspec-reminder.md`, installed by `superspec-setup`. The rule at the conductor stop SHALL be `repo-conductor-run.md`. No rule file SHALL restate a Superspec step.
+This repository's `.agents/harness.json` SHALL switch on `superspec-finalize-pending` and `conductor-phase-open`, and SHALL enable the shipped rules `superspec-finalize` and `conductor-run`. The rules at the finalize stop SHALL be `superspec-finalize.md`, which only points to `openspec instructions apply` and, for when every task is ticked and the CLI omits the block, to the top-level `apply:` instruction in `openspec/schemas/superspec/schema.yaml`, and `superspec-reminder.md`, installed by `superspec-setup`. The rule at the conductor stop SHALL be `conductor-run.md`. No rule file SHALL restate a Superspec step.
 
 #### Scenario: Stop in this repository
 - **WHEN** an agent in this repository invoked `openspec-apply-change`, ran `openspec status --change <name>`, wrote that change's `apply.md` and ends its turn with no `finalize.md`
-- **THEN** the turn end is blocked once with the stop line, then the texts of `repo-superspec-finalize.md` and `superspec-reminder.md` in name order
+- **THEN** the turn end is blocked once with the stop line, then the texts of `superspec-finalize.md` and `superspec-reminder.md` in name order
 
 #### Scenario: Conductor run in this repository
 - **WHEN** an agent's checkout of this repository has a run mark with `phase` `implement` and `handoff` `null`, no change needs finalize, and the main agent ends its turn with no background work
-- **THEN** the turn end is blocked once with the conductor line, a blank line and the text of `repo-conductor-run.md`
+- **THEN** the turn end is blocked once with the conductor line, a blank line and the text of `conductor-run.md`
 
 #### Scenario: Hand session in this repository
 - **WHEN** an agent in a checkout of this repository with no `<git dir>/agent-harness/conductor-run.json` ends its turn and no change needs finalize
 - **THEN** the turn end is not blocked and no run stop record is written
 
 ### Requirement: Conductor rule text
-`repo-conductor-run.md` SHALL list only `stops: ["conductor-phase-open"]`, with no `skills` or other trigger. Its text SHALL tell the agent to finish the phase by the schema or to record the hand-off in the run mark as `task-run` says, and SHALL restate no Superspec step.
+`conductor-run.md` SHALL list only `stops: ["conductor-phase-open"]`, with no `skills` or other trigger. Its text SHALL tell the agent to finish the phase by the schema or to record the hand-off in the run mark as `task-run` says, and SHALL restate no Superspec step.
 
 #### Scenario: Stop-only delivery
 - **WHEN** an agent in this repository invokes any skill or runs any command
-- **THEN** `repo-conductor-run.md` is not delivered; it arrives only in a conductor stop block
+- **THEN** `conductor-run.md` is not delivered; it arrives only in a conductor stop block
 
 ### Requirement: Conductor rule text: waiting
-The text of `repo-conductor-run.md` SHALL say that on Claude Code a conductor run starts host subagents in the foreground (`Agent` with `run_in_background: false`), so that the turn waits on the call; that ending the turn is the correct way to wait for work whose end the host reports to the thread and that does not block the turn (a subagent still running after its call, a background command on Claude Code); that the stop hook does not hold a turn while host subagents run; that for other waits this stop comes once per phase and the agent ends the turn again; and that the agent MUST NOT poll in a loop. Its front matter SHALL stay as "Conductor rule text" requires.
+The text of `conductor-run.md` SHALL say that on Claude Code a conductor run starts host subagents in the foreground (`Agent` with `run_in_background: false`), so that the turn waits on the call; that ending the turn is the correct way to wait for work whose end the host reports to the thread and that does not block the turn (a subagent still running after its call, a background command on Claude Code); that the stop hook does not hold a turn while host subagents run; that for other waits this stop comes once per phase and the agent ends the turn again; and that the agent MUST NOT poll in a loop. Its front matter SHALL stay as "Conductor rule text" requires.
 
 #### Scenario: Waiting is a correct turn end
-- **WHEN** a conductor stop block carries `repo-conductor-run.md`
+- **WHEN** a conductor stop block carries `conductor-run.md`
 - **THEN** its text says to start host subagents on Claude Code with `run_in_background: false`, that ending the turn is the correct way to wait for work whose end the host reports to the thread, names a subagent still running after its call and a background command on Claude Code, names no pull request watch, says that the stop hook does not hold a turn while host subagents run, that for other waits this stop comes once per phase and the agent ends the turn again, and that the agent must not poll with `sleep`, `git log` or `gh pr checks`
 
 #### Scenario: Example copy matches
-- **WHEN** the `agent-harness-hooked-rules` skill's `SKILL.md` shows the example `.agents/hooked-rules/repo-conductor-run.md`
-- **THEN** the example's front matter and text equal this repository's file
+- **WHEN** the `agent-harness-hooked-rules` skill's `SKILL.md` shows the example of the shipped rule `conductor-run`
+- **THEN** the example's front matter and text equal `modules/execution/rules/conductor-run.md`
 
 ### Requirement: Foreground subagents in a conductor run
 At `tool.before`, the hooked-rules handler SHALL deny a call when all of these hold: the host is Claude Code; the call is its in-session subagent tool (`Agent` or `Task`, with no `isolation` of `worktree` or `remote`), whatever the subagent type, search agents such as `Explore` included; the call is made by the main agent, not by a subagent; its input does not have `run_in_background` set to the boolean `false`, a missing field counting as background; the config's `stops` lists `conductor-phase-open`; and the event checkout has a run mark at `<git dir>/agent-harness/conductor-run.json` that is not owned by another session. No rule needs to list the predicate for this check.
@@ -763,10 +763,10 @@ The reader SHALL fail closed when the matched segment ends in an unescaped `\` (
 - **THEN** the command is denied with `cannot tell which repository`
 
 ### Requirement: Head-review rule in this repository
-This repository SHALL install `.agents/hooked-rules/repo-head-review-ready.md` with `requires: ["head-review"]` and one gate: `gh` at a command position (the prefix of `repo-commit-types.md`, which also starts a command after `(` and a backtick), then any `-R`/`--repo` value, then `pr`, then any `-R`/`--repo` value, then `ready` or `merge` as a whole word. A value counts only under the value rule of Requirement: Shipped patterns at a command position: a `-R` value that is a backtick substitution, or a `$(…)` holding a separator or a nested substitution, is not matched, and such a command runs without the head-review check (owner's choice, so that the gate stays linear). It SHALL exempt `--undo` after `ready` and `--disable-auto` after `merge`, as whole words.
+This repository SHALL enable the shipped rule `head-review-ready`, with `requires: ["head-review"]` and one gate: `gh` at a command position (the prefix of `commit-types.md`, which also starts a command after `(` and a backtick), then any `-R`/`--repo` value, then `pr`, then any `-R`/`--repo` value, then `ready` or `merge` as a whole word. A value counts only under the value rule of Requirement: Shipped patterns at a command position: a `-R` value that is a backtick substitution, or a `$(…)` holding a separator or a nested substitution, is not matched, and such a command runs without the head-review check (owner's choice, so that the gate stays linear). It SHALL exempt `--undo` after `ready` and `--disable-auto` after `merge`, as whole words.
 
 #### Scenario: Rule body
-- **WHEN** a reader opens `.agents/hooked-rules/repo-head-review-ready.md`
+- **WHEN** a reader opens `modules/execution/rules/head-review-ready.md`
 - **THEN** its body names the check, the recovery and that the owner may run the command by hand
 
 #### Scenario: Repository flag before pr
@@ -833,7 +833,7 @@ The built and installed `hooked-rules` tool SHALL hold shipped rules as `rules/<
 - **THEN** it fails and names the file
 
 ### Requirement: The shipped rule set
-The tool SHALL ship these rules, each written in the named module's `rules/` folder: `commit-types` (`commits`), `push-verified`, `search-first` and `harness-read-only` (`hooked-rules`), `superspec-finalize` (`superspec-guards`), `conductor-run` and `head-review-ready` (`execution`). A shipped rule is a preset a repository opts into by name, and the skill SHALL state what each one needs: `commit-types` the `commits` tool, `push-verified` the verify gate, `search-first` a `repo-search` command, `superspec-finalize` Superspec and the stop predicate `superspec-finalize-pending`, `conductor-run` the project conductor and the stop predicate `conductor-phase-open`, `head-review-ready` the `head-review` proof. `push-verified`, `search-first`, `superspec-finalize`, `conductor-run` and `head-review-ready` SHALL have the bytes of this repository's `repo-<name>.md` as it is when this change is made, so the requirements that describe those files hold for the shipped rules too. `commit-types` SHALL have that file's frontmatter, and a body that gives the Conventional Commits form and the types the `commits` tool allows by default, without this repository's release rules or title length. `harness-read-only` SHALL be delivered at the skills `agent-harness-hook-runtime`, `agent-harness-verify-gate`, `agent-harness-hooked-rules`, `agent-harness-instruction-files` and `agent-harness-commits`, and its text SHALL say that `.agents/harness/` is an installed release of the tools, that it is never edited by hand, and that it changes only through a tool's `install` or `update`. A test SHALL parse every shipped rule with the tool's own rule reader and fail on an invalid one.
+The tool SHALL ship these rules, each written in the named module's `rules/` folder: `commit-types` (`commits`), `push-verified`, `search-first` and `harness-read-only` (`hooked-rules`), `superspec-finalize` (`superspec-guards`), `conductor-run` and `head-review-ready` (`execution`). A shipped rule is a preset a repository opts into by name, and the skill SHALL state what each one needs: `commit-types` the `commits` tool, `push-verified` the verify gate, `search-first` a `repo-search` command, `superspec-finalize` Superspec and the stop predicate `superspec-finalize-pending`, `conductor-run` the project conductor and the stop predicate `conductor-phase-open`, `head-review-ready` the `head-review` proof. This repository SHALL enable all of them except `harness-read-only`, which its own `repo-harness-tools.md` covers, so the requirements here that describe them hold for every repository that enables them. `commit-types` SHALL have a body that gives the Conventional Commits form and the types the `commits` tool allows by default, without this repository's release rules or title length. `harness-read-only` SHALL be delivered at the skills `agent-harness-hook-runtime`, `agent-harness-verify-gate`, `agent-harness-hooked-rules`, `agent-harness-instruction-files` and `agent-harness-commits`, and its text SHALL say that `.agents/harness/` is an installed release of the tools, that it is never edited by hand, and that it changes only through a tool's `install` or `update`. A test SHALL parse every shipped rule with the tool's own rule reader and fail on an invalid one.
 
 #### Scenario: The set is in the built tool
 - **WHEN** the build runs
@@ -841,11 +841,11 @@ The tool SHALL ship these rules, each written in the named module's `rules/` fol
 
 #### Scenario: A rule without this repository's policy
 - **WHEN** `modules/commits/rules/commit-types.md` is read
-- **THEN** its frontmatter equals that of `.agents/hooked-rules/repo-commit-types.md` and its body names neither a version bump nor a title length
+- **THEN** its body names neither a version bump nor a title length
 
-#### Scenario: A shipped rule equals this repository's rule
-- **WHEN** `modules/hooked-rules/rules/push-verified.md` is compared with `.agents/hooked-rules/repo-push-verified.md` as it is on the commit before this change
-- **THEN** the two files have the same bytes
+#### Scenario: One text per shipped rule
+- **WHEN** `.agents/hooked-rules/` is compared with the shipped rule names
+- **THEN** it holds no `<name>.md` or `repo-<name>.md` for any of them
 
 #### Scenario: An invalid shipped rule
 - **WHEN** a file under a module's `rules/` folder has an unknown frontmatter key

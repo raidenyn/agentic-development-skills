@@ -13,7 +13,7 @@ import { checkTool, ensureSection, installTool, readLock, requireNode24 } from '
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mjs';
 import { execRunner } from './lib/exec-runner.mjs';
 import { checkHeadReview } from './lib/head-review.mjs';
-import { loadRules, RULES_DIR } from './lib/rules.mjs';
+import { loadRules, ruleOptions, RULES_DIR, shippedNames } from './lib/rules.mjs';
 import { stopsConfig } from './lib/stops-config.mjs';
 import { isWorkTree, showToplevel } from './lib/state.mjs';
 
@@ -65,15 +65,16 @@ function versionAtLeast(version, minimum) {
   return true;
 }
 
-// The section accepts only `stops`; its value is validated by the stop reminder's config.
-function configErrors(section) {
-  return stopsConfig(section).errors;
+// The config section checked against the rules this tool folder ships: `install` and `update` check
+// it against the version they copy, `check` and `pointers` against the installed one.
+function readConfig(section) {
+  return stopsConfig(section, shippedNames(HERE));
 }
 
-// The config section's switched-on predicates, for the rule parser; a broken or absent section
-// switches nothing on, as at runtime.
-function configStops(repoRoot) {
-  return stopsConfig(readHarnessConfig(repoRoot)[TOOL]).stops;
+// The loader options of the repository's config section; a broken or absent section switches nothing
+// on and enables no shipped rule, as at runtime.
+function configOptions(repoRoot) {
+  return ruleOptions(readConfig(readHarnessConfig(repoRoot)[TOOL]), HERE);
 }
 
 // The rules folder must be a folder or absent; a regular file at its path is a repo error, not an
@@ -85,6 +86,14 @@ function rulesDirError(repoRoot) {
     if (err.code !== 'ENOENT') return `${RULES_DIR} cannot be read: ${errText(err)}`;
   }
   return null;
+}
+
+// The issues of the enabled shipped rules in the merged set: `install` and `update` refuse them, and
+// keep passing over an invalid repository rule file as before.
+function shippedIssues(repoRoot, options) {
+  return loadRules(repoRoot, options)
+    .errors.filter((issue) => issue.shipped)
+    .map((issue) => `${issue.path}: ${issue.message}`);
 }
 
 function install(repoRoot, mode, io) {
@@ -100,11 +109,13 @@ function install(repoRoot, mode, io) {
   } catch (err) {
     return io.fail([errText(err)]);
   }
-  const errors = configErrors(config[TOOL]);
-  if (errors.length) return io.fail(errors.map((e) => `.agents/harness.json: ${e}`));
+  const section = readConfig(config[TOOL]);
+  if (section.errors.length) return io.fail(section.errors.map((e) => `.agents/harness.json: ${e}`));
   // Every refusal is decided before anything is written; the copies and the lock come last.
   const rulesFailure = rulesDirError(repoRoot);
   if (rulesFailure !== null) return io.fail([rulesFailure]);
+  const shippedFailures = shippedIssues(repoRoot, ruleOptions(section, HERE));
+  if (shippedFailures.length) return io.fail(shippedFailures);
   const res = installTool({ sourceDir: HERE, repoRoot, mode });
   if (res.code !== 0) return io.fail(res.messages);
   const messages = [...res.messages];
@@ -133,9 +144,9 @@ function check(repoRoot, io) {
     issues.push(errText(err));
   }
   try {
-    const config = stopsConfig(readHarnessConfig(repoRoot)[TOOL]);
+    const config = readConfig(readHarnessConfig(repoRoot)[TOOL]);
     issues.push(...config.errors.map((e) => `.agents/harness.json: ${e}`));
-    options = { stops: config.stops };
+    options = ruleOptions(config, HERE);
   } catch (err) {
     issues.push(errText(err));
   }
@@ -151,7 +162,7 @@ function check(repoRoot, io) {
 function pointers(repoRoot, checkOnly, io) {
   let options;
   try {
-    options = { stops: configStops(repoRoot) };
+    options = configOptions(repoRoot);
   } catch (err) {
     return io.fail([errText(err)]);
   }

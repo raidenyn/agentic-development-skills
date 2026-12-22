@@ -185,8 +185,8 @@ test('FULL_CHECKS is the full list: the full check without the integration tests
 });
 
 test('edit of a rule file or AGENTS.md runs the pointer check', () => {
-  assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [
-    [BIOME, 'check', '.agents/hooked-rules/repo-commit-types.md'],
+  assert.deepEqual(editChecks('.agents/hooked-rules/repo-release-bump.md'), [
+    [BIOME, 'check', '.agents/hooked-rules/repo-release-bump.md'],
     POINTER_CHECK,
   ]);
   assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK, INSTRUCTION_LINT]);

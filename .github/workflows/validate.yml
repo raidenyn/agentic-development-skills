@@ -78,7 +78,7 @@ jobs:
 
       # Both read the release tags; the checkout above fetches them with fetch-depth: 0.
       - name: Check the installed tools against their release
-        run: node scripts/harness-pin.mts --check --allow-unpinned
+        run: node scripts/harness-pin.mts --check
 
       - name: Report the pinned and newest release
         run: node scripts/harness-pin.mts --status

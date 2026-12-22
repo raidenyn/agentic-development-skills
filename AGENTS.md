@@ -1,8 +1,6 @@
 # AGENTS.md
 
-This repo publishes Agent Skills, grouped into modules. Each skill lives in `modules/<module>/skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`. A module's `module.json` declares its contract (uses, offers, specs, tools); `pnpm run check:modules` fails on a crossing it does not allow, and `node scripts/modules.mts map` regenerates each module's `AGENTS.md` block after a manifest changes. Tools are source under `modules/<module>/src/<tool>/`, and `pnpm run build` writes the installable skills to the gitignored `dist/`; nothing built is committed. A module ships a hook-delivered rule as `modules/<module>/rules/<name>.md`. `.agents/harness/` is an installed release, changed only by `node scripts/harness-pin.mts <version>`.
-
-For any where/why/which question, run `repo-search -- "<the words the code uses>"` first; use `grep` for exact identifiers and strings, YAML/CI workflows, and extensionless files, or when repo-search is missing or prints the weak-query warning.
+This repo publishes Agent Skills, grouped into modules. Each skill lives in `modules/<module>/skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`. A module's `module.json` declares its contract (uses, offers, specs, tools); `pnpm run check:modules` fails on a crossing it does not allow, and `node scripts/modules.mts map` regenerates each module's `AGENTS.md` block after a manifest changes. Tools are source under `modules/<module>/src/<tool>/`, and `pnpm run build` writes the installable skills to the gitignored `dist/`; nothing built is committed. A module ships a hook-delivered rule as `modules/<module>/rules/<name>.md`. `.agents/harness/` is an installed release, changed only by `node scripts/harness-pin.mts <version>`. For any where/why/which question, run `repo-search -- "<the words the code uses>"` first; use `grep` for exact identifiers and strings, YAML/CI workflows, and extensionless files, or when repo-search is missing or prints the weak-query warning.
 
 ## Modules
 
@@ -47,14 +45,15 @@ Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`
 
 ## Hook-delivered rules
 <!-- hooked-rules:begin -->
-- Conventional Commits for commits and PR titles — .agents/hooked-rules/repo-commit-types.md
-- In a conductor run, hand off the phase before you stop; see task-run. — .agents/hooked-rules/repo-conductor-run.md
+- Conventional Commits for commits and PR titles — .agents/harness/hooked-rules/rules/commit-types.md
+- In a conductor run, hand off the phase before you stop; see task-run. — .agents/harness/hooked-rules/rules/conductor-run.md
+- Ready and merge need a Head review line that covers the PR head — .agents/harness/hooked-rules/rules/head-review-ready.md
+- Push only after verify passed for the current tree — .agents/harness/hooked-rules/rules/push-verified.md
 - Functions have lint-enforced complexity and length limits: write small single-purpose functions, never suppress or raise a limit — .agents/hooked-rules/repo-function-size.md
 - Harness event contract: tell the user what a change may break before acknowledging; non-additive changes raise event.version — .agents/hooked-rules/repo-harness-event-contract.md
 - Harness tools: source in modules/, bump tool.json, never edit dist/ or .agents/harness/ — .agents/hooked-rules/repo-harness-tools.md
-- Ready and merge need a Head review line that covers the PR head — .agents/hooked-rules/repo-head-review-ready.md
-- Push only after verify passed for the current tree — .agents/hooked-rules/repo-push-verified.md
-- Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/hooked-rules/repo-search-first.md
-- After apply and at a stop before finalize, reread openspec instructions apply; read this file then if it was not. — .agents/hooked-rules/repo-superspec-finalize.md
+- Release bump: feat is minor, ! or BREAKING CHANGE is major, the rest patch; PR titles have at most 92 characters — .agents/hooked-rules/repo-release-bump.md
+- Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/harness/hooked-rules/rules/search-first.md
+- After apply and at a stop before finalize, reread openspec instructions apply; read this file then if it was not. — .agents/harness/hooked-rules/rules/superspec-finalize.md
 - Superspec: before each step reread its instructions; decide by openspec/decision-policy.md — .agents/hooked-rules/superspec-reminder.md
 <!-- hooked-rules:end -->

@@ -1,17 +1,19 @@
 {
   "hook-runtime": {},
   "verify-gate": {
-    "command": [
-      "node",
-      "scripts/verify.mts"
-    ],
+    "command": ["node", "scripts/verify.mts"],
     "base": "origin/main"
   },
   "hooked-rules": {
-    "stops": [
-      "superspec-finalize-pending",
-      "conductor-phase-open"
-    ]
+    "rules": [
+      "commit-types",
+      "conductor-run",
+      "head-review-ready",
+      "push-verified",
+      "search-first",
+      "superspec-finalize"
+    ],
+    "stops": ["superspec-finalize-pending", "conductor-phase-open"]
   },
   "instruction-files": {
     "root": {

@@ -177,7 +177,7 @@ its config has not changed since. An unknown name fails as `proof <name> is not 
 
 ## Head review gate
 
-The built-in proof `head-review` stops `gh pr ready` and `gh pr merge` while the PR body's `Head review:` line does not cover the PR head. Copy the rule, the CLI call and the workflow from [references/head-review.md](references/head-review.md); it also lists the owner settings and the open paths (`gh api`, the web UI, a self-attested record, an option value that spells `--undo` or `--disable-auto`).
+The built-in proof `head-review` stops `gh pr ready` and `gh pr merge` while the PR body's `Head review:` line does not cover the PR head. Enable the shipped rule `head-review-ready`, and copy the CLI call and the workflow from [references/head-review.md](references/head-review.md); it also lists the owner settings and the open paths (`gh api`, the web UI, a self-attested record, an option value that spells `--undo` or `--disable-auto`).
 
 ## Once per context and re-delivery
 
@@ -294,8 +294,7 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
   check returns no deny, and the existing handling still decides the call. The deny text is
   `hooked-rules: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.`
 
-A repository where `task-run` runs adds a rule such as this one as
-`.agents/hooked-rules/repo-conductor-run.md`, as this repository does:
+A repository where `task-run` runs enables the shipped rule `conductor-run` ([Shipped rules](#shipped-rules)):
 
 ```markdown
 ---
