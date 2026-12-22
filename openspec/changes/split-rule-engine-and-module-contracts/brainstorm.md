@@ -164,6 +164,15 @@ Source: criteria
 - Board onboarding rewords two policy rows only where they hold a wording shipped earlier.
 - The specs are validated without `--strict`: it warns about long requirements, as it does for most current specs.
 - The Purpose texts of five current specs are corrected by hand, because a delta cannot change them.
+- Apply: `origin/main` (#218, protected paths) was merged in; protected paths now live in `rule-engine`, a denial
+  starts with `rule-engine:`, `hooked-rules` is 0.19.0 and the deltas carry #218's requirements.
+- Apply: the harness lock is read beside the harness folder, so a worktree whose harness differs uses its own.
+- Apply: a shipped rule's stop that is off fails `check`, not install; `hooked-rules pointers` fails on an enabled
+  rule that no installed plug-in ships.
+- Apply: the breakdown skills' three unattended references each state the tasks-folder and trust rules, because a
+  skill installs alone.
+- Deferred minor: the documents say a broken plug-in is not reported on the denial of a protected-path edit; the
+  code leaves the report off every denied edit call.
 
 ## Open Questions
 
