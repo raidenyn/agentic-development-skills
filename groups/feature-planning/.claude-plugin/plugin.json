@@ -1,0 +1,9 @@
+{
+  "name": "feature-planning",
+  "dependencies": [
+    "feature-rfc",
+    "milestone-breakdown",
+    "rfc-breakdown",
+    "task-publishing"
+  ]
+}

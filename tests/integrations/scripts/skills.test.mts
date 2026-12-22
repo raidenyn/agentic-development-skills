@@ -549,7 +549,9 @@ function relativeFiles(dir: string, prefix = ''): string[] {
 
 /** Asserts that every <dir>/<skill>/SKILL.md parses with the release stamp in its metadata. */
 function assertStampedCatalog(dir: string, version: string): void {
-  const skills = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  const skills = readdirSync(dir, { withFileTypes: true }).filter(
+    (entry) => entry.isDirectory() && entry.name !== 'groups',
+  );
   assert.ok(skills.length > 0, `${dir} has no skill directories`);
   for (const skill of skills) {
     const frontmatter = readFrontmatter(readFileSync(join(dir, skill.name, 'SKILL.md'), 'utf8'));
@@ -600,6 +602,9 @@ test('build-pages publishes the harness assets from the real repo', async (t) =>
     );
   }
   assertStampedCatalog(join(out, 'opencode'), version);
+  for (const group of readdirSync(join(out, 'opencode', 'groups'))) {
+    assertStampedCatalog(join(out, 'opencode', 'groups', group), version);
+  }
 });
 
 test('build-pages: the stamped catalog skills pass validate', async (t) => {
@@ -613,9 +618,37 @@ test('build-pages: the stamped catalog skills pass validate', async (t) => {
   // The catalog is flat; each copy goes back to the module folder its marketplace source names.
   const market = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
   for (const entry of market.plugins) {
+    if (entry.source.startsWith('./groups/')) continue;
     cpSync(join(out, 'opencode', entry.name), join(repo, entry.source), { recursive: true });
   }
+  cpSync(join(ROOT, 'groups'), join(repo, 'groups'), { recursive: true });
   cpSync(join(ROOT, '.claude-plugin', 'marketplace.json'), join(repo, '.claude-plugin', 'marketplace.json'));
   assert.equal(await validate(repo, () => {}), 0);
   assertStampedCatalog(join(out, 'opencode'), version);
+});
+
+test('build-pages publishes the four groups of this repository', async (t) => {
+  const out = outPath(t);
+  const result = await buildRoot('0.2.0', out, 'o/r');
+  assert.equal(result.code, 0, result.output);
+  const groups = join(out, 'opencode', 'groups');
+  const members = Object.fromEntries(
+    readdirSync(groups).map((group) => {
+      const index = JSON.parse(readFileSync(join(groups, group, 'index.json'), 'utf8'));
+      return [group, index.skills.map((skill: { name: string }) => skill.name)];
+    }),
+  );
+  assert.deepEqual(members, {
+    'board-runs': ['project-conductor', 'task-run'],
+    'feature-planning': ['feature-rfc', 'milestone-breakdown', 'rfc-breakdown', 'task-publishing'],
+    'harness-daily': [
+      'agent-harness-commits',
+      'agent-harness-hook-runtime',
+      'agent-harness-hooked-rules',
+      'agent-harness-instruction-files',
+      'agent-harness-telemetry',
+      'agent-harness-verify-gate',
+    ],
+    'harness-onboarding': ['harness-audit', 'harness-setup', 'superspec-setup'],
+  });
 });
