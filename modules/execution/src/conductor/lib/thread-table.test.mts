@@ -112,7 +112,8 @@ test('needs wins over failed, and failed over waits', () => {
   assert.equal(row({ thread: failedTurn, pull: pull({ checks: FAILED }) }), 'needs');
   assert.equal(row({ thread: failedTurn }), 'failed');
   assert.equal(row({}), 'waits');
-  assert.deepEqual(judgeThread(facts({ pull: pull({ checks: FAILED }) })).need?.key, 'check:ci');
+  const verdict = judgeThread(facts({ pull: pull({ checks: FAILED }) }));
+  assert.equal('need' in verdict && verdict.need.key, 'check:ci');
 });
 
 test('a stopped turn is no failure', () => {

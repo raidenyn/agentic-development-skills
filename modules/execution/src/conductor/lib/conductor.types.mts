@@ -1665,16 +1665,26 @@ export interface ThreadFacts {
 }
 
 /** What a pull request needs of its agent; `key` tells one need from another, `text` says it to the thread. */
+/** What one step of the tick reads about a claim: the facts of its row and those of its pull request writes. */
+export interface ItemFacts {
+  facts: ThreadFacts;
+  /** Null for an item run, a foreign thread and a task without a branch. */
+  work: PullFacts | null;
+  /** The open pull requests of the task. */
+  pulls: PrRef[];
+  /** The remote head of the branch. */
+  head: string | null;
+  lastActivityAt: string | null;
+}
 export interface Need {
   key: string;
   text: string;
 }
 
-export interface ThreadVerdict {
-  row: ThreadRow;
-  need?: Need;
-  detail?: string;
-}
+export type ThreadVerdict =
+  | { row: 'gone' | 'unknown' | 'foreign'; detail: string }
+  | { row: 'needs'; need: Need }
+  | { row: 'busy' | 'switch' | 'failed' | 'waits' | 'quiet' };
 
 /** The claim whose pull requests a tick keeps up, as the tick read it. */
 export interface PullFacts {

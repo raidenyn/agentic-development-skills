@@ -126,6 +126,7 @@ test('Idle board: a timer tick writes nothing, sends no notice and starts no run
     'identity-again',
     'projects',
     'end-of-board',
+    'threads',
     'start',
     'missed-event',
     'sweep',
@@ -963,6 +964,7 @@ test('one tick over a board that needs every phase yields them in the spec order
     'identity-again',
     'projects',
     'end-of-board',
+    'threads',
     'start',
     'missed-event',
     'trigger',
@@ -1001,6 +1003,7 @@ test('an ended board runs Repair and Settle but no Start, no restart and no trig
 
   assert.ok(results[0]?.phases.includes('end-of-board'));
   assert.equal(results[0]?.phases.includes('start'), false);
+  assert.equal(results[0]?.phases.includes('threads'), false);
   assert.equal(results[0]?.phases.includes('trigger'), false);
   assert.ok(results[0]?.phases.includes('repair'));
   assert.ok(results[0]?.phases.includes('settle'));

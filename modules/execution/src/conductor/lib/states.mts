@@ -47,6 +47,24 @@ export async function markTried(store: Store, key: string, what: string): Promis
   return first;
 }
 
+/** Records an action of `state` before it is made; false when it was made already or the item moved on. A store failure throws. */
+export async function markDone(
+  store: Store,
+  key: string,
+  state: string,
+  action: 'continue' | 'notice',
+  now: Date,
+): Promise<boolean> {
+  let first = false;
+  const stored = await store.update(key, (prev) => {
+    const entry = decode(prev);
+    first = entry?.state === state && entry.done[action] === undefined;
+    return first ? { ...entry!, done: { ...entry!.done, [action]: now.toISOString() } } : prev;
+  });
+  if (isFailure(stored)) throw new CommandError(stored.failed);
+  return first;
+}
+
 /** Whether WAIT_MS passed since the latest of the times; one that is missing does not count. */
 function waited(now: Date, ...times: (string | null | undefined)[]): boolean {
   const known = times.map((time) => Date.parse(time ?? '')).filter((time) => !Number.isNaN(time));

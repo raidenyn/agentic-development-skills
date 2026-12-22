@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
-import { dueAction, markTried, sameOrNew, stateKey, stateOf, WAIT_MS } from './states.mts';
+import { dueAction, markDone, markTried, sameOrNew, stateKey, stateOf, WAIT_MS } from './states.mts';
 import type { StateEntry } from './conductor.types.mts';
 
 const NOW = new Date('2026-12-22T12:00:00.000Z');
@@ -97,4 +97,17 @@ test('markTried records a write once, with or without an entry, and leaves the s
 test('markTried throws when the store fails, so the write is not made', async () => {
   const store = { ...fakeKeyStore(), update: async () => ({ failed: 'down' }) };
   await assert.rejects(markTried(store, 'k', 'x'), /down/);
+});
+
+test('an action is recorded once, and only while its state holds', async () => {
+  const store = fakeKeyStore();
+  const key = stateKey('o/r', 7);
+  const { state } = entry();
+  assert.equal(await markDone(store, key, state, 'continue', NOW), false);
+  store.values.set(key, entry({ tried: ['reviewer 9'] }));
+  assert.equal(await markDone(store, key, 'another', 'continue', NOW), false);
+  assert.equal(await markDone(store, key, state, 'continue', NOW), true);
+  assert.equal(await markDone(store, key, state, 'continue', NOW), false);
+  const done = { continue: NOW.toISOString() };
+  assert.deepEqual(store.values.get(key), entry({ tried: ['reviewer 9'], done }));
 });

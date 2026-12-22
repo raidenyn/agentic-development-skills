@@ -15,7 +15,7 @@
 ## 3. The tick
 
 - [x] 3.1 Count slots by Status "In progress" in Start and use no read of threads, records or assignments for the count; unit tests cover every scenario of "Parallel limit and Start". (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 5cead96f)
-- [ ] 3.2 Reduce Repair to half-made claims and Settle to its helper turn; no label, no comment, no stop record; unit tests cover every scenario of the two steps.
+- [x] 3.2 Reduce Repair to half-made claims and Settle to its helper turn; no label, no comment, no stop record; unit tests cover every scenario of the two steps. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at ad946d65)
 - [ ] 3.3 Add the threads phase (`lib/threads.mts`) and put it after Settle; delete `reconcile` and `refresh`; unit tests drive a tick for every row.
 - [ ] 3.4 Rewrite the restart as "Owner's restart": continue or replace; delete `restart-run`, `stuck`, `ended`, `leftover` and `stop`; unit tests cover every precondition, the worktree rules, the item run and each place it can break off.
 - [ ] 3.5 Set the tick's phase order, the end of the board and the sweep, each with unit tests.

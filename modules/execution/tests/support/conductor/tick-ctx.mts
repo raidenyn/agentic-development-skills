@@ -12,7 +12,7 @@ import {
   anyAgent,
   type BoardWorld,
   BRANCH,
-  driveScript,
+  driveBoard,
   fakeThread,
   type FakeThread,
   planWorld,
@@ -68,8 +68,9 @@ export async function drivePhase<T>(
   ctx?: TickCtx,
 ): Promise<{ value: T; ctx: TickCtx; names: string[] }> {
   const used = ctx ?? (await tickCtx(w));
-  const { value, names } = await driveScript(w, phase(used), w.answers);
-  return { value, ctx: used, names };
+  const { scripts } = await driveBoard(w, [() => phase(used) as Generator<Op, never, unknown>]);
+  const { end, names } = scripts[0]!;
+  return { value: end as T, ctx: used, names };
 }
 
 /** Another item of the board. */

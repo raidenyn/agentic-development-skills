@@ -24,6 +24,7 @@ import { repair } from './lib/repair.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
 import { start } from './lib/ready.mts';
 import { settle } from './lib/settle.mts';
+import { threads } from './lib/threads.mts';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mts';
 import { boardEnded as endOfBoard, checkTriggers, missedEvents, triggerRead } from './lib/triggers.mts';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mts';
@@ -300,6 +301,8 @@ function* phases(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure 
   const ended = endOfBoard(ctx.board, ctx.agent);
   result.phases.push('end-of-board');
   if (!ended) {
+    yield* threads(ctx);
+    result.phases.push('threads');
     const started = yield* startPhase(ctx, result);
     if (isFailure(started)) return started;
     result.phases.push('start');

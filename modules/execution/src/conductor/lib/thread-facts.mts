@@ -1,0 +1,100 @@
+import { itemKind } from './admission.mts';
+import { readRepo, remoteHead } from './board.mts';
+import { CommandError } from './github.mts';
+import { attemptOf, claimedBranch, foreignReason, launchKeyOf, runThreadOf, threadGone } from './items.mts';
+import { applyIn } from './messages.mts';
+import { checkPlan } from './plan-check.mts';
+import { readCare } from './pr.mts';
+import { readProjectEntry } from './projects.mts';
+import { taskPulls } from './pulls.mts';
+import { threadShow } from './server.mts';
+import { isIdle } from './thread-table.mts';
+import type {
+  BoardItem,
+  ClaimedItem,
+  Deps,
+  ItemFacts,
+  PrRef,
+  PullFacts,
+  Store,
+  ThreadFacts,
+  ThreadShow,
+  TickCtx,
+} from './conductor.types.mts';
+
+/** How many messages are searched for an apply instruction that was sent already. */
+const MESSAGES = 100;
+
+/** What the pull request reads and writes of a task need; a repository that cannot be read throws. */
+async function workOf(ctx: TickCtx, store: Store, item: BoardItem, branch: string): Promise<PullFacts> {
+  const repo = item.content.repository.nameWithOwner;
+  const [canonical, project] = await Promise.all([
+    readRepo(ctx.deps.gh, repo),
+    readProjectEntry(ctx.deps, store, repo),
+  ]);
+  if ('unreadable' in canonical || canonical.defaultBranch === null) throw new CommandError(`${repo} cannot be read`);
+  if (project === null) throw new CommandError(`no verified T3 project for ${repo}`);
+  return {
+    board: ctx.board.ref.url,
+    projectId: ctx.board.ref.id,
+    fields: ctx.board.fields,
+    runPhase: item.runPhase?.name ?? null,
+    repo,
+    issue: item.content.number,
+    attempt: attemptOf(item),
+    agent: ctx.agent,
+    branch,
+    defaultBranch: canonical.defaultBranch,
+    project,
+  };
+}
+
+/** The open pull request of the claimed branch in full; a failed read is `unknown` and hides no other fact. */
+async function pullOf(deps: Deps, work: PullFacts, pulls: PrRef[]): Promise<ThreadFacts['pull']> {
+  const own = pulls.find((pull) => pull.headRefName === work.branch);
+  if (own === undefined) return 'none';
+  try {
+    const read = await readCare(deps, { facts: work, url: own.url, runId: `tick-${work.issue}-${work.attempt}` });
+    return read.state === 'open' ? read : 'none';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** Reads what only a task in `plan` with an idle thread needs: the apply instruction, then the plan. */
+async function addPlan(deps: Deps, facts: ThreadFacts, work: PullFacts, key: string): Promise<void> {
+  facts.applySent = applyIn((await threadShow(deps.t3, facts.id, MESSAGES)).messages, key);
+  if (!facts.applySent && facts.pull === 'none') facts.plan = await checkPlan(deps, work, null);
+}
+
+const shownOf = ({ thread }: ClaimedItem): ThreadShow | null =>
+  thread !== null && 'thread' in thread ? thread.thread : null;
+
+/** Everything the thread table and the pull request steps read about one claim. A failed read throws. */
+export async function readFacts(ctx: TickCtx, store: Store, claim: ClaimedItem): Promise<ItemFacts> {
+  const { deps } = ctx;
+  const { item } = claim;
+  const thread = claim.thread!;
+  const repo = item.content.repository.nameWithOwner;
+  const shown = shownOf(claim);
+  const live = thread.kind === 'live' && !threadGone(item, thread);
+  const facts: ThreadFacts = {
+    item: itemKind(item),
+    runPhase: item.runPhase?.name ?? null,
+    id: runThreadOf(item),
+    thread,
+    applySent: false,
+    foreign: live ? await foreignReason(deps, store, item, shown!) : null,
+  };
+  const branch = claimedBranch(item, repo) ?? shown?.branch ?? null;
+  const head = branch === null ? null : await remoteHead(deps.gh, repo, branch);
+  const read: ItemFacts = { facts, work: null, pulls: [], head, lastActivityAt: shown?.lastActivityAt ?? null };
+  if (facts.item !== null || facts.foreign !== null) return read;
+  facts.pull = 'none';
+  if (branch === null) return read;
+  const work = await workOf(ctx, store, item, branch);
+  const pulls = await taskPulls(deps, work, shown);
+  facts.pull = await pullOf(deps, work, pulls);
+  if (live && facts.runPhase === 'plan' && isIdle(shown!)) await addPlan(deps, facts, work, launchKeyOf(item));
+  return { ...read, work, pulls };
+}
