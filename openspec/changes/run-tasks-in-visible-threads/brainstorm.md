@@ -118,7 +118,7 @@ Named because the owner wants no silent loss of a feature:
 - the fresh session at the model switch;
 - the message that brings a changed review model to a thread that is already planning. The apply instruction still carries the current one, and the owner can tell the thread.
 
-`maxAttempts` and `model.switch` lose their use. Both stay accepted in the settings block and are ignored, so existing boards need no edit; onboarding stops writing them.
+`maxAttempts` loses its use: it stays accepted in the settings block and is ignored. `model.switch` becomes optional: it names the model of the short helper turns that settle a thread or find a project, because T3's command line can do neither; without it `model.implement` is used. Existing boards need no edit; onboarding stops writing both.
 
 The board thread keeps status, tick, start and restart, and still gets the notices.
 
@@ -137,8 +137,8 @@ File layout, names, message wording, the store entries kept for deduplication, h
 
 ## Outcome
 
-Outcome: awaiting-owner
-Authority: the approach is the owner's decision (Key Decisions); the written design waits for approval.
+Outcome: ready
+Authority: the owner approved this design on 2026-12-22 (Key Decisions).
 Assumptions:
 - Workflow code can open a visible thread — `t3 thread start` (T3 0.1.16), run with a stripped environment, made a top-level `mcp:` thread, the same kind as the board thread; workflow agent threads are `workflow:` and hidden. Tested 2026-12-22. Not run from inside a workflow step; the conductor already calls `t3 thread send` from steps.
 - A thread's model can be switched across providers from outside — tested: Haiku to DeepSeek on OpenCode; the next turn ran there and remembered the first.
@@ -148,7 +148,6 @@ Assumptions:
 - A thread cannot be opened in an existing worktree, and an existing local branch is refused — tested; the start and restart rules follow from it.
 - T3 shows a thread that waits on a question — tested on Claude and OpenCode: `pendingRequestCount` 1 in `t3 thread show`, `waitingForInput` true in `t3 thread list`; `t3 thread send` delivered the answer into the same turn.
 Constraints: AGENTS.md (module contract, size and complexity limits, no wall clock in tests); `openspec/decision-policy.md`.
-awaiting-owner: approval of this design. A refusal of a point in "What goes away" adds that behaviour back to scope.
 
 ## Approach and alternatives
 
@@ -165,9 +164,9 @@ For models the owner was also offered one model that delegates the coding to a s
 - 2026-12-22, owner, on #212: "I don't think we need to fix it as soon we are going to remove it."
 - 2026-12-22, owner, on the approach: "A is good."
 - 2026-12-22, owner, on waiting tasks and the cap: "Waiting for an amswer tasks are not treated as blocked. The max running tasks count a capped simply by "in progress" status. But default not more then 2 "in progress" tasks at the same time." This replaces the 2026-12-12 decision that a blocked task frees its slot.
-
 - 2026-12-22, owner, on the hand-off record: "Why we need the record? Can conductor check the thread status directly via T3 tools?" The record is dropped; T3's status is used.
 - 2026-12-22, owner, on linking: "Description is fine, but each PR should be linked to initial issue."
+- 2026-12-22, owner, on the design with its list of what goes away: "Approved. Go with openspec fast forward process to plans. After that review all of them with Astra. Max 3 times. And continue with implementation"
 
 ## Work decisions
 
@@ -177,11 +176,9 @@ Execution: pending
 
 ## Review mode
 
-Mode: per-artifact
-Source: criteria
-- Downstream cost: fails — a wrong reading of the thread's state by the tick would invalidate most of the work
-- Reversible: fails — requirements are removed and installed workflows are replaced
-- No staged review required: holds — the logic change of a contract was brainstormed with the owner
+Mode: batch
+Source: owner (brainstorm)
+The owner's words, 2026-12-22: "review all of them with Astra. Max 3 times." The reviewer is GPT-6.3 Astra; the planning review has at most 3 rounds.
 
 ## Decided without you
 
@@ -190,8 +187,12 @@ Source: criteria
 - Whether a pull request needs the agent is read from GitHub, not from T3's watch.
 - A continued thread keeps its attempt; a new thread is the next attempt.
 - The tick keeps updating branches that are behind, and adds a missing `Closes #<n>`.
-- `maxAttempts` and `model.switch` are ignored instead of being an error.
+- `maxAttempts` is ignored instead of being an error.
+- `model.switch` is optional instead of ignored, found while planning: `t3 thread` has no settle command and `t3 project` no list command, so the helper turns stay and need a model. Without the key they use `model.implement`.
+- An old hidden thread is not archived at a restart: no owner sees it and its run has ended.
+- Reviewer: openai/gpt-6.3-astra for planning reviews (owner instruction: "review all of them with Astra. Max 3 times")
+- Review cap: 3 for planning reviews (owner instruction: "Max 3 times.")
 
 ## Open Questions
 
-None besides the approval.
+None.
