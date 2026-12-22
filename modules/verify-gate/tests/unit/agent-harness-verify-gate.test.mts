@@ -48,3 +48,26 @@ test('the skill has the Check section with its check command', () => {
 test('the skill keeps what an agent meets at work', () => {
   assert.ok(TEXT.includes('edit-skipped'), 'the skill no longer names the edit-skipped trace outcome');
 });
+
+test('the skill teaches the two levels, their variables and their proofs', () => {
+  assert.ok(hasHeading('Two levels'), 'missing the "## Two levels" section');
+  for (const text of [
+    'VERIFY_PENDING_FILES',
+    'verify-task-end-pass',
+    'cli.mjs run task-end',
+    '`gates`',
+    'PR proof requires a clean checkout.',
+  ])
+    assert.ok(TEXT.includes(text), `the skill does not mention ${text}`);
+});
+
+test('the description loads the skill for levels and pending files', () => {
+  const description = /^description: "(.*)"$/m.exec(TEXT)?.[1] ?? '';
+  assert.match(description, /gates/);
+  assert.match(description, /VERIFY_PENDING_FILES/);
+  const market = JSON.parse(
+    readFileSync(join(import.meta.dirname, '../../../../.claude-plugin/marketplace.json'), 'utf8'),
+  );
+  const entry = market.plugins.find((p: { name: string }) => p.name === 'agent-harness-verify-gate');
+  assert.equal(entry.description, description);
+});

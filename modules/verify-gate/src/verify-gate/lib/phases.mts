@@ -56,6 +56,12 @@ export function encodePhases(text: string): string | undefined {
   return out.length ? out.join(',') : undefined;
 }
 
+/** Several commands' encoded entries as one list, in the given order, cut at the overall limit. */
+export function joinPhases(parts: readonly (string | undefined)[]): string | undefined {
+  const entries = parts.flatMap((part) => (part ? part.split(',') : []));
+  return entries.length ? entries.slice(0, PHASE_MAX_ENTRIES).join(',') : undefined;
+}
+
 // At most PHASE_MAX_BYTES of the file; undefined when it cannot be read, is not a regular file
 // (opening a FIFO must not wait for a writer), or has no content. Never throws.
 export function readPhases(path: string): string | undefined {

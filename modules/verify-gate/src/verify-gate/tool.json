@@ -1,1 +1,1 @@
-{ "name": "verify-gate", "version": "0.8.0", "handler": true, "tools": ["shell", "edit"] }
+{ "name": "verify-gate", "version": "0.9.0", "handler": true, "tools": ["shell", "edit"] }

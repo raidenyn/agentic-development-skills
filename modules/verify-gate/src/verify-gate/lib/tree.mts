@@ -32,7 +32,7 @@ const CORRUPT =
   /index file corrupt|bad index file|bad signature|index file smaller than expected|unknown index entry format|index uses .* extension/i;
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
-const splitZ = (s: string) => s.split('\0').filter(Boolean);
+export const splitZ = (s: string) => s.split('\0').filter(Boolean);
 
 class GitError extends Error {
   declare corrupt: boolean;
@@ -44,7 +44,7 @@ class GitError extends Error {
   }
 }
 
-function gitRunner({ repoRoot, stateDir, spawn, signal }: GitInput) {
+export function gitRunner({ repoRoot, stateDir, spawn, signal }: GitInput) {
   const privateIndex = join(stateDir, 'index');
   let realIndex: string | null = null;
   const run = async (args: string[], env?: Record<string, string>): Promise<Res> => {

@@ -1,16 +1,18 @@
 ---
 name: agent-harness-verify-gate
-description: "Use when a repo's verify command should run automatically on agent edits, on ticked tasks and at every turn end, blocking the agent while it fails; when choosing or speeding up the verify command (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES); or when a verify block, notice or the verify-pass proof needs explaining."
+description: "Use when a repo's checks should run automatically while an agent works, on edits, ticked tasks and every turn end, blocking the agent while they fail; when running the fast turn-end or the pre-PR task-end level (verify-gate.gates); when choosing or speeding up the verify commands (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES, VERIFY_PENDING_FILES); or when a verify block, notice or the verify-pass and verify-task-end-pass proofs need explaining."
 ---
 
 # Agent harness verify gate
 
 A handler for the agent harness hook runtime (skill `agent-harness-hook-runtime`). It runs one command, the repo's verify command, when an agent edits a file, when it ticks a task, and at every turn end. A failing turn end blocks the agent until the command passes, at most three times for the same failure. When nothing changed since the last full pass, nothing runs.
 
+A repo can configure two levels instead of the one command; `.agents/harness.json` then has `verify-gate.gates`, and [Two levels](#two-levels) says what differs. Everything else here holds for both forms unless it says otherwise.
+
 Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
 once it is installed.
 
-Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit in scope and at every turn end.
+Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` or `verify-gate.gates` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit in scope and at every turn end.
 
 ## When to use
 
@@ -20,6 +22,37 @@ Before starting an agent in a clone you do not trust, read its `.claude/settings
 
 The gate is a handler of the hook runtime: it does nothing until the runtime is installed, and its
 `install` refuses without one.
+
+## Two levels
+
+| Command                                                 | When                                | What runs                                       | Default limit |
+| ------------------------------------------------------- | ----------------------------------- | ----------------------------------------------- | ------------- |
+| `node .agents/harness/verify-gate/cli.mjs run`          | after each logical step             | the `turn-end` commands                         | 10 s          |
+| `node .agents/harness/verify-gate/cli.mjs run task-end` | before a pull request, also a draft | the `turn-end` and then the `task-end` commands | 180 s         |
+
+Many repos have a `./verify` that forwards to these. Hooks run `turn-end` on a ticked task and at every turn end; an edit alone starts nothing, and no hook runs `task-end`. A host sees only ticks and turn ends, so run the fast level yourself when a step ends without one.
+
+- **What runs.** Ready commands start together; one with `dependsOn` waits until those passed. A failure does not stop independent commands. Each command keeps its own last pass, shared by the levels, the hooks and the manual run: one whose pass still holds is not run again, and a failed one runs until it passes.
+- **What a command gets.** `VERIFY_BASE`; `VERIFY_TRIGGER`, `task` or `turn-end`; `VERIFY_CHANGED_FILES`, every path the working tree changes from the base; and `VERIFY_PENDING_FILES`, the paths changed since this command last passed, or the branch's on its first run. `VERIFY_FILE` is never set, and `VERIFY_PHASES_FILE`, one file per command, only from a hook.
+- **A broad run.** After a branch switch, a new merge base, a config change or an unreadable record, `VERIFY_PENDING_FILES` is unset for each command until it passes. Unset means: check everything. An empty file means: nothing changed.
+- **The limit.** It covers the wait for the lock, git and all commands. A run that exceeds it records nothing, not even the commands that finished. After a fast timeout run `task-end`: it has the longer limit and its passes count for `turn-end` too. Give that shell call a timeout above the limit, 200 s by default.
+- **Changes during a run.** When the content, HEAD, branch, base or config moves while the commands run, nothing is recorded. The manual run exits 1; a hook gives a notice and never blocks. So do not edit while it runs, and keep commands from writing tracked files.
+- **Blocks.** One turn end is one block, naming the first failed command that has attempts left; all failures follow in the config's order. Each command's failure has its own count of `maxBlocks`, and the session limit counts turns. A command that waited for a failed one costs nothing. A timeout counts as `deadline:turn-end`, and a missing base, an unlistable path or an unusable record as `input:base`, `input:path` and `input:state`.
+- **Telemetry.** One record per hook run: the time from the first start to the last end, the exit kind of the charged failure, else the first one, and at most 32 phases over all commands. An incomplete run sends one only for a timeout after a command started.
+- **Traces.** `timeout`, `input`, `unstable` and `aborted` join the outcomes below.
+
+**Before a pull request:** commit, run `task-end` on the clean checkout, push that commit, and check that the remote head and the target are the ones you verified. The proof `verify-task-end-pass` holds only then. On a dirty checkout `task-end` still passes and keeps its results, but prints `PR proof requires a clean checkout.`; after the commit a rerun binds the new HEAD and starts nothing that is still current.
+
+The keys under `verify-gate`, beside `base`, `taskFiles` and `maxBlocks` below:
+
+| Key                                  | Meaning                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------- |
+| `gates.<level>.timeoutSeconds`       | the level's whole limit; default 10 for `turn-end`, 180 for `task-end`          |
+| `gates.<level>.commands[].id`        | a name, unique over both levels                                                 |
+| `gates.<level>.commands[].command`   | the argv, run from the repo root without a shell                                |
+| `gates.<level>.commands[].dependsOn` | ids that must pass first; a `turn-end` command cannot wait for a `task-end` one |
+
+Both levels are required, and `command`, `editFiles` and a top-level `timeoutSeconds` cannot stand beside `gates`. In the single-command form, `run turn-end` and `run task-end` are refused.
 
 ## The one command
 
@@ -142,14 +175,14 @@ The `edit` branch is silent on a clean pass and prints the note after a rewrite.
 
 The section is `verify-gate` in `.agents/harness.json`. `check` rejects unknown keys.
 
-| Key              | Default                                | Meaning                                                                                                     |
-| ---------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `command`        | none, required (`install` writes `[]`) | the verify argv, a non-empty list of strings                                                                |
-| `base`           | `"origin/main"`                        | the ref `VERIFY_BASE` is taken from                                                                         |
-| `taskFiles`      | `["openspec/changes/*/tasks.md"]`      | globs of the task files; `*` matches within one path segment, `**` across segments, `?` one character       |
-| `editFiles`      | unset (every edit runs)                | globs of the files the `edit` run checks, same syntax as `taskFiles`; ticks in other files are still caught |
-| `timeoutSeconds` | `900`                                  | the command's timeout                                                                                       |
-| `maxBlocks`      | `3`                                    | blocks per failure and session, from 1 to 3                                                                 |
+| Key              | Default                                       | Meaning                                                                                                     |
+| ---------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `command`        | none; this or `gates` (`install` writes `[]`) | the verify argv, a non-empty list of strings                                                                |
+| `base`           | `"origin/main"`                               | the ref `VERIFY_BASE` is taken from                                                                         |
+| `taskFiles`      | `["openspec/changes/*/tasks.md"]`             | globs of the task files; `*` matches within one path segment, `**` across segments, `?` one character       |
+| `editFiles`      | unset (every edit runs)                       | globs of the files the `edit` run checks, same syntax as `taskFiles`; ticks in other files are still caught |
+| `timeoutSeconds` | `900`                                         | the command's timeout                                                                                       |
+| `maxBlocks`      | `3`                                           | blocks per failure and session, from 1 to 3                                                                 |
 
 The `tool.after` and `turn.end` deadline is `timeoutSeconds` plus 10 s. That value is read when the handler loads, so restart OpenCode after you change it.
 
@@ -162,7 +195,9 @@ A change to the section's effective settings counts as a change, so the next tri
 The gate registers the proof `verify-pass`. Another handler calls `context.proof("verify-pass")`, for example before it allows a commit or a pull request. The proof waits up to 2 s for the gate lock and compares the current content key and config with `pass.json`.
 
 - It returns null when they match.
-- Otherwise it returns one of: `verify-pass: no full pass yet`, `verify-pass: the content changed since the last pass`, `verify-pass: the verify-gate config changed since the last pass`, or `verify-pass: verification is running`.
+- With one command it otherwise returns one of: `verify-pass: no full pass yet`, `verify-pass: the content changed since the last pass`, `verify-pass: the verify-gate config changed since the last pass`, or `verify-pass: verification is running`.
+
+With `gates`, `verify-pass` needs a current pass of every `turn-end` command, and `verify-task-end-pass` a `task-end` run that passed on this HEAD, with nothing staged, modified or untracked now. Neither starts a command. After the proof's name comes the first reason that applies: `tiered mode required` (the repo has one command), `verification is running`, `inputs unavailable: ...`, `dirty checkout`, `no task-end pass` (`no fast pass` for `verify-pass`), `HEAD changed` or `verification inputs changed`. The proof knows the local checkout only: not the remote branch, and not the pull request's target.
 
 ## Check
 
@@ -171,10 +206,10 @@ node .agents/harness/verify-gate/cli.mjs check
 ```
 
 It checks the installed copy and the `verify-gate` section without running the command. It fails until
-`command` is set, and on a copied file that differs from its lock entry, is missing or is extra, and on a
+`command` or `gates` is set, and on a copied file that differs from its lock entry, is missing or is extra, and on a
 section error. CI needs it beside the other harness checks.
 
-`node .agents/harness/verify-gate/cli.mjs run` is a full run by hand with `VERIFY_TRIGGER=turn-end`: it
+With one command, `node .agents/harness/verify-gate/cli.mjs run` is a full run by hand with `VERIFY_TRIGGER=turn-end`: it
 exits 0 on a pass or when nothing changed since the last full pass, and 1 otherwise, and a pass is recorded
 like any other full pass.
 

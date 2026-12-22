@@ -3,7 +3,9 @@
 // socket; a machine without a usable endpoint simply drops the batch.
 import type { HandlerContext } from '../../../../hook-runtime/api/lib/handler.types.mts';
 import type { HarnessEventRecord } from '../../../../telemetry/api/lib/telemetry.types.mts';
+import { joinPhases } from './phases.mts';
 import type { GateResult } from './gate.mts';
+import type { TierResult } from './tier.types.mts';
 
 export type Charge = { charged?: boolean; busy?: boolean; limit?: number; n?: number };
 
@@ -52,6 +54,25 @@ export function runRecord(
       ...(typeof r.phases === 'string' && r.phases ? { phases: r.phases } : {}),
       time_source: time.source,
     },
+  };
+}
+
+/**
+ * A tiered run as the one gate result its record is built from. `charged` holds the ids of the charged
+ * commands: the first of them stands for the group, else the first failed one. A run that certified
+ * nothing counts only when its level timed out after a command had started.
+ */
+export function aggregate(r: TierResult, charged: ReadonlySet<string>): GateResult {
+  const timedOut = r.cause === 'deadline';
+  if (r.elapsedMs === undefined || (r.status === 'incomplete' && !timedOut)) return { status: 'skipped', text: '' };
+  const failed = r.outcomes.filter((o) => o.state === 'failed');
+  const shown = failed.find((o) => charged.has(o.id)) ?? failed[0];
+  return {
+    status: timedOut || failed.length ? 'failed' : 'passed',
+    text: '',
+    durationMs: r.elapsedMs,
+    exitKind: timedOut ? 'timeout' : (shown?.exitKind ?? 'exit'),
+    phases: joinPhases(r.outcomes.map((o) => o.phases)),
   };
 }
 
