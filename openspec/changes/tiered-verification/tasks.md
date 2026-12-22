@@ -1,0 +1,17 @@
+## 1. Runner contracts
+
+- [ ] 1.1 Validate both config forms and dependency graphs; prove legacy defaults and hashes remain stable.
+- [ ] 1.2 Capture Git inputs and implement atomic per-command baselines; prove pending paths, retries, resets and worktree isolation.
+- [ ] 1.3 Schedule concurrent checks with dependencies, isolated files and bounded cleanup; prove ordering and deadlines.
+
+## 2. Entry points and evidence
+
+- [ ] 2.1 Combine runner, CLI and proof lookup; prove stable reuse, incomplete-run rejection and clean HEAD binding.
+- [ ] 2.2 Route hooks and account for concurrent failures; prove trigger selection, limits, refunds and notice behavior.
+- [ ] 2.3 Report aggregate hook outcomes; prove one privacy-safe event and correct suppression and phases.
+
+## 3. Adoption
+
+- [ ] 3.1 Document and test wrapper, related-test onboarding, budgets and PR protection; verify built tool and compatibility.
+
+After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
