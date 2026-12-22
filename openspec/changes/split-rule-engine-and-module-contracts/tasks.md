@@ -31,7 +31,7 @@ Here and in section 4, a task that resolves a crossing also deletes its entry in
 
 ## 5. Lists, instructions and final checks
 
-- [ ] 5.1 Reword the telemetry reference that names the verify gate's skill, empty `modules/crossings.json`, and bring the root `AGENTS.md`, `README.md` and the touched modules' `AGENTS.md` up to date. Outcome: `check:modules` passes with an empty list and no `misplaced` entry, and the instruction-file check passes.
+- [x] 5.1 Reword the telemetry reference that names the verify gate's skill, empty `modules/crossings.json`, and bring the root `AGENTS.md`, `README.md` and the touched modules' `AGENTS.md` up to date. Outcome: `check:modules` passes with an empty list and no `misplaced` entry, and the instruction-file check passes. (evidence: pnpm run check at 0328fdcc at 0328fdcc)
 - [ ] 5.2 Correct the Purpose text of the main specs that this change makes wrong: `conductor-phase-stop`, `head-review-coverage`, `hooked-rules-delivery`, `harness-setup-skill`, `writable-child-guard`. The delta of a new spec carries its own Purpose. Outcome: no Purpose under `openspec/specs/` says that the hooked-rules tool holds a guard, a stop or the head-review check, and `openspec validate --specs` reports no error.
 - [ ] 5.3 Run the full checks on the finished tree from a clean build: `pnpm run check`, `node scripts/skills.mts validate`, `claude plugin validate .`, `node scripts/harness-pin.mts --check`, and the shipped-tool tests on Node 24.0.0. Outcome: all pass, and `.agents/harness/` equals `origin/main`.
 
