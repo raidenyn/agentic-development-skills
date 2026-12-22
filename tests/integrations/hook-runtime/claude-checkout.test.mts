@@ -261,7 +261,8 @@ test('a git call that hangs in cwd is cut off and keeps CLAUDE_PROJECT_DIR', {
   );
   chmodSync(join(bin, 'git'), 0o755);
   // Held until the hung call has started, then time jumps past the 2 s cut-off and stays there, so no
-  // later budget of the run can expire.
+  // later budget of the run can expire. The hook arms the cut-off in the turn that starts the call, and
+  // the held clock moves only between turns, so the cut-off is armed before the jump.
   const clockFile = join(bin, 'clock');
   const env = { PATH: `${bin}:${process.env.PATH}`, ...heldClockEnv(clockFile) };
   const running = prompt(r.dir, wt.dir, env, t.signal);
