@@ -1,6 +1,7 @@
 // What a skill group is: a marketplace entry whose source is ./groups/<name>, with a manifest there that
 // depends on the skills whose category is the group's name (design D1 to D3 of group-marketplace-skills).
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Group } from './groups.types.mts';
@@ -105,4 +106,13 @@ export function checkGroups(root: string, market: any, errors: string[]): void {
   for (const name of groupFolders(root)) {
     if (!listed.has(name)) errors.push(`${GROUPS_REL}/${name}/: not listed in ${MARKET_REL}`);
   }
+}
+
+/** Adds the skill to the group's manifest; a category that names no group has none. */
+export async function addToGroup(root: string, category: string, skill: string): Promise<void> {
+  const path = join(root, groupManifest(category));
+  if (!existsSync(path)) return;
+  const manifest: any = JSON.parse(await readFile(path, 'utf8'));
+  manifest.dependencies = [...manifest.dependencies, skill].sort();
+  await writeFile(path, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 }

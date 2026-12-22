@@ -115,7 +115,7 @@ const SPECS: Record<string, CommandSpec> = {
       'options:',
       '  -h, --help           show this help message and exit',
       '  --module MODULE      an existing folder under modules/',
-      '  --category CATEGORY',
+      "  --category CATEGORY  default: the category the module's skills share",
     ].join('\n'),
   },
   'check-commit-msg': {
@@ -339,7 +339,7 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv, roo
       return commands.new(
         state.positionals[0],
         state.positionals[1],
-        (state.values['--category'] as string | undefined) ?? 'development',
+        state.values['--category'] as string | undefined,
         (state.values['--module'] as string | undefined) ?? '',
         root,
       );
@@ -358,7 +358,7 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv, roo
 
 export const commands = {
   validate: async () => (await import('./skills/validate.mts')).validate(ROOT),
-  new: async (name: string, description: string, category: string, module: string, root: string) =>
+  new: async (name: string, description: string, category: string | undefined, module: string, root: string) =>
     (await import('./skills/new.mts')).newSkill(name, description, category, root, module),
   checkCommitMsg: (path: string | undefined, text: string | undefined) => checkCommitMsgCli(path, text),
   installHooks: (force: boolean) => installHooksCli(force),

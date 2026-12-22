@@ -7,4 +7,4 @@ positional arguments:
 options:
   -h, --help           show this help message and exit
   --module MODULE      an existing folder under modules/
-  --category CATEGORY
+  --category CATEGORY  default: the category the module's skills share

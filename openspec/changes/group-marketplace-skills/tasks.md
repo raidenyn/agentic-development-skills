@@ -1,6 +1,6 @@
 ## 1. Group rules in the repository scripts
 
-- [ ] 1.1 Add `scripts/skills/groups.mts` and let `validate` accept and check group entries, with the messages of design D3; unit tests cover each message and a valid group
+- [x] 1.1 Add `scripts/skills/groups.mts` and let `validate` accept and check group entries, with the messages of design D3; unit tests cover each message and a valid group (evidence: groups and validate unit tests, validate at 92eb24ad)
 - [ ] 1.2 Let `new` take the category from the module and add the skill to the group's manifest (design D4); unit tests cover a grouped module, an empty module, mixed categories and an explicit `--category`
 
 ## 2. Published catalogs
