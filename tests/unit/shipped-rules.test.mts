@@ -88,6 +88,14 @@ test('harness-read-only protects the installed tools and says how to change them
   for (const way of ['`install`', '`update`', 'pins a release']) assert.ok(parsed.body.includes(way), way);
 });
 
+test('the skill lists what a protected path does not stop', () => {
+  const skill = read(join(MODULES, 'hooked-rules', 'skills', 'agent-harness-hooked-rules', 'SKILL.md'));
+  const section = skill.split('\n## Protected paths\n')[1]?.split('\n## ')[0] ?? '';
+  for (const open of ['sed -i', 'MCP', 'symlink', 'letter case', 'another checkout', '0.11.0', '`check`']) {
+    assert.ok(section.includes(open), open);
+  }
+});
+
 test('commit-types names no release rule of this repository', () => {
   const text = read(rules.get('commit-types')!);
   const body = text.slice(head(text).length);
