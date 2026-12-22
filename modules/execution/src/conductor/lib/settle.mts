@@ -162,23 +162,27 @@ function* mergedPull(
   });
 }
 
-/** The issue read again: whether it is closed, and why. */
-function* issueState(
-  ctx: TickCtx,
-  item: BoardItem,
-): Generator<Op, { closed: boolean; reason: string } | StoreFailure, unknown> {
+/** The issue read again: whether it is closed and why, and when it was read, so a replay judges by the same time. */
+interface IssueState {
+  closed: boolean;
+  reason: string;
+  readAt: string;
+}
+
+function* issueState(ctx: TickCtx, item: BoardItem): Generator<Op, IssueState | StoreFailure, unknown> {
   const { repository, number } = item.content;
   return yield* attempt(`${settleSubject(ctx, item)} issue`, async () => {
     const args = ['issue', 'view', String(number), '--repo', repository.nameWithOwner, '--json', 'state,stateReason'];
     const body = decodeJson('gh issue view', await ctx.deps.gh(args)) as any;
     if (typeof body?.state !== 'string') throw new Error('gh issue view: exit 0: no state');
-    return { closed: body.state === 'CLOSED', reason: typeof body.stateReason === 'string' ? body.stateReason : '' };
+    const reason = typeof body.stateReason === 'string' ? body.stateReason : '';
+    return { closed: body.state === 'CLOSED', reason, readAt: ctx.deps.now().toISOString() };
   });
 }
 
 /** A merge newer than five minutes may not have closed its issue yet; the item waits for the next tick. */
-function tooFresh(at: string, now: Date): boolean {
-  return now.getTime() - Date.parse(at) < MERGED_WAIT_MS;
+function tooFresh(at: string, now: string): boolean {
+  return Date.parse(now) - Date.parse(at) < MERGED_WAIT_MS;
 }
 
 /** A trusted merge: a closed issue settles, a fresh merge waits, an earlier one is told to the owner and settles. */
@@ -192,7 +196,7 @@ function* withMerge(
   const state = yield* issueState(ctx, item);
   if (isFailure(state)) return { action: 'unknown', detail: state.failed };
   if (state.closed) return yield* settleItem(ctx, item, thread, 'done', 'a trusted merge closed the issue');
-  if (tooFresh(merged.at, ctx.deps.now())) return { action: 'wait', detail: 'merged less than five minutes ago' };
+  if (tooFresh(merged.at, state.readAt)) return { action: 'wait', detail: 'merged less than five minutes ago' };
   const reason = 'merged without closing its issue';
   yield* tellOwner(ctx, 'settle', item, {
     attempt: Math.trunc(item.attempt?.number ?? 1),

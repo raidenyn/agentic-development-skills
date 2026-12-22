@@ -466,6 +466,17 @@ describe('the upkeep', () => {
     assert.equal(w.runs.size, 0);
   });
 
+  test('Behind and ready: the branch of a task whose thread is archived is updated too', async () => {
+    const w = world('care');
+    own(w).archived = true;
+    open(w);
+    w.state.heads.main = 'c'.repeat(40);
+    w.state.compare.main = { aheadBy: 1, files: [], commits: [{ sha: 'c'.repeat(40) }] };
+    await tick(w);
+    await tick(w, 30);
+    assert.equal(w.gh.writes().filter((line) => line.includes('update-branch')).length, 1);
+  });
+
   test('Behind and ready: the branch is updated once, and a thread that works is left alone', async () => {
     for (const busy of [false, true]) {
       const w = world('care');

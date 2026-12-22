@@ -64,6 +64,28 @@ test('Merge that leaves the issue open: one notice names the issue and the pull 
   assert.deepEqual(w.gh.writes(), []);
 });
 
+test('the age of a merge is judged inside a recorded step, so a replay decides the same', async () => {
+  const w = merge(tickWorld(), { mergedAt: TWO_MINUTES_AGO });
+  const { now } = w.deps;
+  let outside = 0;
+  const { value } = await drivePhase(w, function* (ctx) {
+    const phase = settle(ctx);
+    let sent: unknown;
+    for (;;) {
+      w.deps.now = () => {
+        outside++;
+        return now();
+      };
+      const next = phase.next(sent);
+      w.deps.now = now;
+      if (next.done) return next.value;
+      sent = yield next.value;
+    }
+  });
+  assert.equal(value[0]?.action, 'wait');
+  assert.equal(outside, 0);
+});
+
 test('merged less than five minutes ago and still open: the item is left to the next tick', async () => {
   const w = merge(tickWorld(), { mergedAt: TWO_MINUTES_AGO });
   const { value, ctx } = await drivePhase(w, settle);

@@ -85,9 +85,10 @@ export async function linkPull(
   if (seen.closes.includes(f.issue)) return 'linked';
   const body = withCloses(seen.body ?? '', f.repo, f.issue);
   if (body === null) return 'no-link';
+  if (!(await freshClaim(deps, f)).ok) return 'changed';
+  // The last read before the edit, which replaces the whole description: a change in between would be lost.
   const fresh = await viewPullRequest(deps.gh, pull.url, fields);
   if (!ownPull(fresh, f) || fresh.body !== seen.body || fresh.headRefOid !== seen.headRefOid) return 'changed';
-  if (!(await freshClaim(deps, f)).ok) return 'changed';
   const r = await deps.gh(['pr', 'edit', pull.url, '--body-file', '-'], { input: body });
   if (r.code !== 0) fail('gh pr edit', r);
   return (await linked(deps, f, pull.url)) ? 'edited' : 'no-link';

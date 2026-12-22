@@ -467,6 +467,18 @@ test('the pause after failed starts grows to an hour, and one failure or an old 
   }
 });
 
+test('Owner names the waiting item in another case: it starts at once and is reported once', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  failedStarts(w, '2026-12-13T06:50:00.000Z', '2026-12-13T06:55:00.000Z');
+  const issue = at(2).toUpperCase();
+  const { result, ops } = await startOf(w, await ctxOf(w, { trigger: 'hand', board: BOARD, issue }));
+  assert.equal(startOps(ops).length, 1);
+  assert.ok(!('failed' in result));
+  assert.deepEqual(result.report[0], { issue: at(2), started: true });
+  assert.ok(!result.report.some((line) => line.issue === issue));
+});
+
 test('Owner names the waiting item: it starts at once', async () => {
   const w = readyWorld();
   addItem(w, 2);

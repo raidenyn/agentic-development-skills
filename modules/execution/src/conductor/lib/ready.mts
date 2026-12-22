@@ -218,7 +218,7 @@ function* localReason(ctx: TickCtx, item: BoardItem, project: string): Generator
 
 /** Whether the owner named this very item in the command that started the tick. */
 const hinted = (ctx: TickCtx, item: BoardItem): boolean =>
-  ctx.input.trigger === 'hand' && ctx.input.issue === issueName(item);
+  ctx.input.trigger === 'hand' && ctx.input.issue?.toLowerCase() === issueName(item).toLowerCase();
 
 /** Starts one Ready item under its next try; the caller counts and reports it. */
 function* startOne(
@@ -295,7 +295,7 @@ function* projectFolders(
 function withHint(ctx: TickCtx, report: StartReportItem[]): StartReportItem[] {
   if (ctx.input.trigger !== 'hand' || ctx.input.issue === undefined) return report;
   const hint = ctx.input.issue;
-  const at = report.findIndex((line) => line.issue === hint);
+  const at = report.findIndex((line) => line.issue.toLowerCase() === hint.toLowerCase());
   if (at < 0) return [{ issue: hint, started: false, reason: 'not on the board' }, ...report];
   return [report[at]!, ...report.slice(0, at), ...report.slice(at + 1)];
 }

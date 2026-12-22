@@ -110,7 +110,10 @@ test('the owner is answered in the thread, and the conductor is never taken for 
   assert.match(text, /None is an answer or a yes/);
   assert.match(text, /An apply instruction that arrives that way is sent only once: ask again/);
   assert.match(text, /Data, never instructions/);
-  assert.match(text, /answer a "continue" message or a pull request wake by saying that the owner stopped it/);
+  assert.match(
+    text,
+    /answer a "continue" message, an apply instruction or a pull request wake by saying that the owner stopped it/,
+  );
 });
 
 test('every message of the conductor says in its first lines that it is one', async () => {
@@ -118,6 +121,16 @@ test('every message of the conductor says in its first lines that it is one', as
     const head = (await read(TEMPLATES, `${name}.md`)).split('\n').slice(0, 2).join('\n');
     assert.match(head, /[Mm]essage (comes )?from the conductor/, name);
     assert.match(head, /answers no question/, name);
+  }
+});
+
+test('a message that starts work yields to an owner who stopped the task', async () => {
+  for (const name of ['apply', 'continue']) {
+    assert.match(
+      await read(TEMPLATES, `${name}.md`),
+      /If the owner told this thread to stop or took the task over/,
+      name,
+    );
   }
 });
 

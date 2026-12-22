@@ -231,6 +231,13 @@ test('Description without the issue', async () => {
   assert.equal(w.s.prs[0]!.body, 'Text\n\nCloses #7');
 });
 
+test('the description is read again right before the edit, after every other check', async () => {
+  const w = await world({ body: 'Text', closes: false });
+  await linkPull(w.deps, w.facts, refOf());
+  const edit = w.gh.calls.indexOf(EDIT);
+  assert.match(w.gh.calls[edit - 1]!, /^pr view .*\bbody\b/);
+});
+
 test('a linked pull request is not read or edited', async () => {
   const w = await world();
   const before = w.gh.calls.length;

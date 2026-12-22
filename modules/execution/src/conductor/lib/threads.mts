@@ -77,7 +77,8 @@ function* linkOne(ctx: TickCtx, item: BoardItem, work: PullFacts, pull: PrRef) {
 /** The tick's own writes on the pull request; false when they moved its head, so nothing read before holds. */
 function* keepUp(ctx: TickCtx, item: BoardItem, read: ItemFacts, pull: CareRead): Generator<Op, boolean, unknown> {
   const { thread } = read.facts;
-  const idle = thread.kind === 'live' && isIdle(thread.thread);
+  // A thread that is gone works on nothing, so its branch may move.
+  const idle = 'thread' in thread ? isIdle(thread.thread) : thread.kind === 'missing';
   const kept = yield* attempt(stepName(ctx, 'upkeep', item), (io) =>
     upkeep(ctx.deps, io.store, read.work!, pull, idle),
   );

@@ -221,6 +221,8 @@ Batched review: 3 rounds, every finding fixed; no check round, by the owner's li
 - The status lists unfinished ticks and smoke runs of every board, since such a run names no board.
 - Apply reviews ran on the session's own model, since your Astra instruction names the planning reviews: round 1 had 2 high and 5 low findings, round 2 none. Both high ones and four low ones are fixed.
 - Deferred: a missing thread gives no notice while its repository's T3 project entry does not verify or the branch cannot be read; the tick's result names that failure instead.
+- The head review of the pull request had 1 round with 0 critical, 0 high and 8 low findings, on the session's own model. Five are fixed: an apply instruction after your "stop", the last read before a description is edited, the branch update for a task whose thread is gone, the age of a merge on a replay, and an issue named in another letter case.
+- Deferred from the head review: one false "no link" notice is possible when GitHub makes the link late; removing a very large worktree at a restart can hit the 15 second limit of a git command; and three leftovers without an effect stay in the code (`issueState` in `advance.mts`, the `arm` write in `care-writes.mts`, the cutoff in `remarks.mts`).
 
 ## Open Questions
 
