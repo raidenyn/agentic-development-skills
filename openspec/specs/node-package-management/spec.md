@@ -29,7 +29,7 @@ Every package that a script or test in this repository imports by name SHALL be 
 - **THEN** `scripts/release-rules.test.mts` resolves `@semantic-release/commit-analyzer` and `@semantic-release/release-notes-generator` and passes
 
 #### Scenario: Frontmatter parser
-- **WHEN** `node scripts/skills.mts validate` runs after `pnpm install --frozen-lockfile`
+- **WHEN** `node scripts/skills.mts build-pages` runs after `pnpm install --frozen-lockfile`
 - **THEN** it resolves `yaml` from the exactly pinned devDependencies in `package.json`
 
 ### Requirement: CI installs with pnpm
