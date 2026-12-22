@@ -270,6 +270,7 @@ test('nothing fits under the cap', async () => {
     stops: [STOPPED],
     requires: [],
     exempt: [],
+    protects: [],
     body: 'x'.repeat(LIMIT),
   };
   assert.equal(stopText([rule], 'add-x'), stopLine('add-x'), 'the block is the stop line alone');
