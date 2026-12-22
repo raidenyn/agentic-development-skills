@@ -1,7 +1,7 @@
 import { claimItem, recordThread } from './lib/claim.mts';
 import { openThread } from './lib/launch.mts';
 import { itemBrief, loadTemplates, startBrief } from './lib/messages.mts';
-import { notifyItem } from './lib/notices.mts';
+import { LEFT_BRANCH_NEED, notifyItem } from './lib/notices.mts';
 import { attempt, isFailure, named, skip, stop, within } from './lib/ops.mts';
 import { boardPool, launchKey, runNaming } from './lib/run-key.mts';
 import type {
@@ -64,8 +64,6 @@ function* tellOwner(
   );
 }
 
-const LEFT_BRANCH_NEED =
-  'remove the worktree and the local branch when their work is not needed; the next tick then starts the task';
 const LAUNCH_NEED = 'look at the reason below; the claim stays, and the next tick records a thread that was opened';
 
 function* claimRefused(

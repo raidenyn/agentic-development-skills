@@ -10,7 +10,7 @@
 
 - [x] 2.1 Rewrite the instruction templates and `lib/messages.mts`: no step result, the owner's messages, the switch command, the new `continue` and `plan-check`; unit tests check first lines and field lines. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at a613d502, committed with 2.2)
 - [x] 2.2 Replace the task run by the start run (`start-run.mts`): look, count, claim, open the thread, write "Run thread", all under the board's lock; delete `task-run`, `turns`, `care-run`, `item-run` and their tests; unit tests cover the claim's order, every refusal and a run that dies half-way. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at a613d502)
-- [ ] 2.3 Add the switch run (`switch-run.mts`) and register `project-conductor-switch`; unit tests cover the idle wait, every end of "Switch run: the switch" and the retry after a sent apply instruction.
+- [x] 2.3 Add the switch run (`switch-run.mts`) and register `project-conductor-switch`; unit tests cover the idle wait, every end of "Switch run: the switch" and the retry after a sent apply instruction. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at cf811426)
 
 ## 3. The tick
 

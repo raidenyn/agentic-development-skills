@@ -6,34 +6,34 @@ import type {
   Deps,
   InUseRead,
   Io,
+  Notice,
   Op,
   OrdinaryInput,
   RepoGaps,
   RunInfo,
   RunLeaveOut,
-  RunRecord,
   Settings,
   StartReport,
   StartResult,
-  Store,
   StoreFailure,
   ThreadState,
   TickCtx,
 } from './conductor.types.mts';
+import { leftBranchReason, localBranch } from './launch.mts';
+import { LEFT_BRANCH_NEED, notifyItem } from './notices.mts';
 import { attempt, isFailure, startRun } from './ops.mts';
 import { stillOurs } from './preflight.mts';
 import { readProjectEntry } from './projects.mts';
-import { boardKey, canonicalBoard, launchKey, runKey } from './run-key.mts';
+import { boardKey, branchName, canonicalBoard, launchKey, runKey } from './run-key.mts';
 import { gapMessage, maxParallelOf, parseSettings } from './settings.mts';
 import { TASK_WORKFLOW, threadShow } from './server.mts';
 
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
-const RECORD_PREFIX = 'project-conductor/run/';
 /** The reason a Ready task waits while the board is full. */
 const NO_SLOT = 'no free slot';
 /** The reason a Ready task is not started again under the same Ready stamp. */
-const OWNER_HELD = 'the owner cancelled or stopped it';
+const OWNER_HELD = 'the owner cancelled it';
 
 const ENDED = ['completed', 'stopped', 'skipped', 'cancelled'];
 const LAUNCH_KEY = /^(\S+)#(\d+)(?:\s|$)/;
@@ -268,85 +268,35 @@ export function readyItems(
   return { start, skipped };
 }
 
-/** Whether a run record says the owner cancelled or stopped the run, so its key starts only on a new Ready stamp. */
-function ownerHeld(record: RunRecord | undefined): boolean {
-  return record?.ownerCancel === true || record?.ownerStop === true || record?.stopCode === 'owner-stop';
-}
-
-/** Whether a run ended before its first claim write, or its leftover release found the claim completely gone. */
-function retryable(record: RunRecord | undefined): boolean {
-  return record === undefined || record.claim === 'none' || record.release?.done === 'released';
-}
-
 /** What the item's run key answers: the try to start, or the reason no try is available. */
 type TryRead = { kind: 'try'; value: number } | { kind: 'held'; reason: string };
 
-/**
- * The try the item's run key starts with, or why none: the owner cancelled or stopped it, a run is still unfinished, or
- * a claim it made is not released.
- */
-function tryRead(runs: RunInfo[], records: Map<string, RunRecord>, item: BoardItem): TryRead {
+/** The try the item's run key starts with, or why none: a run under it is unfinished or a person cancelled one. */
+function tryRead(runs: RunInfo[], item: BoardItem): TryRead {
   const base = readyKey(item);
   if (base === null) return { kind: 'held', reason: 'not Ready' };
-  const prefix = `${base} try `;
-  let tries = 0;
-  for (const run of runs) {
-    if (run.key !== base && !run.key.startsWith(prefix)) continue;
-    const record = records.get(run.id);
-    if (ownerHeld(record)) return { kind: 'held', reason: OWNER_HELD };
-    // Cancelled with no record: no conductor purpose is known, so it is held as the owner's cancel.
-    if (record === undefined && run.status === 'cancelled') return { kind: 'held', reason: OWNER_HELD };
-    if (!finished(run)) return { kind: 'held', reason: 'a run under the key is unfinished' };
-    if (!retryable(record)) return { kind: 'held', reason: 'the claim is not released' };
-    tries += 1;
-  }
-  return { kind: 'try', value: tries + 1 };
+  const mine = runs.filter((run) => run.key === base || run.key.startsWith(`${base} try `));
+  if (mine.some((run) => run.status === 'cancelled')) return { kind: 'held', reason: OWNER_HELD };
+  if (!mine.every(finished)) return { kind: 'held', reason: 'a run under the key is unfinished' };
+  return { kind: 'try', value: mine.length + 1 };
 }
 
-/**
- * The try the item's run key starts with: 1 for the plain key, one more than every try that ended before its first
- * claim write or was released, and null when a run under the key is unfinished or the owner cancelled or stopped it.
- */
-export function nextTry(runs: RunInfo[], records: Map<string, RunRecord>, item: BoardItem): number | null {
-  const read = tryRead(runs, records, item);
+/** The try the item's run key starts with, one more than its ended runs, or null when it may not start again. */
+export function nextTry(runs: RunInfo[], item: BoardItem): number | null {
+  const read = tryRead(runs, item);
   return read.kind === 'try' ? read.value : null;
 }
 
-/** Whether a stored value is a run record; the store's failure value is none. */
-function isRunRecord(value: unknown): value is RunRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) && !('failed' in value);
-}
-
-/** Every run record of the store by run id; a failed read throws, so Start reports it instead of starting. */
-async function readRecords(store: Store): Promise<[string, RunRecord][]> {
-  const entries = await store.entries(RECORD_PREFIX);
-  if (!Array.isArray(entries)) throw new Error(entries.failed);
-  const found: [string, RunRecord][] = [];
-  for (const entry of entries) {
-    if (isRunRecord(entry.value)) found.push([entry.key.slice(RECORD_PREFIX.length), entry.value]);
-  }
-  return found;
-}
-
-/** A fresh Start read as a step journals it: JSON, so the maps are lists. */
+/** The fresh reads Start decides on: the board's items, the runs under its Ready keys, and the agent's login. */
 interface StartSources {
   items: BoardItem[];
-  threads: [string, ThreadState][];
   runs: RunInfo[];
-  records: [string, RunRecord][];
   agent: string;
 }
 
-/** The fresh reads Start decides on: the board, its slots, its runs and their records, and the agent's login. */
 async function readStartSources(deps: Deps, io: Io, board: string): Promise<StartSources> {
-  const slots = await readSlots(deps, io, board, []);
-  return {
-    items: slots.items,
-    threads: [...slots.threads],
-    runs: slots.runs,
-    records: await readRecords(io.store),
-    agent: slots.agent,
-  };
+  const [{ items }, agent] = await Promise.all([readBoardItems(deps, board), agentLogin(deps.gh)]);
+  return { items, runs: await readRuns(io, board, items, []), agent };
 }
 
 /** The whole-board gap that skips Start: a board field, or a settings block this read finds incomplete. */
@@ -382,13 +332,52 @@ function payloadOf(ctx: TickCtx, item: BoardItem, project: string): OrdinaryInpu
 /** The start of one Ready item: the key and run id, the reason it did not start, or the failure that ended the part. */
 type ItemStart = { kind: 'started'; key: string; runId: string } | { kind: 'skipped'; reason: string };
 
+/** The branch the start run would claim for the item. */
+function branchOf(item: BoardItem): string {
+  const { number, title, body } = item.content;
+  return branchName({ number, title, body, phase: item.phase?.name ?? null });
+}
+
+/** One notice about a Ready item whose branch is left on this machine; the start of the next item does not wait for it. */
+function* noticeLeft(ctx: TickCtx, item: BoardItem, reason: string): Generator<Op, void, unknown> {
+  const board = ctx.board.ref.url;
+  yield* attempt(`left-notice ${itemName(item)} ${boardKey(board)}`, (io) =>
+    notifyItem(ctx.deps, io.store, leftBranchNotice(board, item, reason)),
+  );
+}
+
+function leftBranchNotice(board: string, item: BoardItem, reason: string): Notice {
+  return {
+    board,
+    repo: item.content.repository.nameWithOwner,
+    issue: item.content.number,
+    attempt: 1,
+    thread: null,
+    key: `left branch ${branchOf(item)}`,
+    reason: 'the task could not be started',
+    need: LEFT_BRANCH_NEED,
+    text: reason,
+  };
+}
+
+/** Why the item cannot start on this machine: its branch is left here, or git cannot say; null when it can. */
+function* localReason(ctx: TickCtx, item: BoardItem, project: string): Generator<Op, string | null, unknown> {
+  const branch = branchOf(item);
+  const found = yield* attempt(`local ${itemName(item)} ${boardKey(ctx.board.ref.url)}`, () =>
+    localBranch(ctx.deps, project, branch),
+  );
+  if (isFailure(found)) return found.failed;
+  const reason = leftBranchReason(branch, found);
+  if (reason !== null) yield* noticeLeft(ctx, item, reason);
+  return reason;
+}
+
 /** Starts one Ready item under its next try; the caller counts and reports it. */
 function* startOne(
   ctx: TickCtx,
   item: BoardItem,
   project: string,
   runs: RunInfo[],
-  records: Map<string, RunRecord>,
 ): Generator<Op, ItemStart | StoreFailure, unknown> {
   const attemptNumber = item.attempt?.number ?? 1;
   if (attemptNumber !== 1) return { kind: 'skipped', reason: `attempt ${attemptNumber} needs a restart` };
@@ -399,8 +388,20 @@ function* startOne(
   );
   if (isFailure(threads)) return threads;
   if (threads.length > 0) return { kind: 'skipped', reason: `taken:thread:${threads.join(',')}` };
-  const read = tryRead(runs, records, item);
+  const read = tryRead(runs, item);
   if (read.kind === 'held') return { kind: 'skipped', reason: read.reason };
+  const local = yield* localReason(ctx, item, project);
+  if (local !== null) return { kind: 'skipped', reason: local };
+  return yield* startNow(ctx, item, project, read.value);
+}
+
+/** Starts the run, after a last look that the board still names this server. */
+function* startNow(
+  ctx: TickCtx,
+  item: BoardItem,
+  project: string,
+  tryNumber: number,
+): Generator<Op, ItemStart | StoreFailure, unknown> {
   // The start's own fresh check: a board that stopped naming this server after the preflight starts no run.
   const ours = yield* attempt(`start-ours ${itemName(item)} ${boardKey(ctx.board.ref.url)}`, () =>
     stillOurs(ctx.deps, ctx.board.ref.id),
@@ -408,12 +409,12 @@ function* startOne(
   if (isFailure(ours)) return ours;
   if (!ours) return { kind: 'skipped', reason: 'the board no longer names this server' };
   const payload = payloadOf(ctx, item, project);
-  const key = runKey(payload, read.value);
+  const key = runKey(payload, tryNumber);
   const answer = yield* startRun(`start ${itemName(item)} ${boardKey(ctx.board.ref.url)}`, {
     workflow: TASK_WORKFLOW,
     payload,
     key,
-    subject: `https://github.com/${repo}/issues/${item.content.number}`,
+    subject: `https://github.com/${payload.repo}/issues/${payload.issue}`,
   });
   return isFailure(answer) ? answer : { kind: 'started', key, runId: answer.runId };
 }
@@ -469,8 +470,8 @@ function holdReason(
 }
 
 /**
- * The Ready rule and the starts its free slots allow: the board read fresh, the project and trust guards, the in-use
- * count, and one run per Ready task in today's order while the count is below `maxParallel`. A failed run lookup
+ * The Ready rule and the starts its free slots allow: the board read fresh, the project and trust guards, the
+ * items in progress, and one run per Ready task in today's order while the count is below `maxParallel`. A failed run lookup
  * starts nothing, and the hand tick's hint only orders the report.
  */
 export function* start(ctx: TickCtx): Generator<Op, StartResult, unknown> {
@@ -480,13 +481,6 @@ export function* start(ctx: TickCtx): Generator<Op, StartResult, unknown> {
   if (isFailure(sources)) return sources;
   const fresh: BoardRead = { ...ctx.board, items: sources.items };
   const candidates = readyItems(fresh, ctx.settings);
-  const records = new Map(sources.records);
-  const count = inUse({
-    items: sources.items,
-    threads: new Map(sources.threads),
-    runs: sources.runs,
-    agent: sources.agent,
-  });
   const projects = yield* projectFolders(ctx, [
     ...new Set(candidates.start.map((item) => item.content.repository.nameWithOwner)),
   ]);
@@ -498,7 +492,7 @@ export function* start(ctx: TickCtx): Generator<Op, StartResult, unknown> {
   }));
   const started: StartReport['started'] = [];
   const max = maxParallelOf(ctx.settings);
-  let used = count;
+  let used = countInProgress(sources.items);
   for (const item of candidates.start) {
     const issue = itemName(item);
     const repo = item.content.repository.nameWithOwner;
@@ -508,7 +502,7 @@ export function* start(ctx: TickCtx): Generator<Op, StartResult, unknown> {
       report.push({ issue, started: false, reason });
       continue;
     }
-    const outcome = yield* startOne(ctx, item, projects.folders.get(repo)!, sources.runs, records);
+    const outcome = yield* startOne(ctx, item, projects.folders.get(repo)!, sources.runs);
     if (isFailure(outcome)) return outcome;
     if (outcome.kind === 'skipped') {
       report.push({ issue, started: false, reason: outcome.reason });

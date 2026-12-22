@@ -9,6 +9,10 @@ import type { Deps, Notice, Store } from './conductor.types.mts';
 /** An entry keeps this many keys; an item that lives long must not grow it without end. */
 const MAX_KEYS = 50;
 
+/** What a notice asks when the item's branch is left on this machine. */
+export const LEFT_BRANCH_NEED =
+  'remove the worktree and the local branch when their work is not needed; the next tick then starts the task';
+
 /** The store entry that holds what was already sent about one item. */
 export const noticeKey = (repo: string, issue: number): string => `project-conductor/notice/${repo}#${issue}`;
 

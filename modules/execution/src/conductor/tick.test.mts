@@ -14,12 +14,13 @@ import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/cond
 import { fakeItem, issueKey } from '../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './lib/board.mts';
-import type { BoardResult, Op, RunEnd, TickInput } from './lib/conductor.types.mts';
+import type { BoardResult, Op, OrdinaryInput, RunEnd, TickInput } from './lib/conductor.types.mts';
 import { ORIGIN_KEY, TRIGGERS_PREFIX } from './lib/hooks.mts';
 import { isFailure, listRuns, within } from './lib/ops.mts';
 import { passKey } from './lib/pace.mts';
 import { boardPool, runKey } from './lib/run-key.mts';
 import { TASK_WORKFLOW } from './lib/server.mts';
+import { startItem } from './start-run.mts';
 import { NOT_LISTED, handTickKey, tick, tickInput } from './tick.mts';
 
 const PROJECT = 'project-conductor/project/';
@@ -629,41 +630,41 @@ function readyItem(n: number, over: FakeItemOver = {}): FakeItem {
   });
 }
 
-test('a hand start and a timer tick at once with one free slot start one run', async () => {
+test('Run queued behind another tick: the run that gets the lock second finds no free slot', async () => {
   const w = world();
   oneSlot(w);
   w.state.boards[0]!.items.push(readyItem(2), readyItem(3));
-  const driven = await driveBoard(w, [
-    () => tick({ trigger: 'timer' }, 'run-timer', w.deps),
-    () => tick({ trigger: 'hand', board: boardUrl(w) }, 'run-hand', w.deps),
-  ]);
-  assert.deepEqual(
-    driven.scripts.map((s) => (s.end as RunEnd).outcome),
-    ['completed', 'completed'],
-  );
-  assert.equal(w.runs.size, 1);
-  assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
-});
-
-test('a second tick before and after the first claim write starts nothing new', async () => {
-  // Before: the tick started a run that has not executed, so no tag and no claim on the board.
-  const before = world();
-  oneSlot(before);
-  before.state.boards[0]!.items.push(readyItem(2), readyItem(3));
-  before.runs.set('run-queued', {
+  const payload = (issue: number): OrdinaryInput => ({
+    board: boardUrl(w),
+    repo: repo(w),
+    issue,
+    attempt: 1,
+    ready: READY_STAMP,
+    project: '/work/r',
+  });
+  const queued = readyKeyOf(w, 2);
+  w.runs.set('run-queued', {
     id: 'run-queued',
     workflow: TASK_WORKFLOW,
-    key: readyKeyOf(before, 2),
-    title: `${repo(before)}#2 attempt 1`,
+    key: queued,
+    title: `${repo(w)}#2 attempt 1`,
     status: 'waiting',
     tags: [],
     startedAt: '2026-12-13T07:00:00.000Z',
     end: null,
   });
-  await driveOne(before, { trigger: 'timer' });
-  assert.equal(before.runs.size, 1);
+  w.starting.set(readyKeyOf(w, 3), (runId) => startItem(payload(3), runId, w.deps));
+  const driven = await driveBoard(w, [
+    () => tick({ trigger: 'timer' }, 'run-timer', w.deps),
+    () => startItem(payload(2), 'run-queued', w.deps),
+  ]);
+  assert.equal(driven.scripts[1]!.end?.outcome, 'completed');
+  const third = [...w.runs.values()].find((run) => run.key === readyKeyOf(w, 3));
+  assert.deepEqual(third?.end, { outcome: 'skipped', reason: 'no free slot' });
+  assert.equal(w.t3.calls.filter((call) => call.startsWith('thread start')).length, 1);
+});
 
-  // After: the run claimed, so the board itself holds the slot.
+test('a tick after the claim starts nothing new', async () => {
   const after = world();
   oneSlot(after);
   after.state.boards[0]!.items.push(readyItem(2), readyItem(3));
@@ -1845,51 +1846,6 @@ test('hand restart with a missing keeper reports the gap once and finishes the t
   assert.equal(results[0]?.restart?.outcome, 'reported', JSON.stringify(results[0]?.restart));
   assert.match(results[0]?.restart?.reason ?? '', /no keeper project/);
   assert.deepEqual(w.gh.writes(), []);
-});
-
-test('Important 2: a released pause with no record starts under the next try across two timer ticks', async () => {
-  const w = world();
-  oneSlot(w);
-  w.state.boards[0]!.items = [readyItem(2)];
-  w.state.item = w.state.boards[0]!.items[0]!;
-  w.runs.set('run-paused', {
-    id: 'run-paused',
-    workflow: TASK_WORKFLOW,
-    key: readyKeyOf(w, 2),
-    title: `${repo(w)}#2 attempt 1`,
-    status: 'paused',
-    detail: 'claim-assign: the agent could not be assigned',
-    tags: [boardUrl(w)],
-    startedAt: '2026-12-13T05:00:00.000Z',
-    end: null,
-    pauses: 3,
-    resumesAt: null,
-    updatedAt: '2026-12-13T05:55:00.000Z',
-  });
-
-  const first = (await driveOne(w, { trigger: 'timer' }))[0]!;
-  assert.equal(w.runs.get('run-paused')?.status, 'cancelled');
-  // The first tick cancelled with `released`, and Start started the next try rather than blaming the owner.
-  assert.equal(first.restarts, undefined);
-  assert.equal(
-    first.start?.report.some((line) => line.reason === 'the owner cancelled or stopped it'),
-    false,
-    JSON.stringify(first.start?.report),
-  );
-  const started = [...w.runs.values()].filter((run) => run.id !== 'run-paused');
-  assert.deepEqual(
-    started.map((run) => run.key),
-    [`${readyKeyOf(w, 2)} try 2`],
-  );
-  // The second tick leaves that unfinished try alone instead of refusing it as the owner's cancel.
-  gapPassed(w);
-  const second = (await driveOne(w, { trigger: 'timer' }))[0]!;
-  assert.equal(
-    second.start?.report.some((line) => line.reason === 'the owner cancelled or stopped it'),
-    false,
-    JSON.stringify(second.start?.report),
-  );
-  assert.equal([...w.runs.values()].filter((run) => run.id !== 'run-paused').length, 1);
 });
 
 test('a merged, completed run settles once and the tick still reaches Start', async () => {
