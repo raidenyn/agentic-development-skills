@@ -1,17 +1,12 @@
 // Checks every folder directly under a skills folder as one skill: its SKILL.md, its frontmatter as
-// this tool's reader reads it, and the shared convention checks. Symlinked folders are followed.
+// the shared reader reads it, and the shared convention checks. Symlinked folders are followed.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { checkFrontmatter } from '../../../api/lib/conventions.mts';
 import type { Report } from '../../../api/lib/conventions.types.mts';
+import { FRONTMATTER_PROBLEMS, readFrontmatter } from '../../../api/lib/frontmatter.mts';
 import type { Finding } from './check.types.mts';
-import { readFrontmatter } from './frontmatter.mts';
-
-const REASONS = {
-  missing: "frontmatter is missing or not delimited by '---'",
-  unreadable: 'frontmatter uses YAML this check does not read',
-};
 
 function tryStat(path: string): ReturnType<typeof statSync> | null {
   try {
@@ -52,7 +47,7 @@ function checkSkill(dir: string, name: string, shown: string, out: Finding[]): b
   const text = readFileSync(skillMd, 'utf8');
   const frontmatter = readFrontmatter(text);
   if (!frontmatter.ok) {
-    out.push(error(where, REASONS[frontmatter.reason]));
+    out.push(error(where, FRONTMATTER_PROBLEMS[frontmatter.reason]));
     return false;
   }
   const report: Report = { errors: [], warnings: [] };

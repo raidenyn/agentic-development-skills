@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
+import { readFrontmatter } from '../../../api/lib/frontmatter.mts';
 import { renderTemplate } from '../../../api/lib/template.mts';
 import { checkSkills } from './check.mts';
-import { readFrontmatter } from './frontmatter.mts';
 import { newSkill } from './new.mts';
 
 const root = await mkdtemp(join(tmpdir(), 'skill-new-'));

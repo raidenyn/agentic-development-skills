@@ -60,9 +60,9 @@ const TOP_HELP = [
   '`.githooks` directory, so the commit-msg hook runs. It is safe to run again',
   'and refuses to replace a different value unless `--force` is given.',
   '',
-  'Requires Node 26 and, for `validate`, `new` and `build-pages`, the `yaml`',
-  'package (`pnpm install --frozen-lockfile`). The YAML import is lazy, so other',
-  'subcommands, `check-commit-msg` and `install-hooks` included, run without it.',
+  'Requires Node 26. Only `build-pages` needs the `yaml` package',
+  '(`pnpm install --frozen-lockfile`); the import is lazy, so every other',
+  'subcommand runs without it.',
   '',
   'positional arguments:',
   '  {validate,new,check-commit-msg,install-hooks,build-pages}',
@@ -365,8 +365,13 @@ export const commands = {
   buildPages: (version: string, out: string, slug: string) => buildThenPages(version, out, slug, ROOT),
 };
 
-/** Builds the skills into dist/skills/, then writes the catalogs from that build. */
+/**
+ * Builds the skills into dist/skills/, then writes the catalogs from that build. yaml is loaded first: the
+ * build needs Biome from the same node_modules and would fail before it with a less helpful message.
+ */
 async function buildThenPages(version: string, out: string, slug: string, root: string): Promise<number> {
+  const { loadYaml } = await import('./skills/yaml.mts');
+  await loadYaml();
   try {
     writeBuild(root);
   } catch (error) {
@@ -378,10 +383,10 @@ async function buildThenPages(version: string, out: string, slug: string, root: 
   return buildPages(version, out, slug, root);
 }
 
-/** True for the yaml reader's missing-package error; the reader is imported only for an error of that name. */
+/** True for the yaml loader's missing-package error; the loader is imported only for an error of that name. */
 async function isMissingYaml(error: unknown): Promise<boolean> {
   if (!(error instanceof Error) || error.name !== 'MissingYamlError') return false;
-  const { MissingYamlError } = await import('./skills/frontmatter.mts');
+  const { MissingYamlError } = await import('./skills/yaml.mts');
   return error instanceof MissingYamlError;
 }
 

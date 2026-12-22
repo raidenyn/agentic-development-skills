@@ -2,7 +2,14 @@
 // reader disputes: top-level `key: value` lines, plain single-line values that start with a letter and
 // are no YAML 1.1 boolean or null word, double-quoted values with the JSON escapes, single-quoted
 // values, and one indented level of those under `metadata`. Anything else is `unreadable`; it never guesses.
+// Every reader of a SKILL.md's frontmatter uses this one; it takes the text and reads no file.
 import type { FrontmatterResult } from './frontmatter.types.mts';
+
+/** The message for each result that is not a reading, the same for every caller. */
+export const FRONTMATTER_PROBLEMS: { missing: string; unreadable: string } = {
+  missing: "frontmatter is missing or not delimited by '---'",
+  unreadable: 'frontmatter uses YAML this check does not read',
+};
 
 const MISSING: FrontmatterResult = { ok: false, reason: 'missing' };
 const UNREADABLE: FrontmatterResult = { ok: false, reason: 'unreadable' };
@@ -98,8 +105,8 @@ function blockLines(text: string): string[] | FrontmatterResult {
   const normalized = text.replaceAll('\r\n', '\n');
   if (!normalized.startsWith('---\n')) return MISSING;
   const lines = normalized.slice(4).split('\n');
-  // As the repository reader does, a closing line counts only after the opening line's line break,
-  // so a `---` right after the opening one closes nothing; that first line is then read as content.
+  // A closing line counts only after the opening line's line break, so a `---` right after the opening
+  // one closes nothing; that first line is then read as content.
   const end = lines.findIndex((line, i) => i > 0 && line.startsWith('---'));
   if (end === -1) return MISSING;
   const block = lines.slice(0, end);

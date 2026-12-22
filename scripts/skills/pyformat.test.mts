@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { asciiJson, isMapping, PyFloat, pyRepr, pyStr } from './pyformat.mts';
+import { asciiJson, isMapping, pyRepr, pyStr } from './pyformat.mts';
 
 test('pyRepr quotes and escapes strings as Python repr', () => {
   assert.equal(pyRepr('..'), "'..'");
@@ -31,21 +31,8 @@ test('asciiJson escapes every UTF-16 unit from 0x7f up', () => {
   assert.equal(asciiJson(JSON.stringify('a\x7fb')), '"a\\u007fb"');
 });
 
-test('pyStr formats a PyFloat like Python repr', () => {
-  assert.equal(pyStr(new PyFloat(1)), '1.0');
-  assert.equal(pyStr(new PyFloat(-0)), '-0.0');
-  assert.equal(pyStr(new PyFloat(Infinity)), 'inf');
-  assert.equal(pyStr(new PyFloat(-Infinity)), '-inf');
-  assert.equal(pyStr(new PyFloat(NaN)), 'nan');
-  assert.equal(pyStr(new PyFloat(1e16)), '1e+16');
-  assert.equal(pyStr(new PyFloat(1e-5)), '1e-05');
-  assert.equal(pyStr(new PyFloat(123456789012345680)), '1.2345678901234568e+17');
-  assert.equal(pyStr(new PyFloat(0.0001)), '0.0001');
-});
-
 test('isMapping accepts only plain objects', () => {
   assert.ok(isMapping({}));
   assert.ok(!isMapping(new Date()));
-  assert.ok(!isMapping(new PyFloat(1)));
   assert.ok(!isMapping(new Map()));
 });

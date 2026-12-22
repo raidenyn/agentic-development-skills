@@ -20,11 +20,12 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 
 import type { Document, Pair, YAMLMap } from 'yaml';
 
+import { readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
 import { DIST } from '../build.mts';
-import { loadYaml, pyYamlTags, readFrontmatter } from './frontmatter.mts';
 import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
 import { skillDirs, validate } from './validate.mts';
 import type { SkillDir } from './validate.types.mts';
+import { loadYaml, pyYamlTags } from './yaml.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -244,7 +245,7 @@ type ParsedFrontmatter = {
 /** Everything placing the stamp inside an existing metadata pair needs. */
 type MetadataStamp = ParsedFrontmatter & { pair: Pair<unknown, unknown>; stamp: string };
 
-/** The message for a layout validate() accepts but the byte insertion cannot stamp. */
+/** The message for a layout the byte insertion cannot stamp. */
 const UNSUPPORTED_LAYOUT =
   'unsupported frontmatter layout: the mapping must start at column 0 and must not use a document end marker';
 const UNSUPPORTED_STYLE = 'unsupported frontmatter layout: the mapping must be written in block style';
@@ -274,7 +275,6 @@ function closingOffset(text: string, from: number, where: string): number {
 
 /** Parses the frontmatter region for node identity and offsets; it is never re-serialized. */
 function parseFrontmatter(yaml: typeof import('yaml'), region: string, where: string): Document {
-  // The same semantics validate() reads with, so a key has one identity everywhere.
   const doc = yaml.parseDocument(region, {
     version: '1.1',
     uniqueKeys: false,
@@ -292,7 +292,7 @@ function parseFrontmatter(yaml: typeof import('yaml'), region: string, where: st
   return doc;
 }
 
-/** Rejects the layouts validate() accepts but a top-level insertion would break. */
+/** Rejects the layouts a top-level insertion would break. */
 function requireSupportedLayout(text: string, options: ParsedFrontmatter): void {
   const { yaml, doc, bounds, where } = options;
   const contents = doc.contents;
@@ -476,19 +476,21 @@ function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string,
 }
 
 /** True when path parses with the release stamp; a read that fails counts as a failed stamp. */
-async function stampReadsBack(path: string, version: string): Promise<boolean> {
+function stampReadsBack(path: string, version: string): boolean {
   try {
-    const { data, error } = await readFrontmatter(path);
-    return error === null && isMapping(data) && isMapping(data.metadata) && data.metadata[STAMP_KEY] === version;
+    const frontmatter = readFrontmatter(readFileSync(path, 'utf8'));
+    if (!frontmatter.ok) return false;
+    const { metadata } = frontmatter.data;
+    return isMapping(metadata) && metadata[STAMP_KEY] === version;
   } catch {
     return false;
   }
 }
 
 /** Fails the build unless every copied SKILL.md reads back with the release stamp. */
-export async function checkStamps(opencode: string, names: string[], version: string): Promise<void> {
+export function checkStamps(opencode: string, names: string[], version: string): void {
   for (const name of names) {
-    if (!(await stampReadsBack(join(opencode, name, 'SKILL.md'), version))) {
+    if (!stampReadsBack(join(opencode, name, 'SKILL.md'), version)) {
       throw new BuildError(`${name}: the release stamp does not read back`);
     }
   }
@@ -530,7 +532,7 @@ export async function buildPages(version: string, out: string, slug: string, roo
   const market = JSON.parse(readFileSync(join(root, MARKET_REL), 'utf8'));
   const claudeMarket = claudeMarketplace(market, version, slug);
   const page = indexPage(market, version, slug);
-  // validate() parsed every SKILL.md, so the yaml package is loaded and cached here.
+  // The CLI loaded yaml before it built, so this gives the cached package.
   const yaml = await loadYaml();
 
   let temp: string;
@@ -542,7 +544,7 @@ export async function buildPages(version: string, out: string, slug: string, roo
   }
   try {
     writeCatalog(temp, filesBySkill, version, yaml);
-    await checkStamps(
+    checkStamps(
       join(temp, 'opencode'),
       filesBySkill.map(({ name }) => name),
       version,

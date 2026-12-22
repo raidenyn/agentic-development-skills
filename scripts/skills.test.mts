@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { makeRepo } from '../tests/support/skills-repo.mts';
-import { MissingYamlError } from './skills/frontmatter.mts';
+import { MissingYamlError } from './skills/yaml.mts';
 import { commands, DEFAULT_SLUG, main } from './skills.mts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -175,17 +175,17 @@ test('build-pages takes the slug from GITHUB_REPOSITORY', async () => {
 });
 
 test('a missing yaml package prints the hint and exits 1', async () => {
-  const original = commands.validate;
-  commands.validate = async () => {
+  const original = commands.buildPages;
+  commands.buildPages = async () => {
     throw new MissingYamlError();
   };
   try {
-    const result = await capture(['validate']);
+    const result = await capture(['build-pages', '--version', '1.0.0', '--out', 'dist']);
     assert.equal(result.code, 1);
     assert.equal(result.stdout, '');
     assert.equal(result.stderr, 'yaml is required: pnpm install --frozen-lockfile\n');
   } finally {
-    commands.validate = original;
+    commands.buildPages = original;
   }
 });
 

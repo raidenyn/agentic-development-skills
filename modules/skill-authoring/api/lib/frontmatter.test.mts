@@ -1,8 +1,9 @@
-// The tool's frontmatter reader: the forms it reads, and everything it refuses.
+// The shared frontmatter reader: the forms it reads, everything it refuses, and its messages.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { readFrontmatter } from './frontmatter.mts';
+import { FRONTMATTER_PROBLEMS, readFrontmatter } from './frontmatter.mts';
+import { renderTemplate } from './template.mts';
 
 const block = (lines: string[]): string => `---\n${lines.join('\n')}\n---\n\n# Body\n`;
 const read = (lines: string[]) => readFrontmatter(block(lines));
@@ -64,7 +65,7 @@ test('no opening or no closing --- is missing', () => {
   assert.deepEqual(readFrontmatter('name: demo\n'), { ok: false, reason: 'missing' });
   assert.deepEqual(readFrontmatter('---\nname: demo\n'), { ok: false, reason: 'missing' });
   assert.deepEqual(readFrontmatter(''), { ok: false, reason: 'missing' });
-  // The repository reader finds the closing line only after the opening line's line break.
+  // The closing line is looked for only after the first line of the block.
   assert.deepEqual(readFrontmatter('---\n---\n'), { ok: false, reason: 'missing' });
 });
 
@@ -117,3 +118,26 @@ for (const value of [...plainRefused, ...plainRefusedMore]) {
     assert.deepEqual(read(['metadata:', `  a: ${value}`]), { ok: false, reason: 'unreadable' });
   });
 }
+
+test('each problem has one message', () => {
+  assert.deepEqual(FRONTMATTER_PROBLEMS, {
+    missing: "frontmatter is missing or not delimited by '---'",
+    unreadable: 'frontmatter uses YAML this check does not read',
+  });
+});
+
+test('a name renderTemplate quotes reads back as that string', () => {
+  for (const name of ['3d-tools', '1e3', 'yes', 'on']) {
+    const description = 'Use when testing.';
+    assert.deepEqual(readFrontmatter(renderTemplate(name, description)), { ok: true, data: { name, description } });
+  }
+});
+
+test('a description renderTemplate writes reads back as it was passed', () => {
+  for (const description of ['Use when debugging $$ in shell', 'Use when $& x', "Use when $' x", 'Use when — x']) {
+    assert.deepEqual(readFrontmatter(renderTemplate('demo', description)), {
+      ok: true,
+      data: { name: 'demo', description },
+    });
+  }
+});

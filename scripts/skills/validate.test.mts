@@ -1,11 +1,12 @@
 // Unit tests for validate, ported from the Python messages one report at a time. Every temp repo
 // lives under one mkdtemp directory; nothing here starts another program.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test, { after } from 'node:test';
 
+import { readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
 import { makeRepo } from '../../tests/support/skills-repo.mts';
 import { skillDirs, validate } from './validate.mts';
 
@@ -38,6 +39,18 @@ async function writeMarketplace(repo: string, plugins: unknown[]): Promise<void>
   await writeFile(join(repo, '.claude-plugin', 'marketplace.json'), `${JSON.stringify(market, null, 2)}\n`);
 }
 
+const UNREADABLE = 'frontmatter uses YAML this check does not read';
+
+/** What validate prints for a repo whose one skill has frontmatter the shared reader does not read. */
+const refused = (name: string, message: string): { code: number; lines: string[] } => ({
+  code: 1,
+  lines: [
+    `error: modules/demo/skills/${name}/SKILL.md: ${message}`,
+    `error: .claude-plugin/marketplace.json plugins[0]: no skill directory modules/*/skills/${name}/`,
+    '0 skill(s), 2 error(s), 0 warning(s)',
+  ],
+});
+
 const validSkill = (name: string): Record<string, string> => ({
   'SKILL.md': skill([`name: ${name}`, 'description: Use when testing.']),
 });
@@ -54,16 +67,45 @@ test('missing SKILL.md is reported and the skill is not counted', async () => {
   });
 });
 
-test('an unparseable SKILL.md is reported and the skill is not counted', async () => {
-  const repo = await make({ a: { 'SKILL.md': 'name: a\n' } });
-  assert.deepEqual(await run(repo), {
-    code: 1,
-    lines: [
-      "error: modules/demo/skills/a/SKILL.md: SKILL.md must start with a '---' YAML frontmatter block",
-      'error: .claude-plugin/marketplace.json plugins[0]: no skill directory modules/*/skills/a/',
-      '0 skill(s), 2 error(s), 0 warning(s)',
-    ],
+for (const [label, text] of [
+  ['no opening line', 'name: a\n'],
+  ['no closing line', '---\nname: a\n'],
+]) {
+  test(`frontmatter with ${label} is reported and the skill is not counted`, async () => {
+    const repo = await make({ a: { 'SKILL.md': text } });
+    assert.deepEqual(await run(repo), refused('a', "frontmatter is missing or not delimited by '---'"));
   });
+}
+
+for (const [label, fields] of [
+  ['a block scalar', ['name: a', 'description: |', '  Use when testing.']],
+  ['an unknown tag', ['name: a', 'description: !foo x']],
+  ['a sequence as a key', ['name: a', 'description: Use when testing.', '? [a, b]', ': x']],
+  ['an unquoted yes', ['name: yes', 'description: Use when testing.']],
+  ['an unquoted 1e3', ['name: 1e3', 'description: Use when testing.']],
+  ['a metadata number', ['name: a', 'description: Use when testing.', 'metadata:', '  version: 1']],
+  ['scalar metadata', ['name: a', 'description: Use when testing.', 'metadata: 2024-01-01']],
+] as const) {
+  test(`frontmatter with ${label} is unreadable, its only finding`, async () => {
+    const repo = await make({ a: { 'SKILL.md': skill([...fields]) } });
+    assert.deepEqual(await run(repo), refused('a', UNREADABLE));
+  });
+}
+
+test('CRLF line endings are read, and counted as an LF file', async () => {
+  const text = `---\nname: a\ndescription: Use when testing.\n---\n${'x\n'.repeat(495)}`;
+  const repo = await make({ a: { 'SKILL.md': text.replaceAll('\n', '\r\n') } });
+  assert.deepEqual(await run(repo), { code: 0, lines: ['1 skill(s), 0 error(s), 0 warning(s)'] });
+});
+
+test('every skill of this repository is read, with its name equal to its folder', async () => {
+  const skills = skillDirs(resolve(import.meta.dirname, '..', '..'));
+  assert.ok(skills.length > 0);
+  for (const { name, dir } of skills) {
+    const frontmatter = readFrontmatter(await readFile(join(dir, 'SKILL.md'), 'utf8'));
+    assert.ok(frontmatter.ok, name);
+    assert.equal(frontmatter.data.name, name);
+  }
 });
 
 test('name missing prints None and must match its directory', async () => {
@@ -105,17 +147,11 @@ test('bad name characters are reported for the skill and the entry', async () =>
   });
 });
 
-test('a trailing newline in the name gives only the directory mismatch', async () => {
+test('a block scalar name, which ends with a line break, is unreadable', async () => {
   const repo = await make({
     abc: { 'SKILL.md': skill(['name: |', '  abc', 'description: Use when testing.']) },
   });
-  assert.deepEqual(await run(repo), {
-    code: 1,
-    lines: [
-      "error: modules/demo/skills/abc/SKILL.md: name 'abc\n' must match its directory 'abc'",
-      '1 skill(s), 1 error(s), 0 warning(s)',
-    ],
-  });
+  assert.deepEqual(await run(repo), refused('abc', UNREADABLE));
 });
 
 test('a reserved prefix is reported for the skill and the entry', async () => {
@@ -168,32 +204,6 @@ test('a description with < is reported', async () => {
     code: 1,
     lines: [
       "error: modules/demo/skills/a/SKILL.md: description must not contain '<' or '>'",
-      '1 skill(s), 1 error(s), 0 warning(s)',
-    ],
-  });
-});
-
-test('metadata with a number value is reported', async () => {
-  const repo = await make({
-    a: { 'SKILL.md': skill(['name: a', 'description: Use when testing.', 'metadata:', '  version: 1']) },
-  });
-  assert.deepEqual(await run(repo), {
-    code: 1,
-    lines: [
-      'error: modules/demo/skills/a/SKILL.md: metadata must be a map of string values (quote numbers)',
-      '1 skill(s), 1 error(s), 0 warning(s)',
-    ],
-  });
-});
-
-test('scalar metadata is reported', async () => {
-  const repo = await make({
-    a: { 'SKILL.md': skill(['name: a', 'description: Use when testing.', 'metadata: 2024-01-01']) },
-  });
-  assert.deepEqual(await run(repo), {
-    code: 1,
-    lines: [
-      'error: modules/demo/skills/a/SKILL.md: metadata must be a map of string values (quote numbers)',
       '1 skill(s), 1 error(s), 0 warning(s)',
     ],
   });

@@ -1,6 +1,6 @@
 // Validates modules/<module>/skills/<name>/SKILL.md and .claude-plugin/marketplace.json, a port of
-// Python's skills.validate. The convention checks come from the skill-authoring module's api/; this
-// file reads the frontmatter with the yaml reader and keeps the marketplace and duplicate checks.
+// Python's skills.validate. The frontmatter reader and the convention checks come from the
+// skill-authoring module's api/; this file keeps the marketplace and duplicate checks.
 // Skill folders are found with statSync, so a symlinked folder is followed.
 import { readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { checkFrontmatter, checkName } from '../../modules/skill-authoring/api/lib/conventions.mts';
 import type { Report } from '../../modules/skill-authoring/api/lib/conventions.types.mts';
-import { readFrontmatter } from './frontmatter.mts';
+import { FRONTMATTER_PROBLEMS, readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
 import { isMapping, pyStr } from './pyformat.mts';
 import type { SkillDir } from './validate.types.mts';
 
@@ -57,12 +57,13 @@ async function checkSkill(skill: SkillDir, report: Report): Promise<boolean> {
     report.errors.push(`${rel}: missing SKILL.md`);
     return false;
   }
-  const frontmatter = await readFrontmatter(skillMd);
-  if (frontmatter.error !== null || frontmatter.data === null) {
-    report.errors.push(`${where}: ${frontmatter.error}`);
+  const text = await readFile(skillMd, 'utf8');
+  const frontmatter = readFrontmatter(text);
+  if (!frontmatter.ok) {
+    report.errors.push(`${where}: ${FRONTMATTER_PROBLEMS[frontmatter.reason]}`);
     return false;
   }
-  checkFrontmatter(frontmatter.data, skill.name, where, frontmatter.text, report, pyStr);
+  checkFrontmatter(frontmatter.data, skill.name, where, text.replaceAll('\r\n', '\n'), report, pyStr);
   return true;
 }
 

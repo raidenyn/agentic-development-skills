@@ -14,7 +14,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,9 +22,9 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { checkCommitMsg, gitCommentChar } from '../../../modules/commits/src/commits/lib/message.mts';
+import { readFrontmatter } from '../../../modules/skill-authoring/api/lib/frontmatter.mts';
 import { buildPages, STAMP_KEY } from '../../../scripts/skills/pages.mts';
 import { validate } from '../../../scripts/skills/validate.mts';
-import { readFrontmatter } from '../../../scripts/skills/frontmatter.mts';
 import { runNode } from '../../support/process.mts';
 import { makeRepo, writeDist } from '../../support/skills-repo.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
@@ -404,8 +403,6 @@ test('new scaffolds into a module through the CLI and validate accepts it', asyn
   const repo = await fixtureRepo();
   t.after(() => repo.cleanup());
   copySkillAuthoringApi(repo.dir);
-  // validate needs the yaml package; the link reuses this checkout's install.
-  symlinkSync(join(ROOT, 'node_modules'), join(repo.dir, 'node_modules'), 'dir');
   const script = join(repo.dir, 'scripts', 'skills.mts');
 
   const missing = await runNode(script, ['new', 'my-skill', 'Use when testing.'], { cwd: repo.dir });
@@ -429,7 +426,7 @@ test('new scaffolds into a module through the CLI and validate accepts it', asyn
 
 // -- no dependencies ---------------------------------------------------------------------------
 
-test('without node_modules the CLI runs and validate names the install hint', async () => {
+test('without node_modules every command but build-pages runs', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'no-node-modules-'));
   try {
     const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
@@ -452,8 +449,45 @@ test('without node_modules the CLI runs and validate names the install hint', as
     assert.equal(hooks.code, 0, hooks.stderr);
 
     const validate = await runNode(script, ['validate'], { cwd: root });
-    assert.equal(validate.code, 1);
-    assert.match(validate.stderr, /yaml is required: pnpm install --frozen-lockfile/);
+    assert.deepEqual(validate, { code: 0, stdout: '1 skill(s), 0 error(s), 0 warning(s)\n', stderr: '' });
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+/** The manifest of the fixture's demo module, whose one tool ships in the skill demo. */
+const DEMO_MANIFEST = {
+  name: 'demo',
+  description: 'A demo module.',
+  layer: 'checks',
+  uses: [],
+  external: [],
+  offers: { api: [], contracts: [], extensionPoints: [] },
+  specs: [],
+  tools: { demo: { skill: 'demo', copy: [] } },
+  misplaced: [],
+};
+
+test('without node_modules build-pages names the install hint before it builds', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'no-yaml-'));
+  try {
+    const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
+    cpSync(join(ROOT, 'scripts'), join(root, 'scripts'), { recursive: true });
+    copySkillAuthoringApi(root);
+    // The tool makes the build call Biome, which node_modules would hold too.
+    const demo = join(root, 'modules', 'demo');
+    writeFileSync(join(demo, 'module.json'), JSON.stringify(DEMO_MANIFEST));
+    mkdirSync(join(demo, 'src', 'demo'), { recursive: true });
+    writeFileSync(join(demo, 'src', 'demo', 'cli.mts'), 'export const demo: number = 1;\n');
+    const out = join(temp, 'site');
+
+    const script = join(root, 'scripts', 'skills.mts');
+    const result = await runNode(script, ['build-pages', '--version', '0.9.0', '--out', out], { cwd: root });
+    assert.equal(result.code, 1, result.stdout + result.stderr);
+    assert.equal(result.stderr, 'yaml is required: pnpm install --frozen-lockfile\n');
+    assert.equal(result.stdout, '');
+    assert.ok(!existsSync(join(root, 'dist')), 'dist/ was written');
+    assert.ok(!existsSync(out), 'the output directory was written');
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -514,12 +548,12 @@ function relativeFiles(dir: string, prefix = ''): string[] {
 }
 
 /** Asserts that every <dir>/<skill>/SKILL.md parses with the release stamp in its metadata. */
-async function assertStampedCatalog(dir: string, version: string): Promise<void> {
+function assertStampedCatalog(dir: string, version: string): void {
   const skills = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
   assert.ok(skills.length > 0, `${dir} has no skill directories`);
   for (const skill of skills) {
-    const frontmatter = await readFrontmatter(join(dir, skill.name, 'SKILL.md'));
-    assert.deepEqual(frontmatter.error, null, skill.name);
+    const frontmatter = readFrontmatter(readFileSync(join(dir, skill.name, 'SKILL.md'), 'utf8'));
+    assert.ok(frontmatter.ok, skill.name);
     const { metadata } = frontmatter.data as { metadata?: Record<string, unknown> };
     assert.equal(metadata?.[STAMP_KEY], version, skill.name);
   }
@@ -564,7 +598,7 @@ test('build-pages publishes the harness assets from the real repo', async (t) =>
       assert.ok(statSync(join(out, 'opencode', skill, rel)).isFile(), `${skill}: ${rel} was not copied`);
     }
   }
-  await assertStampedCatalog(join(out, 'opencode'), version);
+  assertStampedCatalog(join(out, 'opencode'), version);
 });
 
 test('build-pages: the stamped catalog skills pass validate', async (t) => {
@@ -582,5 +616,5 @@ test('build-pages: the stamped catalog skills pass validate', async (t) => {
   }
   cpSync(join(ROOT, '.claude-plugin', 'marketplace.json'), join(repo, '.claude-plugin', 'marketplace.json'));
   assert.equal(await validate(repo, () => {}), 0);
-  await assertStampedCatalog(join(out, 'opencode'), version);
+  assertStampedCatalog(join(out, 'opencode'), version);
 });
