@@ -1,11 +1,11 @@
 # superspec-guards
 
-Owns the specs of the Superspec guards. Their code still sits in `hooked-rules`, whose `misplaced` entries name this module as their target. It ships the `superspec-finalize` rule in `rules/`, and still has no skill or tool of its own.
+Owns the guards of the Superspec workflow: the `superspec-guards` tool (`src/superspec-guards/`), which `rule-engine` loads as a plug-in with its OpenSpec stop reminder and writable-child guard, and the `superspec-finalize` rule in `rules/`. It has no skill of its own.
 
 <!-- modules:generated -->
 - Uses: `rule-engine`, `hook-runtime`
 - External: none
-- Offers api: none
+- Offers api: `lib/child-tool.mts`
 - Offers contracts: none
 - Extension points: none
 - Tools: `superspec-guards` (skill `harness-setup`)

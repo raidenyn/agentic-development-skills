@@ -4,7 +4,8 @@
 // can close an entry take the session lock; every other call returns before any file is read. Any
 // failure of the guard itself allows the call: it is silent on the close paths and gives the
 // fail-open notice only at the `tool.after` of a call that has or is owed an entry.
-import { classifyChild, isChildTool, shellChildRole } from './children.mts';
+import { classifyChild, shellChildRole } from './children.mts';
+import { isChildTool } from '../../../api/lib/child-tool.mts';
 import {
   addEntry,
   childTurnEnd,
@@ -22,9 +23,9 @@ import {
 } from './children-close.mts';
 import type { EventPayload, HandlerResult } from '../../../../hook-runtime/api/lib/handler.types.mts';
 import type { ChildStart } from './children.types.mts';
-import { tidy } from '../plugins/superspec-state.mts';
+import { tidy } from './session.mts';
 import type { Clock, GuardCtx, SlotOperation } from './children-state.types.mts';
-import type { ChildEntry, GuardState } from '../plugins/superspec-state.types.mts';
+import type { ChildEntry, GuardState } from './session.types.mts';
 
 export { MAX_CHILD_AGE_MS } from './children-close.mts';
 

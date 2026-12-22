@@ -17,13 +17,10 @@ import type {
   SplitFrame,
   Word,
 } from './children.types.mts';
-import { maskCommand } from '../../../api/lib/mask.mts';
-import type { KnownChild } from '../plugins/superspec-state.types.mts';
+import { isChildTool } from '../../../api/lib/child-tool.mts';
+import { maskCommand } from '../../../../rule-engine/api/lib/mask.mts';
+import type { KnownChild } from './session.types.mts';
 
-const SUBAGENT_TOOLS: Record<string, readonly string[]> = {
-  'claude-code': ['Agent', 'Task'],
-  opencode: ['subagent', 'task'],
-};
 const CLAUDE_SEARCH_TYPES = new Set(['Explore', 'Plan', 'claude-code-guide', 'web-fetch']);
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 // The markers are the Superspec child-role markers of raidenyn/superspec.
@@ -53,15 +50,6 @@ const PREFIX_WORDS = new Set([
 ]);
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 const CONFIG_ASSIGNMENT = 'OPENCODE_CONFIG_CONTENT=';
-
-/** Whether the call is the host's in-session subagent tool, not isolated in a worktree or remotely. */
-export function isChildTool(event: EventPayload): boolean {
-  const tool = event.tool;
-  if (tool === undefined || tool.kind !== 'other') return false;
-  if (!(SUBAGENT_TOOLS[event.host] ?? []).includes(tool.name)) return false;
-  const isolation = tool.input?.isolation;
-  return isolation !== 'worktree' && isolation !== 'remote';
-}
 
 /** The child a call starts, with `target` for a continuation of a known child; null for none. */
 export function classifyChild(

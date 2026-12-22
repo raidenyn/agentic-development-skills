@@ -10,17 +10,17 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { fakeRepo, tempDir } from '../../../../tests/support/temp.mts';
+import { fakeRepo, tempDir } from '../../support/temp.mts';
 
-import { createRuleEngineHandler } from './handler.mts';
-import { BUILTIN } from './lib/builtin.mts';
-import { CONDUCTOR_LINE } from './plugins/conductor-guards.mts';
-import { holdLock } from './lib/ledger.mts';
-import { sessionDir, SESSION_FILE } from './lib/session.mts';
-import { StopError } from './lib/stops.mts';
-import { HANG_GUARD_MS } from '../../../../tests/support/process.mts';
+import { createRuleEngineHandler } from '../../../modules/rule-engine/src/rule-engine/handler.mts';
+import { PLUGINS } from './plugin-set.mts';
+import { CONDUCTOR_LINE } from '../../../modules/rule-engine/src/rule-engine/plugins/conductor-guards.mts';
+import { holdLock } from '../../../modules/rule-engine/src/rule-engine/lib/ledger.mts';
+import { sessionDir, SESSION_FILE } from '../../../modules/rule-engine/src/rule-engine/lib/session.mts';
+import { StopError } from '../../../modules/rule-engine/api/lib/git-layout.mts';
+import { HANG_GUARD_MS } from '../../support/process.mts';
 
-const handlerMod = createRuleEngineHandler({ plugins: BUILTIN });
+const handlerMod = createRuleEngineHandler({ plugins: PLUGINS });
 const h = handlerMod;
 
 const CONDUCTOR = 'conductor-phase-open';

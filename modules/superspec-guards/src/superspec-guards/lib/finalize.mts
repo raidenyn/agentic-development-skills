@@ -9,16 +9,8 @@
 // neither hold the hook nor read as empty.
 import { closeSync, constants, fstatSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  absent,
-  changeRoots,
-  checkoutRoot,
-  commonGitDir,
-  failure,
-  readLayout,
-  StopError,
-} from '../../../api/lib/git-layout.mts';
-import type { PendingChange } from './stops.types.mts';
+import { absent, failure, StopError } from '../../../../rule-engine/api/lib/git-layout.mts';
+import type { PendingChange } from './finalize.types.mts';
 
 const CHANGES = ['openspec', 'changes'];
 const RECEIPT_LIMIT = 65536; // bytes read from one receipt
@@ -28,8 +20,6 @@ const ITERATION_RE = /^\*\*Iteration\*\*:\s*`?(\d+)`?/m;
 const FAIL_TICKED_RE = /^- \[[xX]\] ❌ FAIL/m;
 // The warning sign is U+26A0 with an optional variation selector before the space.
 const PASS_TICKED_RE = /^- \[[xX]\] (✅ PASS|⚠\ufe0f? PASS WITH WARNINGS)/m;
-
-export { changeRoots, checkoutRoot, commonGitDir, readLayout, StopError };
 
 /** The stop line naming the change: the reminder's first line. */
 export const STOP_LINE = (change: string): string =>

@@ -18,7 +18,7 @@ import {
   RUN_OWNER,
   writeRunOwner,
 } from './run-mark.mts';
-import { StopError } from './stops.mts';
+import { StopError } from '../../../api/lib/git-layout.mts';
 import type { MarkRead, RunMark, RunOwner } from './run-mark.types.mts';
 
 const VALID = { launchKey: 'o/r#38 attempt 1', phase: 'plan', handoff: null } as const;

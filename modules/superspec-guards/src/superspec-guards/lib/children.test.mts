@@ -7,9 +7,10 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
-import { classifyChild, isChildTool, shellChildRole, splitSegments } from './children.mts';
-import { maskCommand } from '../../../api/lib/mask.mts';
-import type { KnownChild } from '../plugins/superspec-state.types.mts';
+import { classifyChild, shellChildRole, splitSegments } from './children.mts';
+import { isChildTool } from '../../../api/lib/child-tool.mts';
+import { maskCommand } from '../../../../rule-engine/api/lib/mask.mts';
+import type { KnownChild } from './session.types.mts';
 
 const roots: string[] = [];
 after(() => {

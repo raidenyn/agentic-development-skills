@@ -1,11 +1,12 @@
 // The `superspec-guards` plug-in: the writable-child guard, and the stop that holds a session with an
 // applied change until it has finalized.
-import { shellChildRole } from '../lib/children.mts';
-import { applyFinished, childAfter, childBefore, childClose, childUndo } from '../lib/children-state.mts';
-import { changeRoots, finalizePending, STOP_LINE } from '../lib/stops.mts';
-import type { RulePlugin, Stop } from '../../../api/lib/plugin.types.mts';
-import { emptyGuardState, parseGuardState, recordGuardState } from './superspec-state.mts';
-import type { GuardState } from './superspec-state.types.mts';
+import { shellChildRole } from './lib/children.mts';
+import { applyFinished, childAfter, childBefore, childClose, childUndo } from './lib/children-state.mts';
+import { changeRoots } from '../../../rule-engine/api/lib/git-layout.mts';
+import { finalizePending, STOP_LINE } from './lib/finalize.mts';
+import type { RulePlugin, Stop } from '../../../rule-engine/api/lib/plugin.types.mts';
+import { emptyGuardState, parseGuardState, recordGuardState } from './lib/session.mts';
+import type { GuardState } from './lib/session.types.mts';
 
 const FINALIZE = 'superspec-finalize-pending';
 

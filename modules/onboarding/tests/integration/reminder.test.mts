@@ -261,8 +261,9 @@ test('the reminder fires at a PR command, a push, an instructions call and the f
   await setStops(r, [STOP]);
   const { loadRules } = await import(pathToFileURL(join(ASSETS.ruleEngine, 'lib/rules.mjs')).href);
   const { decide, blockText } = await import(pathToFileURL(join(ASSETS.ruleEngine, 'lib/deliver.mjs')).href);
-  const { changeRoots, finalizePending, STOP_LINE } = await import(
-    pathToFileURL(join(ASSETS.ruleEngine, 'lib/stops.mjs')).href
+  const { changeRoots } = await import(pathToFileURL(join(ASSETS.superspecGuards, 'lib/git-layout.mjs')).href);
+  const { finalizePending, STOP_LINE } = await import(
+    pathToFileURL(join(ASSETS.superspecGuards, 'lib/finalize.mjs')).href
   );
   const { rules, errors } = loadRules(r.dir, { stops: [STOP] });
   assert.deepEqual(errors, []);

@@ -8,20 +8,20 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { fakeClock, untilPending } from '../../../../tests/support/clock.mts';
-import { HANG_GUARD_MS } from '../../../../tests/support/process.mts';
-import { fakeRepo } from '../../../../tests/support/temp.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
+import { HANG_GUARD_MS } from '../../support/process.mts';
+import { fakeRepo } from '../../support/temp.mts';
 
-import { createRuleEngineHandler } from './handler.mts';
-import { BUILTIN } from './lib/builtin.mts';
-import { blockText, CONTEXT_CAP } from './lib/deliver.mts';
-import { STOP_LINE } from './lib/stops.mts';
-import { FOREGROUND_DENY } from './lib/foreground.mts';
-import { holdLock } from './lib/ledger.mts';
-import { sessionDir, SESSION_FILE, withSession } from './lib/session.mts';
-import { StopError } from '../../api/lib/git-layout.mts';
+import { createRuleEngineHandler } from '../../../modules/rule-engine/src/rule-engine/handler.mts';
+import { PLUGINS } from './plugin-set.mts';
+import { blockText, CONTEXT_CAP } from '../../../modules/rule-engine/src/rule-engine/lib/deliver.mts';
+import { STOP_LINE } from '../../../modules/superspec-guards/src/superspec-guards/lib/finalize.mts';
+import { FOREGROUND_DENY } from '../../../modules/rule-engine/src/rule-engine/lib/foreground.mts';
+import { holdLock } from '../../../modules/rule-engine/src/rule-engine/lib/ledger.mts';
+import { sessionDir, SESSION_FILE, withSession } from '../../../modules/rule-engine/src/rule-engine/lib/session.mts';
+import { StopError } from '../../../modules/rule-engine/api/lib/git-layout.mts';
 
-const handlerMod = createRuleEngineHandler({ plugins: BUILTIN });
+const handlerMod = createRuleEngineHandler({ plugins: PLUGINS });
 const h = handlerMod;
 
 const STOPPED = 'superspec-finalize-pending';
@@ -233,7 +233,7 @@ test('release re-arms', async () => {
 test('release after the deadline', { timeout: HANG_GUARD_MS }, async () => {
   const r = await stopRepo();
   const clock = fakeClock(Date.now());
-  const handler = createRuleEngineHandler({ clock, plugins: BUILTIN });
+  const handler = createRuleEngineHandler({ clock, plugins: PLUGINS });
   const controller = new AbortController();
   const ctx = context(r, { deadline: clock.now() + 20000, signal: controller.signal });
   const first = await handler.handle(structuredClone(turnEnd()), ctx);
@@ -248,7 +248,7 @@ test('release after the deadline', { timeout: HANG_GUARD_MS }, async () => {
 test('an expired turn end passes without a block', { timeout: HANG_GUARD_MS }, async () => {
   const r = await stopRepo();
   const clock = fakeClock(Date.now());
-  const handler = createRuleEngineHandler({ clock, plugins: BUILTIN });
+  const handler = createRuleEngineHandler({ clock, plugins: PLUGINS });
   const held = await holdLock(sessionDirOf(r));
   try {
     const late = handler.handle(structuredClone(turnEnd()), context(r, { deadline: clock.now() + 50 }));
@@ -370,7 +370,7 @@ test('a session lock taken over before the write rejects at turn end', async () 
   // The seam still runs the real withSession; the takeover lands exactly between its read and its
   // write, so the handler sees the primitive's late-ownership rejection rather than a real race.
   const lost = createRuleEngineHandler({
-    plugins: BUILTIN,
+    plugins: PLUGINS,
     withSession: (dir: any, fn: any, options: any) =>
       withSession(
         dir,
@@ -409,7 +409,7 @@ describe('session lock windows', { concurrency: true }, () => {
   test('a release held past its own window keeps the record', { timeout: HANG_GUARD_MS }, async () => {
     const r = await stopRepo();
     const clock = fakeClock(Date.now());
-    const handler = createRuleEngineHandler({ clock, plugins: BUILTIN });
+    const handler = createRuleEngineHandler({ clock, plugins: PLUGINS });
     const first = (await handler.handle(structuredClone(turnEnd()), context(r))) as any;
     assert.ok(first?.block);
     assert.equal(stored(r).stops.length, 1);
@@ -481,7 +481,7 @@ const childrenIn = (r: any) => stored(r).plugins[GUARDS]?.children ?? [];
 function spied() {
   let count = 0;
   const handler = createRuleEngineHandler({
-    plugins: BUILTIN,
+    plugins: PLUGINS,
     withSession: (dir: any, fn: any, options: any) => {
       count++;
       return withSession(dir, fn, options);
@@ -684,7 +684,7 @@ describe('foreground subagents in a conductor run: completion ids and failures',
     seed(r, withGuards({ children: [child({ callId: 'c0', id: 'a1', background: true })] }));
     let updates = 0;
     const handler = createRuleEngineHandler({
-      plugins: BUILTIN,
+      plugins: PLUGINS,
       withSession: () => {
         updates += 1;
         throw new Error('locked');

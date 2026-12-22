@@ -128,7 +128,7 @@
       }
     },
     {
-      "includes": ["modules/rule-engine/src/rule-engine/lib/stops.mts"],
+      "includes": ["modules/superspec-guards/src/superspec-guards/lib/finalize.mts"],
       "linter": {
         "rules": {
           "complexity": {

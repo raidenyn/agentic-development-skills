@@ -1,6 +1,6 @@
 // The writable-child guard's seams (design D4–D6c, D8). Type-only: never emitted.
-import type { GuardState } from '../plugins/superspec-state.types.mts';
-import type { PluginContext } from '../../../api/lib/plugin.types.mts';
+import type { GuardState } from './session.types.mts';
+import type { PluginContext } from '../../../../rule-engine/api/lib/plugin.types.mts';
 
 /** The plug-in context the guard reads, with its session slot. */
 export type GuardCtx = PluginContext<GuardState>;

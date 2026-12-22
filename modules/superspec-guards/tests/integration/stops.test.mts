@@ -13,9 +13,9 @@ import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../../../tests/support/assets.mts';
 import { linkedWorktree, tempRepo } from '../../../../tests/support/temp.mts';
 
-const { changeRoots, finalizePending, StopError } = await import(
-  pathToFileURL(join(ASSETS.ruleEngine, 'lib', 'stops.mjs')).href
-);
+const lib = (name: string) => import(pathToFileURL(join(ASSETS.superspecGuards, 'lib', name)).href);
+const { finalizePending } = await lib('finalize.mjs');
+const { changeRoots, StopError } = await lib('git-layout.mjs');
 
 const cleanups: any = [];
 after(async () => {

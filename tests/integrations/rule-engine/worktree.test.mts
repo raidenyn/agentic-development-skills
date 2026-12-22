@@ -8,10 +8,10 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { createRuntime } from '../../../modules/hook-runtime/src/hook-runtime/lib/runtime.mts';
 import { createRuleEngineHandler } from '../../../modules/rule-engine/src/rule-engine/handler.mts';
-import { BUILTIN } from '../../../modules/rule-engine/src/rule-engine/lib/builtin.mts';
+import { PLUGINS } from '../../unit/rule-engine/plugin-set.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 
-const h = createRuleEngineHandler({ plugins: BUILTIN });
+const h = createRuleEngineHandler({ plugins: PLUGINS });
 
 const STOPPED = 'superspec-finalize-pending';
 const CONFIG = { stops: [STOPPED] };

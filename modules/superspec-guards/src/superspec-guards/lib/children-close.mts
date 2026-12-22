@@ -1,8 +1,8 @@
 // The writable-child guard's pure session transforms (design D4, D6, D6c): the close rules, the
 // cascade and the `known` and `ended` upkeep. Each returns the state it was given when nothing
 // changes, so the locked operation writes nothing then.
-import { CHILD_CAP } from '../plugins/superspec-state.mts';
-import type { ChildEntry, EndedChild, GuardState, KnownChild } from '../plugins/superspec-state.types.mts';
+import { CHILD_CAP } from './session.mts';
+import type { ChildEntry, EndedChild, GuardState, KnownChild } from './session.types.mts';
 
 /** Age over which an entry is dropped: 3 hours, above the 2-hour longest host timeout (rule 5). */
 export const MAX_CHILD_AGE_MS = 10_800_000;

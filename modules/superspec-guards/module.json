@@ -5,7 +5,7 @@
   "uses": ["rule-engine", "hook-runtime"],
   "external": [],
   "offers": {
-    "api": [],
+    "api": ["lib/child-tool.mts"],
     "contracts": [],
     "extensionPoints": []
   },
@@ -14,6 +14,10 @@
     "superspec-guards": {
       "skill": "harness-setup",
       "copy": [
+        "rule-engine/api/lib/git-layout.mts",
+        "rule-engine/api/lib/mask.mts",
+        "rule-engine/api/lib/prompt.mts",
+        "superspec-guards/api/lib/child-tool.mts",
         "rule-engine/api/lib/plugin-cli.mts",
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",

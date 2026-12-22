@@ -1,9 +1,9 @@
 // The session slot of the superspec guards (spec "Session state", "Session change set", "Arming by the
 // apply skill"): the change names of successful `openspec` calls, the apply flag and the child lists.
 // `recordGuardState` is pure; `parseGuardState` holds a stored slot to what a write produces.
-import { promptSkill } from '../../../api/lib/prompt.mts';
+import { promptSkill } from '../../../../rule-engine/api/lib/prompt.mts';
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
-import type { ChildEntry, EndedChild, GuardState, KnownChild } from './superspec-state.types.mts';
+import type { ChildEntry, EndedChild, GuardState, KnownChild } from './session.types.mts';
 
 const CHANGE_CAP = 20; // the newest change names kept
 export const CHILD_CAP = 32; // each of `children`, `known` and `ended`

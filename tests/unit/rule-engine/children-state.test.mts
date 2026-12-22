@@ -6,11 +6,15 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { fakeRepo } from '../../../../../tests/support/temp.mts';
+import { fakeRepo } from '../../support/temp.mts';
 
-import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
-import * as guard from './children-state.mts';
-import { denyText, formatAge, MAX_CHILD_AGE_MS } from './children-state.mts';
+import type { EventPayload } from '../../../modules/hook-runtime/api/lib/handler.types.mts';
+import * as guard from '../../../modules/superspec-guards/src/superspec-guards/lib/children-state.mts';
+import {
+  denyText,
+  formatAge,
+  MAX_CHILD_AGE_MS,
+} from '../../../modules/superspec-guards/src/superspec-guards/lib/children-state.mts';
 import {
   readSession,
   readSlot,
@@ -20,11 +24,18 @@ import {
   slotOf,
   withSession,
   writeSession,
-} from './session.mts';
-import { emptyGuardState, parseGuardState, recordGuardState } from '../plugins/superspec-state.mts';
-import type { ChildEntry, GuardState } from '../plugins/superspec-state.types.mts';
-import type { UseSession } from './session.types.mts';
-import { HANG_GUARD_MS } from '../../../../../tests/support/process.mts';
+} from '../../../modules/rule-engine/src/rule-engine/lib/session.mts';
+import {
+  emptyGuardState,
+  parseGuardState,
+  recordGuardState,
+} from '../../../modules/superspec-guards/src/superspec-guards/lib/session.mts';
+import type {
+  ChildEntry,
+  GuardState,
+} from '../../../modules/superspec-guards/src/superspec-guards/lib/session.types.mts';
+import type { UseSession } from '../../../modules/rule-engine/src/rule-engine/lib/session.types.mts';
+import { HANG_GUARD_MS } from '../../support/process.mts';
 
 const cleanups: (() => Promise<void>)[] = [];
 after(async () => {

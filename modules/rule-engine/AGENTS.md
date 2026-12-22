@@ -1,7 +1,7 @@
 # rule-engine
 
 Owns the rule-engine tool (`src/rule-engine/`), which delivers repository rules through agent hooks and drives the guards that plug-in tools bring, and the shared helpers in `api/`.
-It still holds the two guards, in `src/rule-engine/plugins/` and `lib/`, until each moves to its module.
+It still holds the conductor guards, in `src/rule-engine/plugins/` and `lib/`, until they move to `execution`.
 
 <!-- modules:generated -->
 - Uses: `hook-runtime`

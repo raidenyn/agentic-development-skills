@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { fakeRepo } from '../../../../../tests/support/temp.mts';
-import { fakeClock, untilPending } from '../../../../../tests/support/clock.mts';
-import { HANG_GUARD_MS } from '../../../../../tests/support/process.mts';
+import { fakeRepo } from '../../support/temp.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
+import { HANG_GUARD_MS } from '../../support/process.mts';
 
-import { holdLock, WAIT_MS } from './ledger.mts';
+import { holdLock, WAIT_MS } from '../../../modules/rule-engine/src/rule-engine/lib/ledger.mts';
 import {
   capStops,
   readSession,
@@ -20,12 +20,18 @@ import {
   STOP_CAP,
   withSession,
   writeSession,
-} from './session.mts';
-import { CHILD_CAP, emptyGuardState, parseGuardState, recordGuardState, tidy } from '../plugins/superspec-state.mts';
-import { createRuleEngineHandler } from '../handler.mts';
-import { BUILTIN } from './builtin.mts';
+} from '../../../modules/rule-engine/src/rule-engine/lib/session.mts';
+import {
+  CHILD_CAP,
+  emptyGuardState,
+  parseGuardState,
+  recordGuardState,
+  tidy,
+} from '../../../modules/superspec-guards/src/superspec-guards/lib/session.mts';
+import { createRuleEngineHandler } from '../../../modules/rule-engine/src/rule-engine/handler.mts';
+import { PLUGINS } from './plugin-set.mts';
 
-const h = createRuleEngineHandler({ plugins: BUILTIN });
+const h = createRuleEngineHandler({ plugins: PLUGINS });
 const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
