@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Skill tooling CLI
-`node scripts/skills.mts` SHALL provide the subcommands `validate`, `new <name> <description> --module <module> [--category CATEGORY]`, `check-commit-msg [PATH] [--text TITLE]`, `install-hooks [--force]` and `build-pages --version X.Y.Z --out DIR`, with the same checks, messages, output files and exit codes as `scripts/skills.py`, except for three things. `check-commit-msg` runs the copied commit validator (capability `commit-validation`), which checks a multi-line `--text` as a header and a body instead of as one header, and fails with `error: .agents/harness.json: <problem>` on an invalid `commits` section. `validate` reads every skill folder at `modules/*/skills/*`, names each file by its path from the repository root (`modules/<module>/skills/<name>/...`), and expects each marketplace entry's `source` to be `./modules/<module>/skills/<name>`. `new` MUST be given `--module`, which names an existing folder under `modules/`; it creates the skill in `modules/<module>/skills/<name>/` and adds a marketplace entry whose `source` is `./modules/<module>/skills/<name>`. The category defaults to `development`. `validate` and `new` SHALL take the convention checks of a skill's name and frontmatter and the skill template from the code the `skill-authoring` module offers in its `api/` (capability `skill-authoring`, Requirement: Shared convention code), by import. `validate` SHALL keep reading frontmatter with the `yaml` package and SHALL keep its YAML validity findings, its marketplace findings, the order of its lines and its exit codes, so its output for a given tree is what it was before this change. `new` SHALL keep its own checks of the module and of an existing skill and its one combined description message, and SHALL add the marketplace entry itself. No file under `scripts/` SHALL hold a copy of a convention check or of the skill template, and `template/` SHALL NOT exist. The Pages slug comes from `GITHUB_REPOSITORY`, and falls back to `raidenyn/agentic-development-skills`.
+`node scripts/skills.mts` SHALL provide the subcommands `validate`, `new <name> <description> --module <module> [--category CATEGORY]`, `check-commit-msg [PATH] [--text TITLE]`, `install-hooks [--force]` and `build-pages --version X.Y.Z --out DIR`, with the same checks, messages, output files and exit codes as `scripts/skills.py`, except for four things. `check-commit-msg` runs the copied commit validator (capability `commit-validation`), which checks a multi-line `--text` as a header and a body instead of as one header, and fails with `error: .agents/harness.json: <problem>` on an invalid `commits` section. `validate` reads every skill folder at `modules/*/skills/*`, names each file by its path from the repository root (`modules/<module>/skills/<name>/...`), and expects each marketplace entry's `source` to be `./modules/<module>/skills/<name>`. `new` MUST be given `--module`, which names an existing folder under `modules/`; it creates the skill in `modules/<module>/skills/<name>/` and adds a marketplace entry whose `source` is `./modules/<module>/skills/<name>`. The category defaults to `development`. `validate` reads frontmatter with the reader below instead of a YAML parser. `validate` and `new` SHALL take the convention checks of a skill's name and frontmatter and the skill template from the code the `skill-authoring` module offers in its `api/` (capability `skill-authoring`, Requirement: Shared convention code), by import. `validate` SHALL read frontmatter with the reader the `skill-authoring` module offers in its `api/` (capability `skill-authoring`, Requirement: Shared frontmatter reader), SHALL report its problems with that code's messages as `error: modules/<module>/skills/<name>/SKILL.md: <message>`, and SHALL NOT load the `yaml` package. It SHALL keep its marketplace findings, the order of its lines and its exit codes. No file under `scripts/` SHALL hold a second reader that parses a skill's frontmatter into values; `build-pages` MAY use the `yaml` package to place the release stamp. `new` SHALL keep its own checks of the module and of an existing skill and its one combined description message, and SHALL add the marketplace entry itself. No file under `scripts/` SHALL hold a copy of a convention check or of the skill template, and `template/` SHALL NOT exist. The Pages slug comes from `GITHUB_REPOSITORY`, and falls back to `raidenyn/agentic-development-skills`.
 
 #### Scenario: Validate this repository
 - **WHEN** `node scripts/skills.mts validate` runs on this repository
@@ -12,16 +12,24 @@
 - **THEN** `validate` prints `error: modules/<module>/skills/<dir>/SKILL.md: name '<name>' must match its directory '<dir>'` and exits 1
 
 #### Scenario: Frontmatter is YAML 1.1
-- **WHEN** a frontmatter value is an unquoted `yes`, `y` or `1e3`
-- **THEN** they are read as the boolean true, the string `y` and the string `1e3`, as PyYAML read them
+- **WHEN** a frontmatter value is an unquoted `yes`, `y` or `1e3`, which YAML 1.1 and 1.2 parsers read differently
+- **THEN** `validate` prints `error: modules/<module>/skills/<dir>/SKILL.md: frontmatter uses YAML this check does not read` and no other finding for that `SKILL.md`, and exits 1
 
 #### Scenario: Unknown tag
 - **WHEN** a frontmatter value carries an unknown tag such as `!foo x`
-- **THEN** `validate` reports `frontmatter is not valid YAML: …` for that skill and prints no library warning
+- **THEN** `validate` prints `error: modules/<module>/skills/<dir>/SKILL.md: frontmatter uses YAML this check does not read` and no library warning
 
 #### Scenario: Collection map key
 - **WHEN** a frontmatter mapping has a key that is a sequence (`? [a, b]`)
-- **THEN** `validate` reports `frontmatter is not valid YAML: …`, as PyYAML did, and prints no library warning
+- **THEN** `validate` prints `error: modules/<module>/skills/<dir>/SKILL.md: frontmatter uses YAML this check does not read` and no library warning
+
+#### Scenario: No frontmatter
+- **WHEN** a `SKILL.md` does not start with a `---` line, or its block is not closed
+- **THEN** `validate` prints `error: modules/<module>/skills/<dir>/SKILL.md: frontmatter is missing or not delimited by '---'` and exits 1
+
+#### Scenario: Validate without node_modules
+- **WHEN** `node scripts/skills.mts validate` runs in a clone with no `node_modules`
+- **THEN** it validates the skills and does not ask for `yaml`
 
 #### Scenario: Non-ASCII description
 - **WHEN** `new` scaffolds a skill whose description contains `—`

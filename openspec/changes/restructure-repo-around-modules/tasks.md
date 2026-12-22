@@ -40,4 +40,11 @@
 - [x] 7.1 Update the root `AGENTS.md` (source in `modules/`, built form in `dist/`, `.agents/harness/` is an installed release), each touched module's `AGENTS.md` scope text, and `README.md`; run `node scripts/modules.mts map`. Outcome: the instruction-file check and `map --check` pass, and no doc names a count or a tool version. (evidence: `instruction-files lint` ok, `map --check` exit 0, `hooked-rules pointers --check` ok at 111b49ad)
 - [x] 7.2 Run `pnpm run check`, `node scripts/skills.mts validate`, `claude plugin validate .` and `node scripts/harness-pin.mts --check --allow-unpinned` on the finished tree. Outcome: all pass, and the last prints `not pinned to a release`. (evidence: `rm -rf dist && pnpm run check` exit 0 (1216/1216), `skills validate` 0 errors, `claude plugin validate .` passed, `harness-pin --check --allow-unpinned` prints `not pinned to a release`, no built file tracked, `.agents/harness` unchanged vs origin/main at 111b49ad)
 
+## 8. One reader and formatted Markdown
+
+- [ ] 8.1 Move the frontmatter reader and its messages to `modules/skill-authoring/api/lib/`, use it in the tool, in `validate` and in the stamp read-back, move the `yaml` loader to `scripts/skills/yaml.mts`, and delete `scripts/skills/frontmatter.mts` with its test and the agreement test. Outcome: both callers report the same message for the same file, `validate` runs without `node_modules`, and every skill of this repository passes.
+- [ ] 8.2 Turn on Markdown formatting in `biome.json`, extend `lint`, `format` and the verify planner to the same files, and make the policy template test compare cells. Outcome: planner tests prove which Markdown files run Biome, and a test proves that frontmatter and fenced code survive formatting.
+- [ ] 8.3 Run `pnpm run format` and commit the result alone. Outcome: `pnpm run lint` passes, no frontmatter changed, and the pointer, instruction-file, contract and shipped-rules checks pass.
+- [ ] 8.4 Run the final checks of 7.2 again on the finished tree. Outcome: all pass.
+
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

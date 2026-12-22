@@ -24,7 +24,7 @@ Every harness tool exists three times on `main`: TypeScript source, compiled `.m
 
 **Skill authoring**
 - New module `skill-authoring` with a skill and a tool that create a skill and check skills against the conventions in any repository.
-- `template/` is removed; `scripts/skills.mts new` and `validate` keep the parts about this repository and import the convention checks and the template from the module, so the conventions exist once.
+- `template/` is removed; `scripts/skills.mts new` and `validate` keep the parts about this repository and import the convention checks, the template and the frontmatter reader from the module, so each exists once. **BREAKING** for this repository's own skills: `validate` refuses frontmatter outside the reader's forms, such as a multi-line description.
 
 **Documents**
 - `docs/modules.md` and `docs/features.md` are removed, with the requirements that demand them. Each module's generated `AGENTS.md` block and the root `AGENTS.md` list remain the map.
@@ -33,6 +33,12 @@ Every harness tool exists three times on `main`: TypeScript source, compiled `.m
 - New: the `hooked-rules` tool ships generic rules; a repository enables each by name in its `hooked-rules` settings, and its own file with the same name wins.
 - New: a module writes a shipped rule in its own `rules/` folder, and the build collects it into the tool.
 - This repository's own rule files are not changed here. It switches to the shipped rules in the follow-up that pins the first release, because its installed tools must first know them.
+
+**Formatting**
+- From: Biome checks code; skill and rule Markdown is skipped.
+- To: Biome also formats Markdown, with frontmatter and fenced code left as written, except files whose exact layout a program reads.
+- Reason: the owner wants one format for every Markdown file and no further tool.
+- Impact: a one-time change of layout in many files; an edit of a Markdown file is now checked.
 
 **Not changed:** where tests live (the tests under `tests/` are cross-module by the existing rule), `scripts/harness-contract.mts`, `scripts/project-ready.mts`, tool behavior other than the new rule source, and the harness event contract.
 
@@ -48,10 +54,11 @@ Every harness tool exists three times on `main`: TypeScript source, compiled `.m
 - `skill-distribution-catalogs`: both catalogs are built from the built skills, and the marketplace points at the built tag.
 - `skill-release-pipeline`: the release pushes the built tag after the release tag.
 - `openspec-stop-reminder`: the `hooked-rules` settings accept the key `rules` next to `stops`.
-- `repo-script-tooling`: `validate` and `new` take the convention checks and the template from the `skill-authoring` module; the missing-copy hint no longer names `harness:update`.
+- `repo-script-tooling`: `validate` and `new` take the convention checks, the template and the frontmatter reader from the `skill-authoring` module; the missing-copy hint no longer names `harness:update`.
 - `node-test-suites`: integration tests read the built form from `dist/` and their command builds it first; unit tests never read it.
 - `module-structure`: an eleventh module, the `rules/` folder, no `template/` in the repo group, no generated `docs/modules.md`, no feature inventory.
-- `code-quality-checks`: the full check builds instead of checking drift, and the verify command's path rules follow the new layout.
+- `node-package-management`: `yaml` is needed by `build-pages`, not by `validate`.
+- `code-quality-checks`: lint and format cover Markdown; the full check builds instead of checking drift, and the verify command's path rules follow the new layout.
 - `hooked-rules-delivery`: shipped rules and the `rules` settings key.
 
 ## Impact

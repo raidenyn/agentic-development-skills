@@ -113,8 +113,10 @@ Sync and archive happen at finalize, in this pull request.
 ## Overall Decision
 
 - [ ] ✅ PASS — no CRITICAL issue, failed `openspec validate`, uncommitted code, changed checked tree, failed or unverified required check, warning or unverified check; ready for the finalize artifact
-- [x] ⚠️ PASS_WITH_WARNINGS — none of the FAIL causes, but warnings or checks not required reported as not verified: some spec scenarios hold by configuration, CI or external behaviour and have no dedicated test (section 4); ready for the finalize artifact
-- [ ] ❌ FAIL — CRITICAL issue, failed `openspec validate`, uncommitted code, a changed checked tree, or a required project check that failed, is absent or was produced for another tree: `<which>`
+- [ ] ⚠️ PASS_WITH_WARNINGS — none of the FAIL causes, but warnings or checks not required reported as not verified: some spec scenarios hold by configuration, CI or external behaviour and have no dedicated test (section 4); ready for the finalize artifact
+- [x] ❌ FAIL — CRITICAL issue, failed `openspec validate`, uncommitted code, a changed checked tree, or a required project check that failed, is absent or was produced for another tree: `<which>`
+
+revision pending: proposal.md, design.md, specs, tasks.md, plan.md (owner request of 2026-12-22: format all Markdown with Biome; one frontmatter reader)
 
 **Next step**:
 

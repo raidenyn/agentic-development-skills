@@ -15,14 +15,14 @@ Planning: detailed
 ## Global Constraints
 
 - Shipped tools are strict erasable TypeScript under `modules/<module>/src/<tool>/` and `modules/<module>/api/`, using only Node built-ins, and run on Node 24.0.0. Type-only declarations go in `*.types.mts`.
-- Never write under `.agents/harness/`. This change does not touch it, `.agents/harness.json`, or any `.agents/hooked-rules/` file except `repo-harness-tools.md`.
+- Never write under `.agents/harness/`. This change does not touch it, `.agents/harness.json`, or any `.agents/hooked-rules/` file except `repo-harness-tools.md` and the formatting of task 8.3.
 - Never hand-edit `dist/`; it is gitignored build output.
 - A tool whose source changes gets one `version` bump in its `tool.json` for the pull request (`hooked-rules` here; `skill-authoring` starts at `0.1.0`).
 - Biome fails a function over cognitive complexity 15 or 80 lines. Add no override and no suppression.
 - Unit tests are `*.test.mts` next to their source, start no outside program (the preload blocks it; never run one without the preload), read nothing under `dist/` and assert on no wall-clock time. A test that needs Biome, git, a spawned tool or a built tool is an integration test. Run unit tests with `node scripts/unit-tests.mts <files>` and integration tests with `node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test <files>`; build first (`node scripts/build.mts`) when an integration test reads `dist/`.
 - A test that reads several modules' private files lives at the top level (`tests/unit/`, `tests/integrations/`).
 - Repository scripts take their command runner as a parameter (`Run` from `scripts/skills/git.types.mts`, default `realRun`), as `scripts/pages-release.mts` does. Commands pass data as files and arguments, never through an environment variable or a binary stream.
-- The output of `node scripts/skills.mts validate` and `new` for a given tree stays byte-identical, with the exceptions task 5.2 lists (the module list of fixtures, the `new` help line, a quoted name, a literal `$` in a description).
+- The output of `node scripts/skills.mts validate` and `new` for a given tree stays byte-identical, with the exceptions task 5.2 lists (the module list of fixtures, the `new` help line, a quoted name, a literal `$` in a description) and task 8.1 lists (frontmatter findings).
 - The verify command's phase names do not change (`other`, `lint`, `typecheck`, `build`, `test`).
 - `README.md` and `AGENTS.md` say what and why; no counts and no tool versions. The root `AGENTS.md` is at its line cap: a line added needs a line removed.
 - A manifest change is followed by `node scripts/modules.mts map` before `pnpm run check:modules`.
@@ -35,7 +35,7 @@ Planning: detailed
 - A skill or source file that is deleted or renamed: its `dist/` output must disappear on the next build, and its tests must still be selected. Pinned in tasks 1.1 and 1.2.
 - A release run repeated on the same commit, and a built tag that already exists: nothing is pushed twice and no tag ever moves. Pinned in tasks 3.2 and 3.4.
 - A repository that has `.agents/hooked-rules/<name>.md` with a shipped rule's file name and enables that name: its own file wins, with one delivery; a rule that existed before keeps its ledger entry. Pinned in task 2.2.
-- Frontmatter the tool's reader does not understand: it must say so, never return a wrong `name` or `description`, and the repository validator's output must not change. Pinned in tasks 5.1 and 5.2.
+- Frontmatter the tool's reader does not understand: it must say so, never return a wrong `name` or `description`, and the repository validator says the same. Pinned in tasks 5.1 and 8.1.
 - A pin that fails after the first tool was updated: the tree must be as it was. Pinned in task 4.1.
 
 ---
@@ -369,3 +369,48 @@ One commit: the build needs the tool's skill folder, and the boundary check need
 - [ ] **Step 3: Run** `node scripts/harness-pin.mts --check --allow-unpinned`. Expected: `not pinned to a release`, exit 0.
 - [ ] **Step 4: Prove nothing built is tracked and the installed copy is untouched:** `git ls-files dist 'modules/*/skills/*/assets/*/*.mjs'` prints nothing; `git diff --stat origin/main -- .agents/harness .agents/harness.json` prints nothing; `git diff --stat origin/main -- .agents/hooked-rules` lists only `repo-harness-tools.md`.
 - [ ] **Step 5:** `openspec validate restructure-repo-around-modules`. Expected: valid.
+
+### Task 8.1: One frontmatter reader
+
+Tasks 5.1 and 5.2 built two readers and an agreement test. This task replaces that part of them; where they differ, this task holds.
+
+**Files:**
+- Move: `modules/skill-authoring/src/skill-authoring/lib/frontmatter.mts`, `frontmatter.types.mts` and `frontmatter.test.mts` to `modules/skill-authoring/api/lib/`
+- Modify: `modules/skill-authoring/module.json` (`offers.api` gains `lib/frontmatter.mts` and `lib/frontmatter.types.mts`; the tool's `copy` gains `skill-authoring/api/lib/frontmatter.mts`), `modules/skill-authoring/src/skill-authoring/lib/check.mts` and the tests that import the reader, `scripts/skills/validate.mts`, `scripts/skills/pages.mts`, `scripts/skills.mts`, and the tests `scripts/skills/validate.test.mts`, `scripts/skills/pages.test.mts`, `scripts/skills.test.mts`, `tests/integrations/scripts/skills.test.mts`
+- Create: `scripts/skills/yaml.mts` (`loadYaml`, `pyYamlTags`, `MissingYamlError` and what they need, moved unchanged)
+- Delete: `scripts/skills/frontmatter.mts`, `scripts/skills/frontmatter.test.mts`, `scripts/skills/frontmatter-agreement.test.mts`
+
+**Interfaces:**
+- `readFrontmatter(text: string): FrontmatterResult`, unchanged.
+- `export const FRONTMATTER_PROBLEMS: { missing: string; unreadable: string }` in the same file, the two messages `check.mts` holds today as `REASONS`.
+
+- [ ] **Step 1: Write the failing tests.** In `validate.test.mts`: no frontmatter gives `error: modules/demo/skills/a/SKILL.md: frontmatter is missing or not delimited by '---'`; `description: |`, `!foo x`, `? [a, b]`, an unquoted `yes` and `1e3` each give `error: …/SKILL.md: frontmatter uses YAML this check does not read`, the skill is not counted, and there is no other finding for its `SKILL.md`. The existing cases whose input the reader refuses change to this message: the trailing line break in a name, `metadata` with a number, scalar metadata, and every other case the first run shows. Keep a convention finding that only such an input reached (a metadata value that is not a string) covered in `conventions.test.mts`, which takes parsed values; add it there when it is missing. In the reader's test: every `SKILL.md` of this repository is not read there, because `api/` tests run in the Node 24 job on a copy of the repository like the others; put that case in `validate.test.mts`, using `skillDirs`: each is `ok` and its `name` equals the folder. Move the agreement test's cases that hold without `yaml` (names and `$` descriptions from `renderTemplate` read back) into the reader's test.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.** `checkSkill` in `validate.mts` reads the file as text and passes the text with CRLF turned into LF to `checkFrontmatter`, as `check.mts` does. `stampReadsBack` in `pages.mts` reads the file and uses the shared reader. `isMissingYaml` in `scripts/skills.mts` imports `./skills/yaml.mts`. Remove what nothing uses any more, `PyFloat` handling included only when `yaml.mts` and `pages.mts` do not need it.
+- [ ] **Step 4: Fresh clone.** Change the existing case in which `validate` without `node_modules` prints the `yaml` hint: `validate` now passes there, and `build-pages` prints the hint.
+- [ ] **Step 5: Run** `node scripts/modules.mts map`, `pnpm run check:modules`, `pnpm run typecheck`, `pnpm run test:unit`, `node scripts/build.mts`, `tests/integrations/scripts/skills.test.mts`, `node scripts/skills.mts validate`, and `node dist/skills/skill-authoring/assets/skill-authoring/cli.mjs check modules/planning/skills`. Expected: pass. `grep -rn "from 'yaml'\|import('yaml')" scripts` names only `yaml.mts` and `pages.mts`.
+- [ ] **Step 6: Commit** `refactor(skill-authoring): read frontmatter with one shared reader`.
+
+### Task 8.2: Format Markdown with Biome
+
+**Files:**
+- Modify: `biome.json`, `package.json` (`lint`, `format`), `scripts/affected.mts`, `scripts/affected.test.mts`, `scripts/verify.test.mts` where an expected plan changes, `modules/onboarding/tests/integration/reminder.test.mts`
+- Create: `tests/integrations/scripts/markdown-format.test.mts`
+
+- [ ] **Step 1: Write the planner tests** in `affected.test.mts`: Biome runs on `README.md`, `CLAUDE.md`, `modules/planning/skills/feature-rfc/SKILL.md`, `modules/commits/AGENTS.md`, `modules/commits/rules/commit-types.md`, `.agents/hooked-rules/repo-commit-types.md` and, on an edit, `contracts/harness-events/README.md`; it does not run on `AGENTS.md`, `modules/execution/skills/project-conductor/templates/restart-start.md`, a path under `openspec/`, `.agents/harness/`, `dist/` or a `fixtures/` folder, or on a deleted file. Update the existing expectations for Markdown paths.
+- [ ] **Step 2: Write** `markdown-format.test.mts` (integration: it runs Biome). In a temporary folder with this repository's `biome.json` without its `vcs` block, a Markdown file has the frontmatter line `gates: ["a*b*c_d"]`, a fenced example `---` / `trigger: always_on` / `---`, and an unaligned table. After `biome format --write`, the frontmatter and the fence are unchanged and the table is not. The repository's `lint` paths and exclusions: `biome check` on the root `AGENTS.md` alone reports that no file was processed.
+- [ ] **Step 3: Run both.** Expected: fail.
+- [ ] **Step 4: Implement.** In `biome.json`: remove `!modules/*/skills/**/*.md` and `!modules/*/rules`; add `!AGENTS.md`, `!contracts/harness-events/contract.json` and `!modules/*/skills/*/templates`; add `"markdown": {"parser": {"frontmatter": true}, "formatter": {"formatEmbeds": false}}`. `!AGENTS.md` matches the root file only. `lint` and `format` run over `modules scripts tests contracts .agents/hooked-rules README.md CLAUDE.md`. In `affected.mts`, `linted` accepts the same Markdown files. In `reminder.test.mts`, the policy row comparison splits each row into cells and trims them, and skips the separator row.
+- [ ] **Step 5: Run** both tests, `scripts/verify.test.mts` and the reminder test. Expected: pass. `pnpm run lint` fails now only on Markdown layout; task 8.3 fixes that, so commit without waiting for the full gate.
+- [ ] **Step 6: Commit** `build: format Markdown with Biome`.
+
+### Task 8.3: Format every Markdown file
+
+- [ ] **Step 1: Run** `pnpm run format`. Change nothing by hand.
+- [ ] **Step 2: Check** that the diff holds only `.md` files, that the frontmatter of each changed file is byte for byte what `HEAD` has, and that no fenced block's content changed.
+- [ ] **Step 3: Run** `pnpm run lint`, `node scripts/skills.mts validate`, `node scripts/modules.mts map --check`, `node .agents/harness/hooked-rules/cli.mjs pointers --check`, `node .agents/harness/instruction-files/cli.mjs lint`, `node scripts/harness-contract.mts check`, `tests/unit/shipped-rules.test.mts`, then `pnpm test`. Expected: pass; a second `pnpm run format` changes nothing. The size warning for `harness-audit` stays a warning.
+- [ ] **Step 4: Commit** `style: format Markdown` with nothing else in it.
+
+### Task 8.4: Final checks again
+
+- [ ] **Step 1: Run** task 7.2 again. In its step 4, `.agents/hooked-rules` may also list the files task 8.3 formatted, with no change to their frontmatter.

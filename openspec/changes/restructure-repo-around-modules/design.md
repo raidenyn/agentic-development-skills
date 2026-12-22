@@ -158,18 +158,39 @@ The conventions exist once, as code that takes parsed values and reads nothing:
 - `api/lib/conventions.mts`: `checkName`, the frontmatter check (name, description, `Use when`, metadata, unknown keys, size), with the constants. The messages are today's, character for character. A caller passes the function that shows a non-string value in a message.
 - `api/lib/template.mts`: the template as a string constant and the function that fills it. A constant keeps one copy that works from source and from the built folder without a path lookup.
 
-Two callers use it, each with its own reader:
+- `api/lib/frontmatter.mts`: the one frontmatter reader, `readFrontmatter(text)`, and `FRONTMATTER_PROBLEMS`, the message for each result that is not a reading.
 
-- **The repository validator** (`scripts/skills/validate.mts`, `new.mts`) imports the `api/` files, which the repo group may do, and keeps reading frontmatter with the `yaml` package in its PyYAML mode. Its findings, their order, its Python-style values and its exit codes do not change, because the same functions produce them from the same parsed data. Nothing is spawned, so its unit tests stay unit tests. `scripts/skills.mts` loads `validate`, `new` and `build-pages` only when one of them runs, so `check-commit-msg` and `install-hooks` still work in a copy that holds `scripts/` and the installed commits tool alone. Test fixtures that copy `scripts/` to run the other three commands also copy `modules/skill-authoring/api/`, which adds `skill-authoring` to the modules such a fixture lists; and the `new` command's help line stops naming `template/SKILL.md`. Those, and the two corrections to a generated `SKILL.md` described below (a quoted name, a literal `$`), are the only expected outputs that change.
-- **The tool** (`src/skill-authoring/cli.mts`, `new` and `check`) copies the `api/` files and reads frontmatter with a small reader that is not a YAML parser. It reads what a skill's frontmatter normally is (single-line plain strings, quoted strings, one level under `metadata`) and reports everything else as `frontmatter uses YAML this check does not read`, with no other finding for that skill. It never returns a value it is not sure of.
+Two callers use all three files:
 
-The policy for the two readers: where the tool's reader reads a file, it must give the data the `yaml` reader gives; where it does not, it must say so. Its subset is deliberately narrower than "what YAML reads as a string": a plain value must start with a letter and not be a YAML 1.1 boolean or null word, so the tool refuses an unquoted `1e3` although the repository reader reads it as a string. A byte order mark is refused as well; the repository reader does not accept one either. So that the generator never writes a skill the tool's own check refuses, the shared template function writes a name in double quotes when it does not start with a letter or is such a word (`3d-tools`, `yes`); every other name is written as before. The function also inserts the description as literal text; today's replacement alters `$$`, `$&` and `$'` in a description, which the published tool must not do. A test in the repository-script suite, which has `node_modules`, proves the first half on every `SKILL.md` of this repository and on a table of the supported forms, and the reader's own unit tests prove the second half on a table of unsupported ones. Every skill in this repository today uses only a plain `name` and a plain or double-quoted single-line `description`, so the tool reads all of them. The existing validator tests that exercise anchors, tags and layouts keep testing the `yaml` reader, which they still reach.
+- **The repository validator** (`scripts/skills/validate.mts`, `new.mts`) imports them, which the repo group may do. Nothing is spawned, so its unit tests stay unit tests. `scripts/skills.mts` loads `validate`, `new` and `build-pages` only when one of them runs, so `check-commit-msg` and `install-hooks` still work in a copy that holds `scripts/` and the installed commits tool alone. Test fixtures that copy `scripts/` to run the other three commands also copy `modules/skill-authoring/api/`.
+- **The tool** (`src/skill-authoring/cli.mts`, `new` and `check`) copies them. It is installed in other repositories, so it can use only Node built-ins; that is why the reader is not the `yaml` package.
+
+The first version kept the `yaml` package for the validator, so its output would not change, and proved with a test that the two readers agree. The owner asked for one reader (2026-12-22). The shared one is stricter: this repository now refuses a multi-line description, a YAML list and an unquoted `yes` or `1e3` in a skill's frontmatter, which its own tool already refused elsewhere. Every skill here passes. The agreement test and the reader in `scripts/skills/frontmatter.mts` go; its tests go with it, because the reader's own tests cover the supported and the refused forms.
+
+`yaml` stays a dependency for one job: `build-pages` finds the position in a `SKILL.md` where the release stamp goes. Its loader, its tags and `MissingYamlError` move to `scripts/skills/yaml.mts`. `build-pages` validates first, so a skill with frontmatter the reader refuses never reaches the stamp code; its own layout refusals stay as they are. The check that a stamp reads back uses the shared reader.
+
+The reader's subset: a plain value must start with a letter and not be a YAML 1.1 boolean or null word; quoted values and one level under `metadata` are read; everything else is refused, a byte order mark included. So that the generator never writes a skill the check refuses, the shared template function writes a name in double quotes when it does not start with a letter or is such a word (`3d-tools`, `yes`). The function also inserts the description as literal text, so `$$`, `$&` and `$'` survive.
 
 `tool.json` has `"handler": false`, as the `commits` tool does.
 
 ### D9. Removing `docs/`
 
 `scripts/modules/map.mts` stops writing `docs/modules.md`; `map` and `map --check` keep the generated block in each module's `AGENTS.md`. The count of known crossings that only the map showed is dropped; `modules/crossings.json` is the list. Every reference to `docs/modules.md` and `docs/features.md` is removed from `README.md`, `AGENTS.md`, `scripts/verify.mts`, `scripts/affected.mts` and the tests. Specifications keep the names only where they state that the files do not exist.
+
+### D10. Biome formats Markdown
+
+The owner asked for all Markdown to be formatted, without another tool (2026-12-22). With its default settings Biome treats frontmatter as text and changes `*` to `_` inside a rule's `gates` patterns, and it reformats fenced examples. Two settings in `biome.json` stop both: `markdown.parser.frontmatter: true` and `markdown.formatter.formatEmbeds: false`. With them, a run over every file left all frontmatter and fenced code unchanged, and a second run changed nothing.
+
+The exclusions `!modules/*/skills/**/*.md` and `!modules/*/rules` go. `lint` and `format` also name `contracts`, `.agents/hooked-rules`, `README.md` and `CLAUDE.md`. The verify planner's `linted` test selects the same files, because Biome fails when every path it is given is ignored. The repository's rules and their shipped copies are formatted alike, so the byte comparison still holds.
+
+Left out, each because something reads its exact layout or owns its text:
+
+- the root `AGENTS.md`: the installed `hooked-rules` tool needs the heading on the line directly above its pointer block, and Biome puts a blank line there; the file is also at its line cap;
+- `modules/*/skills/*/templates/`: the conductor inserts these files into messages as they are, trailing blank line included;
+- `contracts/harness-events/contract.json`: a change of its bytes needs an acknowledgement by the owner, and formatting is no reason for one;
+- `openspec/`: the OpenSpec CLI and the schema's upstream write it, and most of it is history.
+
+One test compares the onboarding policy template with this repository's policy row by row; it compares trimmed cells instead of whole lines, since one side is formatted and the other is not.
 
 ## Risks / Trade-offs
 
@@ -178,7 +199,8 @@ The policy for the two readers: where the tool's reader reads a file, it must gi
 - [A release tag exists without its built tag] → Pages does not deploy it; a run on the same commit publishes the tag, and a later release supersedes it.
 - [An integration test runs against a stale `dist/`] → `test:integration` and `check` build first; `test:tools` runs only on the `build` job's artifact.
 - [A unit test starts to read `dist/`] → A test fails on a unit test that imports the built-paths helper.
-- [The tool's reader disagrees with `yaml`] → The agreement test on every skill and on the supported forms, and the refusal of everything else.
+- [The reader gives a value YAML would not] → It reads only forms whose meaning no YAML reader disputes and refuses everything else; its tests hold a table of both.
+- [Biome's Markdown support changes meaning in an update] → The version is pinned exactly; a test formats a file with a `gates` pattern and a fenced `---` example and compares them.
 - [Rule text exists twice until the follow-up] → Accepted and bounded: a test compares the copies, and the follow-up deletes the repository's.
 - [A pin fails part way] → The updates run in a temporary checkout; the working tree is written only by the final copy of a finished result.
 - [A release tag without a GitHub release gets a built tag] → `publish-built` pushes only for a published release.

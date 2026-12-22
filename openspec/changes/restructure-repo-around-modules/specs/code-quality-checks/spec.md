@@ -20,7 +20,7 @@
 - **THEN** no file under `dist/skills/*/assets/` or `.agents/harness/` is part of the check
 
 ### Requirement: Lint and format with one tool
-`pnpm run lint` SHALL run Biome's lint and format check over `modules/`, `scripts/` and `tests/` and exit non-zero on any finding. `pnpm run format` SHALL apply the fixes. Neither SHALL read or write files under `dist/skills/*/assets/`, `.agents/harness/`, `tests/**/fixtures/` or `modules/*/tests/**/fixtures/`.
+`pnpm run lint` SHALL run Biome's lint and format check over `modules/`, `scripts/`, `tests/`, `contracts/`, `.agents/hooked-rules/`, `README.md` and `CLAUDE.md`, Markdown included, and exit non-zero on any finding. `pnpm run format` SHALL apply the fixes over the same paths. Neither SHALL read or write files under `dist/`, `.agents/harness/`, `openspec/`, `tests/**/fixtures/` or `modules/*/tests/**/fixtures/`, nor the root `AGENTS.md`, `contracts/harness-events/contract.json`, `modules/*/skills/*/templates/`. Formatting a Markdown file SHALL leave its frontmatter and its fenced code blocks as written.
 
 #### Scenario: A badly formatted file
 - **WHEN** a file under `modules/` uses double quotes and four-space indentation
@@ -28,7 +28,19 @@
 
 #### Scenario: Generated files are left alone
 - **WHEN** `pnpm run format` runs
-- **THEN** no file under `dist/skills/*/assets/` or `.agents/harness/` changes
+- **THEN** no file under `dist/` or `.agents/harness/` changes
+
+#### Scenario: Badly formatted Markdown
+- **WHEN** a `SKILL.md` has a table whose columns are not aligned
+- **THEN** `pnpm run lint` exits non-zero, and after `pnpm run format` it exits 0
+
+#### Scenario: Frontmatter and code blocks survive formatting
+- **WHEN** `pnpm run format` runs on a Markdown file whose frontmatter holds a regular expression with `*` and whose body has a fenced example that starts with `---`
+- **THEN** the frontmatter and the fenced example are byte for byte what they were
+
+#### Scenario: Files whose layout a program reads
+- **WHEN** `pnpm run format` runs
+- **THEN** the root `AGENTS.md`, `contracts/harness-events/contract.json` and the files under `modules/*/skills/*/templates/` do not change
 
 ### Requirement: One command runs every Node check
 `pnpm run check` SHALL run, in order, the build, the boundary check (`pnpm run check:modules`, which runs `node scripts/modules.mts check`), the type check, lint, the tests and the harness event contract check (`node scripts/harness-contract.mts check`), and SHALL stop at the first failure. The build SHALL run once at the start; the test step of `pnpm run check` MAY build again, and that second build changes no file.
@@ -50,7 +62,7 @@
 - **THEN** `pnpm run check` fails at the boundary check, before the type check
 
 ### Requirement: The verify gate runs the checks: edit trigger
-On an edit trigger it SHALL run Biome on an edited `.mts` or `.mjs` file that is not generated or a fixture, SHALL run the build when the edited file is under `modules/*/src/` or `modules/*/api/` or is a `module.json`, SHALL run the build, and for a file under `dist/` no other check and no test, when it is a file under `dist/` or `scripts/build.mts`, SHALL run the boundary check when the edited file is under `modules/` (Requirement: The verify gate runs the boundary check), and SHALL run only the related unit tests. On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing.
+On an edit trigger it SHALL run Biome on an edited `.mts`, `.mjs` or `.md` file that `pnpm run lint` covers, SHALL run the build when the edited file is under `modules/*/src/` or `modules/*/api/` or is a `module.json`, SHALL run the build, and for a file under `dist/` no other check and no test, when it is a file under `dist/` or `scripts/build.mts`, SHALL run the boundary check when the edited file is under `modules/` (Requirement: The verify gate runs the boundary check), and SHALL run only the related unit tests. On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing.
 
 #### Scenario: Edit of a shipped source file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=modules/verify-gate/src/verify-gate/lib/run.mts`
@@ -59,6 +71,14 @@ On an edit trigger it SHALL run Biome on an edited `.mts` or `.mjs` file that is
 #### Scenario: Edit of a generated file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` under `dist/skills/agent-harness-verify-gate/assets/`
 - **THEN** it runs `node scripts/build.mts`, which writes the file again from its source, and no other check
+
+#### Scenario: Edit of a Markdown file
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=README.md`
+- **THEN** it runs Biome on that file and no test
+
+#### Scenario: Edit of a Markdown file Biome skips
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=AGENTS.md`
+- **THEN** it runs no Biome check, and the pointer check and the instruction-file check still run
 
 #### Scenario: Edit of a generated JSON file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` is a `tool.json` under `dist/skills/` that was overwritten with invalid JSON
@@ -134,15 +154,15 @@ A runtime module load the static scanner cannot see SHALL be listed as an explic
 - **THEN** the plan includes `scripts/skills/commit-msg.test.mts`, `scripts/skills.test.mts` and `tests/integrations/scripts/skills.test.mts`
 
 ### Requirement: The verify gate runs related tests: Markdown and skill files
-A changed `modules/*/skills/**` path or `.claude-plugin/marketplace.json` SHALL run `node scripts/skills.mts validate`; a changed path under `modules/<module>/skills/<name>/` SHALL also run the unit test `modules/<module>/tests/unit/<name>.test.mts` when that file exists; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; an instruction path (a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` at any depth, including under `openspec/` and `modules/`, or `.agents/harness.json`, or any path under `.agents/harness/instruction-files/`, `.agents/rules/` or `.claude/`) SHALL also run the instruction-file check (`node .agents/harness/instruction-files/cli.mjs lint`); a path under `modules/` and any path under `openspec/specs/` or an active change's `specs/` folder SHALL also run the boundary check (Requirement: The verify gate runs the boundary check); other Markdown and other `openspec/**` paths SHALL run no check.
+A changed Markdown file that `pnpm run lint` covers SHALL run Biome on that file; a changed `modules/*/skills/**` path or `.claude-plugin/marketplace.json` SHALL run `node scripts/skills.mts validate`; a changed path under `modules/<module>/skills/<name>/` SHALL also run the unit test `modules/<module>/tests/unit/<name>.test.mts` when that file exists; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; an instruction path (a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` at any depth, including under `openspec/` and `modules/`, or `.agents/harness.json`, or any path under `.agents/harness/instruction-files/`, `.agents/rules/` or `.claude/`) SHALL also run the instruction-file check (`node .agents/harness/instruction-files/cli.mjs lint`); a path under `modules/` and any path under `openspec/specs/` or an active change's `specs/` folder SHALL also run the boundary check (Requirement: The verify gate runs the boundary check); other Markdown and other `openspec/**` paths SHALL run no further check.
 
 #### Scenario: Docs-only change
 - **WHEN** the changed list contains `modules/planning/skills/feature-rfc/SKILL.md`, or `AGENTS.md`, or only `README.md`
-- **THEN** the plan contains `node scripts/skills.mts validate` and `node scripts/modules.mts check`, or the pointer check and the instruction-file check, or nothing, respectively, and no test
+- **THEN** the plan contains `node scripts/skills.mts validate`, Biome on that file and `node scripts/modules.mts check`, or the pointer check and the instruction-file check, or Biome on that file alone, respectively, and no test
 
 #### Scenario: A skill with a content test
 - **WHEN** the changed list contains `modules/telemetry/skills/agent-harness-telemetry/references/events.md` and `modules/telemetry/tests/unit/agent-harness-telemetry.test.mts` exists
-- **THEN** the plan contains `node scripts/skills.mts validate`, `node scripts/modules.mts check` and the unit runner with `modules/telemetry/tests/unit/agent-harness-telemetry.test.mts`
+- **THEN** the plan contains `node scripts/skills.mts validate`, Biome on that file, `node scripts/modules.mts check` and the unit runner with `modules/telemetry/tests/unit/agent-harness-telemetry.test.mts`
 
 #### Scenario: A nested CLAUDE.md
 - **WHEN** the changed list contains only `docs/CLAUDE.md`
