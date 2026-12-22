@@ -493,8 +493,35 @@ describe('Restart step', () => {
     const id = newThread(w)!.id;
     assert.deepEqual(result.restart, { issue: 'o/r#7', attempt: 2, outcome: 'restarted', thread: id });
     assert.ok(result.notes.includes(`restart o/r#7 attempt 2: restarted (thread ${id})`));
-    assert.equal(result.phases.indexOf('restart') + 1, result.phases.indexOf('threads'));
+    assert.deepEqual(result.phases, [
+      'preflight',
+      'read',
+      'repair',
+      'settle',
+      'read-again',
+      'identity-again',
+      'projects',
+      'end-of-board',
+      'restart',
+      'threads',
+      'start',
+      'listed',
+      'sweep',
+      'pass',
+    ]);
     assert.deepEqual(notices(w), []);
+  });
+
+  test('an ended board restarts nothing', async () => {
+    const w = gone();
+    w.state.item.fields.status = { name: 'Done', updatedAt: 'x' };
+    w.state.item.issue.assignees = [];
+    w.state.item.issue.milestone = { number: 1, state: 'CLOSED' };
+    w.state.milestones['o/r'] = [{ number: 1, title: 'M1', state: 'closed' }];
+    const input = { trigger: 'hand', board: w.input.board, restart: { repo: 'o/r', issue: 7, attempt: 2 } } as const;
+    const result = await boardPart(w, input);
+    assert.deepEqual(result.phases.slice(-4), ['end-of-board', 'listed', 'sweep', 'pass']);
+    assert.equal(result.restart, undefined);
   });
 
   test('Timer tick finds a dead thread: it sends the notice and opens nothing', async () => {
