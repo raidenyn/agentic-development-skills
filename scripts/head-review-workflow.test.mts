@@ -6,7 +6,7 @@ const WORKFLOW_URL = new URL('../.github/workflows/head-review.yml', import.meta
 const workflow = await readFile(WORKFLOW_URL, 'utf8');
 
 const GUIDE_URL = new URL(
-  '../modules/hooked-rules/skills/agent-harness-hooked-rules/references/head-review.md',
+  '../modules/execution/skills/agent-harness-conductor-guards/references/head-review.md',
   import.meta.url,
 );
 const guide = await readFile(GUIDE_URL, 'utf8');

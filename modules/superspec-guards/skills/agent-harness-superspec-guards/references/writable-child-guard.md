@@ -4,7 +4,7 @@ The handler denies a second writable child while one is still running in the sam
 agents never edit one checkout at once. It needs no rule file and no config key. It runs on both hosts
 and with or without a conductor run mark. It needs hook runtime 0.8.0 or newer, which adds the event
 fields it reads (`launch`, `backgroundIds`, `finishedIds`, `waitingIds`); update the runtime first, then
-the handler.
+the tools.
 
 ## What starts a child
 
@@ -20,11 +20,11 @@ the handler.
 
 ## Roles
 
-| Role     | Which starts                                                                                                                                                                                                                                                                                                                                                                                                             | Denied                                                                                                                                            |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search` | Claude Code `Explore`, `Plan`, `claude-code-guide`, `web-fetch`; an agent file (`<repo>/.claude/agents/<type>.md`, else `~/.claude/agents/<type>.md`) whose `tools` names none of `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, or whose `disallowedTools` names all four; OpenCode `explore`, or an agent whose definition denies edits (`permission.edit: "deny"`, or `tools` turning `edit`, `write` and `patch` off) | never by this guard, never recorded (in a conductor run the foreground check denies a background start first; see SKILL.md, Conductor phase stop) |
-| `review` | `claude -p … --permission-mode plan`; `opencode run --agent <a>` where `OPENCODE_CONFIG_CONTENT` in the same segment sets `agent.<a>.permission.edit` to `"deny"`; a subagent call marked `<!-- superspec:child-role=reviewer-docs -->` or `<!-- superspec:child-role=reviewer-implementation -->`                                                                                                                       | while a `writer` is open                                                                                                                          |
-| `writer` | every other start: a fork, a plugin type, an unknown type, an unreadable definition, `claude -p` without plan mode; a subagent call marked `<!-- superspec:child-role=writer -->`                                                                                                                                                                                                                                        | while a `writer` or `review` is open                                                                                                              |
+| Role     | Which starts                                                                                                                                                                                                                                                                                                                                                                                                             | Denied                                                                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `search` | Claude Code `Explore`, `Plan`, `claude-code-guide`, `web-fetch`; an agent file (`<repo>/.claude/agents/<type>.md`, else `~/.claude/agents/<type>.md`) whose `tools` names none of `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, or whose `disallowedTools` names all four; OpenCode `explore`, or an agent whose definition denies edits (`permission.edit: "deny"`, or `tools` turning `edit`, `write` and `patch` off) | never by this guard, never recorded (in a conductor run the foreground check of the conductor guards, when installed, denies a background start first) |
+| `review` | `claude -p … --permission-mode plan`; `opencode run --agent <a>` where `OPENCODE_CONFIG_CONTENT` in the same segment sets `agent.<a>.permission.edit` to `"deny"`; a subagent call marked `<!-- superspec:child-role=reviewer-docs -->` or `<!-- superspec:child-role=reviewer-implementation -->`                                                                                                                       | while a `writer` is open                                                                                                                               |
+| `writer` | every other start: a fork, a plugin type, an unknown type, an unreadable definition, `claude -p` without plan mode; a subagent call marked `<!-- superspec:child-role=writer -->`                                                                                                                                                                                                                                        | while a `writer` or `review` is open                                                                                                                   |
 
 A marker is the first non-whitespace line of an in-session subagent call's `prompt`, exact (trailing
 whitespace aside). It wins over the in-session agent rules of the `search` and `writer` rows, never over
@@ -37,7 +37,7 @@ helper is allowed.
 ## Deny texts
 
 ```text
-hooked-rules: <role> <tool> started <hh:mm:ss> (<age> ago) is still running in this session; wait until it finishes before starting another <writable child|review>.
+superspec-guards: <role> <tool> started <hh:mm:ss> (<age> ago) is still running in this session; wait until it finishes before starting another <writable child|review>.
 ```
 
 It names the oldest counting entry (a `writer`, for a denied review) and `<tool>` is `Agent`,
@@ -47,7 +47,7 @@ writer adds `A search (an Explore agent) may still start.`
 A child started with a trailing `&` is always denied, because the host cannot report when it ends:
 
 ```text
-hooked-rules: a child started with a trailing & cannot be tracked; run it in the foreground or with the host's background option (run_in_background on Claude Code).
+superspec-guards: a child started with a trailing & cannot be tracked; run it in the foreground or with the host's background option (run_in_background on Claude Code).
 ```
 
 A denied shell call does not reach the command gates. A recorded shell start that a gate then denies is
@@ -55,7 +55,7 @@ removed before the deny is returned.
 
 ## When an entry closes
 
-Each allowed `writer` or `review` start is an entry in the hooked-rules session file (at most 32, with
+Each allowed `writer` or `review` start is an entry in the rule-engine session file (at most 32, with
 `known` and `ended` lists of 32 each). An entry closes by the first of these:
 
 1. Its own `tool.after` without `launch.background`, whatever the outcome. A background launch records
@@ -82,7 +82,7 @@ child cannot be read; stop it with `TaskStop` or wait for its notice.
 ## Fails open
 
 When the guard cannot decide (no call id, a lost session lock, a failed read), the call is allowed
-and its `tool.after` carries `hooked-rules: the writable-child guard could not run (<reason>); start one
+and its `tool.after` carries `superspec-guards: the writable-child guard could not run (<reason>); start one
 writable child at a time by hand.` A search, a denied call and a failure while applying `finishedIds`
 add no notice. On a missing call id this guard does not deny, while the foreground check may deny
 first whatever the call id. A `tool.after` with no `launch` key (an older runtime) keeps the entry open

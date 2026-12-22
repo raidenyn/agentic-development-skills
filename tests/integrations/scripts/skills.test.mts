@@ -643,9 +643,12 @@ test('build-pages publishes the four groups of this repository', async (t) => {
     'feature-planning': ['feature-rfc', 'milestone-breakdown', 'rfc-breakdown', 'task-publishing'],
     'harness-daily': [
       'agent-harness-commits',
+      'agent-harness-conductor-guards',
       'agent-harness-hook-runtime',
       'agent-harness-hooked-rules',
       'agent-harness-instruction-files',
+      'agent-harness-rule-engine',
+      'agent-harness-superspec-guards',
       'agent-harness-telemetry',
       'agent-harness-verify-gate',
     ],

@@ -12,6 +12,12 @@
       "category": "harness-daily"
     },
     {
+      "name": "agent-harness-conductor-guards",
+      "source": "./modules/execution/skills/agent-harness-conductor-guards",
+      "description": "Use when a conductor run's turn end is blocked or its subagent call is denied, when gh pr ready or gh pr merge is denied for a missing Head review line, or when adding the head-review check or its workflow.",
+      "category": "harness-daily"
+    },
+    {
       "name": "agent-harness-hook-runtime",
       "source": "./modules/hook-runtime/skills/agent-harness-hook-runtime",
       "description": "Use when writing a hook handler for the harness runtime (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice.",
@@ -20,13 +26,25 @@
     {
       "name": "agent-harness-hooked-rules",
       "source": "./modules/hooked-rules/skills/agent-harness-hooked-rules",
-      "description": "Use when a repo wants rules delivered to an agent at a skill, after a successful command, before a gated command or as a block at a turn end; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale.",
+      "description": "Use when a repository wants the ready-made generic rules (push-verified, search-first, harness-read-only) delivered to an agent, or when asking what one of them does, needs or why it denies a command.",
       "category": "harness-daily"
     },
     {
       "name": "agent-harness-instruction-files",
       "source": "./modules/instruction-files/skills/agent-harness-instruction-files",
       "description": "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, or when its lint output needs explaining.",
+      "category": "harness-daily"
+    },
+    {
+      "name": "agent-harness-rule-engine",
+      "source": "./modules/rule-engine/skills/agent-harness-rule-engine",
+      "description": "Use when writing, reviewing or validating rule files in .agents/hooked-rules/, when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale, or when changing the rule-engine settings or enabling a shipped rule.",
+      "category": "harness-daily"
+    },
+    {
+      "name": "agent-harness-superspec-guards",
+      "source": "./modules/superspec-guards/skills/agent-harness-superspec-guards",
+      "description": "Use when a turn end is blocked for a missing finalize receipt, when a second writable child agent is denied, or when asking how the Superspec guards behave.",
       "category": "harness-daily"
     },
     {
@@ -80,7 +98,7 @@
     {
       "name": "harness-daily",
       "source": "./groups/harness-daily",
-      "description": "Work in a repository whose agent harness is already set up. Installs the six agent-harness-* skills.",
+      "description": "Installs the agent-harness-* skills.",
       "category": "harness-daily"
     },
     {

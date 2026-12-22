@@ -149,13 +149,6 @@
     },
     {
       "rule": "skill-name",
-      "file": "modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md",
-      "target": "task-run",
-      "module": "execution",
-      "removedBy": "hooked-rules plug-in stops"
-    },
-    {
-      "rule": "skill-name",
       "file": "modules/planning/skills/task-publishing/SKILL.md",
       "target": "task-run",
       "module": "execution",

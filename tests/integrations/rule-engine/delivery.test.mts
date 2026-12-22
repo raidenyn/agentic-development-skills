@@ -565,13 +565,13 @@ const REMINDER_TEMPLATE = join(
 const HEAD_REVIEW_EXAMPLE = join(
   ROOT,
   'modules',
-  'hooked-rules',
+  'execution',
   'skills',
-  'agent-harness-hooked-rules',
+  'agent-harness-conductor-guards',
   'references',
   'head-review.md',
 );
-const HOOKED_RULES_GUIDE = join(ROOT, 'modules', 'hooked-rules', 'skills', 'agent-harness-hooked-rules', 'SKILL.md');
+const RULE_ENGINE_GUIDE = join(ROOT, 'modules', 'rule-engine', 'skills', 'agent-harness-rule-engine', 'SKILL.md');
 
 interface PatternSource {
   label: string;
@@ -689,7 +689,7 @@ function skillExamplePatterns(blocks: string[]): PatternSource[] {
 
 /** The guide's command-position prefix, in source form: its fence writes a rule file's doubled backslashes. */
 function guidePrefix(): string {
-  const fence = fencedBlocks(readFileSync(HOOKED_RULES_GUIDE, 'utf8')).find((block) =>
+  const fence = fencedBlocks(readFileSync(RULE_ENGINE_GUIDE, 'utf8')).find((block) =>
     block.trim().startsWith('(?:^|['),
   );
   assert.ok(fence !== undefined, 'the guide shows its command-position prefix');
@@ -728,7 +728,7 @@ function shippedPatterns(): PatternSource[] {
   return [
     ...ruleFilePatterns(),
     ...copyPatterns(),
-    ...skillExamplePatterns(fencedBlocks(readFileSync(HOOKED_RULES_GUIDE, 'utf8'))),
+    ...skillExamplePatterns(fencedBlocks(readFileSync(RULE_ENGINE_GUIDE, 'utf8'))),
     ...constantPatterns(),
   ];
 }
@@ -878,7 +878,7 @@ test('copies stay identical', () => {
     'the reminder template matches its rule file',
   );
   const prefix = guidePrefix();
-  const examples = skillExamplePatterns(fencedBlocks(readFileSync(HOOKED_RULES_GUIDE, 'utf8')));
+  const examples = skillExamplePatterns(fencedBlocks(readFileSync(RULE_ENGINE_GUIDE, 'utf8')));
   assert.ok(examples.length > 0, 'the guide has example rules');
   for (const exampleSource of examples) {
     assert.equal(
@@ -2501,7 +2501,10 @@ test("this repository's rules load and its harness command matches the build", (
   for (const phrase of waiting) assert.ok(taskRun.includes(phrase), phrase);
   assert.ok(taskRun.trimEnd().split('\n').length <= 85, 'task-run stays at most 85 lines');
   const file = readFileSync(join(repoRoot, 'modules/execution/rules/conductor-run.md'), 'utf8');
-  const skill = readFileSync(join(repoRoot, 'modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md'), 'utf8');
+  const skill = readFileSync(
+    join(repoRoot, 'modules/execution/skills/agent-harness-conductor-guards/SKILL.md'),
+    'utf8',
+  );
   const lead = 'enables the shipped rule `conductor-run` ([Shipped rules](#shipped-rules)):\n\n```markdown\n';
   const start = skill.indexOf(lead);
   assert.ok(start >= 0, 'the example block is found');

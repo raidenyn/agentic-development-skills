@@ -44,10 +44,10 @@ Head review: 2 rounds, reviewer opus, clean, head 1a2b3c4
 
 ## The agent gate
 
-Enable the shipped rule `head-review-ready` ([Shipped rules](shipped-rules.md)); do not also keep a copy under
+Enable the shipped rule `head-review-ready` ([Shipped rules](../SKILL.md#shipped-rules)); do not also keep a copy under
 another name, or both rules gate the command. It gates `gh pr ready` and `gh pr merge` (with `-R`/`--repo` before or after
 `pr`), exempts `gh pr ready --undo` and `gh pr merge --disable-auto`, and has `requires: ["head-review"]`.
-The handler resolves `head-review` itself, with the gated command in hand, so it checks the PR the
+The plug-in resolves `head-review` itself, with the gated command in hand, so it checks the PR the
 command names (number, URL or branch), else the current branch's PR. Then regenerate the pointer block
 (`pointers`). The rule is:
 
@@ -67,7 +67,7 @@ The owner can run the command by hand.
 
 ## The CLI command
 
-    node .agents/harness/hooked-rules/cli.mjs head-review [--pr X] [--ci] [--repo DIR]
+    node .agents/harness/conductor-guards/cli.mjs head-review [--pr X] [--ci] [--repo DIR]
 
 `--pr` takes a number, URL or branch (default: the current branch's PR); `--ci` lets a draft pass;
 `--repo DIR` picks the checkout. Exit code 0 passes (a notice may print), 1 fails with the text on
@@ -81,8 +81,10 @@ private refs under `refs/agent-harness/head-review/` and sweeps stale ones.
 Save this as `.github/workflows/head-review.yml`. It runs on `pull_request` (`opened`, `edited`, `synchronize`,
 `reopened`, `ready_for_review`) with a read-only token and a per-PR `concurrency` group, checks out the
 base commit with full history and runs the base commit's copy of the CLI with `gh auth setup-git`, so a
-PR cannot weaken the check. A base without `lib/head-review.mjs` passes with a notice (the PR that adds
-the check). The finalize step pushes before it edits the body, so that push's run fails until the body
+PR cannot weaken the check. It takes the copy of `conductor-guards`, else that of an older `hooked-rules`.
+A base with neither the check nor the rule engine passes with a notice (the PR that adds the check). A
+base with the rule engine and without the check fails and names `conductor-guards`, unless the PR installs
+it; nothing of the PR is run. The finalize step pushes before it edits the body, so that push's run fails until the body
 edit's run passes.
 
 ```yaml
