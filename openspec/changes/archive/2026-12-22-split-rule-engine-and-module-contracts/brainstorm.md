@@ -173,6 +173,8 @@ Source: criteria
   skill installs alone.
 - Deferred minor: the documents say a broken plug-in is not reported on the denial of a protected-path edit; the
   code leaves the report off every denied edit call.
+- Finalize: `main` (#219, tiered verification) was merged in; its pre-PR rule example, its test and the reference
+  test now use the `rule-engine` tool, which is what delivers a repository's own rules.
 
 ## Open Questions
 
