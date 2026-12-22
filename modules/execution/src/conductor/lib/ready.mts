@@ -24,7 +24,7 @@ import { attempt, isFailure, startRun } from './ops.mts';
 import { stillOurs } from './preflight.mts';
 import { readProjectEntry } from './projects.mts';
 import { boardKey, canonicalBoard, launchKey, runKey } from './run-key.mts';
-import { gapMessage, parseSettings } from './settings.mts';
+import { gapMessage, maxParallelOf, parseSettings } from './settings.mts';
 import { TASK_WORKFLOW, threadShow } from './server.mts';
 
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
@@ -110,6 +110,13 @@ export function inUse(read: InUseRead, leaveOut?: RunLeaveOut): number {
     if (key !== null) counted.add(key);
   }
   return counted.size;
+}
+
+/** The slots in use: the open, unarchived issues whose Status is "In progress", whoever works on them. */
+export function countInProgress(items: readonly BoardItem[]): number {
+  return items.filter(
+    (item) => item.status?.name === 'In progress' && item.content.state === 'OPEN' && !item.isArchived,
+  ).length;
 }
 
 /** The run key of a Ready item, or null when its Status is not Ready or has no stamp. */
@@ -490,7 +497,7 @@ export function* start(ctx: TickCtx): Generator<Op, StartResult, unknown> {
     reason,
   }));
   const started: StartReport['started'] = [];
-  const max = ctx.settings.maxParallel ?? 1;
+  const max = maxParallelOf(ctx.settings);
   let used = count;
   for (const item of candidates.start) {
     const issue = itemName(item);

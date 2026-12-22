@@ -4,28 +4,15 @@ import {
   README,
   anyAgent,
   boardWorld,
-  careDone,
-  carePr,
-  careWorld,
   driveBoard,
   driveScript,
-  driveWorld,
   fakeThread,
-  implementDone,
-  itemDone,
-  itemWorld,
-  planDone,
-  type RunWorld,
-  type Script,
-  switchOk,
   type BoardWorld,
   type FakeRun,
 } from '../../tests/support/conductor/fake-driver.mts';
 import { fakeItem, type FakeItem, type FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './lib/board.mts';
 import type {
-  AgentOutcome,
-  AskAnswer,
   BoardItem,
   BoardRead,
   ClaimFacts,
@@ -40,8 +27,6 @@ import type {
 } from './lib/conductor.types.mts';
 import { endedRuns } from './lib/ended.mts';
 import { leftoverRelease } from './lib/leftover.mts';
-import { reconcile } from './lib/reconcile.mts';
-import { refresh } from './lib/refresh.mts';
 import { start } from './lib/ready.mts';
 import { repair } from './lib/repair.mts';
 import { launchKey } from './lib/run-key.mts';
@@ -57,7 +42,6 @@ const LATER = '2026-12-13T09:00:00Z';
 const AGENT = 'agent-bot';
 const KEY = launchKey(REPO, ISSUE, 1);
 const BRANCH = 'feat/1-greet';
-const BLOCKED = 'blocked';
 const PROJECT_KEY = `project-conductor/project/${REPO}`;
 const KEEPER_KEY = 'project-conductor/keeper';
 const RECORD_KEY = 'project-conductor/run/run-1';
@@ -206,8 +190,6 @@ async function driven<T>(w: BoardWorld, gen: Generator<Op, T, unknown>): Promise
   return board.scripts[0]?.end as unknown as T;
 }
 
-const cancelEntry = (w: BoardWorld): unknown => w.store.values.get('project-conductor/cancel/run-1');
-
 // ---- section 5: the start of a task run ----
 
 test('a Ready task is started after its fresh check', async () => {
@@ -354,172 +336,6 @@ test('Board renamed between read and write: the thread is not settled', async ()
 
   assert.equal(w.threads.get('thread-1')?.settled, false);
 });
-
-// ---- section 6: reconcile's cancel entry, cancel and hold signal ----
-
-test('reconcile writes the cancel entry and cancels after its check', async () => {
-  const w = world();
-  seed(w, [claimed(ISSUE, { fields: { status: { name: 'Backlog', updatedAt: LATER } } })]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-
-  await driven(
-    w,
-    reconcile(
-      ctxFor(w, board, [readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] })]),
-    ),
-  );
-
-  assert.deepEqual(cancelEntry(w), { purpose: 'released', nonce: 'nonce-1' });
-  assert.equal(open.status, 'cancelled');
-});
-
-test('Board renamed between read and write: no cancel entry and no cancel', async () => {
-  const w = world();
-  seed(w, [claimed(ISSUE, { fields: { status: { name: 'Backlog', updatedAt: LATER } } })]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-  renamed(w);
-
-  await driven(
-    w,
-    reconcile(
-      ctxFor(w, board, [readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] })]),
-    ),
-  );
-
-  assert.equal(cancelEntry(w), undefined);
-  assert.equal(open.status, 'running');
-});
-
-test('reconcile signals a held run after its check', async () => {
-  const w = world();
-  seed(w, [claimed()]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-
-  await driven(
-    w,
-    reconcile(
-      ctxFor(w, board, [
-        readOf(board, {
-          runs: [info(open)],
-          records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'hold' } }) }],
-          labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
-        }),
-      ]),
-    ),
-  );
-
-  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/hold', value: null }]);
-});
-
-test('a competing label add before the signal writes nothing', async () => {
-  const w = world();
-  seed(w, [claimed()]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-  w.state.issueComments = {};
-  w.state.hooks = { 'issue-labels': (s) => (s.item.issue.labels = [BLOCKED]) };
-
-  await driven(
-    w,
-    reconcile(
-      ctxFor(w, board, [
-        readOf(board, {
-          runs: [info(open)],
-          records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'hold' } }) }],
-          labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
-        }),
-      ]),
-    ),
-  );
-
-  assert.deepEqual(w.signals, []);
-});
-
-// ---- section 6: reconcile's care signal ----
-
-test('reconcile signals a run waiting in care after its check', async () => {
-  const w = world();
-  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-
-  await driven(
-    w,
-    reconcile(
-      ctxFor(w, board, [
-        readOf(board, {
-          runs: [info(open)],
-          records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
-        }),
-      ]),
-    ),
-  );
-
-  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
-});
-
-test('Board renamed before the signal: no care signal is sent', async () => {
-  const w = world();
-  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-  renamed(w);
-
-  await driven(
-    w,
-    reconcile(
-      ctxFor(w, board, [
-        readOf(board, {
-          runs: [info(open)],
-          records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
-        }),
-      ]),
-    ),
-  );
-
-  assert.deepEqual(w.signals, []);
-});
-
-test('a record that no longer waits in care before the signal check is not signalled', async () => {
-  const w = world();
-  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-  const ctx = ctxFor(w, board, [
-    readOf(board, {
-      runs: [info(open)],
-      records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
-    }),
-  ]);
-  w.store.values.set(RECORD_KEY, recordOf({ waiting: { kind: 'checks', pr: 9 } }));
-
-  await driven(w, reconcile(ctx));
-
-  assert.deepEqual(w.signals, []);
-});
-
-for (const state of ['paused', 'queued'] as const) {
-  test(`a run that is ${state} before the care signal check is not signalled`, async () => {
-    const w = world();
-    seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
-    const open = runIn(w);
-    const board = await boardOf(w);
-    const read = readOf(board, {
-      runs: [info(open)],
-      records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
-    });
-    const ctx = ctxFor(w, board, [read]);
-    open.status = state === 'paused' ? 'paused' : 'waiting';
-    open.detail = state === 'paused' ? 'care-1: the pull request read failed' : 'queue project-conductor/board/board';
-
-    await driven(w, reconcile(ctx));
-
-    assert.deepEqual(w.signals, []);
-  });
-}
 
 // ---- section 6: the leftover release ----
 
@@ -749,29 +565,6 @@ test('a competing change between two release writes stops the release at that wr
   assert.equal(other.state.item.fields.status?.name, 'Backlog');
 });
 
-test('a competing edit before the cancel call cancels nothing and drops the entry', async () => {
-  const w = world();
-  seed(w, [claimed(ISSUE, { fields: { status: { name: 'Backlog', updatedAt: LATER } } })]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-  // The recheck is the cancel's own fresh read: the owner moves the item back to In progress there.
-  w.state.hooks = {
-    reread: (s) => {
-      s.item.fields.status = { name: 'In progress', updatedAt: LATER };
-    },
-  };
-
-  await driven(
-    w,
-    reconcile(
-      ctxFor(w, board, [readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] })]),
-    ),
-  );
-
-  assert.equal(cancelEntry(w), undefined);
-  assert.equal(open.status, 'running');
-});
-
 // ---- the re-review's remaining guard boundaries (Important 8, 16) ----
 
 test('a replaced Attempt stops the release before the Attempt write', async () => {
@@ -809,34 +602,6 @@ test('a branch that moved after the decision is not deleted', async () => {
   await driven(w, repair(ctxFor(w, board, [readOf(board)])));
 
   assert.ok(!w.gh.writes().some((line) => line.startsWith('api -X DELETE')), w.gh.writes().join('\n'));
-});
-
-test('Important 16: the cancel recheck runs after the entry is written and drops it on a rename', async () => {
-  const w = world();
-  seed(w, [claimed(ISSUE, { fields: { status: { name: 'Backlog', updatedAt: LATER } } })]);
-  const open = runIn(w);
-  const board = await boardOf(w);
-  let entryAtCheck: boolean | null = null;
-  let reads = 0;
-  w.state.hooks = {
-    'readme-node': (s) => {
-      reads += 1;
-      if (reads !== 2) return;
-      entryAtCheck = w.store.values.get('project-conductor/cancel/run-1') !== undefined;
-      s.readme = OTHER_SERVER;
-    },
-  };
-
-  await driven(
-    w,
-    reconcile(
-      ctxFor(w, board, [readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] })]),
-    ),
-  );
-
-  assert.equal(entryAtCheck, true);
-  assert.equal(cancelEntry(w), undefined);
-  assert.equal(open.status, 'running');
 });
 
 test('Important 8: a push between the comparison and the delete refuses the branch deletion', async () => {
@@ -919,162 +684,4 @@ test('New Important 3: a deleted branch with an open pull request keeps its clai
 
   assert.deepEqual(w.gh.writes(), []);
   assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
-});
-
-// ---- section 5: the refresh ----
-
-const OLD_REVIEW = 'claudeAgent/claude-opus-5-5#high';
-const NEW_REVIEW = 'c/d#low';
-
-/** The world and ctx of a claimed item whose open run was told OLD_REVIEW and whose board now names NEW_REVIEW. */
-async function refreshSetup(over: { busy?: boolean } = {}): Promise<{ w: BoardWorld; ctx: TickCtx }> {
-  const w = world();
-  w.state.readme = README.replace(`model.review: ${OLD_REVIEW}`, `model.review: ${NEW_REVIEW}`);
-  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
-  w.threads.set(
-    'thread-1',
-    fakeThread({
-      id: 'thread-1',
-      title: KEY,
-      branch: BRANCH,
-      activeRunId: over.busy === false ? null : 'turn-1',
-    }),
-  );
-  const board = await boardOf(w);
-  const open = runIn(w);
-  const record = recordOf({ told: OLD_REVIEW });
-  const ctx = ctxFor(w, board, [readOf(board, { runs: [info(open)], records: [{ runId: open.id, record }] })]);
-  return { w, ctx };
-}
-
-test('the refresh is refused after the board was renamed', async () => {
-  const { w, ctx } = await refreshSetup();
-  renamed(w);
-
-  await driven(w, refresh(ctx));
-
-  assert.deepEqual(w.sent, []);
-  assert.deepEqual(w.store.values.get(RECORD_KEY), recordOf({ told: OLD_REVIEW }));
-});
-
-test('the refresh is refused after the review cell changed back', async () => {
-  const { w, ctx } = await refreshSetup();
-  w.state.readme = README;
-
-  await driven(w, refresh(ctx));
-
-  assert.deepEqual(w.sent, []);
-  assert.equal((w.store.values.get(RECORD_KEY) as RunRecord).refreshing, undefined);
-});
-
-test('the refresh is refused after the thread went idle', async () => {
-  const { w, ctx } = await refreshSetup({ busy: false });
-
-  await driven(w, refresh(ctx));
-
-  assert.deepEqual(w.sent, []);
-});
-
-test('the refresh is refused after told was removed', async () => {
-  const { w, ctx } = await refreshSetup();
-  w.store.values.set(RECORD_KEY, recordOf());
-
-  await driven(w, refresh(ctx));
-
-  assert.deepEqual(w.sent, []);
-  const record = w.store.values.get(RECORD_KEY) as RunRecord;
-  assert.equal(record.told, undefined);
-  assert.equal(record.refreshing, undefined);
-});
-
-// ---- section 5: the two notices ----
-
-/** The texts sent to thread-1, in order. */
-function sentToThread1(w: RunWorld): string[] {
-  return w.t3.calls.flatMap((line, i) => (line === 'thread send thread-1 -' ? [w.t3.inputs[i] ?? ''] : []));
-}
-
-const CARE_PR_URL = 'https://github.com/o/r/pull/9';
-const CARE_AGENTS = {
-  'turn-1': planDone(),
-  'switch-1': switchOk(),
-  'turn-2': implementDone(CARE_PR_URL),
-  'turn-3': careDone(),
-};
-
-function careNoticeWorld(): RunWorld {
-  const w = careWorld(carePr({ mergeable: 'CONFLICTING', reviewRequests: [{ login: 'owner' }] }));
-  w.state.readme = w.state.readme.replace('conductor: server:env-1', 'conductor: server:env-1\nboardThread: thread-1');
-  return w;
-}
-
-test('the notice of an open care case is refused after a rename and not sent twice', async () => {
-  const w = careNoticeWorld();
-  const first = await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-notice-1' });
-  w.state.readme = w.state.readme.replace('server:env-1', 'server:env-2');
-  const second = await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-wait' }, first.journal);
-  assert.deepEqual(sentToThread1(w), []);
-  assert.deepEqual(second.journal.get('care-2-notice-1'), { sent: 'not ours' });
-  w.state.readme = w.state.readme.replace('server:env-2', 'server:env-1');
-  await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-wait' }, second.journal);
-  assert.deepEqual(sentToThread1(w), []);
-  assert.equal(w.keys.values.get('project-conductor/notice/run-1'), undefined);
-});
-
-test('the notice of an open care case is sent once across a replay', async () => {
-  const w = careNoticeWorld();
-  const first = await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-wait' });
-  assert.equal(sentToThread1(w).length, 1);
-  assert.ok(sentToThread1(w)[0]!.includes('Reason: care-case-1.'));
-  await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-wait' }, first.journal);
-  assert.equal(sentToThread1(w).length, 1);
-  assert.deepEqual(w.keys.values.get('project-conductor/notice/run-1'), ['run-1/care-case-1']);
-});
-
-const CLOSE_QUESTION = 'Close question: o/rfc/m1.\n```md\n- closed\n```';
-const SIGNAL_ANSWER: AskAnswer = { choice: 'answer', reason: 'Signal yes.', answeredBy: 't3 workflow signal' };
-const PAGE_ANSWER: AskAnswer = {
-  choice: 'answer',
-  reason: 'Yes, close it.',
-  answeredBy: 'Workflows page',
-  answeredBySession: 'sess-1',
-};
-
-function closeTurn(text: string): AgentOutcome<unknown> {
-  return { outcome: 'done', value: { kind: 'question', text }, thread: { id: 'thread-1' }, threadId: 'thread-1' };
-}
-
-const CLOSE_SCRIPT: Script = {
-  agent: { 'turn-1': closeTurn(CLOSE_QUESTION), 'turn-2': itemDone() },
-  ask: { 'ask-1': SIGNAL_ANSWER, 'ask-1-2': PAGE_ANSWER },
-};
-
-function closeNoticeWorld(): RunWorld {
-  const w = itemWorld('close');
-  w.state.readme = w.state.readme.replace('conductor: server:env-1', 'conductor: server:env-1\nboardThread: thread-1');
-  return w;
-}
-
-test('the notice of an answer that did not count is refused after a rename and not sent twice', async () => {
-  const w = closeNoticeWorld();
-  const first = await driveWorld(w, { ...CLOSE_SCRIPT, until: 'close-answer-1-1-notice' });
-  const closeNotices = () => sentToThread1(w).filter((text) => text.includes('Reason: close-answer-1-1.'));
-  w.state.readme = w.state.readme.replace('server:env-1', 'server:env-2');
-  const second = await driveWorld(w, { ...CLOSE_SCRIPT, until: 'ask-1-2' }, first.journal);
-  assert.deepEqual(second.journal.get('close-answer-1-1-notice'), { sent: 'not ours' });
-  assert.deepEqual(closeNotices(), []);
-  w.state.readme = w.state.readme.replace('server:env-2', 'server:env-1');
-  await driveWorld(w, { ...CLOSE_SCRIPT, until: 'ask-1-2' }, second.journal);
-  assert.deepEqual(closeNotices(), []);
-  assert.deepEqual(w.keys.values.get('project-conductor/notice/run-1'), ['run-1/question-1']);
-});
-
-test('the notice of an answer that did not count is sent once across a replay', async () => {
-  const w = closeNoticeWorld();
-  const first = await driveWorld(w, { ...CLOSE_SCRIPT, until: 'ask-1-2' });
-  const notices = () => sentToThread1(w).filter((text) => text.includes('Reason: close-answer-1-1.'));
-  assert.equal(notices().length, 1);
-  await driveWorld(w, { ...CLOSE_SCRIPT, until: 'item-check-2' }, first.journal);
-  assert.equal(notices().length, 1);
-  assert.deepEqual(w.keys.values.get('project-conductor/notice/run-1'), ['run-1/question-1', 'run-1/close-answer-1-1']);
 });

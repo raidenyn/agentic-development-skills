@@ -23,7 +23,7 @@ import type {
 } from './conductor.types.mts';
 import { cancelKey, cancelReason } from './cancel.mts';
 import { emptyLedger, onEndAction, readRelease, releaseDecision, releaseOnCancel } from './ledger.mts';
-import { newRecord, recordKey } from './run-record.mts';
+import { recordKey } from './run-record.mts';
 import { expectedSnapshot } from './snapshot.mts';
 
 const READY = '2026-12-13T04:19:46Z';
@@ -141,7 +141,20 @@ function inputOf(w: World): RunInput {
 
 /** A run record for the run, stored in the workflow store. */
 function recordOf(w: World, over: Partial<RunRecord> = {}): RunRecord {
-  return { ...newRecord(inputOf(w)), ...over };
+  const { board, repo, issue, attempt } = inputOf(w);
+  const launchKey = w.facts.launchKey;
+  return {
+    board,
+    repo,
+    issue,
+    attempt,
+    ready: READY,
+    launchKey,
+    acquired: [],
+    isRestart: false,
+    claim: 'none',
+    ...over,
+  };
 }
 
 /** The run's record in its store entry. */

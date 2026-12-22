@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
-import { admission, judgeLook, originMatches, readLook } from './claim.mts';
-import type { BoardItem, ClaimFacts, Deps, FieldIds, LookRead, OrdinaryInput, Resolved } from './conductor.types.mts';
+import { claimedBranches, judgeLook, originMatches, readLook } from './claim.mts';
+import type { BoardItem, Deps, FieldIds, LookRead, OrdinaryInput, Resolved } from './conductor.types.mts';
 
 const READY = '2026-12-13T04:19:46Z';
 const INPUT: OrdinaryInput = {
@@ -356,39 +356,6 @@ test('originMatches compares host and path without case', () => {
   }
 });
 
-function base(over: Partial<LookRead> = {}) {
-  const { threads: _t, models: _m, ...rest } = read(over);
-  return rest;
-}
-const factsOf = (r: LookRead): ClaimFacts => (judgeLook(r, INPUT) as { facts: ClaimFacts }).facts;
-
-test('admission passes on an unchanged read', () => {
-  assert.equal(admission(base(), INPUT, factsOf(read())), null);
-});
-
-test('admission fails on a changed body', () => {
-  const facts = factsOf(read());
-  const changed = base({ items: [item({}, { body: '<!-- task: o/rfc/7 -->\nGoal: other.' })] });
-  assert.equal(admission(changed, INPUT, facts), 'the issue body changed since the look');
-});
-
-test('admission fails on a new edit', () => {
-  const facts = factsOf(read());
-  assert.equal(admission(base({ editIds: ['E9'] }), INPUT, facts), 'the issue body changed since the look');
-});
-
-test('admission fails on a new blocker', () => {
-  const facts = factsOf(read());
-  const r = base({ items: [item({}, { blockedBy: list([{ number: 4, state: 'OPEN', stateReason: null }]) })] });
-  assert.equal(admission(r, INPUT, facts), 'blocker open: #4');
-});
-
-test('admission fails on a new assignee', () => {
-  const facts = factsOf(read());
-  const r = base({ items: [item({}, { assignees: list([{ login: 'x' }]) })] });
-  assert.equal(admission(r, INPUT, facts), 'taken: assignee');
-});
-
 const README = [
   '<!-- project-conductor -->',
   '```text',
@@ -443,13 +410,6 @@ test('readLook keeps the origin match and never the URL', async () => {
   assert.ok(git.calls.some((c) => c === `-C ${input.project} remote get-url origin`));
 });
 
-test('judgeLook stops when the payload spells the repository other than GitHub does', () => {
-  const upper = read({ repo: { nameWithOwner: 'O/R', defaultBranch: 'main', push: true, owner: 'owner' } });
-  assert.equal(reason(upper), 'repository spelled o/r, not O/R as GitHub has it');
-  const out = admission(upper, INPUT, {} as ClaimFacts);
-  assert.equal(out, 'repository spelled o/r, not O/R as GitHub has it');
-});
-
 test('readLook reads a folder with no origin as no match', async () => {
   const { deps: d } = deps('x');
   const input = {
@@ -490,4 +450,15 @@ test('readLook turns a failed thread search into an error value and a failed git
   const out = await readLook({ ...d, git: gitFail }, input);
   assert.equal(out.originMatches, false);
   assert.ok(!Array.isArray(out.threads) && out.threads.error.startsWith('t3 thread list'));
+});
+
+test('judgeLook stops when the payload spells the repository other than GitHub does', () => {
+  const upper = read({ repo: { nameWithOwner: 'O/R', defaultBranch: 'main', push: true, owner: 'owner' } });
+  assert.equal(reason(upper), 'repository spelled o/r, not O/R as GitHub has it');
+});
+
+test('without the branch write the closing pull requests are not read', () => {
+  const closing = item({}, { closedByPullRequestsReferences: list([pr()]) });
+  assert.deepEqual(claimedBranches(closing, 'o/r', false), []);
+  assert.deepEqual(claimedBranches(closing, 'o/r', true), ['h']);
 });

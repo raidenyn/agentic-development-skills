@@ -5,7 +5,6 @@ import {
   driveBoard,
   driveOps,
   fakeThread,
-  keyLedger,
   type BoardWorld,
   type FakeRun,
 } from '../../../tests/support/conductor/fake-driver.mts';
@@ -874,13 +873,7 @@ test('a failed run lookup starts nothing on this tick', async () => {
       throw new Error('runs failed');
     },
   };
-  const driven = await driveOps(
-    start(ctx) as unknown as Generator<Op, RunEnd, unknown>,
-    keyLedger(w.store, 'script'),
-    { agent: {} },
-    new Map(),
-    { io, runId: 'script' },
-  );
+  const driven = await driveOps(start(ctx) as unknown as Generator<Op, RunEnd, unknown>, { agent: {} }, new Map(), io);
   assert.deepEqual(driven.end, { failed: 'runs failed' });
   assert.deepEqual(startOps(driven.ops), []);
   assert.equal(w.runs.size, 0);

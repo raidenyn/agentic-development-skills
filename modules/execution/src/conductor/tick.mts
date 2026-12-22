@@ -19,12 +19,12 @@ import type {
   WebhookRequest,
 } from './lib/conductor.types.mts';
 import { readItems } from './lib/classify.mts';
-import { reconcile, sweepRecords } from './lib/reconcile.mts';
+import { endedRuns } from './lib/ended.mts';
+import { sweepRecords } from './lib/sweep.mts';
 import { attempt, isFailure, skip, step, within } from './lib/ops.mts';
 import { recordPass, timerPace } from './lib/pace.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { repair } from './lib/repair.mts';
-import { refresh } from './lib/refresh.mts';
 import { restartGate, stuckAndRestart } from './lib/restart.mts';
 import { judgeStuck } from './lib/stuck.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
@@ -339,12 +339,11 @@ function* settlePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
   return undefined;
 }
 
-/** Reconcile, Stuck, Refresh, Start and Parked in the spec's order; Stuck, Refresh and Start skip an ended board. */
+/** Reconcile, Stuck, Start and Parked in the spec's order; Stuck and Start skip an ended board. */
 function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Generator<Op, StoreFailure | null, unknown> {
   const later: [string, boolean, () => Generator<Op, Phase, unknown>][] = [
     ['reconcile', true, () => reconcilePhase(ctx)],
     ['stuck', !ended, () => stuckPhase(ctx)],
-    ['refresh', !ended, () => refreshPhase(ctx)],
     ['start', !ended, () => startPhase(ctx, result)],
     ['parked', true, () => parkedPhase(ctx, result)],
   ];
@@ -466,15 +465,9 @@ function* stuckPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
   return undefined;
 }
 
-/** Refresh's phase: the review cell updates for the planning threads that work. */
-function* refreshPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  yield* refresh(ctx);
-  return undefined;
-}
-
-/** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
+/** Reconcile's phase: the ended runs, which answer nothing of their own. */
 function* reconcilePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  yield* reconcile(ctx);
+  yield* endedRuns(ctx);
   return undefined;
 }
 

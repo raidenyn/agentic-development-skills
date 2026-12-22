@@ -26,7 +26,6 @@ import type {
   EngineEnd,
   Ledger,
   LedgerStore,
-  QuestionRecord,
   ReleaseBaseline,
   ReleaseEntry,
   ReleasePlan,
@@ -531,34 +530,6 @@ export async function readLedger(store: Store, runId: string): Promise<Ledger | 
   } catch {
     return null;
   }
-}
-
-/** The owner question of one run, or null before the run recorded one or when the ledger cannot be read. */
-export async function readQuestion(store: Store, runId: string): Promise<QuestionRecord | null> {
-  return (await readLedger(store, runId))?.question ?? null;
-}
-
-/** Records the run's owner question in its ledger, replacing any earlier one; null when the store refuses. */
-export async function recordQuestion(
-  store: Store,
-  runId: string,
-  question: QuestionRecord,
-): Promise<QuestionRecord | null> {
-  const ledger = await readLedger(store, runId);
-  if (ledger === null) return null;
-  return (await store.put(ledgerKey(runId), { ...ledger, question })) === null ? question : null;
-}
-
-/** Replaces the run's question with `patch` merged into it; null when there is no ledger or the store refuses. */
-export async function patchQuestion(
-  store: Store,
-  runId: string,
-  patch: Partial<QuestionRecord>,
-): Promise<QuestionRecord | null> {
-  const ledger = await readLedger(store, runId);
-  if (ledger === null || ledger.question === undefined) return null;
-  const question: QuestionRecord = { ...ledger.question, ...patch };
-  return (await store.put(ledgerKey(runId), { ...ledger, question })) === null ? question : null;
 }
 
 /** The release of a `released` cancel: today's decision, writes and read-backs; a read error throws and keeps the store. */

@@ -11,7 +11,7 @@ import { SMOKE_WORKFLOW, t3Home } from './lib/server.mts';
 import { payloadDeliveryKey, tick, tickInput } from './tick.mts';
 import { openSecretFile } from './lib/webhook.mts';
 import { smoke } from './smoke.mts';
-import { taskRun } from './task-run.mts';
+import { startItem } from './start-run.mts';
 
 function realDeps(): Deps {
   return {
@@ -31,17 +31,17 @@ function realDeps(): Deps {
   };
 }
 
-function onEnd(_payload: RunInput, end: EngineEnd): unknown {
+function onEnd(_payload: unknown, end: EngineEnd): unknown {
   return endRun(end, realDeps(), host());
 }
 
-/** The task run's workflow: `T3.workflow(definition.name, definition.options(), definition.body())`. */
+/** The start run's workflow; it holds nothing at its end, so it has no `onEnd`: `T3.workflow(definition.name, definition.options(), definition.body())`. */
 export const taskDefinition = {
   name: 'project-conductor-task',
-  options: () => ({ version: 3, payload: payloadSchema(host().Schema), onEnd }),
+  options: () => ({ version: 4, payload: payloadSchema(host().Schema) }),
   body: () =>
     host().Effect.fn(function* (payload: RunInput, run: { id: string }) {
-      return yield* drive(taskRun(payload, run.id, realDeps()), ctx(run.id));
+      return yield* drive(startItem(payload, run.id, realDeps()), ctx(run.id));
     }),
 };
 

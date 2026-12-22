@@ -2,32 +2,7 @@ import { covered } from './coverage.mts';
 import { CommandError, decodeJson, fail } from './github.mts';
 import { careRemarks, readRawRemarks, remarkLogin, unansweredRemarks } from './remarks.mts';
 import { readRestList } from './rest.mts';
-import type {
-  CallResult,
-  Caller,
-  CareCheck,
-  CareRound,
-  ChecksClass,
-  ClaimFacts,
-  Deps,
-  Found,
-  PrRef,
-} from './conductor.types.mts';
-
-const FIELDS = 'number,url,state,isCrossRepository,headRepository,headRefName,closingIssuesReferences,mergedAt';
-
-/** The pull requests of `list` that are the task's: same repository and branch, no fork, closing `issue`. */
-export function selectClosing(list: readonly PrRef[], repo: string, branch: string, issue: number): PrRef[] {
-  const prefix = `https://github.com/${repo}/pull/`;
-  return list.filter(
-    (pr) =>
-      pr.url.startsWith(prefix) &&
-      pr.headRepository === repo &&
-      !pr.isCrossRepository &&
-      pr.headRefName === branch &&
-      pr.closes.includes(issue),
-  );
-}
+import type { Caller, CareCheck, CareRound, ClaimFacts, Deps } from './conductor.types.mts';
 
 // The numbers of the closing references that belong to `repo`.
 export function closesIn(refs: unknown, repo: string): number[] {
@@ -38,58 +13,7 @@ export function closesIn(refs: unknown, repo: string): number[] {
     .map((r) => r.number as number);
 }
 
-const PR_STATES = new Set(['OPEN', 'CLOSED', 'MERGED']);
-
-function toRef(raw: any, repo: string): PrRef {
-  if (typeof raw?.number !== 'number' || !PR_STATES.has(raw.state))
-    throw new CommandError('pr list: exit 0: unexpected answer');
-  return {
-    number: raw.number,
-    url: String(raw.url),
-    state: raw.state,
-    headRefName: String(raw.headRefName),
-    headRepository: String(raw.headRepository?.nameWithOwner),
-    isCrossRepository: raw.isCrossRepository === true,
-    closes: closesIn(raw.closingIssuesReferences, repo),
-    mergedAt: raw.mergedAt ?? null,
-  };
-}
-
-/** The pull request of the task branch that closes the issue: none, many, or the one. */
-export async function findPullRequest(
-  gh: Caller,
-  facts: Pick<ClaimFacts, 'repo' | 'branch' | 'issue'>,
-): Promise<Found> {
-  const { repo, branch, issue } = facts;
-  const r = await gh(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'all', '--json', FIELDS]);
-  const list = decodeJson('pr list', r);
-  if (!Array.isArray(list)) throw new CommandError('pr list: exit 0: unexpected answer');
-  const hits = selectClosing(
-    list.map((raw) => toRef(raw, repo)),
-    repo,
-    branch,
-    issue,
-  );
-  if (hits.length === 0) return { kind: 'none' };
-  return hits.length === 1 ? { kind: 'one', pr: hits[0]! } : { kind: 'many', count: hits.length };
-}
-
-const BUCKETS = new Set(['pass', 'fail', 'pending', 'skipping', 'cancel']);
 const HEAD_REVIEW = /^(?:- )?Head review: .*, head ([0-9a-f]{7,40})\s*$/i;
-
-const isBucket = (c: any): c is { bucket: string } =>
-  c !== null && typeof c === 'object' && typeof c.bucket === 'string' && BUCKETS.has(c.bucket);
-
-/** The class of `gh pr checks --required --json name,state,bucket`, from the buckets and not the exit code. */
-export function decodeRequiredChecks(r: CallResult): ChecksClass {
-  if (r.code === 1 && /no (required )?checks reported/.test(r.stderr)) return 'none';
-  if (r.code !== 0) fail('gh pr checks', r);
-  const list = decodeJson('gh pr checks', r);
-  if (!Array.isArray(list) || !list.every(isBucket)) fail('gh pr checks', { ...r, stderr: 'unexpected output' });
-  if (list.some((c) => c.bucket === 'fail' || c.bucket === 'cancel')) return 'failed';
-  if (list.some((c) => c.bucket === 'pending')) return 'pending';
-  return list.length === 0 ? 'none' : 'passed';
-}
 
 /** The lower-cased head shas of the body's `Head review: … head <sha>` lines, in order. */
 export function reviewedHeads(body: string): string[] {
@@ -101,6 +25,8 @@ export function reviewedHeads(body: string): string[] {
       return sha === undefined ? [] : [sha.toLowerCase()];
     });
 }
+
+const BUCKETS = new Set(['pass', 'fail', 'pending', 'skipping', 'cancel']);
 
 // ---- the care read ----
 

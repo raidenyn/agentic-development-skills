@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { boardWorld, driveBoard, type FakeEnd } from '../../../tests/support/conductor/fake-driver.mts';
 import type { Op, RunEnd } from './conductor.types.mts';
-import { awaitEnd, cancelRun, listRuns, signalRun, skip, sleep, startRun, step, within } from './ops.mts';
+import { awaitEnd, cancelRun, listRuns, skip, sleep, startRun, step, within } from './ops.mts';
 
 const BOARD = 'https://github.com/orgs/o/projects/1';
 const POOL = 'project-conductor/board/https://github.com/orgs/o/projects/1';
@@ -10,7 +10,7 @@ const TASK = 'project-conductor-task';
 type Gen = () => Generator<Op, RunEnd, unknown>;
 
 const stopped = (reason: string): RunEnd => ({ outcome: 'stopped', reason });
-const completed = (): RunEnd => ({ outcome: 'completed', issueState: 'OPEN', pullRequest: 'u' });
+const completed = (): RunEnd => ({ outcome: 'completed', thread: 'mcp:1' });
 
 function* record(order: string[], name: string): Generator<Op, void, unknown> {
   yield* step(name, async () => {
@@ -212,26 +212,6 @@ test('skip ends the run skipped', async () => {
   };
   const { scripts } = await driveBoard(boardWorld(), [board]);
   assert.deepEqual(scripts[0]?.end, { outcome: 'skipped', reason: 'not ours' });
-});
-
-test('signalRun resolves null on success and a failure as data', async () => {
-  const signal = (world: ReturnType<typeof boardWorld>) => {
-    let result: unknown;
-    const board: Gen = function* () {
-      result = yield* signalRun('signal-1', { workflow: TASK, channel: 'run-1/hold', value: null });
-      return stopped('board');
-    };
-    return { world, board, result: () => result };
-  };
-  const ok = signal(boardWorld());
-  await driveBoard(ok.world, [ok.board]);
-  assert.equal(ok.result(), null);
-  assert.deepEqual(ok.world.signals, [{ workflow: TASK, channel: 'run-1/hold', value: null }]);
-
-  const failed = signal(boardWorld());
-  failed.world.failures.add('signal');
-  await driveBoard(failed.world, [failed.board]);
-  assert.deepEqual(failed.result(), { failed: 'signal failed' });
 });
 
 test('awaitEnd stops at its bound and a failed lookup reads as not ended', async () => {

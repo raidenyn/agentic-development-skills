@@ -1,4 +1,3 @@
-import { runOwned } from './lib/claim.mts';
 import type {
   AgentOutcome,
   Deps,
@@ -6,7 +5,6 @@ import type {
   EngineEnd,
   EngineGlobals,
   Io,
-  Ledger,
   LedgerStore,
   Op,
   RunInfo,
@@ -14,11 +12,10 @@ import type {
   RunsReader,
   SchemaApi,
   Store,
-  Waiting,
 } from './lib/conductor.types.mts';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mts';
-import { stateWriter, unmarkWaitRequired, updateRecordRequired, writeEnd } from './lib/run-record.mts';
-import { keeperResultSchema, smokeResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mts';
+import { writeEnd } from './lib/run-record.mts';
+import { keeperResultSchema, smokeResultSchema } from './lib/result.mts';
 import { RUN_STATUSES } from './lib/store.mts';
 
 /** The host globals; read only inside functions the engine calls. */
@@ -40,28 +37,6 @@ function fromOption(o: any): { value: unknown } | null {
   if (o?._tag === 'None') return null;
   if (o?._tag === 'Some') return { value: o.value };
   throw new Error('the ledger store did not answer with an Option');
-}
-
-/** The run's ledger in its store entry; `run` runs an engine effect as a promise. */
-export function promiseStore(entry: any, run: (effect: any) => Promise<any>): LedgerStore {
-  const ledgerOf = (o: unknown): Ledger => {
-    const found = fromOption(o);
-    return found === null ? emptyLedger() : decodeLedger(found.value);
-  };
-  return {
-    async read() {
-      const found = fromOption(await run(entry.get));
-      return found === null ? null : decodeLedger(found.value);
-    },
-    async update(f) {
-      const stored = fromOption(await run(entry.update((prev: unknown) => f(ledgerOf(prev)))));
-      if (stored === null) throw new Error('the ledger update stored nothing');
-      return stored.value as Ledger;
-    },
-    async remove() {
-      await run(entry.delete);
-    },
-  };
 }
 
 /** An error as the store's failure value. */
@@ -207,11 +182,6 @@ export function ledgerStore(store: Store, key: string): LedgerStore {
   };
 }
 
-/** A primitive's Option as its value, or null for None. */
-function orNull(g: EngineGlobals, o: any): unknown {
-  return g.Option.isNone(o) ? null : o.value;
-}
-
 function* nameOp(op: Extract<Op, { op: 'name' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
   yield* g.T3.title(op.title);
   yield* g.T3.subject(op.subject);
@@ -221,23 +191,6 @@ function* nameOp(op: Extract<Op, { op: 'name' }>, { g }: EngineCtx): Generator<u
 
 function* stepOp(op: Extract<Op, { op: 'step' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
   return yield* g.T3.step(op.name, { returns: g.Schema.Unknown }, withIo(g, op.run));
-}
-
-function* ownedOp(op: Extract<Op, { op: 'owned' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
-  const effect = withIo(g, (io) => {
-    const state = stateWriter(io.store, runId, op.runRecord);
-    return runOwned(
-      ledgerStore(io.store, ledgerKey(runId)),
-      op.guard,
-      op.check,
-      op.intent,
-      op.write,
-      op.record,
-      state,
-      io,
-    );
-  });
-  return yield* g.T3.step(op.name, { returns: g.Schema.Unknown }, effect);
 }
 
 /** `step.try`'s answer as the helper's: the value, or the failure as data. */
@@ -282,20 +235,12 @@ function* cancelOp(op: Extract<Op, { op: 'cancel' }>, { g }: EngineCtx): Generat
   return 'failed' in r ? r : true;
 }
 
-function* signalOp(op: Extract<Op, { op: 'signal' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
-  const signal = g.T3.signal({ workflow: op.workflow, channel: op.channel }, op.value);
-  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, signal));
-  return 'failed' in r ? r : null;
-}
-
 function* skipOp(op: Extract<Op, { op: 'skip' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
   return yield* g.T3.skip(op.reason);
 }
 
 /** The `returns` schema of each kind of agent turn: the turn's answer, validated by the engine. */
 const RETURNS: Record<Extract<Op, { op: 'agent' }>['kind'], (S: SchemaApi) => unknown> = {
-  task: taskResultSchema,
-  switch: switchResultSchema,
   keeper: keeperResultSchema,
   smoke: smokeResultSchema,
 };
@@ -331,81 +276,6 @@ function* agentOp(op: Extract<Op, { op: 'agent' }>, { g }: EngineCtx): Generator
   return agentOutcome(r);
 }
 
-function* askOp(op: Extract<Op, { op: 'ask' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
-  const o: Record<string, unknown> = { title: op.title, choices: op.choices };
-  put(o, 'data', op.data);
-  const answer = yield* g.T3.ask(op.name, o);
-  return orNull(g, answer);
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * The mark a new mark replaces: none when there is no mark, this mark's own `before` on a retry, an abandoned
- * restart hold's own `before` so the stale hold is not carried over, otherwise the current mark.
- */
-function replacedMark(prior: unknown, name: string): unknown {
-  if (!isObject(prior)) return prior;
-  if (prior.wait === name) return prior.before;
-  if (typeof prior.wait === 'string' && prior.wait.startsWith('hold-restart-')) return prior.before;
-  return prior;
-}
-
-/** The record with its new mark: this wait, the mark it replaced, or that mark's own `before` on a retry. */
-function nextMark(prev: Record<string, unknown>, name: string, waiting: Waiting): Record<string, unknown> {
-  const before = replacedMark(prev.waiting, name);
-  const mark: Record<string, unknown> = { ...waiting, wait: name };
-  if (isObject(before)) mark.before = before;
-  return { ...prev, waiting: mark };
-}
-
-/** Marks the record in one atomic update, or fails when the record is missing or the store refuses. */
-async function recordMark(io: Io, runId: string, name: string, waiting: Waiting): Promise<null> {
-  await updateRecordRequired(io.store, runId, (prev) => nextMark(prev, name, waiting));
-  return null;
-}
-
-/** Unmarks the record in one atomic update, or fails when the record is missing or the store refuses. */
-async function recordUnmark(io: Io, runId: string, name: string): Promise<null> {
-  await unmarkWaitRequired(io.store, runId, (wait) => wait === name);
-  return null;
-}
-
-/**
- * Marks the run's record with the wait it is in, or clears it, in its own recorded step (`<wait name>-mark` or
- * `<wait name>-unmark`). The write is required: a wait without a marker, and a marker a failed clear could leave
- * behind, both lie to the tick, so a failed write throws and the engine retries. A replay returns the recorded result
- * and writes nothing.
- */
-function* markWaiting(
-  g: EngineGlobals,
-  runId: string,
-  name: string,
-  waiting: Waiting,
-  step: 'mark' | 'unmark',
-): Generator<unknown, void, unknown> {
-  const use = (io: Io): Promise<null> =>
-    step === 'mark' ? recordMark(io, runId, name, waiting) : recordUnmark(io, runId, name);
-  yield* g.T3.step(`${name}-${step}`, { returns: g.Schema.Unknown }, withIo(g, use));
-}
-
-function* waitOp(op: Extract<Op, { op: 'wait' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
-  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.name, op.waiting, 'mark');
-  const signal = yield* g.T3.wait(op.name, { returns: g.Schema.Unknown, channel: op.channel, timeout: op.timeout });
-  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.name, op.waiting, 'unmark');
-  return orNull(g, signal);
-}
-
-function* prWaitOp(op: Extract<Op, { op: 'prWait' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
-  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.name, op.waiting, 'mark');
-  const pr = { project: op.project, url: op.url };
-  const standing = yield* g.T3.pullRequests.wait(op.name, pr, { until: op.until, timeout: op.timeout });
-  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.name, op.waiting, 'unmark');
-  return orNull(g, standing);
-}
-
 function* sleepOp(op: Extract<Op, { op: 'sleep' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
   yield* g.T3.sleep(op.name, op.duration);
   return undefined;
@@ -419,11 +289,7 @@ const PERFORM: { [K in Op['op']]: (op: Extract<Op, { op: K }>, c: EngineCtx) => 
   {
     name: nameOp,
     step: stepOp,
-    owned: ownedOp,
     agent: agentOp,
-    ask: askOp,
-    wait: waitOp,
-    prWait: prWaitOp,
     sleep: sleepOp,
     stop: stopOp,
     skip: skipOp,
@@ -431,7 +297,6 @@ const PERFORM: { [K in Op['op']]: (op: Extract<Op, { op: K }>, c: EngineCtx) => 
     start: startOp,
     runs: runsOp,
     cancel: cancelOp,
-    signal: signalOp,
   };
 
 /** Exported for its test only: one operation as the matching primitive's effect. */

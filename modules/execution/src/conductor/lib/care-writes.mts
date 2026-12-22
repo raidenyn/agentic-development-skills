@@ -1,18 +1,6 @@
 import { writeCondition } from './care.mts';
-import { guarded, takenOver } from './claim.mts';
 import { CommandError, decodeJson, fail, redact } from './github.mts';
-import { emptyLedger, readLedger } from './ledger.mts';
-import type {
-  CallResult,
-  CareRead,
-  CareWrite,
-  ClaimFacts,
-  Deps,
-  Done,
-  FreshCare,
-  Io,
-  WriteOutcome,
-} from './conductor.types.mts';
+import type { CallResult, CareRead, CareWrite, ClaimFacts, Deps, FreshCare, WriteOutcome } from './conductor.types.mts';
 
 /** What a care write needs of the claim. */
 type WriteFacts = Pick<ClaimFacts, 'repo' | 'owner' | 'agent'>;
@@ -107,22 +95,6 @@ async function readHead(deps: Deps, url: string): Promise<string> {
   return view.headRefOid;
 }
 
-/** The takeover check first, then the turn guard's claim check without a brief; null when the write may go on. */
-async function writeGuard(
-  deps: Deps,
-  io: Io,
-  v: { facts: ClaimFacts; done: readonly Done[]; runId: string; seen: readonly number[] | null },
-): Promise<WriteOutcome | null> {
-  if (await takenOver(deps, io, v.facts, v.runId, v.seen)) return { kind: 'taken-over' };
-  const ledger = (await readLedger(io.store, v.runId)) ?? emptyLedger();
-  const { outcome } = await guarded(deps, v.facts, v.done, null, { ledger });
-  if (outcome.kind === 'pass') return null;
-  if (outcome.kind === 'merged') return { kind: 'merged', url: outcome.url, number: outcome.number };
-  if (outcome.kind === 'hold') return { kind: 'hold' };
-  if (outcome.kind === 'taken-over') return { kind: 'taken-over' };
-  return { kind: 'fail', reason: outcome.reason };
-}
-
 /** The repository's first allowed merge method: squash, else merge, else rebase. */
 async function mergeMethod(deps: Deps, repo: string): Promise<string | null> {
   const body = decodeJson('gh api repos', await deps.gh(['api', `repos/${repo}`])) as any;
@@ -202,22 +174,4 @@ export async function makeWrite(deps: Deps, facts: WriteFacts, write: CareWrite,
     case 'reviewer':
       return reviewerWrite(deps, facts, read);
   }
-}
-
-/** One care write: guard, fresh read, write and read back, all inside the caller's step. */
-export async function careWrite(
-  deps: Deps,
-  io: Io,
-  v: {
-    write: CareWrite;
-    facts: ClaimFacts;
-    done: readonly Done[];
-    runId: string;
-    seen: readonly number[] | null;
-    read: CareRead;
-  },
-): Promise<WriteOutcome> {
-  const refused = await writeGuard(deps, io, v);
-  if (refused !== null) return refused;
-  return makeWrite(deps, v.facts, v.write, v.read);
 }

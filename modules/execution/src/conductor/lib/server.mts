@@ -3,6 +3,8 @@ import type { Caller, PauseInfo, RunView, ThreadPullRequest, ThreadShow } from '
 
 /** The task run's workflow: one run per task, admitted inside its board's lock. */
 export const TASK_WORKFLOW = 'project-conductor-task';
+/** The switch run's workflow: started by a task's thread when its plan is pushed. */
+export const SWITCH_WORKFLOW = 'project-conductor-switch';
 /** The tick's workflow: one run per timer, webhook delivery or hand start. */
 export const TICK_WORKFLOW = 'project-conductor-tick';
 /** The smoke workflow: one run per `cli.mjs smoke`, proving the server can start a turn and message it again. */

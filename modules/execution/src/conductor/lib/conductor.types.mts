@@ -1,6 +1,5 @@
 import type { readRepo } from './board.mts';
 import type { TEMPLATE_NAMES } from './messages.mts';
-import type { QuestionLabelWrite } from './owner.mts';
 
 /** An ordinary start's payload (D3): the ready stamp the run claims. `repo` is the canonical nameWithOwner. */
 export interface OrdinaryInput {
@@ -63,26 +62,6 @@ export interface CanonicalBoard {
 export type Phase = 'plan' | 'implement' | 'care' | 'item';
 /** What "Run phase" holds: every phase but `item`, which a board holds as `plan`. */
 export type BoardPhase = 'plan' | 'implement' | 'care';
-export type StepResult =
-  | { kind: 'done'; phase: Phase; head?: string; pullRequest?: string }
-  | { kind: 'question'; text: string; parked?: string }
-  | { kind: 'waiting'; for: string }
-  | { kind: 'stopped'; reason: string };
-
-export type Validated<T> = { ok: true; value: T } | { ok: false; reason: string };
-
-export interface ModelSelection {
-  instanceId: string;
-  model: string;
-  options: unknown;
-}
-export interface SwitchResult {
-  configured: boolean;
-  readBack: ModelSelection | null;
-  sent: boolean;
-  ended: boolean;
-  detail: string;
-}
 
 export interface EngineModel {
   instanceId: string;
@@ -692,16 +671,6 @@ export type KeeperCall =
   | { tool: 't3_thread_organize'; threadId: string; action: 'settle' | 'archive' }
   | { tool: 't3_thread_interrupt'; threadId: string };
 
-/** The keeper turn's validated answer; its content is never trusted, since code checks every folder and flag again. */
-export interface KeeperResult {
-  /** The call the turn was asked to make succeeded, as the turn reports it. */
-  done: boolean;
-  /** At most 500 characters: the call's answer or error. */
-  detail?: string;
-  /** Every project `t3_project_list` returned, every page of it; absent for another call. */
-  projects?: { id?: string; folder: string; repository: string }[];
-}
-
 /** The `ctx` of every phase of one board's tick, as the brief of tasks 12 to 17 hands it. */
 export interface TickCtx {
   deps: Deps;
@@ -899,9 +868,6 @@ export interface RecordItem {
   /** The thread the item names is settled or archived. */
   settled: boolean;
 }
-
-/** Writes the run's record in the step of the ledger change it follows. */
-export type StateWriter = (ledger: Ledger) => Promise<void>;
 
 /** What the release reads on one fresh read; `releaseDecision`, `releaseGuard` and `resumeState` decide on it. */
 export interface ReleaseRead {
@@ -1216,45 +1182,13 @@ export interface Deps {
   installed?: TriggerInstall;
 }
 
-export type GuardOutcome =
-  | { kind: 'pass'; item: BoardItem | null } // item null: factsOp's guard, which reads nothing
-  | { kind: 'fail'; reason: string }
-  | { kind: 'merged'; url: string; number: number }
-  /** The issue carries a foreign `blocked`: the run takes no step until the label is gone. */
-  | { kind: 'hold' }
-  /** The owner took this attempt over, cancelled it or recorded a takeover comment for it. */
-  | { kind: 'taken-over' };
-/** A claim guard never holds: the hold runs only outside the board's pool. */
-export type ClaimGuardOutcome = Exclude<GuardOutcome, { kind: 'hold' }>;
-export interface OwnedResult {
-  action: 'write' | 'skip' | 'stop' | 'merged' | 'taken-over';
-  detail: string;
-}
-/** A claim guard; the optional `io` lets the first claim write recount the board's slots on a fresh read. */
-export type OwnedGuard = (ledger: Ledger, io?: Io) => Promise<ClaimGuardOutcome>;
-export type OwnedCheck = (ledger: Ledger, item: BoardItem | null) => OwnedResult;
-
-export type AskChoice = string | { value: string; description?: string; requireReason?: boolean };
-
 export type Op =
   | { op: 'name'; title: string; subject: string; tags: string[] }
   | { op: 'step'; name: string; run: (io: Io) => Promise<unknown> } // the value is JSON by convention
   | {
-      op: 'owned';
-      name: string;
-      intent: Intent;
-      guard: OwnedGuard;
-      check: OwnedCheck;
-      write: () => Promise<void>;
-      /** Applied in the update that records the intent. */
-      record?: (l: Ledger) => Ledger;
-      /** The run-record fields this write adds, in the same step as the ledger change. */
-      runRecord?: Partial<RunRecord>;
-    }
-  | {
       op: 'agent';
       name: string;
-      kind: 'task' | 'switch' | 'keeper' | 'smoke';
+      kind: 'keeper' | 'smoke';
       brief: string;
       project?: string;
       thread?: unknown;
@@ -1262,18 +1196,6 @@ export type Op =
       workspace?: Workspace;
       title?: string;
       timeout: string;
-    }
-  | { op: 'ask'; name: string; title: string; choices: AskChoice[]; data: unknown }
-  | { op: 'wait'; name: string; channel: string; timeout: string; waiting?: Waiting }
-  | {
-      op: 'prWait';
-      name: string;
-      project: string;
-      url: string;
-      until: 'checks' | 'merged';
-      timeout: string;
-      /** The wait a checks or merge wait is, marked in the run record for as long as it lasts. */
-      waiting?: Waiting;
     }
   | { op: 'sleep'; name: string; duration: string }
   | { op: 'stop'; reason: string }
@@ -1288,8 +1210,7 @@ export type Op =
       keyPrefix?: string;
       statuses: string[];
     }
-  | { op: 'cancel'; name: string; runId: string; reason: string }
-  | { op: 'signal'; name: string; workflow: string; channel: string; value: unknown };
+  | { op: 'cancel'; name: string; runId: string; reason: string };
 
 export interface AgentOutcome<V> {
   outcome: 'done' | 'failed';
@@ -1298,65 +1219,13 @@ export interface AgentOutcome<V> {
   thread?: unknown;
   threadId?: string;
 }
-export interface AskAnswer {
-  choice: string;
-  reason?: string;
-  /** Who answered, as the engine labels it: a client, a thread title or `t3 workflow signal`; never checked. */
-  answeredBy?: string;
-  /**
-   * The session a page answer records, kept in the journal beside `answeredBy`. It sets the answer's page line, and
-   * a close question's answer counts only when it is present; it never decides an ordinary parked answer.
-   */
-  answeredBySession?: string;
-}
-export interface Standing {
-  state: 'open' | 'merged' | 'closed';
-  checks: 'passing' | 'failing' | 'pending' | 'none';
-  url: string;
-}
 export type RunEnd =
-  | { outcome: 'completed'; issueState: string; pullRequest: string }
+  /** The start run's end: the item's thread. */
+  | { outcome: 'completed'; thread: string }
   /** The tick's end: what each board it conducted came to. */
   | { outcome: 'completed'; results: BoardResult[] }
   | { outcome: 'stopped'; reason: string }
   | { outcome: 'skipped'; reason: string };
-
-/** The run's state, carried between its sub-generators. */
-export interface RunState {
-  /** The run's payload: an ordinary start's or a restart's. */
-  input: RunInput;
-  /** The restart's payload, or null for an ordinary run. */
-  restart: RestartInput | null;
-  /** The transitions a restart's proof found on the board; empty for an ordinary run. */
-  established: Transition[];
-  /** The model the restart's thread was launched on; an implement or care restart ends when it changes. */
-  launchModel: Resolved | null;
-  /** The remote head a restart's apply instruction names, or null. */
-  restartHead: string | null;
-  /** The change a restart's apply instruction names, or null. */
-  restartChange: string | null;
-  /** The change folder a restart's apply instruction names, or null. */
-  restartFolder: string | null;
-  /** The worktree a restart's proof found and the launch reuses, or null for a claim's own worktree. */
-  restartWorktree: string | null;
-  runId: string;
-  deps: Deps;
-  facts: ClaimFacts | null;
-  done: Done[];
-  turn: number;
-  guards: Record<number, number>;
-  ask: number;
-  switches: number;
-  /** The detail of the last failed switch attempt, or null when it gave none. */
-  switchDetail: string | null;
-  thread: unknown;
-  threadId: string | null;
-  confirmed: Resolved | null;
-  cutoff: string | null;
-  /** The refresh state the plan done's check read with the told cell, or null when no refresh was begun. */
-  refreshing: 'sending' | 'sent' | null;
-  acked: string[];
-}
 
 /** The host's API objects, typed `any` at exactly the calls `engine.mts` and `result.mts` make. */
 export interface T3Api {
@@ -1366,10 +1235,6 @@ export interface T3Api {
   step: any;
   /** `try` starts an agent turn and returns its outcome. */
   agent: { try: any };
-  /** Asks the owner a question. */
-  ask: any;
-  /** Waits on a channel. */
-  wait: any;
   /** Sleeps for a duration. */
   sleep: any;
   /** Ends the run stopped. */
@@ -1384,16 +1249,12 @@ export interface T3Api {
   runs: any;
   /** Cancels another run. */
   cancel: any;
-  /** Wakes a run's wait. */
-  signal: any;
   /** Sets the run title. */
   title: any;
   /** Sets the run subject. */
   subject: any;
   /** Sets the run tags. */
   tags: any;
-  /** `wait` waits for a pull request's checks or merge. */
-  pullRequests: { wait: any };
   /** `entry` opens a keyed store entry; `entries` lists them by prefix. */
   store: { entry: any; entries: any };
   /** The timer trigger constructor. */
@@ -1513,13 +1374,13 @@ export interface Entry {
 export type TemplateName = (typeof TEMPLATE_NAMES)[number];
 export type TemplateSet = Record<TemplateName, string>;
 export interface BriefBase {
+  /** The board's URL. */
+  board: string;
   repo: string;
   issue: number;
   attempt: number;
   branch: string;
-  boardUrl: string;
   runId: string;
-  turn: number;
 }
 
 /** One pull request of the task's branch, as `gh pr list` reports it. */
@@ -1567,19 +1428,6 @@ export interface CareCheck {
 export interface CareRemark {
   key: string;
   url: string;
-}
-
-/** A take-over check's inputs: the run's id and the takeover comment ids a restart's payload passed. */
-export interface TakeoverRule {
-  runId: string;
-  /** The takeover comment ids the owner's restart passed; null for an ordinary run. */
-  seen: readonly number[] | null;
-  /** A restart's first guard with its thread launched: ignore its own accepted take-over and comment. */
-  own?: boolean;
-}
-/** A take-over check with the store its guard reads the run record from. */
-export interface TakeoverCheck extends TakeoverRule {
-  io: Io;
 }
 
 /** One caretaker write on the pull request. */
@@ -1633,17 +1481,6 @@ export interface CareRead {
 /** One care round's read: a merged or closed pull request, or the full state of an open one. */
 export type CareRound = { state: 'merged' } | { state: 'closed' } | CareRead;
 
-/** The kind of an open care case. */
-export type CareKind = 'check' | 'conflict' | 'comment' | 'draft' | 'unreviewed';
-
-/** One open care case, with the one line the care brief quotes. */
-export interface CareItem {
-  kind: CareKind;
-  key: string;
-  /** One line for the brief: the check's name and link, the remark's link, or the head and base. */
-  text: string;
-}
-
 /** The care loop's state across rounds, rebuilt by replay. */
 export interface CareState {
   /** Key -> care turns that returned done. */
@@ -1666,35 +1503,11 @@ export interface CareState {
   lastTurnEnded: string | null;
 }
 
-/** One care round's action: the first row of the care decision that holds. */
-export type CareAction =
-  | { kind: 'merged' }
-  | { kind: 'closed' }
-  | { kind: 'auto-off' }
-  | { kind: 'turn'; cases: CareItem[] }
-  | { kind: 'checks'; wait: 'engine' | 'short' | 'long' }
-  | { kind: 'update' }
-  | { kind: 'arm' }
-  | { kind: 'reviewer' }
-  | { kind: 'wait'; short: boolean; notify: CareItem[] };
-
-/** The checks of a plan `done`: the one change folder, or why the run stops. */
-export type PlanCheck = { ok: true; change: string } | { ok: false; reason: string };
-/** The plan check and the refresh state read when its told cell was removed; the field is absent when no refresh began. */
-export type PlanCheckRefresh = PlanCheck & { refreshing?: 'sending' | 'sent' };
-/** What the refresh's fresh read found: the board's cell to send, or nothing that holds. */
-export type RefreshCheck = { ok: true; cell: string } | { ok: false };
 /** The checks of an implement `done`: the route to take. */
 export type ImplementCheck =
   | { route: 'open'; pr: PrRef }
   | { route: 'merged'; pr: PrRef }
   | { route: 'stop'; reason: string };
-
-export type Found = { kind: 'none' } | { kind: 'many'; count: number } | { kind: 'one'; pr: PrRef };
-/** The settle of a merged pull request: the issue's state, or why the pull request is not the task's. */
-export type Settled = { ok: true; issueState: string } | { ok: false; reason: string };
-/** A turn's validated result, or the end of the run. */
-export type Routed = StepResult | RunEnd;
 
 /** One body edit as a guard read shows it: the editor's login, or null for a deleted account, and whether it was deleted. */
 export interface BodyEdit {
@@ -1739,100 +1552,9 @@ export interface TransitionSpec {
   before: unknown;
   target: unknown;
 }
-/** The transition an owned step is about to make, and whether its intent is in the ledger. */
-export interface Current {
-  spec: TransitionSpec;
-  intentRecorded: boolean;
-}
-/** Options of one guard judgement. */
-export interface GuardOptions {
-  /** Accept a closed issue and then skip Status, for an item run's Run thread write. */
-  closedOk?: boolean;
-}
-/** What a guard reads: the settings, the server's id and the issue's items with its edit ids and edits. */
-export interface GuardRead {
-  settings: ParsedSettings;
-  environmentId: string;
-  items: BoardItem[];
-  editIds: string[];
-  edits: BodyEdit[];
-  editsComplete: boolean;
-}
-export type JudgedGuard = { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
-/** The ledger a guard reads for the `blocked` hold; passing it asks for the check, which only runs outside the pool. */
-export interface HoldCheck {
-  ledger: Ledger | null;
-}
-/** The turn's brief and model; `cutoff` is set on the first apply turn. */
-export interface TurnGuardValue {
-  kind: 'turn';
-  brief: string;
-  model: Resolved;
-  cutoff: string | null;
-  /** The board's review cell this guard read, as written or `none`, written as the run's told cell. */
-  reviewCell: string;
-}
-export type TurnGuardOutcome =
-  | TurnGuardValue
-  | { kind: 'fail'; reason: string }
-  | { kind: 'merged'; url: string; number: number }
-  | { kind: 'reswitch'; model: Resolved; cutoff: string | null }
-  | { kind: 'hold' }
-  | { kind: 'taken-over' };
-/** The template of a turn and its inputs; a takeover answer is the record-only turn, which no `blocked` hold keeps. */
-export type TurnSpec =
-  | { brief: 'start' }
-  | {
-      brief: 'apply';
-      head: string;
-      change: string;
-      folder?: string;
-      /** The model the launch was confirmed on, when one has already been selected. */
-      confirmed: Resolved | null;
-      first: boolean;
-    }
-  | { brief: 'care'; head: string; pullRequest: string; reasons: string }
-  | { brief: 'item'; item: ItemKind }
-  | {
-      brief: 'answer';
-      phase: Phase;
-      question: string;
-      answer: string;
-      answeredBy: string;
-      takeover: boolean;
-      page: boolean;
-    }
-  | { brief: 'continue'; phase: Phase; waitedFor: string };
-/** The confirmation of a switch: accepted, or the first thing that does not hold. */
-export type Confirm = { ok: true } | { ok: false; detail: string };
-/** One switch attempt: confirmed, the end of the run, or failed with its detail (null when it gave none). */
-export type SwitchAttempt = true | RunEnd | { failed: string | null };
-/** The guard before a switch attempt: the models and the brief, or a settings gap, a stop, or the merged route. */
-export type SwitchGuardOutcome =
-  | { kind: 'ready'; impl: Resolved; switcher: Resolved; brief: string }
-  | { kind: 'gap'; reason: string }
-  | { kind: 'fail'; reason: string }
-  | { kind: 'merged'; url: string; number: number }
-  | { kind: 'hold' }
-  | { kind: 'taken-over' };
 
 /** How the required checks of a pull request stand, from their buckets. */
 export type ChecksClass = 'failed' | 'pending' | 'passed' | 'none';
-/** A case that would need a care turn; `key` is `<kind>@<head>`. */
-export interface CareCase {
-  kind: 'check' | 'conflict' | 'comment' | 'draft' | 'unreviewed-head' | 'auto-on-unreviewed' | 'auto-off-reviewed';
-  head: string;
-  key: string;
-}
-/** One care round's read of the pull request: terminal, or open with its care cases. */
-export type PrRound = { state: 'merged' } | { state: 'closed' } | { state: 'open'; cases: CareCase[] };
-/** What `careCases` reads of a pull request. */
-export type CareView = Pick<PrView, 'headRefOid' | 'isDraft' | 'mergeable' | 'autoMergeRequest' | 'body'>;
-/** A comment, inline comment or review: its author (null for a deleted account) and when it was made. */
-export interface Remark {
-  author: string | null;
-  at: string | null;
-}
 
 /** Where `install` copies from: the built modules and the skill's templates. */
 export interface InstallSource {
@@ -1918,79 +1640,11 @@ export type InstallFiles = Record<string, string>;
 /** An op's fields without its `op` tag, as the op helpers take them. */
 export type OpOf<K extends Op['op']> = Omit<Extract<Op, { op: K }>, 'op'>;
 
-/** A validated `done` step result. */
-export type DoneResult = Extract<StepResult, { kind: 'done' }>;
-
-/** A validated `waiting` step result. */
-export type WaitingResult = Extract<StepResult, { kind: 'waiting' }>;
-
-/** A validated `question` step result. */
-export type QuestionResult = Extract<StepResult, { kind: 'question' }>;
-
-/** What a restart's proof found for the launch: the facts, the label's ownership and the apply instruction's reads. */
-export interface RestartLaunch {
-  facts: ClaimFacts;
-  /** `held` while the restart owns `blocked`; `foreign` once another account changed it, which never turns back. */
-  label: 'held' | 'foreign';
-  /** The model of the resume phase. */
-  model: Resolved;
-  /** The claimed branch's remote head, or null when a plan restart's worktree holds the branch without one. */
-  head: string | null;
-  /** The branch's one change name, or null in plan. */
-  change: string | null;
-  /** The change folder of the apply instruction, or null in plan. */
-  folder: string | null;
-  /** The claim transitions the proof found on the board, which its guards read as done. */
-  established: Transition[];
-}
-
-/** The proof of a restart: what it may launch with, or why it refuses. */
-export type RestartProof = ({ ok: true } & RestartLaunch) | { ok: false; reason: string };
-
-/** What step 12 and the run's later writes need of the restart. */
-export interface RestartCtx {
-  deps: Deps;
-  runId: string;
-  board: string;
-  facts: ClaimFacts;
-  restart: RestartInput;
-  /** The transitions the proof established; the guard of step 12 reads them as done. */
-  established: Transition[];
-}
-
 /** What step 14 read of the issue to decide on `blocked`; a failed read of one list is null. */
 export interface RestartLabelRead {
   comments: IssueComment[] | null;
   labels: string[] | null;
   events: LabelEvent[] | null;
-}
-
-/** What step 14 decided about `blocked`, and why. */
-export interface RestartLabelWrite {
-  /** The decision was recorded; false stops the run. */
-  ok: boolean;
-  decision: 'removed' | 'kept';
-  reason: string;
-}
-
-/** The owner's answer to a pause: going on, the stop choice, or none at all. */
-export type PauseAnswer = 'go-on' | 'stop' | 'withdrawn';
-
-/** What the question route needs of the run: its claim, the board and the ask number its steps are named by. */
-export interface QuestionCtx {
-  deps: Deps;
-  runId: string;
-  board: string;
-  facts: ClaimFacts;
-  phase: Phase;
-  /** The number of the ask this route makes: its steps, the ask and the notice's reason share it. */
-  ask: number;
-}
-
-/** What the handshake left behind: why the label's ownership was lost, when it was, and the label state it recorded. */
-export interface HandshakeResult {
-  lost: string | null;
-  label: QuestionLabelWrite['label'];
 }
 
 /** One check of a smoke run. */
@@ -2107,6 +1761,17 @@ export interface PullFacts {
   defaultBranch: string;
   project: string;
 }
+
+/** What came of a claim: its facts with what the thread's instruction needs, or how and why the run ends. */
+export type ClaimResult =
+  | { ok: true; facts: ClaimFacts; settings: Settings; plan: Resolved }
+  | {
+      ok: false;
+      end: 'stopped' | 'skipped';
+      reason: string;
+      /** The claimed branch that exists on this machine already, which the owner must clear. */
+      leftBranch?: string;
+    };
 
 /** One notice to the board thread about an item. */
 export interface Notice {

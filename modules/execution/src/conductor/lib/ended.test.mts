@@ -24,7 +24,7 @@ import type {
   TickCtx,
 } from './conductor.types.mts';
 import { endedRuns, judgeEnded } from './ended.mts';
-import { sweepRecords } from './reconcile.mts';
+import { sweepRecords } from './sweep.mts';
 import { parseSettings } from './settings.mts';
 import { TASK_WORKFLOW } from './server.mts';
 

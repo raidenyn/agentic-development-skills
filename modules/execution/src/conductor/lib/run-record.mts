@@ -1,16 +1,4 @@
-import type {
-  ClaimSnapshot,
-  Ledger,
-  RecordItem,
-  RunInput,
-  RunRecord,
-  StateWriter,
-  StopCode,
-  Store,
-  Transition,
-} from './conductor.types.mts';
-import { isRestart } from './result.mts';
-import { launchKey } from './run-key.mts';
+import type { RecordItem, RunRecord, StopCode, Store } from './conductor.types.mts';
 
 /** Every stop code a stopped task run can carry, in the spec's order. */
 export const STOP_CODES: readonly StopCode[] = [
@@ -25,9 +13,6 @@ export const STOP_CODES: readonly StopCode[] = [
   'switch-failed',
   'check-failed',
 ];
-
-/** The five claim writes of an ordinary start, in the order they are made. */
-const CLAIM: Transition[] = ['assign', 'status', 'attempt', 'phase', 'branch'];
 
 /** The store key of the run's record. */
 export function recordKey(runId: string): string {
@@ -49,12 +34,6 @@ export async function readRecord(store: Store, runId: string): Promise<RunRecord
   return isRecordValue(value) ? value : null;
 }
 
-/** The record with `patch` merged into it; null when there is no record to patch. */
-export async function patchRecord(store: Store, runId: string, patch: Partial<RunRecord>): Promise<RunRecord | null> {
-  await store.update(recordKey(runId), (prev) => (isRecordValue(prev) ? { ...prev, ...patch } : undefined));
-  return readRecord(store, runId);
-}
-
 /** The store's failure value, or null when the value is a real answer. */
 function failureOf(value: unknown): string | null {
   return isObject(value) && typeof value.failed === 'string' ? value.failed : null;
@@ -74,27 +53,6 @@ async function updateRecordIfPresent(
   if (failure !== null) throw new Error(failure);
 }
 
-/**
- * Changes `told` and/or the refresh state in one atomic update while the record still holds a told cell; the record
- * is left untouched and false answers when `told` is gone, and a store failure answers false.
- */
-export async function swapTold(
-  store: Store,
-  runId: string,
-  patch: { told?: string; refreshing?: 'sending' },
-): Promise<boolean> {
-  let changed = false;
-  const written = await store.update(recordKey(runId), (prev) => {
-    if (!isRecordValue(prev) || prev.told === undefined) return prev === null ? undefined : prev;
-    changed = true;
-    const next = { ...prev, ...patch };
-    if (patch.refreshing === 'sending' && prev.refreshing === 'sent') next.refreshPrior = 'sent';
-    return next;
-  });
-  if (failureOf(written) !== null) return false;
-  return changed;
-}
-
 /** Marks a refresh `sent` when the record holds `sending`, whether or not the told cell is still there. */
 export async function markSent(store: Store, runId: string): Promise<void> {
   await updateRecordIfPresent(store, runId, (prev) => {
@@ -103,37 +61,6 @@ export async function markSent(store: Store, runId: string): Promise<void> {
     delete next.refreshPrior;
     return next;
   });
-}
-
-/** Removes `sending` after a failed send, restoring an earlier `sent` mark when one was queued. */
-export async function clearSending(store: Store, runId: string): Promise<void> {
-  await updateRecordIfPresent(store, runId, (prev) => {
-    if (prev.refreshing !== 'sending') return prev;
-    const next = { ...prev };
-    delete next.refreshPrior;
-    if (prev.refreshPrior === 'sent') next.refreshing = 'sent';
-    else delete next.refreshing;
-    return next;
-  });
-}
-
-/**
- * Removes the told cell and answers the refresh state in one atomic update; the state is read even when no told cell
- * remains. A missing record answers null and a store failure throws.
- */
-export async function takeTold(store: Store, runId: string): Promise<'sending' | 'sent' | null> {
-  let refreshing: 'sending' | 'sent' | null = null;
-  const written = await store.update(recordKey(runId), (prev) => {
-    if (!isRecordValue(prev)) return prev === null ? undefined : prev;
-    refreshing = prev.refreshing === 'sending' || prev.refreshing === 'sent' ? prev.refreshing : null;
-    if (prev.told === undefined) return prev;
-    const next = { ...prev };
-    delete next.told;
-    return next;
-  });
-  const failure = failureOf(written);
-  if (failure !== null) throw new Error(failure);
-  return refreshing;
 }
 
 /** Whether a value names a run: the identity a cleanup needs to mark the record and to post a takeover. */
@@ -182,39 +109,6 @@ export async function patchRecordRequired(store: Store, runId: string, patch: Pa
   if (failure !== null) throw new Error(failure);
 }
 
-/** Applies `update` atomically to the run record; throws when the record is missing or the store fails. */
-export async function updateRecordRequired(
-  store: Store,
-  runId: string,
-  update: (prev: Record<string, unknown>) => Record<string, unknown>,
-): Promise<void> {
-  const written = await store.update(recordKey(runId), (prev) => {
-    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
-    return update(prev);
-  });
-  const failure = failureOf(written);
-  if (failure !== null) throw new Error(failure);
-}
-
-/**
- * Clears the stored wait mark when `matches` accepts its wait name and mark: puts its `before` back or leaves none.
- * Another mark is left alone. Throws when the record is missing or the store fails.
- */
-export async function unmarkWaitRequired(
-  store: Store,
-  runId: string,
-  matches: (wait: string, mark: Record<string, unknown>) => boolean,
-): Promise<void> {
-  await updateRecordRequired(store, runId, (prev) => {
-    const prior = prev.waiting;
-    if (!isObject(prior) || typeof prior.wait !== 'string' || !matches(prior.wait, prior)) return prev;
-    const next: Record<string, unknown> = { ...prev };
-    if (isObject(prior.before)) next.waiting = prior.before;
-    else delete next.waiting;
-    return next;
-  });
-}
-
 /**
  * Writes the run's end into its record: nothing to write when the run has no record (one cancelled before its
  * first step), and a store that does not take the read or the write reports why, so the caller keeps the ledger
@@ -230,73 +124,6 @@ export async function writeEnd(store: Store, runId: string, outcome: string): Pr
   );
   const writeFailure = failureOf(written);
   if (writeFailure !== null) throw new Error(writeFailure);
-}
-
-/** The record a run creates in its first step: the payload's identity and an empty claim. */
-export function newRecord(input: RunInput): RunRecord {
-  const record: RunRecord = {
-    board: input.board,
-    repo: input.repo,
-    issue: input.issue,
-    attempt: input.attempt,
-    launchKey: launchKey(input.repo, input.issue, input.attempt),
-    acquired: [],
-    isRestart: isRestart(input),
-    claim: 'none',
-  };
-  if (isRestart(input)) record.restart = input.restart;
-  else record.ready = input.ready;
-  return record;
-}
-
-/** The claim field each transition writes: Run phase's three transitions all write the same field. */
-const FIELD_OF: Record<Transition, keyof ClaimSnapshot> = {
-  assign: 'assignees',
-  status: 'status',
-  attempt: 'attempt',
-  phase: 'runPhase',
-  branch: 'branches',
-  'run-thread': 'runThread',
-  'phase-implement': 'runPhase',
-  'phase-care': 'runPhase',
-};
-
-/** The five claim fields of a claim, in the order its writes make them. */
-const CLAIM_FIELDS: (keyof ClaimSnapshot)[] = ['assignees', 'status', 'attempt', 'runPhase', 'branches'];
-
-/** The claim fields the ledger holds: a claim intent's or a restart's established transition's. */
-function heldFields(ledger: Ledger): Set<string> {
-  return new Set(
-    [...ledger.intents, ...ledger.established].filter((t): t is Transition => t !== 'facts').map((t) => FIELD_OF[t]),
-  );
-}
-
-/** The claim fields a ledger change acquired: the ledger's claim intents, a restart's established ones included. */
-function acquiredOf(ledger: Ledger): Transition[] {
-  const held = heldFields(ledger);
-  return CLAIM.filter((t) => held.has(FIELD_OF[t]));
-}
-
-/** `none` before the first claim field's transition, `partial` until the last, `complete` after it. */
-export function claimState(ledger: Ledger): RunRecord['claim'] {
-  const held = heldFields(ledger);
-  const count = CLAIM_FIELDS.filter((field) => held.has(field)).length;
-  if (count === 0) return 'none';
-  return count === CLAIM_FIELDS.length ? 'complete' : 'partial';
-}
-
-/** The record fields a ledger change implies: the facts, the acquired claim fields and the claim state. */
-export function recordOf(ledger: Ledger): Partial<RunRecord> {
-  const record: Partial<RunRecord> = { claim: claimState(ledger), acquired: acquiredOf(ledger) };
-  if (ledger.facts !== null) record.facts = ledger.facts;
-  return record;
-}
-
-/** The writer that keeps the record in the step of the ledger change it follows. */
-export function stateWriter(store: Store, runId: string, extra?: Partial<RunRecord>): StateWriter {
-  return async (ledger) => {
-    await patchRecord(store, runId, { ...recordOf(ledger), ...extra });
-  };
 }
 
 /**
