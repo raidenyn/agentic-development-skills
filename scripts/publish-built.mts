@@ -30,10 +30,14 @@ const EMAIL = '41898282+github-actions[bot]@users.noreply.github.com';
 /** A command that failed; its message holds the command, the reason and the runner's stderr. */
 class StepError extends Error {}
 
-/** The version of the one stable release tag among the tags at HEAD, or null when there is none. */
+/** The version of the one stable release tag among the tags at HEAD, or null when there is none; two or more throw. */
 export function releaseVersion(tagsAtHead: readonly string[]): string | null {
   const versions = tagsAtHead.map((tag) => RELEASE_RE.exec(tag)?.[1]).filter((v) => v !== undefined);
-  return versions.length === 1 ? versions[0] : null;
+  if (versions.length > 1) {
+    const tags = versions.map((v) => `v${v}`).join(', ');
+    throw new StepError(`HEAD has more than one release tag: ${tags}\nSee README → Releasing → Recovery`);
+  }
+  return versions[0] ?? null;
 }
 
 /** What to do with the built tree, given the tree the remote built tag holds (null: no tag). */

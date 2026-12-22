@@ -25,6 +25,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -241,11 +242,17 @@ function requireUnchanged(ctx: Ctx, list: Change[]): void {
   }
 }
 
+/** Removes the folders above target that its deletion left empty, up to the repository root. */
+function removeEmptyParents(root: string, target: string): void {
+  for (let dir = dirname(target); dir !== root && readdirSync(dir).length === 0; dir = dirname(dir)) rmdirSync(dir);
+}
+
 /** Copies or deletes one path of the stage's result in the working tree. */
 function copyOne(ctx: Ctx, change: Change): void {
   const target = join(ctx.root, change.path);
   if (change.deleted) {
     rmSync(target, { force: true });
+    removeEmptyParents(ctx.root, target);
     return;
   }
   mkdirSync(dirname(target), { recursive: true });

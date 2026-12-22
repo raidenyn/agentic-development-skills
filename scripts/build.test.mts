@@ -242,6 +242,24 @@ test('outputSources skips a tool it cannot resolve when tolerant', async () => {
   });
 });
 
+test('outputSources, when tolerant, keeps the first of two sources and the tool file over a skill file', async () => {
+  const twice = {
+    'modules/commits/src/commits/lib/config.mts': 'export const own = 1;\n',
+    [`${SKILL_SRC}/assets/commits/cli.mjs`]: 'export {};\n',
+  };
+  await assert.rejects(sourcesIn(twice), BuildError);
+  const map = await sourcesIn(twice, COPY, { tolerant: true });
+  assert.equal(map.get(`${SKILL}/assets/commits/cli.mjs`), 'modules/commits/src/commits/cli.mts');
+  assert.equal(map.get(`${SKILL}/SKILL.md`), `${SKILL_SRC}/SKILL.md`);
+});
+
+test('outputSources, when tolerant, skips a skill file inside a tool folder', async () => {
+  const inside = { [`${SKILL_SRC}/assets/commits/cli.mjs`]: 'export {};\n' };
+  await assert.rejects(sourcesIn(inside), /sits where the build writes a tool/);
+  const map = await sourcesIn(inside, COPY, { tolerant: true });
+  assert.equal(map.get(`${SKILL}/assets/commits/cli.mjs`), 'modules/commits/src/commits/cli.mts');
+});
+
 test('main rejects --check', (t) => {
   const errors: string[] = [];
   t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args.join(' ')));
