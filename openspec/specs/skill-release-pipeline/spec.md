@@ -106,7 +106,7 @@ A built tag is made once and never moved. When `dist-v<version>` already exists 
 
 #### Scenario: A release
 - **WHEN** a run releases `0.3.0`
-- **THEN** the remote has `dist-v0.3.0`, `git ls-tree -r dist-v0.3.0` lists `skills/agent-harness-verify-gate/assets/verify-gate/cli.mjs` and `skills/feature-rfc/SKILL.md`, and it lists no path outside `skills/`
+- **THEN** the remote has `dist-v0.3.0`, `git ls-tree -r dist-v0.3.0` lists `skills/harness-setup/assets/verify-gate/cli.mjs` and `skills/feature-rfc/SKILL.md`, and it lists no path outside `skills/`
 
 #### Scenario: A run that failed before the built tag
 - **WHEN** an earlier run pushed `v0.3.0` and failed before `dist-v0.3.0`, and a new run starts on the same commit

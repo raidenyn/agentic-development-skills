@@ -7,7 +7,7 @@ Guide an agent from one place: wire a machine's hosts and the harness to one rec
 ## Requirements
 
 ### Requirement: The telemetry skill is published under one name
-The repository SHALL hold a skill `agent-harness-telemetry` in `modules/telemetry/skills/agent-harness-telemetry/`, whose folder name, frontmatter `name` and marketplace plugin `name` are identical, listed once in `.claude-plugin/marketplace.json` and once in the README Skills table. Its `description` SHALL start with "Use when" and name these triggers: setting up or checking harness telemetry in a repository or on a machine, the settings file, a missing `harness.versions` or `harness.verify_run` record, reporting verify phases, and what a harness metric means.
+The repository SHALL hold a skill `agent-harness-telemetry` in `modules/telemetry/skills/agent-harness-telemetry/`, whose folder name, frontmatter `name` and marketplace plugin `name` are identical, listed once in `.claude-plugin/marketplace.json` and once in the README Skills table. Its `description` SHALL start with "Use when" and name these triggers: wiring a machine for harness telemetry or checking it, the settings file, a missing `harness.versions` or `harness.verify_run` record, reporting verify phases, and what a harness metric means.
 
 #### Scenario: Validation passes
 - **WHEN** `node scripts/skills.mts validate` and `claude plugin validate .` run
@@ -29,11 +29,11 @@ The skill SHALL tell how a machine sends host and harness records to one receive
 - **THEN** the skill answers that OpenCode hooks see the background server's environment, so a variable set for the caller does not reach them
 
 ### Requirement: The skill gives the onboarding order of a repository
-The skill SHALL give the steps to onboard a repository in this order, naming the skills that do each: install the hook runtime (`agent-harness-hook-runtime`), optionally the verify gate (`agent-harness-verify-gate`), check the settings file, optionally list `hook-runtime.buildFiles`, optionally report verify phases, and confirm that sessions arrive with versions with `agent-stats check` and `agent-stats report --section versions`. It SHALL NOT repeat the install steps those skills hold.
+The `harness-setup` skill's `references/telemetry.md` SHALL give the steps to onboard a repository to telemetry in this order, naming the setup reference that does each install: install the hook runtime (`references/hook-runtime.md`), optionally the verify gate (`references/verify-gate.md`), check the settings file, optionally list `hook-runtime.buildFiles`, optionally report verify phases, and confirm that sessions arrive with versions with `agent-stats check` and `agent-stats report --section versions`. It SHALL NOT repeat the install steps those references hold. `agent-harness-telemetry` SHALL hold no onboarding steps, and its `SKILL.md` SHALL name neither `agent-harness-hook-runtime` nor `agent-harness-verify-gate`.
 
 #### Scenario: Following the steps
 - **WHEN** an agent follows the onboarding steps in a repository without the harness
-- **THEN** it runs each named skill's Onboard in the stated order and ends with the two `agent-stats` commands that show the repository's sessions with versions
+- **THEN** it runs each named reference's Onboard in the stated order and ends with the two `agent-stats` commands that show the repository's sessions with versions
 
 ### Requirement: The skill names the events as the contract has them
 The skill's event reference SHALL list both events, `harness.versions` and `harness.verify_run`, and for each every attribute with its type, its presence and its fixed values (or `free` where the contract has no fixed set), the values that are never sent, and every phase name of the Verify phase report, exactly as `contracts/harness-events/contract.json` has them. It SHALL state every case in which no record is sent: each `notSent` rule of `contract.json` (among them no usable endpoint, a subagent or post-compaction session start, the send budget used up, a skipped, contended or untimed run, an aborted run, a report deadline already passed), and a run started by hand. It SHALL state that `contract.json` is authoritative.
@@ -69,7 +69,7 @@ The skill SHALL define each of the seven metrics of the RFC (any existing statis
 - **THEN** each of the seven metrics names `agent-stats report --section versions` or `--section verify`, and the share of sessions with versions names `agent-stats check`
 
 ### Requirement: The tool skills point to the telemetry skill
-The Telemetry sections of `agent-harness-hook-runtime` and `agent-harness-verify-gate` SHALL each hold one line that names `agent-harness-telemetry` for host wiring, onboarding and metric definitions.
+The Telemetry sections of `agent-harness-hook-runtime` and `agent-harness-verify-gate` SHALL each hold one line that names `agent-harness-telemetry` for host wiring and metric definitions.
 
 #### Scenario: Finding the guidance from a tool skill
 - **WHEN** an agent reads the Telemetry section of either tool skill

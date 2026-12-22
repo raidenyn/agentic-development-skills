@@ -75,7 +75,7 @@ It SHALL import `.mts` source and start from `modules/<module>/src/` the CLI com
 
 #### Scenario: An install test
 - **WHEN** an integration test installs, updates or checks the verify gate in a fixture repository
-- **THEN** it runs that command from `dist/skills/agent-harness-verify-gate/assets/verify-gate/`
+- **THEN** it runs that command from `dist/skills/harness-setup/assets/verify-gate/`
 
 #### Scenario: A real handler in a unit test
 - **WHEN** a unit test dispatches `session.start`, an event that takes no file-tree snapshot, to the verify gate handler
@@ -135,7 +135,7 @@ No test file or test helper SHALL be emitted into `dist/skills/*/assets/` or ins
 
 #### Scenario: A colocated test
 - **WHEN** `modules/verify-gate/src/verify-gate/lib/run.test.mts` exists and the build runs
-- **THEN** no `run.test.mjs` exists under `dist/skills/agent-harness-verify-gate/assets/`
+- **THEN** no `run.test.mjs` exists under `dist/skills/harness-setup/assets/`
 
 #### Scenario: The installed copy
 - **WHEN** the files under `dist/skills/*/assets/` and `.agents/harness/` are listed
