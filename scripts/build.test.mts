@@ -67,9 +67,36 @@ test('readTools maps a tool to its module paths', async () => {
       copy: COPY,
       sourceDir: 'modules/commits/src/commits',
       assetsDir: 'dist/skills/agent-harness-commits/assets/commits',
+      plugin: false,
     },
   ]);
 });
+
+const toolJson = (rest: object) => ({
+  'modules/commits/src/commits/tool.json': JSON.stringify({ name: 'commits', version: '1.0.0', ...rest }),
+});
+const oneTool = [...base, commits({ commits: { skill: 'agent-harness-commits', copy: [] } })];
+
+test('a plug-in tool is marked, a tool without the key is not', async () => {
+  const marked = await inTree(oneTool, toolJson({ plugin: 1 }), readTools);
+  assert.equal(marked[0]?.plugin, true);
+  const plain = await inTree(oneTool, toolJson({ handler: false }), readTools);
+  assert.equal(plain[0]?.plugin, false);
+});
+
+for (const [name, rest] of Object.entries({
+  zero: { plugin: 0 },
+  fraction: { plugin: 1.5 },
+  text: { plugin: '1' },
+  boolean: { plugin: true },
+  'with a handler': { plugin: 1, handler: true },
+})) {
+  test(`a bad plugin key fails the build naming the tool: ${name}`, async () => {
+    await inTree(oneTool, toolJson(rest), (root) => throwsBuild(() => readTools(root), 'tool commits'));
+    const skipped = await inTree(oneTool, toolJson(rest), (root) => readTools(root, true));
+    assert.deepEqual(skipped, []);
+  });
+}
 
 test('reachable follows uses transitively', async () => {
   const reached = await inTree([...base, commits({})], {}, (root) => reachable(loadModules(root), 'commits'));

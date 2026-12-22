@@ -33,6 +33,8 @@ export interface ToolPlan {
   copy: string[];
   sourceDir: string;
   assetsDir: string;
+  /** The tool's `tool.json` marks it as a plug-in of the rule engine. */
+  plugin: boolean;
 }
 export interface BuildOptions {
   biomeBin?: string;
@@ -279,6 +281,24 @@ function shipsFrom(root: string, set: ModuleSet, module: string, skill: string):
   return owners.some((owner) => existsSync(join(root, MODULES, owner, 'skills', skill, 'SKILL.md')));
 }
 
+// A tool.json that is missing is a tool without the key.
+function readPlugin(root: string, sourceDir: string, tool: string): boolean {
+  const path = join(root, sourceDir, 'tool.json');
+  if (!existsSync(path)) return false;
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (err) {
+    throw new BuildError(`tool ${tool}: tool.json: ${errText(err)}`);
+  }
+  if (!isObject(json) || !('plugin' in json)) return false;
+  if (!Number.isInteger(json.plugin) || (json.plugin as number) < 1) {
+    throw new BuildError(`tool ${tool}: tool.json "plugin" must be a positive integer`);
+  }
+  if (json.handler === true) throw new BuildError(`tool ${tool}: a tool cannot have both "plugin" and "handler"`);
+  return true;
+}
+
 function toolPlan(root: string, set: ModuleSet, module: string, tool: string, tolerant: boolean): ToolPlan {
   const entry = set.modules.get(module)!.tools[tool]!;
   const sourceDir = `${MODULES}/${module}/src/${tool}`;
@@ -289,7 +309,9 @@ function toolPlan(root: string, set: ModuleSet, module: string, tool: string, to
     );
   }
   const copy = checkCopy(root, set, module, tool, entry.copy, tolerant);
-  return { module, tool, skill: entry.skill, copy, sourceDir, assetsDir: `${DIST}/${entry.skill}/assets/${tool}` };
+  const plugin = readPlugin(root, sourceDir, tool);
+  const assetsDir = `${DIST}/${entry.skill}/assets/${tool}`;
+  return { module, tool, skill: entry.skill, copy, sourceDir, assetsDir, plugin };
 }
 
 /**
