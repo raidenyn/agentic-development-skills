@@ -212,13 +212,14 @@ export function anyAgent(answer: (name: string) => AgentOutcome<unknown>): Recor
   });
 }
 
-/** One generator of any kind, driven as a run of the world: its value, the op names and the ops it yielded. */
+/** One generator of any kind, driven as a run of the world, with `journal` when it replays: its value and its ops. */
 export async function driveScript<T>(
   world: BoardWorld,
   gen: Generator<Op, T, unknown>,
   script: Script = { agent: {} },
+  journal: Map<string, unknown> = new Map(),
 ): Promise<{ value: T; names: string[]; ops: Op[]; journal: Map<string, unknown> }> {
-  const driven = await driveOps(gen, script, new Map(), ioOf(world));
+  const driven = await driveOps(gen, script, journal, ioOf(world));
   return { value: driven.end as unknown as T, names: driven.names, ops: driven.ops, journal: driven.journal };
 }
 

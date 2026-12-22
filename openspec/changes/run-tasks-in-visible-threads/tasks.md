@@ -31,7 +31,7 @@
 
 - [x] 5.1 Rewrite `task-run`: `SKILL.md` under 85 lines, its references without step results, signals or issue questions; delete `references/workflow-run.md`. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 5693f829)
 - [x] 5.2 Rewrite the parts of `project-conductor` that name task runs, questions on the issue, `blocked`, answer, cancel and resume; `references/board-thread.md` names only the four commands. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 7dc47a7c)
-- [ ] 5.3 Update `openspec/decision-policy.md` and its template in `superspec-setup` alike, the "In a conductor run" sections of the planning skills, the marketplace descriptions and the README rows.
+- [x] 5.3 Update `openspec/decision-policy.md` and its template in `superspec-setup` alike, the "In a conductor run" sections of the planning skills, the marketplace descriptions and the README rows. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at fef66a8a)
 
 ## 6. Proof
 

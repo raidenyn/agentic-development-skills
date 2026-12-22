@@ -80,30 +80,30 @@ test('a care turn makes the auto-merge check before the stop guard', async () =>
   assert.doesNotMatch(turn, /never disarmed|auto-merge stays as it is/);
 });
 
-const beforeEnd = async () =>
-  between(await readFile(CARE, 'utf8'), '## Before the implement phase ends', '## A care turn');
+const beforeHandOff = async () =>
+  between(await readFile(CARE, 'utf8'), '## Before the first hand-off', '## A care turn');
 
-test('the apply hand-off makes the auto-merge check before the stop guard', async () => {
-  const apply = between(await readFile(SKILL, 'utf8'), '**Apply.**', '**Care.**');
-  assert.match(apply, /\(references\/care-github\.md#before-the-implement-phase-ends\)/);
-  const rule = await beforeEnd();
+test('the first hand-off makes the auto-merge check before the stop guard', async () => {
+  assert.match(await readFile(SKILL, 'utf8'), /\(references\/care-github\.md#before-the-first-hand-off\)/);
+  const rule = await beforeHandOff();
   assertOrder(rule, CHECK, 'Head review stopped');
-  assertOrder(rule, 'items 1 to 4', 'return `done`');
-  assert.match(rule, /merged the pull request at once/);
-  assert.match(rule, /nothing is left to fix/);
+  assertOrder(rule, CHECK, 'items 1 to 4');
+  assertOrder(rule, 'items 1 to 4', 'record `pr-armed`');
 });
 
 test('the hand-off waits for auto-merge and for nothing that can be fixed', async () => {
-  const rule = await beforeEnd();
-  assertOrder(rule, CHECK, 'items 1 to 4');
-  assert.match(rule, /merged the pull request at once/);
-  assert.match(rule, /nothing is left to fix/);
-  assert.match(rule, /return `waiting` for `checks`/);
+  const rule = await beforeHandOff();
+  assert.match(rule, /arming merged it at once/);
+  assert.match(rule, /nothing is left to fix and a required check is unfinished[^\n]*record `waiting`/);
 });
 
-test('an archived change’s draft pull request follows the draft recovery, never the care route', async () => {
-  const apply = between(await readFile(SKILL, 'utf8'), '**Apply.**', '**Care.**');
-  assert.match(apply, /A draft follows finalize's draft recovery, never the care route below/);
+test('No reviewer requested: the thread leaves the request to the tick', async () => {
+  assert.match(await readFile(CARE, 'utf8'), /Request no reviewer: the conductor's tick does it once/);
+});
+
+test('Merged: the watch ends and nothing more is written', async () => {
+  const text = between(await readFile(CARE, 'utf8'), '### Merged or closed', '## Before the first hand-off');
+  assert.match(text, /write nothing more on GitHub, end the watch/);
 });
 
 test('a care turn’s stop guard comes before every other care write, and a cleared stop resumes first', async () => {
