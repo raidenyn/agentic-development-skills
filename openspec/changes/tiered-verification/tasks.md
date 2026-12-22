@@ -12,6 +12,6 @@
 
 ## 3. Adoption
 
-- [ ] 3.1 Document and test wrapper, related-test onboarding, budgets and PR protection; verify built tool and compatibility.
+- [x] 3.1 Document and test wrapper, related-test onboarding, budgets and PR protection; verify built tool and compatibility. (evidence: tier-pr-proof, cli-verify, both skill doc tests; 1287 integration tests, unit suite, typecheck, lint, module, contract, skill and plugin validation at c2ab957e)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
