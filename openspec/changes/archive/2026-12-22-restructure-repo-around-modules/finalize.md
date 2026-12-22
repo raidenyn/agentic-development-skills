@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `refactor/split-onboarding-skills`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/205`
+- **Archive**: `openspec/changes/archive/2026-12-22-restructure-repo-around-modules/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/t3-b5f4a840-cd1926f791d9b9c1`
