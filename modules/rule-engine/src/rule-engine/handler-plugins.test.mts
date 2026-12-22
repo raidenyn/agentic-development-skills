@@ -1,6 +1,7 @@
 // The engine with fake plug-ins (design D4): the calls each event makes, a plug-in's proof, the stops,
 // the session slots and which locks a delivery takes.
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { fakeRepo } from '../../../../tests/support/temp.mts';
 import { HANG_GUARD_MS } from '../../../../tests/support/process.mts';
@@ -235,4 +236,25 @@ test('a denial and a failed command carry the report of a plug-in that cannot be
   s.ctx.stateDir = `${s.dir}/.state/other`;
   const failed = await s.run({ ...shell('git status', 'tool.after'), ok: false });
   assert.match(failed?.context ?? '', /gone-plugin/);
+});
+
+// The denial stands on its own: the report must never take it away.
+test('a ledger that cannot be read loses no denial when a plug-in is broken', async () => {
+  const issues = [{ path: 'gone-plugin', message: 'gone' }];
+  const rules = [rule({ protects: ['dist'] })];
+  const denying: RulePlugin = { guard: { before: async () => ({ deny: 'guard says no' }) } };
+  const s = await setup({ plugins: [], issues }, rules);
+  await mkdir(`${s.ctx.stateDir}/ledger.json`, { recursive: true });
+  const edit = { type: 'tool.before', tool: { name: 'Edit', kind: 'edit', input: {}, callId: 'c2' } };
+  assert.match((await s.run({ ...edit, files: ['dist/a.js'] })).deny, /dist\/a\.js/);
+  const guarded = await setup({ ...set(denying), issues }, rules);
+  await mkdir(`${guarded.ctx.stateDir}/ledger.json`, { recursive: true });
+  assert.equal((await guarded.run(shell('git push'))).deny, 'guard says no');
+});
+
+test('the denial of an edit of a protected path reads no ledger for the report', async () => {
+  const issues = [{ path: 'gone-plugin', message: 'gone' }];
+  const s = await setup({ plugins: [], issues }, [rule({ protects: ['dist'] })]);
+  const edit = { type: 'tool.before', tool: { name: 'Edit', kind: 'edit', input: {}, callId: 'c2' } };
+  assert.doesNotMatch((await s.run({ ...edit, files: ['dist/a.js'] })).deny, /gone-plugin/);
 });

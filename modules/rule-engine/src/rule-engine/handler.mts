@@ -524,9 +524,11 @@ function report(
 
 // A plug-in that cannot be loaded opens its gates, and a session that was open when it broke gets no
 // session start: the report also comes with a prompt, a call's result or a denial, once per context.
+// It is extra to the answer it comes with, so a ledger that fails only drops the report.
 function pluginReport(env: Env, stateDir: string, ctx: Ctx): Promise<HandlerResult | null> {
   const issues = setIssues(env.plugins);
-  return issues.length === 0 ? Promise.resolve(null) : tell(env, stateDir, ctx, () => issues);
+  if (issues.length === 0) return Promise.resolve(null);
+  return tell(env, stateDir, ctx, () => issues).catch(() => null);
 }
 
 // A guard notice merged into a result: context texts joined with one blank line, and a block or a deny
@@ -549,7 +551,7 @@ function protectedEdit(env: Env, event: EventPayload, ctx: Ctx, options: RuleOpt
 }
 
 // `tool.before`: a denial carries the report of a plug-in that cannot be loaded; an allowed call takes
-// no context, so there the report waits for its result.
+// no context, so there the report waits for its result. A denied edit reads and writes no ledger.
 async function toolBefore(
   env: Env,
   stateDir: string,
@@ -558,7 +560,7 @@ async function toolBefore(
   options: RuleOptions,
 ): Promise<HandlerResult | null> {
   const result = await decideBefore(env, stateDir, event, ctx, options);
-  if (result === null || !('deny' in result)) return result;
+  if (result === null || !('deny' in result) || event.tool?.kind === 'edit') return result;
   return withNotice(result, await pluginReport(env, stateDir, ctx));
 }
 

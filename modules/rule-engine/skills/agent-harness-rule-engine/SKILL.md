@@ -288,8 +288,9 @@ Aliases, functions and scripts stay unseen too.
 
 A plug-in is an installed tool whose `tool.json` has a `plugin` key. It ships rules, and can offer stop
 predicates, proofs and guards of tool calls; the engine loads those of the tools the lock lists, each only
-when its files equal the lock. A plug-in that cannot be loaded is left out, is reported at
-`session.start` and fails `check`; the others act. Every stop predicate is switched on with `stops`, and
+when its files equal the lock. A plug-in that cannot be loaded is left out and fails `check`; the others
+act. It is reported at `session.start` and also, once per agent context, with the next prompt, command
+result or denial, so a session that was open when it broke is told. Every stop predicate is switched on with `stops`, and
 a plug-in's skill describes what its predicates, proofs and guards do.
 
 - **Who blocks.** Only the main agent context, and only when `background` is 0: a subagent's turn end and

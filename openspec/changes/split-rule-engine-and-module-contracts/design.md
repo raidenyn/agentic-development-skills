@@ -86,7 +86,7 @@ A wrong or missing plug-in opens the gates of the rules it ships and drops its g
 `hooked-rules` copy does today. A repository rule stays: one that lists the plug-in's stop keeps the rest, and
 one that requires its proof denies the command (D6). The engine reports
 the plug-in at session start and, for a session that was open when it broke, with the next prompt, call result or
-denial, once per context; that report and the CI `check` are what catches it. The guide's list of open paths says so.
+denial (not the denial of an edit of a protected path, which reads no ledger), once per context; that report and the CI `check` are what catches it. The guide's list of open paths says so.
 
 ### D3. The plug-in contract, version 1
 
