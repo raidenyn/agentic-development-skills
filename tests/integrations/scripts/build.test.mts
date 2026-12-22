@@ -439,3 +439,14 @@ test('the next build removes output of a deleted source and a deleted skill', ()
   assert.ok(existsSync(join(root, 'dist/skills/s1/assets/t1/c.mjs')));
   assert.ok(!existsSync(join(root, 'dist/skills/s2')));
 });
+
+test('the build runs when it is started through a symlinked folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'build-link-'));
+  roots.push(root);
+  const link = join(root, 'repo');
+  symlinkSync(join(import.meta.dirname, '..', '..', '..'), link);
+  // An unknown argument is refused before anything is written, so the real dist/ stays untouched.
+  const run = spawnSync(process.execPath, [join(link, 'scripts', 'build.mts'), '--nope'], { encoding: 'utf8' });
+  assert.match(run.stderr, /unknown argument --nope/);
+  assert.notEqual(run.status, 0);
+});
