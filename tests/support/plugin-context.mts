@@ -1,12 +1,8 @@
 // A plug-in context with its session slot in memory, so a plug-in's unit tests need no private code of
 // the engine. Updates are queued; with `lost`, `fn` runs with `owned` false and then rejects when it
 // returned a state and resolves null when it did not, as the engine's slot does under a lost lock.
-import type {
-  PluginContext,
-  SessionPart,
-  SessionSlot,
-} from '../../modules/hooked-rules/src/hooked-rules/lib/plugin.types.mts';
-import type { Clock } from '../../modules/hooked-rules/src/hooked-rules/lib/clock.types.mts';
+import type { PluginContext, SessionPart, SessionSlot } from '../../modules/rule-engine/api/lib/plugin.types.mts';
+import type { Clock } from '../../modules/rule-engine/api/lib/clock.types.mts';
 
 export const SESSION_LOST = 'the session lock could not be won in time';
 

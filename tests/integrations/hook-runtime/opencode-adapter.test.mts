@@ -10,7 +10,7 @@ import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { stretchChildTimeouts } from '../../support/test-clock.mts';
-import hookedRules from '../../../modules/hooked-rules/src/hooked-rules/handler.mts';
+import ruleEngine from '../../../modules/rule-engine/src/rule-engine/handler.mts';
 import { installTool } from '../../../modules/hook-runtime/api/lib/install.mts';
 import { sessionStateDir } from '../../../modules/hook-runtime/api/lib/state.mts';
 import {
@@ -3600,7 +3600,7 @@ test('push gate on OpenCode: a failing verify-pass proof denies execute.before',
   const r = await repo();
   await r.write('.agents/hooked-rules/push.md', PUSH_RULE_FILE);
   const handler = {
-    ...hookedRules,
+    ...ruleEngine,
     proofs: { 'verify-pass': () => 'verify-pass: the content changed since the last pass' },
   };
   const p = await plugin({ dir: r.dir, handlers: [handler] });

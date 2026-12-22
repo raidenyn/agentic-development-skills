@@ -2,7 +2,7 @@
   "name": "execution",
   "description": "Runs board tasks unattended: the project conductor, its tool and the task-run protocol around OpenSpec.",
   "layer": "workflow",
-  "uses": ["superspec-guards", "hooked-rules", "hook-runtime"],
+  "uses": ["superspec-guards", "rule-engine", "hook-runtime"],
   "external": ["superspec"],
   "offers": {
     "api": [],

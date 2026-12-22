@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { parseRule } from '../../modules/hooked-rules/src/hooked-rules/lib/rules.mts';
-import { STOP_PREDICATES } from '../../modules/hooked-rules/src/hooked-rules/lib/stops-config.mts';
+import { parseRule } from '../../modules/rule-engine/src/rule-engine/lib/rules.mts';
+import { STOP_PREDICATES } from '../../modules/rule-engine/src/rule-engine/lib/stops-config.mts';
 
 const REPO = join(import.meta.dirname, '..', '..');
 const MODULES = join(REPO, 'modules');

@@ -31,8 +31,8 @@ export const ASSETS = {
   get verifyGate(): string {
     return built('verify-gate', 'verify-gate');
   },
-  get hookedRules(): string {
-    return built('hooked-rules', 'hooked-rules');
+  get ruleEngine(): string {
+    return built('rule-engine', 'rule-engine');
   },
   get instructionFiles(): string {
     return built('instruction-files', 'instruction-files');

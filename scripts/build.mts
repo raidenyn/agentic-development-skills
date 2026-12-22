@@ -468,14 +468,14 @@ function skillFolders(root: string, tolerant: boolean): Map<string, string> {
   return folders;
 }
 
-// Why a rule file cannot ship, or null. `module` must reach hooked-rules through uses.
+// Why a rule file cannot ship, or null. `module` must reach rule-engine through uses.
 function ruleProblem(set: ModuleSet, module: string, name: string, kind: 'file' | 'link' | 'other'): string | null {
   if (kind !== 'file') return 'is not a regular file; rules ship regular files only';
   if (!name.endsWith('.md') || !RULE_NAME.test(name.slice(0, -3))) {
     return 'is not a rule name: use lowercase a-z, 0-9 and single hyphens, with the .md extension';
   }
-  if (!reachable(set, module).has('hooked-rules'))
-    return `is in ${module}, which does not reach hooked-rules through uses`;
+  if (!reachable(set, module).has('rule-engine'))
+    return `is in ${module}, which does not reach rule-engine through uses`;
   return null;
 }
 
@@ -486,7 +486,7 @@ const entryKind = (abs: string): 'file' | 'link' | 'other' => {
 
 /**
  * Hook-delivered rules: modules/<module>/rules/<name>.md, mapped into the rules folder `rulesDir` of the
- * hooked-rules tool plan to its source. A rule the build cannot ship throws BuildError naming the file, and so
+ * rule-engine tool plan to its source. A rule the build cannot ship throws BuildError naming the file, and so
  * does a rule file when no tool ships rules; `tolerant` skips it (and a repeated name) instead. Dotfiles are not exempt.
  */
 export function collectRules(
@@ -516,7 +516,7 @@ function addRule(
   const source = `${MODULES}/${module}/rules/${name}`;
   if (rulesDir === null) {
     if (tolerant) return;
-    throw new BuildError(`no hooked-rules tool to ship ${source}`);
+    throw new BuildError(`no rule-engine tool to ship ${source}`);
   }
   const out = `${rulesDir}/${name}`;
   const problem = ruleProblem(set, module, name, entryKind(join(root, source)));
@@ -544,7 +544,7 @@ export function outputSources(root: string, opts: SourceOptions = {}): Map<strin
   for (const plan of tools) {
     for (const [rel, source] of toolSources(root, plan, tolerant)) put(posix.join(plan.assetsDir, rel), source);
   }
-  const rulesDir = tools.find((plan) => plan.tool === 'hooked-rules')?.assetsDir ?? null;
+  const rulesDir = tools.find((plan) => plan.tool === 'rule-engine')?.assetsDir ?? null;
   for (const [out, source] of collectRules(root, loadModules(root), tolerant, rulesDir && `${rulesDir}/rules`)) {
     put(out, source);
   }

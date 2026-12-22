@@ -5,7 +5,7 @@ The conductor is not a harness tool: it has no `tool.json`, gets no version bump
 Its `rules/` ships the conductor-run and head-review rules that hooked-rules delivers.
 
 <!-- modules:generated -->
-- Uses: `superspec-guards`, `hooked-rules`, `hook-runtime`
+- Uses: `superspec-guards`, `rule-engine`, `hook-runtime`
 - External: `superspec`
 - Offers api: none
 - Offers contracts: none

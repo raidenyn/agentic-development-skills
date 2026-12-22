@@ -1,0 +1,40 @@
+{
+  "name": "rule-engine",
+  "description": "Runs hook-delivered rules and the guards that plug-in tools bring: delivery at a skill or command, command gates, and turn-end stops.",
+  "layer": "checks",
+  "uses": ["hook-runtime"],
+  "external": [],
+  "offers": {
+    "api": [
+      "lib/clock.types.mts",
+      "lib/git-layout.mts",
+      "lib/mask.mts",
+      "lib/mask.types.mts",
+      "lib/plugin.types.mts",
+      "lib/prompt.mts"
+    ],
+    "contracts": [],
+    "extensionPoints": [
+      {
+        "name": "plugins",
+        "description": "A module's tool with `\"plugin\"` in its tool.json ships rules and guards that the engine loads at run time."
+      }
+    ]
+  },
+  "specs": ["hooked-rules-delivery", "rule-plugin-contract"],
+  "tools": {
+    "rule-engine": {
+      "skill": "harness-setup",
+      "copy": [
+        "rule-engine/api/lib/git-layout.mts",
+        "rule-engine/api/lib/mask.mts",
+        "rule-engine/api/lib/prompt.mts",
+        "hook-runtime/api/lib/config.mts",
+        "hook-runtime/api/lib/state.mts",
+        "hook-runtime/api/lib/install.mts",
+        "telemetry/api/lib/telemetry.mts"
+      ]
+    }
+  },
+  "misplaced": []
+}

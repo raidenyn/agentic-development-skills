@@ -22,7 +22,7 @@ const REMINDER = join(
 );
 const POLICY = join(ROOT, 'modules', 'onboarding', 'skills', 'superspec-setup', 'references', 'decision-policy.md');
 const REPO_POLICY = join(ROOT, 'openspec', 'decision-policy.md');
-const INSTALLED = '.agents/harness/hooked-rules/cli.mjs';
+const INSTALLED = '.agents/harness/rule-engine/cli.mjs';
 const CONFIG = '.agents/harness.json';
 const RULE = '.agents/hooked-rules/superspec-reminder.md';
 const STOP = 'superspec-finalize-pending';
@@ -41,17 +41,17 @@ async function repo(files: Record<string, string> = {}) {
 const read = (r: any, rel: string) => readFileSync(join(r.dir, rel), 'utf8');
 const run = (r: any, script: string, ...args: string[]) => runNode(script, args, { cwd: r.dir });
 
-/** Writes the hooked-rules config section, keeping the other tools' sections. */
+/** Writes the rule-engine config section, keeping the other tools' sections. */
 async function setStops(r: any, stops: string[]): Promise<void> {
   const config = JSON.parse(read(r, CONFIG));
-  config['hooked-rules'] = { ...(config['hooked-rules'] ?? {}), stops };
+  config['rule-engine'] = { ...(config['rule-engine'] ?? {}), stops };
   await r.write(CONFIG, `${JSON.stringify(config, null, 2)}\n`);
 }
 
 /** A temp repo with both harness tools installed and the reminder template copied in. */
 async function installedRepo() {
   const r = await repo({ 'AGENTS.md': '' });
-  for (const tool of [ASSETS.hookRuntime, ASSETS.hookedRules]) {
+  for (const tool of [ASSETS.hookRuntime, ASSETS.ruleEngine]) {
     const out = await run(r, join(tool, 'cli.mjs'), 'install', '--repo', r.dir);
     assert.equal(out.code, 0, out.stderr);
   }
@@ -75,7 +75,7 @@ function list(fm: string, key: string): string[] {
   return JSON.parse(line.slice(key.length + 2));
 }
 
-test('reminder template passes hooked-rules check and pointers --check', async () => {
+test('reminder template passes rule-engine check and pointers --check', async () => {
   const r = await installedRepo();
   await setStops(r, [STOP]);
 
@@ -92,11 +92,11 @@ test('stop merge adds no duplicate', async () => {
 
   // Apply the merge twice; the second pass sees the predicate already on.
   for (let pass = 0; pass < 2; pass += 1) {
-    const current = JSON.parse(read(r, CONFIG))['hooked-rules'].stops;
+    const current = JSON.parse(read(r, CONFIG))['rule-engine'].stops;
     await setStops(r, mergeStop(current));
   }
 
-  assert.deepEqual(JSON.parse(read(r, CONFIG))['hooked-rules'].stops, [STOP]);
+  assert.deepEqual(JSON.parse(read(r, CONFIG))['rule-engine'].stops, [STOP]);
   const check = await run(r, join(r.dir, INSTALLED), 'check');
   assert.equal(check.code, 0, check.stderr);
 });
@@ -259,10 +259,10 @@ const shellEvent = (type: 'tool.before' | 'tool.after', command: string) => ({
 test('the reminder fires at a PR command, a push, an instructions call and the finalize stop', async () => {
   const r = await installedRepo();
   await setStops(r, [STOP]);
-  const { loadRules } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/rules.mjs')).href);
-  const { decide, blockText } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/deliver.mjs')).href);
+  const { loadRules } = await import(pathToFileURL(join(ASSETS.ruleEngine, 'lib/rules.mjs')).href);
+  const { decide, blockText } = await import(pathToFileURL(join(ASSETS.ruleEngine, 'lib/deliver.mjs')).href);
   const { changeRoots, finalizePending, STOP_LINE } = await import(
-    pathToFileURL(join(ASSETS.hookedRules, 'lib/stops.mjs')).href
+    pathToFileURL(join(ASSETS.ruleEngine, 'lib/stops.mjs')).href
   );
   const { rules, errors } = loadRules(r.dir, { stops: [STOP] });
   assert.deepEqual(errors, []);

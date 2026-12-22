@@ -7,6 +7,7 @@ This repo publishes Agent Skills, grouped into modules. Each skill lives in `mod
 - `modules/telemetry/` — Records harness events through OpenTelemetry and owns the harness event contract every tool emits against.
 - `modules/hook-runtime/` — Wires agent hooks for Claude Code and OpenCode and offers the install, config and state code every harness tool shares.
 - `modules/verify-gate/` — Runs the repository's verify command on agent edits, ticked tasks and turn end, and blocks the agent while it fails.
+- `modules/rule-engine/` — Runs hook-delivered rules and the guards that plug-in tools bring: delivery at a skill or command, command gates, and turn-end stops.
 - `modules/hooked-rules/` — Delivers repository rules to an agent through hooks at the moment they apply: at a skill, after or before a command, or at turn end.
 - `modules/commits/` — Checks commit messages and pull request titles against Conventional Commits.
 - `modules/instruction-files/` — Checks a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules) in CI or by hand.
@@ -29,7 +30,6 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 - Never add `version` to `.claude-plugin/marketplace.json`: users get versions only from published releases, through the generated Pages marketplace.
 
 ## Workflow
-
 0. Run `node scripts/skills.mts install-hooks` once per clone; commits and PR titles must follow Conventional Commits (`feat:`, `fix:`, `docs:` …).
 1. `node scripts/skills.mts new --module <module> <name> "<description>"`, then write the skill (the `skill-authoring` skill explains the conventions), run `node scripts/modules.mts map` and add the skill to its group's table in `README.md`.
 2. `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` must all pass (`pnpm install --frozen-lockfile` first; pnpm is the only package manager). `pnpm run test:unit` is the fast loop; `pnpm run check` runs everything.
