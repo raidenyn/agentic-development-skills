@@ -59,7 +59,7 @@ These are frozen. Write them verbatim.
 | Task key       | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`, the first line of the issue body                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Server records | the workflow files and the store entry `project-conductor/keeper`, both through `cli.mjs install --project <folder>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-A field is never renamed. A released name is never changed. Onboarding does not set `PROJECT_URL`, write `.agents/harness.json` or `repo-run-models.md`, or open a pull request: those steps are no longer used, and what an earlier onboarding left is not changed. (Spec: Settings block in the board readme.)
+A field is never renamed. A released name is never changed. Onboarding does not set `PROJECT_URL`, write `.agents/harness.json` or `repo-run-models.md`, or open a `chore/project-conductor-onboarding` pull request: those steps are no longer used, and what an earlier onboarding left is not changed. (Spec: Settings block in the board readme.)
 
 ## Onboarding rules
 
@@ -118,7 +118,7 @@ Write: read the fields again, then create each missing field and add missing opt
 
 ### 3. Repositories of the board
 
-Reference: [Repositories](references/onboarding-github.md#repositories), [Keys](references/onboarding-github.md#keys) and [Approval rule](references/onboarding-github.md#approval-rule). Spec: Repositories of the board; Missing task keys are added; Malformed markers; Which board items are keyed; Slugs and numbers of a new key; Only trusted bodies are keyed; Re-check before keying; Approval rule.
+Reference: [Repositories](references/onboarding-github.md#repositories), [Keys](references/onboarding-github.md#keys), [Approval rule](references/onboarding-github.md#approval-rule), [Conductor rows](references/onboarding-github.md#conductor-rows) and [Items without a run line](references/onboarding-github.md#items-without-a-run-line). Spec: Repositories of the board; Missing task keys are added; Malformed markers; Which board items are keyed; Slugs and numbers of a new key; Only trusted bodies are keyed; Re-check before keying; Approval rule; Conductor rows in the decision policy; Items that name no skill.
 
 Survey: read every item of the board, page by page, to the end. Each repository with an open issue on the board is checked on its own, and none of its findings stops another repository:
 
@@ -144,6 +144,9 @@ Survey: read every item of the board, page by page, to the end. Each repository 
    | any other case, such as classic protection that cannot be read without admin | unknown: owner checks, with the rules page                     |
 
    This only reads. It never writes a rule.
+5. **The conductor's rows** in its `openspec/decision-policy.md` on the default branch: the preamble and each row of [references/decision-policy-rows.md](references/decision-policy-rows.md). Missing rows and the two earlier wordings go into one pull request the owner agrees to, the rows before "No row fits"; a row the owner changed is only reported; a repository without the file is reported as not set up for Superspec.
+
+The survey also lists every open planning item, outline and plan item without a run line. Onboarding writes no run line.
 
 The plan lists each repository's findings, each proposed key with its issue, and every malformed, untrusted and unmarked issue with its reason.
 

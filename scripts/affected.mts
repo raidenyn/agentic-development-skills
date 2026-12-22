@@ -602,9 +602,15 @@ function selectTests(graph: Graph, paths: string[]): { unit: string[]; integrati
     addSelected(index, reverse, importers, preload, path, unit, integration);
     for (const test of toolTests(graph, path)) addTest(index, unit, integration, test);
     if (BOARD_TASKS_SIDES.test(path)) addTest(index, unit, integration, BOARD_TASKS_TEST);
+    if (POLICY_SIDES.test(path)) addTest(index, unit, integration, POLICY_TEST);
   }
   return { unit: sort(unit), integration: sort(integration) };
 }
+
+// So does the test that compares this repository's decision policy with the rows the two skills ship.
+const POLICY_TEST = 'tests/unit/decision-policy.test.mts';
+const POLICY_SIDES =
+  /^(openspec\/decision-policy\.md|modules\/(onboarding\/skills\/superspec-setup|execution\/skills\/project-conductor)\/references\/decision-policy)/;
 
 const isRuleDoc = (file: string): boolean => /^\.agents\/hooked-rules\/[^/]+\.md$/.test(file);
 // The contract folder stays unknown to isKnown, ahead of the generic Markdown rule, so that a

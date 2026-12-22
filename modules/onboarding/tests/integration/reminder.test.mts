@@ -21,7 +21,6 @@ const REMINDER = join(
   'superspec-reminder.md',
 );
 const POLICY = join(ROOT, 'modules', 'onboarding', 'skills', 'superspec-setup', 'references', 'decision-policy.md');
-const REPO_POLICY = join(ROOT, 'openspec', 'decision-policy.md');
 const INSTALLED = '.agents/harness/rule-engine/cli.mjs';
 const CONFIG = '.agents/harness.json';
 const RULE = '.agents/hooked-rules/superspec-reminder.md';
@@ -169,19 +168,6 @@ test('reminder only points', () => {
   }
 });
 
-// The cells of each table row, trimmed, without the separator row: one policy is formatted by Biome and
-// the other, under openspec/, is not, so only the padding and the separator's dashes may differ.
-const rowCells = (rows: readonly string[]): string[][] =>
-  rows
-    .map((row) =>
-      row
-        .trim()
-        .split('|')
-        .slice(1, -1)
-        .map((cell) => cell.trim()),
-    )
-    .filter((cells) => !cells.every((cell) => /^:?-+:?$/.test(cell)));
-
 test('policy template has the required rows', () => {
   const text = readFileSync(POLICY, 'utf8');
   for (const phrase of [
@@ -191,56 +177,23 @@ test('policy template has the required rows', () => {
     'every option completes the change',
     'wins over "An open design choice"',
     'only your own design names',
-    'conductor run',
-    'conductor-run.json',
-    'there is no size stop',
-    "task's T3 thread",
-    'other than Ask in the PR thread',
-    "recorded in the change's brainstorm file",
-    "recorded in `conductor-questions.md` beside the milestone's plan",
-    'home devices',
-    "ask as `task-run`'s Park says",
-    'no timeout counts as consent',
-    "the task's Start section or a gate in the plan",
     'a child that cannot start counts as failing',
     "whose reviewer is already on the session's own model",
     'is an Ask under this policy',
     'or that fix makes a stray write',
     'Review rule',
-    'a required check still fails after 5 fix attempts for the same root cause, counted across pushes for the run',
   ]) {
     assert.ok(text.includes(phrase), `the policy has ${phrase}`);
   }
-  const conductor = text.split('\n').filter((line) => line.startsWith('| In a conductor run'));
-  for (const old of ['blocked', 'copied to the issue', 'posted to the issue', 'frees its slot']) {
-    assert.ok(!conductor.join('\n').includes(old), `no conductor row says "${old}"`);
-  }
-  for (const schemaText of ['change/<change-name>', 'finalize copies']) {
-    assert.ok(!text.includes(schemaText), `the policy does not restate ${schemaText}`);
-  }
+  assert.doesNotMatch(text, /conductor run|task-run/, 'the conductor ships its own rows');
   const rows = text.split('\n').filter((line) => line.startsWith('|'));
-  assert.equal(rows.length - 2, 21, 'the twenty-one decision rows, plus a header and separator');
+  assert.equal(rows.length - 2, 12, 'the twelve decision rows, plus a header and separator');
   assert.ok(rows.at(-1)!.includes('No row fits'), 'the last row is "No row fits"');
-  assert.equal(conductor.length, 9, 'nine conductor-run rows');
-  const at = (prefix: string) => rows.findIndex((row) => row.startsWith(prefix));
-  const reviewerRow = rows.findIndex((row) => row.includes('a child that cannot start counts as failing'));
-  assert.equal(
-    reviewerRow,
-    at('| A procedural question from a framework skill') + 1,
-    'the reviewer row follows the procedural row',
+  assert.ok(
+    rows.at(-2)!.includes('a child that cannot start counts as failing'),
+    'the reviewer row is the last one before it',
   );
-  assert.ok(reviewerRow < at('| In a conductor run'), 'the reviewer row comes before the conductor rows');
-
-  const repoRows = readFileSync(REPO_POLICY, 'utf8')
-    .split('\n')
-    .filter((line) => line.startsWith('|'));
-  assert.deepEqual(rowCells(rows), rowCells(repoRows), "the template's rows are this repository's policy rows");
-  for (const [name, table] of [
-    ['template', rows],
-    ['repository copy', repoRows],
-  ] as const) {
-    assert.ok(!table.join('\n').includes('\\`'), `${name} uses plain backticks, not escaped ones`);
-  }
+  assert.ok(!text.includes('\\`'), 'it uses plain backticks, not escaped ones');
 });
 
 // ---- the rule fires at its moments ---------------------------------------------------------------
