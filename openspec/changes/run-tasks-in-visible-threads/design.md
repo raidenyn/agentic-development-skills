@@ -42,9 +42,9 @@ A run that dies between two writes leaves a half-made claim. When its step runs 
 1. Search the project's active threads for the title, which is the launch key `<repo>#<n> attempt <n>`. One match: use it. Several: refuse. A failed search: refuse.
 2. Refuse when the branch exists locally or a worktree has it checked out (`git -C <project> show-ref`, `git worktree list --porcelain`), naming the worktree.
 3. `git fetch` the branch, then `t3 thread start --provider --model --option… --worktree origin/<branch> --branch <branch> --title <launch key> --json <project> -`, the instruction on standard input.
-4. `t3 thread show` must give the title and the branch. Else refuse and name the thread.
+4. `t3 thread show` must give the title and the branch. Else refuse and name the thread. A match of step 1 is checked the same way, here and in Repair, so a thread on another branch is never adopted.
 
-The start run makes check 2 also in its look, before the first claim write, so a leftover branch does not claim and release the same task on every tick. A refused start is one board thread notice per item and reason.
+The tick makes check 2 before it gives a Ready item a slot, so a leftover branch neither blocks the items behind it nor claims and releases the same task on every tick; the start run makes it again in its look. A refused start is one board thread notice per item and reason.
 
 ### D4. The switch
 
@@ -60,15 +60,16 @@ The run looks at the thread every 30 seconds, for at most 20 minutes, until it i
 
 1. Fresh reads: the board names this server; the issue is open, "In progress" and assigned to the agent; "Attempt" is the payload's; "Run thread" is set.
 2. "Run phase" is `implement` or `care`: the switch is already made; end.
-3. The thread's newest messages hold an apply instruction for this launch key: it was sent by a try that died before it wrote "Run phase"; write that and end.
+3. The thread's newest 100 messages hold an apply instruction for this launch key (a user message whose first line is the apply command, with the `Phase:` and `Launch key:` lines): it was sent by a try that died before it wrote "Run phase"; write that and end.
 4. The plan check: the remote head is `head` (the tick passes the head it read); the branch adds exactly one folder under `openspec/changes/`; that folder holds `tasks.md`, and `plan.md` too when its `.openspec.yaml` names the schema `superspec`.
 5. The thread is still idle. Else end; the tick tries again.
 6. Resolve `model.implement`; `t3 thread configure` with provider, model and options; read back provider and model.
-7. Send the apply instruction, then write "Run phase" `implement` and read it back.
+7. Read the thread again; not idle: end. T3 hands a message to an open question as its answer, so every message of the conductor has this read directly before it, and `task-run` takes no conductor message for an answer.
+8. Send the apply instruction, then write "Run phase" `implement` and read it back. A second instruction after a crash is harmless: a thread in phase `implement` ignores it.
 
 A plan check that fails sends its reason to the thread, once per head. A model that does not resolve or does not read back is a board thread notice, once per head and reason.
 
-The tick starts the same workflow for row "switch" of D5, so there is one code path. Its key is the agent's key, with ` try <k>` from the second try on; an unfinished run under that key prefix means no new try. A retry of a failed switch happens only when the head changed or the reason was the model or a busy thread, so a wrong plan is not reported on every tick.
+The tick starts the same workflow for row "switch" of D5, so there is one code path. Its key is the agent's key, with ` try <k>` from the second try on; an unfinished run under that key prefix means no new try. The outcome of an ended try is not asked: a wrong plan fails the tick's own plan check and gives no row, a missing implement model is a board gap that starts no switch, and messages and notices are once per head.
 
 ### D5. The tick's thread table
 
@@ -81,21 +82,23 @@ The phases of a board become: pace, preflight, read, items, **repair**, **settle
 | `gone` | the thread is confirmed missing or archived, or its id starts with `workflow:` (an old hidden one) | notice with the restart command |
 | `unknown` | the thread cannot be read | nothing, a line in the result |
 | `busy` | active run, pending request or background work | nothing |
-| `switch` | task, "Run phase" `plan`, no open pull request, plan check of D4 step 4 passes | start the switch run |
+| `switch` | task, "Run phase" `plan`, and the apply instruction is in the thread, or no open pull request and the plan check of D4 step 4 passes | start the switch run |
 | `needs` | task, open pull request with a need | "continue" naming the need, after 60 minutes |
 | `failed` | the newest turn failed | "continue" |
 | `waits` | task, open pull request without a need | nothing |
 | `quiet` | none of the above, last activity 60 minutes ago | notice |
 
-`failed` sits before `waits`, so a turn that failed while the pull request only waits is still continued. A need is one of: a failed or cancelled required check, a merge conflict, a draft whose required checks passed, a ready pull request whose head is not covered while every check but `head-review` passed, or a covered, ready, mergeable head with passed checks and auto-merge off. They come from today's care read (`lib/pr.mts`, `lib/coverage.mts`, `lib/care.mts`) without its comments and rounds: comments wake the thread through T3's watch.
+`failed` sits before `waits`, so a turn that failed while the pull request only waits is still continued. A need is one of: a failed or cancelled required check, a merge conflict, a draft whose required checks passed, a ready pull request whose head is not covered while every check but `head-review` passed, a review or comment of a write-access account after the thread's last activity, or a covered, ready, mergeable head with passed checks and auto-merge off. They come from today's care read (`lib/pr.mts`, `lib/coverage.mts`, `lib/care.mts`) without its rounds; its cutoff for comments is the thread's last activity.
+
+T3 0.1.16 splits a thread's facts (checked 2026-12-22): `t3 thread show --json` has the status of the newest turn, the active run, pending requests and `updatedAt`, but no turns, no activity items and no background tasks; `t3 thread list --json` has background tasks and the open pull requests. So the reader joins the two, and the last activity is `updatedAt`. T3 also moves it for other reasons, which only delays an action.
 
 Before the row, for a task's pull requests and whatever the thread does:
 
 - **Link.** The open pull requests of the branch and those in the thread's own list, same repository and not from a fork. One that does not have the issue in `closingIssuesReferences` gets `Closes #<n>` on a line of its own at the end of its description, unless a line already says so, and is read back. Not linked after that: one notice per pull request and head.
-- **Run phase.** `care` once the branch's open pull request is not a draft and "Run phase" is `implement`.
+- **Run phase.** `care` once the branch's open pull request is not a draft; `implement` for a draft while "Run phase" is still `plan`.
 - **Care writes that code made until now and that no agent rule replaces:** update a branch that is only behind (only while the thread is idle, so no push of the agent is refused), turn auto-merge off for a head that is not covered, and ask the owner as reviewer once. Each keeps today's conditions and its fresh read.
 
-**Once per state.** The entry `project-conductor/state/<repo>#<n>` holds `{state, since, done, tried}`, `done` being the time of each action. `state` is `<attempt>/<remote head>/<row>`. A tick that finds another state replaces the entry with `since` now and nothing done. `needs` and `quiet` act when both the thread's last activity and `since` are at least 60 minutes old; after a "continue" the 60 minutes count from the message or the thread's last activity, whichever is later. Actions per state: "continue" then notice for `needs` and `failed`, notice alone for `gone` and `quiet`, then nothing. `tried` survives a change of state and holds `update <head> <base tip>` and `reviewer <pull request>`, so neither write is repeated. `busy` and `unknown` do not touch the entry; otherwise a thread that fails after every "continue" would be continued for ever. The entry is written before the message is sent: a crash loses one message rather than sending two, and the next step of the state still follows.
+**Once per state.** The entry `project-conductor/state/<repo>#<n>` holds `{state, since, done, tried}`, `done` being the time of each action. `state` is `<attempt>/<remote head>/<row>`, with the need for `needs`. A tick that finds another state replaces the entry with `since` now and nothing done. `needs` and `quiet` act when both the thread's last activity and `since` are at least 60 minutes old; after a "continue" the 60 minutes count from the message or the thread's last activity, whichever is later. Actions per state: "continue" then notice for `needs` and `failed`, notice alone for `gone` and `quiet`, then nothing. `tried` survives a change of state and holds `update <head> <base tip>` and `reviewer <pull request>`, so neither write is repeated; it is written directly before the write it stands for, whatever the row. `busy` and `unknown` do not touch the entry; otherwise a thread that fails after every "continue" would be continued for ever. The entry is written before the message is sent: a crash loses one message rather than sending two, and the next step of the state still follows.
 
 An item that Settle handled in this tick gets no row: its pull request merged or its issue closed.
 
@@ -107,12 +110,12 @@ Notices keep today's sender and its store entry, now keyed by item instead of ru
 
 ### D7. Restart
 
-Only the hand tick of `cli.mjs restart` makes one, inside the lock. `<n>` in the command is the attempt to reach, as today. The item must be open, keyed, trusted, "In progress" and assigned to the agent, and its board Attempt `<n>-1`, or `<n>` when an earlier restart stopped half-way.
+Only the hand tick of `cli.mjs restart` makes one, inside the lock. `<n>` in the command is the attempt to reach, as today. The item must be open, keyed, trusted, "In progress" and assigned to the agent, and its board Attempt `<n>-1`, or `<n>` when an earlier restart stopped half-way: then "Run thread" is empty or still names the old, gone thread.
 
-- **"Run thread" is a visible thread that exists and is not archived:** send "continue", clear its state entry, report `continued`. Attempt stays.
-- **It is missing, archived or an old hidden thread** (its id starts with `workflow:`), or "Run thread" is empty and the branch has work: replace it. An old thread that still runs refuses. Then: remove the old worktree of the branch and the local branch when the worktree is clean and the local head is an ancestor of the remote head; clear "Run thread", then write Attempt; open the thread (D3); write "Run thread"; comment the restart on the issue. Any refusal names its reason and, for the worktree, its path. Running the command again continues at the first step that is not done, because each step reads its own effect first.
+- **"Run thread" is a visible thread that exists and is not archived:** send "continue" when it is idle, clear its state entry, report `continued`. Attempt stays. A busy or waiting thread gets nothing and the report says what it does.
+- **It is missing, archived or an old hidden thread** (its id starts with `workflow:`), or "Run thread" is empty and the branch has work: replace it. An old thread that still runs refuses. Then: remove the old worktree of the branch and the local branch when the worktree is clean and the local head is an ancestor of the remote head of the branch or of the default branch; write Attempt; comment the restart on the issue; open the thread (D3); write "Run thread". Any refusal names its reason and, for the worktree, its path. Running the command again continues at the first step that is not done, because each step reads its own effect first.
 
-An item run's worktree holds a tasks folder git does not see, so it is not removed: `git checkout --detach` in it, then the local branch is deleted, and the restart paragraph names its path. Clearing "Run thread" before "Attempt" leaves one half-way state only, attempt `<n>` with an empty "Run thread".
+An item run's worktree holds a tasks folder git does not see, so it is not removed: `git checkout --detach` in it, then the local branch is deleted, and the restart paragraph names its path. "Run thread" keeps the old thread's id until the new one replaces it. So Repair never takes a half-way restart for an unfinished claim and releases it, the old thread and worktree stay known, and a new thread that was opened but not recorded is recorded by Repair, which looks for the launch key when "Run thread" names a gone thread. The worktree's path of an item run is also kept in `tried`.
 
 The first message is the apply instruction on the implement model when "Run phase" is `implement` or `care`, with the change folder the branch adds, active or archived; else the instruction of the item's kind on the plan model, with its restart paragraph.
 

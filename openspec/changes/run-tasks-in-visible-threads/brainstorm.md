@@ -197,6 +197,9 @@ The owner's words, 2026-12-22: "review all of them with Astra. Max 3 times." The
 - A restart of an item run keeps the old worktree, detached from the branch: its tasks folder is not in git, so "clean" would not protect it.
 - A draft whose required checks passed counts as a pull request with something to do; no row of the approved table covered it.
 - `remove` deletes every store entry of the conductor, since none outlives its use.
+- A write-access review comment that the thread has not reacted to counts as something to do on a pull request, so a lost watch does not hide it.
+- A restart keeps the old thread's id in "Run thread" until the new thread replaces it, and leaves a busy or waiting thread alone.
+- A thread's last activity is T3's `updatedAt`: T3 0.1.16 reports no turn times, so an action may come late, never early.
 - Reviewer: openai/gpt-6.3-astra for planning reviews (owner instruction: "review all of them with Astra. Max 3 times")
 - Review cap: 3 for planning reviews (owner instruction: "Max 3 times.")
 

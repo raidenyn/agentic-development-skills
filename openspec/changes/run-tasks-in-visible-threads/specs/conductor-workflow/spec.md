@@ -19,7 +19,7 @@ The payload SHALL be the board URL, the repository `owner/name`, the issue numbe
 
 ### Requirement: Open a task thread
 A task's thread SHALL be a normal T3 thread, visible in the thread list, opened by one function that the start run and the restart share:
-1. The active threads of the repository's T3 project are searched for one titled exactly with the launch key `<owner>/<repo>#<n> attempt <n>`. One match is used and nothing is opened. Several matches, or a failed search, refuse.
+1. The active threads of the repository's T3 project are searched for one titled exactly with the launch key `<owner>/<repo>#<n> attempt <n>`. One match that is live and on the claimed branch is used and nothing is opened. A match on another branch, several matches, or a failed search refuse.
 2. It refuses when the claimed branch exists locally or a worktree has it checked out, naming the worktree. The start run SHALL make this check in its look too, before the first claim write.
 3. The thread is started with `t3 thread start`: the provider, model and options of the role's resolved cell, a new worktree on the claimed branch, the launch key as title, and the rendered instruction as first message.
 4. The thread is read back. A title or a branch that differs refuses, naming the thread.
@@ -39,7 +39,7 @@ A refusal SHALL open no second thread. It SHALL be one board thread notice per i
 - **THEN** `t3 thread list` of its project shows it under the launch key, and the owner's messages in it reach the agent
 
 ### Requirement: Switch run
-The tool SHALL define the T3 workflow `project-conductor-switch`, which moves an ordinary task from planning to implementing in its own thread. Its payload SHALL be the board URL, the repository, the issue number, the attempt and the head commit of the pushed plan. The thread's agent starts it with the command of its start instruction, or the tick does (`conductor-tick`, "Thread table"). The agent's key SHALL be `<launch key> switch <head>`, so a request made twice is one run; the tick SHALL use the same key, with ` try <k>` from the second try on, and SHALL start no try while a switch run of that launch key is unfinished.
+The tool SHALL define the T3 workflow `project-conductor-switch`, which moves an ordinary task from planning to implementing in its own thread. Its payload SHALL be the board URL, the repository, the issue number, the attempt and the head commit of the pushed plan. The thread's agent starts it with the command of its start instruction, or the tick does (`conductor-tick`, "Thread table"). The agent's key SHALL be `<launch key> switch <head>`, so a request made twice is one run; the tick SHALL use the same key, with ` try <k>` from the second try on, and SHALL start no try while a switch run of that launch key is unfinished. An ended try, whatever its outcome, SHALL NOT keep the tick from the next one: a head whose plan fails the check is no `switch` row, and the message and the notice of a failed switch are sent once per head.
 
 The run SHALL wait until the thread is idle: no active turn, no pending request and no background work. It SHALL look at most every 30 seconds for at most 20 minutes and then end, leaving the switch to the tick. An agent's request is made during its turn, so this wait is normal.
 
@@ -63,11 +63,14 @@ The run SHALL wait until the thread is idle: no active turn, no pending request 
 Once the thread is idle, the run SHALL do the following in one step inside the board's lock:
 1. Read again that the board names this server, the issue is open, "In progress" and assigned to the agent, "Attempt" is the payload's attempt and "Run thread" is set. Else end with the reason.
 2. End as already switched when "Run phase" is `implement` or `care`.
-3. When the thread already holds an apply instruction of this launch key, write "Run phase" `implement` and end.
+3. When the thread already holds an apply instruction of this launch key, write "Run phase" `implement` and end. An apply instruction is a user message whose first line starts with the apply command and names a change "within task-run", and which has the lines `Phase: implement` and `Launch key: <this key>`; the newest 100 messages are read.
 4. Check the plan: the remote head of the branch is the payload's head; the branch adds exactly one folder under `openspec/changes/`; the folder holds `tasks.md`, and `plan.md` when its `.openspec.yaml` names the schema `superspec`.
 5. End when the thread is no longer idle.
 6. Resolve `model.implement`, set it with `t3 thread configure` and read the provider and the model back.
-7. Send the apply instruction with `t3 thread send`, then write "Run phase" `implement` and read it back.
+7. Read the thread once more, and end when it is no longer idle: T3 delivers a message to a thread with a pending question as its answer.
+8. Send the apply instruction with `t3 thread send`, then write "Run phase" `implement` and read it back.
+
+A run that dies between the two effects of step 8 may cause a second apply instruction when the first is no longer among the messages read; a thread that already implements ignores it (`task-run-thread`).
 
 A failed plan check SHALL send its reason to the thread, once per head, and change nothing else. A model that does not resolve or does not read back SHALL be one board thread notice per head and reason; "Run phase" stays `plan` and no apply instruction is sent. A planning, outline or plan item SHALL never be switched.
 
@@ -86,6 +89,14 @@ A failed plan check SHALL send its reason to the thread, once per head, and chan
 #### Scenario: Implement model does not resolve
 - **WHEN** `model.implement` names a model the server does not offer
 - **THEN** the board thread gets one notice, and the thread stays on the plan model
+
+#### Scenario: Owner quotes the instruction
+- **WHEN** an owner's message quotes the lines of an apply instruction below a sentence of their own
+- **THEN** it does not count as the instruction, and the switch is made
+
+#### Scenario: Question asked while the model is set
+- **WHEN** the thread has a pending request after `t3 thread configure`
+- **THEN** no apply instruction is sent, "Run phase" stays `plan`, and a later tick tries again
 
 #### Scenario: Run died after the apply instruction
 - **WHEN** a try sent the apply instruction and ended before it wrote "Run phase", and the next try runs
@@ -127,7 +138,7 @@ The start, the planning, the close and the apply instruction SHALL carry the `mo
 ### Requirement: Message templates render in one pass
 The message templates SHALL be files in the `project-conductor` skill's `templates/`: the five instructions with their restart paragraphs, as conductor-rules' "Run kind table" pairs them; the "continue" message; the message of a failed plan check; the briefs of the helper and smoke turns; the restart comment; and `board-notice.md`, which covers every notice reason. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value. It SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders.
 
-The "continue" message SHALL name the launch key and what the thread should look at, and SHALL say to change nothing when the owner told the thread to stop or took the task over.
+The "continue", plan-check and apply messages SHALL say in their first lines that they come from the conductor and answer no question. The "continue" message SHALL name the launch key and what the thread should look at, and SHALL say to change nothing when the owner told the thread to stop or took the task over.
 
 #### Scenario: Missing value
 - **WHEN** a template names `{{head}}` and no value is given
@@ -436,7 +447,7 @@ Code SHALL compare the words; the model's own statement of success SHALL NOT cou
 ### Requirement: Checks of a done result
 **Reason**: The long run is gone: a task runs in a visible thread and the conductor makes only short runs.
 
-**Migration**: The plan is checked by "Switch run: the switch"; an item's end by conductor-rules' "Settle a closed item run".
+**Migration**: The plan is checked by "Switch run: the switch"; an item's end by conductor-rules' "Settle a closed issue without a merge".
 
 ### Requirement: Switch with a fresh session
 **Reason**: The owner chose to switch the model in the same thread.

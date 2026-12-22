@@ -1,8 +1,8 @@
 ## 1. New parts beside the old run
 
-- [ ] 1.1 Add `lib/launch.mts` (search, local branch and worktree check, `t3 thread start`, read-back) with unit tests for one match, several matches, a branch left behind, a wrong title or branch, and a timeout.
+- [ ] 1.1 Add `lib/launch.mts` (search, local branch and worktree check, `t3 thread start`, read-back) with unit tests for one match, a match on another branch, several matches, a branch left behind, a wrong title or branch, and a timeout.
 - [ ] 1.2 Add `lib/plan-check.mts` (the switch's plan check over the remote head) with unit tests for a complete plan, two folders, no `plan.md`, an archived folder and a moved head.
-- [ ] 1.3 Add `lib/thread-table.mts` and `lib/states.mts` (one row per item, one action per state) with a unit test for every row, the 60-minute waits and the crash order.
+- [ ] 1.3 Read a thread's facts from the answers T3 0.1.16 gives; add `lib/thread-table.mts` and `lib/states.mts` (one row per item, one action per state) with a unit test for every row, the 60-minute waits and the crash order.
 - [ ] 1.4 Add `lib/notices.mts`: notices keyed by item and reason, from the sender in `lib/owner.mts`, with unit tests for once per reason and no board thread.
 - [ ] 1.5 Add `lib/pulls.mts` (link pull requests to the issue; Run phase `care`; branch update, auto-merge off, reviewer) with unit tests of each write and of its refusal after a competing change.
 
@@ -16,15 +16,16 @@
 
 - [ ] 3.1 Count slots by Status "In progress" in Start and drop the reads of threads, records and assignments for the count; unit tests cover every scenario of "Parallel limit and Start".
 - [ ] 3.2 Reduce Repair to half-made claims and Settle to its helper turn; no label, no comment, no stop record; unit tests cover every scenario of the two steps.
-- [ ] 3.3 Add the threads phase (`lib/threads.mts`) and put it after Settle; delete `reconcile`, `stuck`, `refresh`, `ended`, `leftover` and `classify`; unit tests drive a tick for every row.
-- [ ] 3.4 Rewrite the restart as "Owner's restart": continue or replace; delete `restart-run`; unit tests cover every precondition, the worktree rules, the item run and each place it can break off.
-- [ ] 3.5 Set the tick's phase order, the end of the board and the sweep; delete `ledger`, `run-record`, `cancel`, `stop`, `owner` and the operations, engine code and types only they used; no unused export is left.
+- [ ] 3.3 Add the threads phase (`lib/threads.mts`) and put it after Settle; delete `reconcile`, `refresh`, `ended` and `leftover`; unit tests drive a tick for every row.
+- [ ] 3.4 Rewrite the restart as "Owner's restart": continue or replace; delete `restart-run`, `stuck` and `classify`; unit tests cover every precondition, the worktree rules, the item run and each place it can break off.
+- [ ] 3.5 Set the tick's phase order, the end of the board and the sweep, each with unit tests.
 
 ## 4. Commands, helper turns and install
 
 - [ ] 4.1 Reduce `cli.mts` to status, tick, start, restart, smoke, install and the hook commands, and `lib/status.mts` to what each "In progress" item's thread does; `answer`, `cancel` and `resume` are unknown commands.
 - [ ] 4.2 Run helper and smoke turns on the helper model, with a note for a `model.switch` that does not resolve.
 - [ ] 4.3 Install, check and remove four workflows; refuse on any unfinished run of them; `remove` deletes every store entry.
+- [ ] 4.4 Delete `ledger`, `run-record`, `cancel`, `stop`, `owner` and the operations, engine code, types and fakes only they used; no unused export is left.
 
 ## 5. Skills, policy and docs
 

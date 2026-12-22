@@ -3,7 +3,7 @@
 ### Requirement: Parallel limit and Start
 The tick and the start run SHALL apply conductor-rules' "Ready rule", "Items that are not tasks", "Waiting for Ready is reported", "Trusted issues only", "Taken items are left alone" (with "fork pull requests") and "Parallel limit: start order" as written there. The slots in use SHALL be the number of open, unarchived issues on the board whose Status is "In progress", and nothing else: assignees, labels, threads, runs and whether a task waits for an answer SHALL NOT change the count. While it is below `maxParallel`, the tick SHALL start one start run per Ready item with the Run key, counting each started run at once. The start run counts again inside the lock ("Admission inside the board's lock" of `conductor-workflow`), so a run that is queued when another tick counts cannot exceed the limit.
 
-A run key that has an unfinished run, or a run a person cancelled, SHALL start nothing; when all its runs ended otherwise, the next `try` is started. After a cancel the task is started again only on a new Ready stamp. A failed run lookup SHALL start nothing on this tick. An issue hint of a tick started by hand SHALL NOT change the start order; it only selects what the tick's result reports first: whether that issue was started and, when not, why.
+A run key that has an unfinished run, or a run a person cancelled, SHALL start nothing; when all its runs ended otherwise, the next `try` is started. After a cancel the task is started again only on a new Ready stamp. A failed run lookup SHALL start nothing on this tick. A Ready item whose claimed branch exists locally or in a worktree on this machine SHALL be refused by the tick itself, before it takes a slot: it is one notice, and the next item in the order is judged. An issue hint of a tick started by hand SHALL NOT change the start order; it only selects what the tick's result reports first: whether that issue was started and, when not, why.
 
 #### Scenario: Limit reached
 - **WHEN** `maxParallel` is 2, two open items are "In progress" and a third is Ready
@@ -24,6 +24,10 @@ A run key that has an unfinished run, or a run a person cancelled, SHALL start n
 #### Scenario: Merged task not moved
 - **WHEN** a closed issue still shows Status "In progress"
 - **THEN** it takes no slot
+
+#### Scenario: First Ready task cannot start here
+- **WHEN** one slot is free, the first Ready task's branch is left in a local worktree and a second task is Ready
+- **THEN** the second task is started, and the board thread gets one notice for the first
 
 #### Scenario: Run queued behind another tick
 - **WHEN** `maxParallel` is 1, a tick started a run that has not executed yet, and a second tick starts a run for another Ready task
@@ -57,7 +61,7 @@ The tick SHALL apply conductor-rules' "Half-made claims" with its parts "how a c
 - **THEN** it is released in the release order and is Ready again
 
 ### Requirement: Settle step
-The tick SHALL apply conductor-rules' "Settle merged work", "Settle merged work: merged pull request", "Settle merged work: issue read again", "Settle a closed item run" and "Board read again after Repair and Settle" as written there, with their writes and no other: Settle settles the thread and makes no Status write of its own. The branch SHALL come from the thread named in "Run thread". When "Run thread" is empty, the thread SHALL be the one live thread an exact search finds for the launch key of the board's current Attempt; with none, the item is settled without one. Several matches, or a failed or full-page search, SHALL settle nothing for the item and be reported.
+The tick SHALL apply conductor-rules' "Settle merged work", "Settle merged work: merged pull request", "Settle merged work: issue read again", "Settle a closed issue without a merge" and "Board read again after Repair and Settle" as written there, with their writes and no other: Settle settles the thread and makes no Status write of its own. The branch SHALL come from the thread named in "Run thread". When "Run thread" is empty, the thread SHALL be the one live thread an exact search finds for the launch key of the board's current Attempt; with none, the item is settled without one. Several matches, or a failed or full-page search, SHALL settle nothing for the item and be reported.
 
 "Settle the thread" SHALL be done by the helper turn of "Threads are settled by a helper turn", and read back with `t3 thread show --json`. With no verified keeper folder or no helper model, Settle SHALL report `thread not settled` and settle nothing. Its report SHALL name the outcome: `done` after a trusted merge, `cancelled` for an ordinary task whose issue is closed with no trusted merge, whose thread is settled the same way. An item Settle handled SHALL NOT be judged by "Thread table" in the same tick, nor later while its pull request is merged.
 
@@ -91,15 +95,17 @@ For every open board item with Status "In progress" that is assigned to the agen
 | `gone` | The thread is confirmed missing or archived, or is a hidden workflow thread of an earlier version | One notice with the restart command |
 | `unknown` | A fact cannot be read | Nothing; a line in the result |
 | `busy` | The thread runs, waits for the owner's answer, or has background work | Nothing, for as long as it takes |
-| `switch` | A task in Run phase `plan`, no open pull request, the plan check of `conductor-workflow`'s "Switch run: the switch" passes | Starts the switch run |
+| `switch` | A task in Run phase `plan` whose thread already holds the apply instruction, or that has no open pull request and passes the plan check, both as `conductor-workflow`'s "Switch run: the switch" says | Starts the switch run, on every tick that finds it and no unfinished switch run |
 | `needs` | A task with an open pull request that needs its agent | One "continue" message naming the need, then one notice |
 | `failed` | The thread's newest turn failed | One "continue" message, then one notice |
 | `waits` | A task with an open pull request that only waits: for checks, an approval, or its merge | Nothing |
 | `quiet` | None of these | One notice, no message to the thread: it may have asked in plain text |
 
-A pull request needs its agent when it is open and one of these holds: a required check failed or was cancelled; it has a conflict; its required checks passed and it is a draft; its required checks other than `head-review` passed and its head is not covered (`conductor-workflow`, "Covered head"); or its head is covered, its required checks passed, it is mergeable and auto-merge is off.
+A pull request needs its agent when it is open and one of these holds: a required check failed or was cancelled; it has a conflict; its required checks passed and it is a draft; its required checks other than `head-review` passed and its head is not covered (`conductor-workflow`, "Covered head"); a review or comment by an account with write access, other than the agent's own, came after the thread's last activity; or its head is covered, its required checks passed, it is mergeable and auto-merge is off.
 
 An item that is not "In progress", or not assigned to the agent, is the owner's: the tick SHALL do nothing for its thread, branch and pull request. No thread SHALL be replaced or interrupted by a tick on its own.
+
+The thread's facts come from `t3 thread show --json` (title, branch, archived, status, active run, pending requests, `updatedAt`) and its row in `t3 thread list --project <id> --json` (background tasks, open pull requests). A live thread without such a row is `unknown`. "Runs" is an active run; "the newest turn failed" is the thread's status `failed`; a cancelled or interrupted turn is no failure. The thread's last activity is its `updatedAt`, which can only be later than its last turn, so an action may come late and never early.
 
 #### Scenario: Waiting for the owner
 - **WHEN** a thread has waited three days for an answer
@@ -121,6 +127,14 @@ An item that is not "In progress", or not assigned to the agent, is the owner's:
 - **WHEN** the head is covered, auto-merge is on and the review decision is `REVIEW_REQUIRED`
 - **THEN** the tick does nothing, however long it takes
 
+#### Scenario: Review comment with a lost watch
+- **WHEN** a write-access account commented on a covered, armed pull request 60 minutes ago and the thread did nothing since
+- **THEN** the thread gets one "continue" message that names the comment
+
+#### Scenario: Apply instruction sent, phase not written
+- **WHEN** the thread holds the apply instruction, "Run phase" is `plan`, and the thread archived its change
+- **THEN** the switch run writes "Run phase" `implement` and sends nothing
+
 #### Scenario: Failed turn with a waiting pull request
 - **WHEN** the newest turn failed and the open pull request only waits for its checks
 - **THEN** the thread gets one "continue" message
@@ -134,25 +148,29 @@ An item that is not "In progress", or not assigned to the agent, is the owner's:
 - **THEN** the tick sends nothing, updates no branch and settles its thread only after the issue is closed
 
 ### Requirement: Thread table: once per state
-An item's state SHALL be its attempt, the remote head of its branch and the row that held. Each action of a row SHALL be made once per state: "continue" first, where the row has one, and one notice when the same state is found again on a later tick; then nothing until the state changes. `busy` and `unknown` SHALL leave the state as it is, so a thread that fails again after its "continue" gets the notice, not a second message. The state SHALL be kept in the store entry `project-conductor/state/<repo>#<n>` with the time it was first found, and SHALL be written before the message is sent, so a crash loses a message and never doubles it.
+An item's state SHALL be its attempt, the remote head of its branch and the row that held, for `needs` with the need it names (a comment by its id). Each action of a row SHALL be made once per state: "continue" first, where the row has one, and one notice when the same state is found again on a later tick; then nothing until the state changes. `busy` and `unknown` SHALL leave the state as it is, so a thread that fails again after its "continue" gets the notice, not a second message. The state SHALL be kept in the store entry `project-conductor/state/<repo>#<n>` with the time it was first found, and SHALL be written before the message is sent, so a crash loses a message and never doubles it. A write that is made once per head or per pull request ("Pull request upkeep") SHALL be recorded in the same entry before it is made, also for a thread that is busy, and a new state SHALL keep that record. Every message SHALL be sent only after a fresh read shows the thread idle: T3 delivers a message to a thread with a pending question as its answer.
 
 `needs` and `quiet` SHALL act only when both the thread's last activity and the time the state was first found are at least 60 minutes ago; for the notice of `needs` the 60 minutes count from the "continue" or the thread's last activity after it, whichever is later. The other rows act at once.
 
 #### Scenario: Lost watch
-- **WHEN** a required check failed, the thread has been idle for 60 minutes and no "continue" was sent for this head
+- **WHEN** a required check failed, a tick found that 60 minutes ago, the thread has been idle since and no "continue" was sent for this head
 - **THEN** the thread gets one message that names the failed check
 
 #### Scenario: Continued and still failing
 - **WHEN** the same check still fails for the same head 60 minutes after the thread's turn for that message ended
-- **THEN** the board thread gets one notice, and later ticks are silent until the head or the row changes
+- **THEN** the board thread gets one notice, and later ticks are silent until the head, the need or the row changes
 
 #### Scenario: Turn fails again
 - **WHEN** a thread was continued after a failed turn and its next turn fails too, with the same remote head
 - **THEN** the board thread gets one notice and the thread no second message
 
 #### Scenario: Quiet planning thread
-- **WHEN** a thread ended its turn 60 minutes ago in Run phase `plan` and its branch has no complete plan
+- **WHEN** a thread ended its turn in Run phase `plan`, its branch has no complete plan, and a tick found that 60 minutes ago
 - **THEN** the board thread gets one notice that names the thread
+
+#### Scenario: Long idle, found just now
+- **WHEN** a tick finds for the first time a thread that has been idle for a day
+- **THEN** nothing is sent on this tick, and the notice follows when 60 minutes have passed since
 
 #### Scenario: Store entry lost
 - **WHEN** the entry of an item is deleted
@@ -179,9 +197,9 @@ On every tick, for each item of "Thread table" that is a task, the tick SHALL se
 
 ### Requirement: Pull request upkeep
 For the open pull request of a task's claimed branch, the tick SHALL make these writes itself, each after its own fresh read:
-- write Run phase `care` when it is `implement` and the pull request is no draft;
+- write Run phase `care` when it is `plan` or `implement` and the pull request is no draft, and `implement` when it is `plan` and the pull request is a draft;
 - turn auto-merge off when it is on and the head is not covered (`conductor-workflow`, "Covered head"), and read it back; auto-merge that is still on after a second try is one notice;
-- update the branch with GitHub's update-branch call and the expected head when it is behind its base and otherwise ready to merge: no draft, mergeable, its required checks passed, approved or with no review decision, its head covered, and the thread idle; once per head and base tip;
+- update the branch with GitHub's update-branch call and the expected head when it is behind its base and otherwise ready to merge: no draft, mergeable, its merge state none of `BLOCKED`, `DIRTY` and `DRAFT`, its required checks passed, approved or with no review decision, its head covered, nothing in it that needs the agent but auto-merge, and the thread idle; once per head and base tip;
 - request the repository's owner as reviewer when no reviewer was requested and no review exists; once per pull request, whatever the outcome.
 
 It SHALL NOT turn auto-merge on, merge, comment or push. When the fresh read shows another head, or a condition no longer holds, nothing SHALL be written.
@@ -193,6 +211,14 @@ It SHALL NOT turn auto-merge on, merge, comment or push. When the fresh read sho
 #### Scenario: Behind without an approval
 - **WHEN** the branch is behind and the review decision is `REVIEW_REQUIRED`
 - **THEN** the branch is not updated
+
+#### Scenario: Behind with an open review comment
+- **WHEN** the branch is behind and a write-access comment came after the thread's last activity
+- **THEN** the branch is not updated
+
+#### Scenario: Reviewer request fails while the thread is busy
+- **WHEN** the reviewer request fails during a turn of the thread
+- **THEN** no later tick asks again
 
 #### Scenario: Armed for an uncovered head
 - **WHEN** a push by another account moved an armed pull request to a head no `Head review:` line covers
