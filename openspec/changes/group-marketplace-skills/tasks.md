@@ -5,7 +5,7 @@
 
 ## 2. Published catalogs
 
-- [ ] 2.1 Publish group entries in the Claude marketplace from `groups/<name>`, write `opencode/groups/<group>/`, and show the index page by group (design D5); unit tests cover all three and a repository without groups
+- [x] 2.1 Publish group entries in the Claude marketplace from `groups/<name>`, write `opencode/groups/<group>/`, and show the index page by group (design D5); unit tests cover all three and a repository without groups (evidence: pages and CLI unit tests at f54cb7a8)
 - [ ] 2.2 Carry `groups/` in the built tag (design D6); unit tests cover a checkout with and without groups
 
 ## 3. The four groups

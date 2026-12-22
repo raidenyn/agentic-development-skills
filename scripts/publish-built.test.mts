@@ -299,3 +299,28 @@ test('a failing fetch of the remote built tag returns 1, prints stderr and remov
   assertSafe(h.calls, false);
   assert.equal(existsSync(h.tempDir[0]), false);
 });
+
+const MANIFEST = 'groups/g/.claude-plugin/plugin.json';
+
+/** A harness whose release checkout holds one group. */
+function groupedHarness(s: Scenario = {}): Harness {
+  const h = harness(s);
+  mkdirSync(join(h.root, 'groups/g/.claude-plugin'), { recursive: true });
+  writeFileSync(join(h.root, MANIFEST), '{"name":"g","dependencies":["alpha"]}\n');
+  return h;
+}
+
+test('the built commit carries the groups', () => {
+  const h = groupedHarness();
+  const out = capture(() => publishBuilt(h.root, h.deps));
+  assert.equal(out.code, 0, out.stderr);
+  assert.deepEqual(h.addSnapshot, [MANIFEST, 'skills/alpha/SKILL.md', 'skills/alpha/assets/tool.mjs']);
+});
+
+test('a group file git did not commit fails the step before any push', () => {
+  const h = groupedHarness({ tracked: ['skills/alpha/SKILL.md', 'skills/alpha/assets/tool.mjs'] });
+  const out = capture(() => publishBuilt(h.root, h.deps));
+  assert.equal(out.code, 1);
+  assert.ok(out.stderr.includes(MANIFEST), out.stderr);
+  assertSafe(h.calls, false);
+});
