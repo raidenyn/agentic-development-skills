@@ -34,7 +34,7 @@ The repository SHALL publish the skill `harness-setup` in `modules/onboarding/sk
 - **THEN** the skill has the agent install `hook-runtime` first, then `hooked-rules`
 
 ### Requirement: Day-to-day skills hold no setup
-The six `agent-harness-*` skills SHALL keep their names and SHALL have no Onboard, Update or Remove section, no built `assets/`, and no installing, updating, removing or git-hook and CI wiring trigger in their `SKILL.md` and marketplace descriptions. Each SHALL keep its settings reference, its `check` and `lint` commands with what makes them fail, the explanation of its notices and output, telemetry's Host wiring, and its untrusted-checkout warning; `agent-harness-hooked-rules` SHALL also keep the wiring that comes with enabling a shipped rule. None SHALL name `harness-setup`; where a reader needs to know, the text SHALL say that setup and updates come from the onboarding module.
+The six `agent-harness-*` skills SHALL keep their names and SHALL have no Onboard, Update or Remove section, no built `assets/`, and no installing, updating, removing or git-hook and CI wiring trigger in their `SKILL.md` and marketplace descriptions. Each SHALL keep its settings reference, its `check` and `lint` commands with what makes them fail, the explanation of its notices and output, telemetry's Host wiring, and the untrusted-checkout warning in the five skills whose module has a tool; `agent-harness-hooked-rules` SHALL also keep the wiring that comes with enabling a shipped rule. None SHALL name `harness-setup`; where a reader needs to know, the text SHALL say that setup and updates come from the onboarding module.
 
 #### Scenario: Setup sections are gone
 - **WHEN** the unit test reads the six `SKILL.md` files

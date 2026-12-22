@@ -77,8 +77,15 @@ Afterwards no file under `scripts/`, `tests/` or
 `-hooked-rules`, `-commits`, `-instruction-files`) as the home of a tool's assets, whether as a joined path,
 path segments or a bare name, except: self-contained manifest fixtures in `build.test.mts`,
 `affected.test.mts` and `scripts/modules/manifest.test.mts`, and the release fixtures in `scripts/harness-pin.test.mts`,
-which keep the old layout on purpose as the "an older release still pins" case. Tests about the day-to-day
-skills themselves (their own unit tests, the skill-path tests of hook-runtime) are not affected.
+which keep the old layout on purpose as the "an older release still pins" case. The search is
+
+```sh
+grep -rnE "agent-harness-(hook-runtime|verify-gate|hooked-rules|commits|instruction-files)(/assets|['\"], *['\"]|['\"])" scripts tests modules/*/tests modules/*/src
+```
+
+It also finds uses of the names that are no asset home and stay: the plugin id (`opencode-adapter.mts` and its
+test), skill names and skill paths (`tests/integrations/hooked-rules/delivery.test.mts`,
+`scripts/modules/skill-text.test.mts`) and the day-to-day skills' own unit tests.
 
 ### D3. Layout of `harness-setup`
 
@@ -205,7 +212,7 @@ no items.
   name, so the "no setup headings, no `harness-setup`, has `check`" assertions sit in each day-to-day
   skill's own `modules/<module>/tests/unit/agent-harness-*.test.mts`, new for hook-runtime, verify-gate and
   hooked-rules.
-- A delta cannot change a spec's Purpose, so the archive step edits these by hand in `openspec/specs/`:
+- A delta cannot change a spec's Purpose, so a task edits these by hand in `openspec/specs/`, before the archive:
   `instruction-file-check` ("onboarding, update and remove guidance"), `commit-message-convention`
   ("the copied agent-harness-commits checker"), `telemetry-guidance` ("onboard a repository in the right
   order") and `harness-tool-install` ("the skills' onboarding text").
