@@ -1,11 +1,3 @@
 {
-  "crossings": [
-    {
-      "rule": "skill-name",
-      "file": "modules/telemetry/skills/agent-harness-telemetry/references/metrics.md",
-      "target": "agent-harness-verify-gate",
-      "module": "verify-gate",
-      "removedBy": "telemetry API"
-    }
-  ]
+  "crossings": []
 }
