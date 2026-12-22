@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `refactor/208-remove-the-known-module-crossings-and-mi`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/222`
+- **Archive**: `openspec/changes/archive/2026-12-22-split-rule-engine-and-module-contracts/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/refactor-208-remove-the-173b405f7a3448d3`
