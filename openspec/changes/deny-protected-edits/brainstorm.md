@@ -61,6 +61,7 @@ Batched review: 1 rounds, clean
 - Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The rule file format gains an optional key, `protects` (additive extension of a contract). A tool older than this change reports a rule that uses it as invalid.
 - The issue says an OpenCode `patch` cannot be denied by path. Its input holds the paths, so the runtime now reads them.
 - `hooked-rules` still accepts hook-runtime 0.8.0. With a runtime older than 0.11.0 only the OpenCode `patch` case stays open, which the skill documents.
