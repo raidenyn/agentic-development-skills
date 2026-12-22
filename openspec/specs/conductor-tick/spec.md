@@ -1,15 +1,15 @@
 # conductor-tick Specification
 
 ## Purpose
-The tick workflow conducts every registered board on the server: it checks the board, starts workflow runs for Ready tasks within the slots, repairs, settles and restarts them, protects held items, takes owner answers and controls, and reports the board's state.
+The tick workflow conducts every board on the server that names it: it checks the board, repairs half-made claims, settles finished threads, judges each task's thread and pull request, starts Ready tasks while fewer than the limit are "In progress", and tells the owner what needs them. It also covers the command line that reports the board's state and starts a tick or a restart.
 
 ## Requirements
 
 ### Requirement: Tick workflow
-The tool `conductor` SHALL define a second T3 workflow, `project-conductor-tick`, with two triggers: a timer every 10 minutes and a webhook named `github`; a timer tick conducts a board only once its `reconcileMinutes` gap has passed ("Timer pace by reconcileMinutes"). A tick SHALL conduct every board whose settings block names this server, in code. Apart from the helper turns of "Project of a repository" and "Threads are archived and settled by a helper turn", the tick SHALL have no agent step, so a tick that finds nothing to do, has a verified project entry for every repository and sends no notice starts no model; a notice costs the board thread one turn. A timer or webhook tick conducts every such board. A tick started by hand SHALL run no discovery: it reads and conducts only the board it names, which is required, optionally with an issue hint or a restart request; a board that does not name this server is refused before any write. The tick's order SHALL be a generator of operations driven by the same adapter as the task run, so its tests start no outside program. The tick SHALL never write to a board that does not name this server.
+The tool `conductor` SHALL define the T3 workflow `project-conductor-tick`, with two triggers: a timer every 10 minutes and a webhook named `github`; a timer tick conducts a board only once its `reconcileMinutes` gap has passed ("Timer pace by reconcileMinutes"). A tick SHALL conduct every board whose settings block names this server, in code. Apart from the helper turns of "Project of a repository" and "Threads are settled by a helper turn", the tick SHALL have no agent step, so a tick that finds nothing to do, has a verified project entry for every repository and sends no notice starts no model; a notice costs the board thread one turn and a message to a task thread one turn there. A timer or webhook tick conducts every such board. A tick started by hand SHALL run no discovery: it reads and conducts only the board it names, which is required, optionally with an issue hint or a restart request; a board that does not name this server is refused before any write. The tick's order SHALL be a generator of operations driven by the same adapter as the start run, so its tests start no outside program. The tick SHALL never write to a board that does not name this server.
 
 #### Scenario: Idle board
-- **WHEN** a timer tick finds a board with no Ready task, no claim to repair, nothing to settle and no open run
+- **WHEN** a timer tick finds a board with no Ready task, no claim to repair, nothing to settle and no thread or pull request that needs it
 - **THEN** it writes nothing to GitHub, sends no notice and starts no run
 
 #### Scenario: Hand tick for one board
@@ -97,7 +97,7 @@ On every timer or webhook tick the tool SHALL list the candidate boards from the
 - **THEN** the other board is conducted and the failure is reported
 
 ### Requirement: Preflight fails closed
-For each board the tick SHALL run the checks of conductor-rules' "Settings and board preflight" (with its parts "invalid settings block" and "gaps"), "Models are resolved, never substituted", "Board read" and "Board read: truncated lists", read inside the board's lock. When `conductor` cannot be read or does not name this server, nothing SHALL run for that board. A gap of the whole board SHALL skip Start and every restart, while Repair, Settle and reconcile's cancels still run. A gap of one repository, including a repository whose T3 project is not exactly one, SHALL skip only that repository's Ready items and restarts. A repository whose gap is `no keeper project` or `no switch model` has a gap of that repository, mapped like `none` and `several`: it skips that repository's Ready items and its restarts, as gate step 1 says. The restart gap of "Restart" covers only a repository whose project entry is verified. Every gap SHALL appear in the status.
+For each board the tick SHALL run the checks of conductor-rules' "Settings and board preflight" (with its parts "invalid settings block" and "gaps"), "Models are resolved, never substituted", "Board read" and "Board read: truncated lists", read inside the board's lock. When `conductor` cannot be read or does not name this server, nothing SHALL run for that board. A gap of the whole board SHALL skip Start, every switch and every restart, while Repair, Settle and the other rows of "Thread table" still run. A gap of one repository, including a repository whose T3 project is not exactly one, SHALL skip only that repository's Ready items and restarts. A repository whose gap is `no keeper project` or `no helper model` has a gap of that repository, mapped like `none` and `several`. Every gap SHALL appear in the status.
 
 #### Scenario: A board field is missing
 - **WHEN** the board has no "Run thread" field
@@ -105,14 +105,14 @@ For each board the tick SHALL run the checks of conductor-rules' "Settings and b
 
 #### Scenario: Stop label missing
 - **WHEN** a repository of an otherwise healthy board has no label `blocked`
-- **THEN** its Ready tasks are started, and the label is created by "Stop label exists" the first time a stop or a question needs it
+- **THEN** its Ready tasks are started, and the conductor never creates the label
 
 #### Scenario: Repository with two projects
 - **WHEN** two T3 projects have the `origin` of one repository
 - **THEN** that repository's Ready tasks are not started and the gap names both
 
 ### Requirement: Board lock and tick order
-Everything a tick does for one board SHALL run inside the pool `project-conductor/board/<canonical board URL>` with limit 1, so ticks of one board never overlap. The canonical URL SHALL be built from the parsed board: `https://github.com/users/<login>/projects/<number>` or `https://github.com/orgs/<login>/projects/<number>`, the login lowercased and the number a plain whole number, so a view suffix, a trailing slash, another letter case or leading zeroes give the same pool and tag. Inside the lock the order SHALL be: on timer ticks only, the pace of "Timer pace by reconcileMinutes"; preflight; Repair; Settle; the board read again; the end-of-board check; reconcile, with the care signals; Stuck with restarts; Refresh; Start; Parked; on timer ticks only and only on a missed event, the automatic trigger check; the sweep of the run records; and the record of the full pass. A run's `onEnd` SHALL never enter a board's pool. A paused run leaves its pool, so every step of the tick inside the lock SHALL return a failure as a value: the tick then ends that board's part, reports the failure in the status, and does not pause.
+Everything a tick does for one board SHALL run inside the pool `project-conductor/board/<canonical board URL>` with limit 1, so ticks of one board never overlap. The canonical URL SHALL be built from the parsed board: `https://github.com/users/<login>/projects/<number>` or `https://github.com/orgs/<login>/projects/<number>`, the login lowercased and the number a plain whole number, so a view suffix, a trailing slash, another letter case or leading zeroes give the same pool and tag. Inside the lock the order SHALL be: on timer ticks only, the pace of "Timer pace by reconcileMinutes"; preflight; Repair; Settle; the board read again; the end-of-board check; the restart a hand tick asks for ("Restart step"); the thread table with its pull request steps; Start; on timer ticks only and only on a missed event, the automatic trigger check; the sweep of the store entries; and the record of the full pass. Every step of the tick inside the lock SHALL return a failure as a value: the tick then ends that board's part, reports the failure in the status, and does not pause.
 
 #### Scenario: Two ticks of one board
 - **WHEN** a webhook tick and a timer tick of one board run at once
@@ -160,459 +160,23 @@ A timer tick SHALL skip a board while its last full pass is younger than the thr
 - **THEN** both use the same pool
 
 #### Scenario: Tick waits for a cancelled run
-- **WHEN** the tick cancels a run inside the lock and waits for it to end
-- **THEN** the run's `onEnd` finishes without waiting for the lock
-
-### Requirement: Slots and Start
-The tick and the task run SHALL apply conductor-rules' "Stop label exists": the label is created, as a guarded write, the first time a stop, a restart or a question needs it, and a failed creation is reported in place of that write. The tick SHALL apply conductor-rules' "Ready rule", "Items that are not tasks", "Waiting for Ready is reported", "Trusted issues only", "Taken items are left alone" (with "fork pull requests") and "Parallel limit: start order" as written there. In use SHALL be the number of distinct board items that hold at least one of:
-- an open issue that is assigned to the agent or has a non-empty "Run thread", whatever its Status, repository and labels, unless the thread that "Run thread" names is settled or archived;
-- an unfinished run of `project-conductor-task` of this board, ordinary or restart, queued and paused ones included.
-
-So a task that is labelled `blocked`, waits for the owner, was stopped or was taken over keeps its slot until its thread is settled or archived or its claim is released. A thread whose state cannot be read SHALL count as in use. The unfinished runs of a board SHALL be those tagged with it and those found under the run key of any of its Ready items, by the key lookup Start makes anyway, so a run the engine has queued and not yet executed is counted from the moment it was started, with no extra write. A failed lookup SHALL start nothing on this tick. While in use is below `maxParallel`, the tick SHALL start one task run per Ready task with the Run key, counting each started run at once. An issue hint of a tick started by hand SHALL NOT change the start order: "Parallel limit: start order" applies to every tick. The hint only selects what the tick's result reports first: whether that issue was started and, when not, why. When every run under a key ended before its first claim write, and none of them was cancelled by the owner, the tick SHALL start the task with the key's next `try`. It SHALL do the same when a run under the key made claim writes and the leftover release found the claim completely gone: every claim field holds its value before the claim, the Ready stamp is still the key's, and no owner cancel or takeover protects the item. After an owner's cancel the task is started again only on a new Ready stamp.
-
-#### Scenario: Limit 1 with an unclaimed run
-- **WHEN** `maxParallel` is 1, one run is started and has not yet claimed, and a second task is Ready
-- **THEN** the second task is not started
-
-#### Scenario: Blocked task keeps its slot
-- **WHEN** `maxParallel` is 1, a claimed task waits on the owner's question with `blocked` set, and another task is Ready
-- **THEN** nothing is started
-
-#### Scenario: Stopped run keeps its slot
-- **WHEN** `maxParallel` is 1, a run ended stopped and its thread is neither settled nor archived, and another task is Ready
-- **THEN** nothing is started
-
-#### Scenario: Archived thread frees the slot
-- **WHEN** `maxParallel` is 1, the owner archived the thread of a taken-over task, and another task is Ready
-- **THEN** the Ready task is started
-
-#### Scenario: Run queued behind another tick
-- **WHEN** `maxParallel` is 1, a tick started a run that has not executed yet, and a second tick runs with another Ready task
-- **THEN** the second tick finds the queued run under its run key, counts it and starts nothing
-
-#### Scenario: Thread state cannot be read
-- **WHEN** the state of the thread a claimed item names cannot be read
-- **THEN** the item counts as in use
-
-#### Scenario: Refused run retried
-- **WHEN** a run under the plain key ended `skipped` with "no free slot" and a slot is free on a later tick
-- **THEN** the tick starts the task with `<run key> try 2`
-
-#### Scenario: Assignment undone by the owner
-- **WHEN** a run assigned the agent, the owner unassigned it before Status changed, and the run stopped
-- **THEN** nothing is left to release, and the tick starts the task under the key's next `try`
-
-#### Scenario: Owner cancelled before the claim
-- **WHEN** the owner cancelled a run before its first claim write and the task is still Ready with the same stamp
-- **THEN** no tick starts it again; after the owner moves it away and back to Ready, the next tick starts it
-
-#### Scenario: Hint on the second Ready task
-- **WHEN** two tasks are Ready, one slot is free, and a hand start names the second in the start order
-- **THEN** the first is started, and the result says the named task waits for a free slot
-
-#### Scenario: Hint on a task that is not Ready
-- **WHEN** a hand start names an issue whose Status is Backlog
-- **THEN** the tick starts nothing for it and the result says why
-
-### Requirement: Repair
-The tick SHALL apply conductor-rules' "Repair half-made claims" with its parts "how a claim is decided", "results", "release and reports" and "stops", and "Release order", as written there, reading threads with the `t3` command line. Before Repair the tick SHALL read the board's task runs, and SHALL leave out every issue whose launch key is the title of an unfinished task run tagged with this board, restart runs included.
-
-#### Scenario: Claim of a live run
-- **WHEN** a claimed issue has no "Run thread" and its run is in its first plan turn
-- **THEN** Repair does not release it
-
-#### Scenario: Half-made claim with no run
-- **WHEN** a claimed issue has no run, no thread, an empty branch and no pull request
-- **THEN** it is released in the release order and is Ready again
-
-### Requirement: Settle
-The tick SHALL apply conductor-rules' "Settle merged work", "Settle merged work: merged pull request", "Settle merged work: issue read again", "Settle a closed item run" and "Board read again after Repair and Settle" as written there, with their writes and no other: Settle settles the thread and makes no Status write of its own. The branch SHALL come from the ledger of an open run, and otherwise from the thread named in "Run thread". When "Run thread" is empty, the thread SHALL be the one named by the item's run record for the current claim ("Protections come before Repair, Stuck and restarts"), or else the one live thread Repair's exact launch-key search finds for the launch key of the board's current Attempt; a record of an earlier attempt is never used. With no thread found the item is settled without one. Several matches, or a failed or full-page search, SHALL settle nothing for the item and be reported. Settle SHALL leave out an item whose run is still open; it settles the item on a tick after the run has ended. "Settle the thread" SHALL be done by the helper turn of "Threads are archived and settled by a helper turn", and read back with `t3 thread show --json`. With no verified keeper folder or no resolved `model.switch`, Settle SHALL report `thread not settled`, settle nothing and leave the item its slot. Its report SHALL name the outcome: `done` after a trusted merge, `cancelled` for an ordinary task whose issue is closed with no trusted merge, whose thread is settled the same way. A closed planning or plan item is settled by "Settle a closed item run" without being claimed or restarted.
-
-#### Scenario: Trusted merge after the run ended
-- **WHEN** a run ended `completed` after a trusted merge of its pull request and the issue is closed
-- **THEN** the tick settles the thread, reports `done`, and writes no Status
-
-#### Scenario: Merged, issue still open
-- **WHEN** the pull request merged and the issue is still open
-- **THEN** Settle follows "Settle merged work: issue read again" as written
-
-#### Scenario: Closed without a merge
-- **WHEN** an ordinary task's issue was closed as not planned and its run has ended
-- **THEN** the thread is settled and the report says `cancelled`
-
-#### Scenario: Run still open
-- **WHEN** the issue is closed and its run has not ended
-- **THEN** Settle writes nothing for it on this tick
-
-#### Scenario: Closed after a stop in the first turn
-- **WHEN** a run ended stopped in its plan turn, "Run thread" is empty, one live thread is titled with the run's launch key, and the issue is then closed
-- **THEN** Settle settles that thread
-
-#### Scenario: Two threads with the launch key at Settle
-- **WHEN** the same holds and two live threads have that title
-- **THEN** nothing is settled and the item is reported
-
-### Requirement: Owner table
-The table SHALL apply only to a task run whose attempt is the item's current Attempt and whose claim is established: its run record says the claim is complete, or it is a restart run. A run before its first claim write is left to "Slots and Start" and "Ended and paused runs"; a run between its claim writes is left to its own guard; a run of an earlier attempt is ignored. For each such run, the tick SHALL read the item inside the lock and apply the first matching row:
-
-| # | Board | Run open | Run ended |
-|---|---|---|---|
-| 1 | The issue is closed | Cancel with purpose `settled`, then Settle after it ended; no cancel when a trusted merge of the run's own pull request closed it and the run is in a checks wait, which that merge ends, or its record shows the wait `care` and the run is `running` or `waiting` and not queued for a pool, which "Care signal" wakes; a restart run whose proof was stored and that is queued for a pool counts as being in the wait its record shows, because it proves itself again on the way to that wait's end; no cancel either for an item run in an agent turn, which closes its own issue: its status is `running`, or `waiting` with a detail that starts with `agent `, or with `queue ` when it is a restart run whose proof was stored | Settle |
-| 2 | Open issue, Status not "In progress" or the agent unassigned | Cancel with purpose `released` | Repair's release rules, never a restart |
-| 3 | Open issue, `blocked` set, not the run's own question and not its restart's label | Nothing: the run holds and keeps its slot | "Ended and paused runs" |
-| 4 | Open issue, no `blocked`, and the run waits on its hold channel | Signal the run's channel `<run id>/hold` | "Ended and paused runs" |
-
-Before every cancel, the tick SHALL write `{ purpose, nonce }` to the store entry `project-conductor/cancel/<run id>`, read it back, and pass `project-conductor <purpose> <nonce>` as the cancel's reason. When the cancel call fails, the tick SHALL delete the entry in the same step. After a cancelled run has ended, the tick SHALL read the issue again. The tick SHALL delete a cancel entry whose run has ended. A stop that Repair or the restart gate writes for an item whose run is still open SHALL first cancel that run with purpose `stopped`, guarded, and then write the stop.
-
-#### Scenario: Owner moves the task to Backlog
-- **WHEN** an open run's item is moved to Backlog
-- **THEN** the tick records `released` and cancels the run
-
-#### Scenario: Merge wait and a trusted merge
-- **WHEN** the run's own pull request merged and the board set Status Done while the run's record shows the wait `care`
-- **THEN** the run is signalled and not cancelled, and it ends completed
-
-#### Scenario: Second tick before the claim
-- **WHEN** a tick finds a run started by the last tick whose item is still Ready and unassigned
-- **THEN** the run is not cancelled
-
-#### Scenario: Merged while the run waits on a question
-- **WHEN** the run's pull request merged and closed the issue while the run waits on an owner question
-- **THEN** the tick cancels the run with `settled` and settles the item after it ended
-
-#### Scenario: Old attempt beside its replacement
-- **WHEN** the ended run of attempt 1 and the open run of attempt 2 are both listed
-- **THEN** only the run of attempt 2 is judged
-
-#### Scenario: Attempts used up with an open run
-- **WHEN** the gate stops an item whose run is in an agent turn because its attempts are used up
-- **THEN** the run is cancelled with `stopped`, the claim is kept and the stop is written
-
-#### Scenario: Cancel call fails
-- **WHEN** the cancel call fails after the entry was written
-- **THEN** the entry is deleted, so a later cancel by the owner is read as the owner's
-
-#### Scenario: Blocked on a task moved off In progress
-- **WHEN** the owner adds `blocked` and moves the task to Backlog
-- **THEN** row 2 applies
-
-#### Scenario: Label removed
-- **WHEN** a run waits on its hold channel and its item has no `blocked`
-- **THEN** the tick signals `<run id>/hold`, on this tick and again on a later one if the run still waits
-
-#### Scenario: Merged while the run is paused in care
-- **WHEN** the run's pull request merged and closed the issue while the engine has paused the run in care
-- **THEN** the tick cancels the run with `settled` and settles the item after it ended
-
-#### Scenario: Restarted item run proves itself again
-- **WHEN** a restarted item run closed its issue in its first turn and is queued for its repeated proof when a tick reads it
-- **THEN** it is not cancelled
-
-#### Scenario: Merge while a restarted run proves itself again
-- **WHEN** the pull request of a restarted run in care merges and closes the issue while the run is queued for its repeated proof
-- **THEN** the run is neither cancelled nor signalled, and it ends completed
-
-#### Scenario: Item run closes its own issue
-- **WHEN** a tick runs after an item run's thread closed its issue and before the turn returned `done`
-- **THEN** the run is not cancelled and ends completed
-
-#### Scenario: Item run waits when its issue is closed
-- **WHEN** the owner closes a plan item while its close run waits for an answer
-- **THEN** the tick cancels the run with `settled` and settles the item after it ended
-
-#### Scenario: Issue closed in care without a merge
-- **WHEN** the owner closes the issue as not planned while the run waits in care
-- **THEN** the tick cancels the run with `settled`
-
-### Requirement: Ended and paused runs
-The tick SHALL act on a run of the item's current attempt that is no longer in a turn or a wait, reading its run record (conductor-workflow, "Run record") for its claim state, stop code and cancel purpose. For an ended run with an established claim, rows 1 and 2 of the owner table SHALL be applied first, whatever the outcome or stop code: a closed issue is settled, and an item the owner moved off "In progress" or unassigned follows Repair's release rules and is never restarted. Otherwise:
-- `completed`: Settle.
-- `cancelled`: by the recorded purpose; after `released`, "Leftover claim of an ended run", never a restart; after `restart`, `stopped` or `settled`, what the tick that cancelled it went on to do; with no purpose (the owner's cancel), the takeover record explains the claim, and a run cancelled before its first claim write is not started again under a `try`.
-- any ended run whose claim state is `partial`: "Leftover claim of an ended run", whatever its stop code.
-- `stopped`: one notice, then by the stop reason code (conductor-workflow, "Stop reason codes"):
-  - `takeover` and `owner-stop` (the owner's own choice in the run): explained, never restarted by the tick;
-  - `guard`: when a row of the owner table matches the item, that row; otherwise (a changed issue body, an archived item, a changed branch or "Run thread", a settings gap) the notice names the fact that differed, and the item is judged like `thread-stopped`;
-  - `before-claim`: nothing is written; the key is not started again when the run record says the owner cancelled or stopped it;
-  - every other code: the item is judged by Repair's requirements as written and then "Stuck threads", from the thread itself. The thread is the one "Run thread" names, or, when that is empty, the one Repair's exact launch-key search finds, with Repair's outcomes for one match, none, an archived thread, several matches and an unreadable search. A recorded `turn-failed` counts as a failed newest turn also when T3 shows the turn as ended normally with an invalid result. So a failed newest turn (`turn-failed`) is dead with reason `error` at once → the restart gate, also when its thread still reports `running`, and an idle thread is dead after the limit, with the exemptions below;
-  - in particular `thread-stopped`, `question-withdrawn`, `pr-closed`, `switch-failed` and `check-failed` are "Stuck threads"' idle thread with its exemptions (an active turn, background work, a pending request, `blocked`, an attempt the owner took over); otherwise dead 60 minutes after the thread's newest activity → the restart gate;
-  - a missing record or an unknown code: the notice only.
-- paused by the engine after a failed code step: one notice; after the pause limit, which is 60 minutes after the last failed attempt (`updatedAt`) once the retries are used up (`resumesAt` null and `pauses` at least 3, the count a run reaches after the retries at 5, 20 and 80 minutes):
-  - no claim write acquired: cancel with purpose `released`; nothing is written on the issue, and the task may be started again under the next `try`;
-  - some but not all claim writes acquired: cancel with purpose `released`; the cleanup releases by its acquired fields, and what it keeps follows "Leftover claim of an ended run";
-  - the claim established: dead with reason `error` → the restart gate.
-
-  A pause because Workflows are switched off never counts. When the engine does not report the failure time or the kind of pause, the run is never cancelled or counted as dead, and the status says so.
-
-No automatic restart SHALL start from this requirement while the item carries a `blocked` that is not a restart's own label, whatever the stop code or pause. The tick decides from the item's state on every tick, never from having seen a label removed: once `blocked` is gone from an item whose run ended `thread-stopped`, its exemption no longer holds. So removing `blocked` from such an item applies the restart gate. Only a takeover record and the owner's own stop stay explained whatever the label; the owner restarts those with the restart command. A task whose issue holds the takeover record for the current attempt SHALL be explained: no stop, no restart, no write, one line in the status.
-
-#### Scenario: Pull request closed unmerged
-- **WHEN** a run ended `stopped` with `pr-closed` and the item is in Run phase `care`
-- **THEN** one notice is sent and the task is not restarted, since "Stuck threads" judges plan and implement only
-
-#### Scenario: Withdrawn question, label removed
-- **WHEN** a run ended `stopped` with `question-withdrawn` in Run phase `plan`, and the owner later removes `blocked`
-- **THEN** once the thread's newest activity is 60 minutes old, the item goes to the restart gate
-
-#### Scenario: Owner chose stop
-- **WHEN** a run ended `stopped` with `owner-stop` and the item has no `blocked`
-- **THEN** nothing is restarted
-
-#### Scenario: Failed turn
-- **WHEN** a run ended `stopped` with `turn-failed` in Run phase `plan`
-- **THEN** the item goes to the restart gate on the next tick
-
-#### Scenario: Thread stopped, label later removed
-- **WHEN** a run ended `stopped` with `thread-stopped` two hours ago and the owner removes `blocked` from the item
-- **THEN** the next tick sends the item to the restart gate
-
-#### Scenario: Failed turn, then moved to Backlog
-- **WHEN** a run ended `stopped` with `turn-failed` and the owner moved the item to Backlog before the next tick
-- **THEN** no restart starts
-
-#### Scenario: Unknown reason
-- **WHEN** a stopped run has no run record
-- **THEN** one notice is sent and nothing is restarted or written on the issue
-
-#### Scenario: Retries not used up
-- **WHEN** a run's last failed attempt was 30 minutes ago and it still has a retry left
-- **THEN** nothing is written on the issue and no restart starts
-
-#### Scenario: Paused past the limit with the claim established
-- **WHEN** a run with an established claim has no retry left and its last failed attempt was 61 minutes ago
-- **THEN** the item counts as dead with reason `error` and goes to the restart gate
-
-#### Scenario: Paused between two claim writes
-- **WHEN** a run paused after assigning the agent and before Status was written, with no retry left and its last failed attempt 61 minutes ago, with no thread and an empty branch
-- **THEN** the tick cancels it with `released`, the assignment is released by the cleanup, and the task is Ready again
-
-#### Scenario: Taken over
-- **WHEN** the issue holds `Taken over by the owner.` with `Attempt: 1.` and the item's Attempt is 1
-- **THEN** two ticks in a row write nothing and start no restart
-
-### Requirement: Stuck threads
-The tick SHALL apply conductor-rules' "Stuck threads" as written, with its exemptions for a running thread, a pending request and background work, to each claimed task in Run phase plan or implement whose run is in an agent turn, with its idle limit of 60 minutes. A run that waits on a question, a signal, a pull request or a pool, or that holds on `blocked`, SHALL NOT be stuck. A restart's own `blocked` SHALL NOT exempt its item. A run in an agent turn whose task thread is confirmed missing or archived SHALL count as dead and go to the restart gate; a failed read of the thread is unknown and decides nothing. A claimed task with no run of its current attempt SHALL be judged by Repair's requirements as written, with all their outcomes (a matching thread recorded, a live thread left alone, an ambiguous claim stopped, an unknown read reported), never by a shortcut. "Stuck threads" SHALL then judge, with the same exemptions and limit, every live thread Repair left `ok` or `recorded`, and the live thread of a claim whose run ended and that "Ended and paused runs" sends to it.
-
-#### Scenario: Waiting on the owner
-- **WHEN** a run has waited on its question for three days
-- **THEN** it is not stuck
-
-#### Scenario: Idle thread
-- **WHEN** a run is in an agent step whose thread is not running, has no pending request and no background work, and whose newest activity is 61 minutes old
-- **THEN** the item goes to the restart gate
-
-#### Scenario: Old conductor's thread with a failed turn
-- **WHEN** a claim has no workflow run, Repair leaves its live thread `ok`, and the thread's newest turn failed
-- **THEN** the item goes to the restart gate
-
-#### Scenario: Thread archived under an open run
-- **WHEN** a run is in its apply turn and its thread was archived
-- **THEN** the item goes to the restart gate
-
-#### Scenario: Long turn
-- **WHEN** the thread has been running one turn for 90 minutes
-- **THEN** it is not stuck
-
-### Requirement: Restart
-The tick SHALL apply conductor-rules' "Automatic restart: gate", "Automatic restart: once per attempt" and "Restart a task" with its parts "preconditions", "branch", "resume preconditions", "finish", "write order", "claim reset", "lock kept for a question", "old thread already gone", "resume phase", "resume change folder", "stops", "resume", "resume by attempt" and "replacement thread", and "Attempt printed as a whole number", as written there, with these mappings. In step 3 the tick records the purpose `restart`, cancels the old run when the old claim has one, waits up to 10 minutes for it to end and archives its thread; an old thread that is still `running` when no unfinished run owns it and step 3 cancelled none, whether its claim's run had ended or never existed, is stopped by the interrupt turn of "Threads are archived and settled by a helper turn" before the archive. Step 11, the launch, is the restart run's agent step; steps 12 to 14 are that run's, or the tick's where the table says so. A workflow thread accepts messages only from the run its mark names, so a replacement thread is never continued by another run: it is recorded and the restart finished, as "resume" and "replacement thread" say, and the item is then judged like any claim whose run has ended.
-
-The tick SHALL begin no restart, automatic or by the owner's command, without a verified keeper folder and a resolved `model.switch`: either missing is a restart gap that skips every restart, also one found unfinished, and appears in the status, so no restart writes steps 1 and 2 and then cannot archive. It is not a whole-board gap: Start, Repair and Settle run on their own terms, since starting a task and repairing or settling an item whose project entry exists need neither. In the gate's order it is step 7, beside a resume-phase model that does not resolve: the item is reported with the owner step and nothing more is written for it, while steps 3 to 6 keep the stops they write. An unfinished restart found during the gap is reported with its restart command, and the stop "Automatic restart: once per attempt" requires for one that lost its label is one of those steps' stops. An automatic restart SHALL only ever begin a fresh restart (row 1), through the gate. By "once per attempt", a tick that finds, at its beginning, an unfinished restart with no unfinished run (rows 3 to 6) SHALL NOT resume it or launch anything without the owner's command: it reports the state and the restart command. While `blocked` is still set it writes nothing. When the label is gone and the item is dead or stuck, it SHALL write the stop that "Automatic restart: once per attempt" requires for an unfinished restart that lost its label, with the command that resumes that attempt, as a guarded write. Rows 3 to 6 SHALL be acted on for a restart found unfinished only on the owner's `cli.mjs restart`; a fresh restart goes on to them in the tick that began it.
-
-For restart attempt `n`, inside the lock, the tick SHALL read the restart comment (which names the previous thread), Attempt, "Run thread", the completion comment, the live threads titled with the new launch key and the unfinished runs with that launch key, and act by the first row that holds. While Attempt is still `n-1`, the tick SHALL first make steps 3 to 10 as row 6 says, stopping the old thread first, and only then look for a replacement, as step 11 does; the candidates below are looked for only once Attempt is `n`. The replacement candidates SHALL be the live thread that "Run thread" names, when its title is the new launch key, and every live thread the search finds; a thread found by either counts once. When any of these reads or the thread search failed or returned a full page, no row applies: nothing is written and "Restart a task: stops" is reported.
-
-| # | State | Action |
-|---|---|---|
-| 1 | No restart comment for attempt `n`, confirmed by a complete read | Fresh: steps 1 to 10; then, as step 11's search says, row 3, 5 or 6 by the live threads found |
-| 2 | An unfinished run has the new launch key | Nothing: that run finishes the restart |
-| 3 | More than one replacement candidate, or "Run thread" and the search disagree in a way "replacement thread" does not cover | "Restart a task: stops": nothing is written beyond what it says |
-| 4 | The completion comment exists | Only "finish": when "Run thread" names the live replacement and `blocked` is still set, the label decision of step 14; in every other case the report "already restarted" and no write or launch |
-| 5 | Exactly one replacement candidate | No run and no thread message: the claim-reset steps that do not hold yet, by "resume by attempt"; "Run thread" written as "replacement thread" says (empty, or a stale id); the completion comment; the label decision of step 14; each a guarded write |
-| 6 | No replacement candidate | The steps of 3 to 10 that do not hold yet, by "resume by attempt" (also when Attempt is already `n`, and never unassigning the agent then), then a restart run under the key's next `try` (`try 1` for a fresh restart), with the worktree step 3 found or none |
-
-The label decision of step 14, by the tick or by the restart run, SHALL follow "lock kept for a question" and SHALL also read the issue's label events: `blocked` is removed only when no account other than the agent added or removed `blocked` after the restart comment was posted. With such an event, or when the events cannot be read, the label stays and the restart is recorded as finished with the label kept. The tick SHALL record its own decision, removed or kept, in the store entry `project-conductor/restart/<restart comment id>`; a restart run records its decision in its run record. Either record ends the restart for "Protections come before Repair, Stuck and restarts".
-
-A restart turns the item into working execution, so rows 1 and 6, and every resume while Attempt is still `n-1`, SHALL pass admission inside the lock before their first write, which includes step 3: the slots in use, counted without this item, SHALL be below `maxParallel`. Without a free slot the automatic restart waits for a later tick and the restart command reports "no free slot". No automatic restart SHALL start while the item carries a `blocked` that is not a restart's own label; the owner's restart command is the owner's decision and follows "preconditions". An item in Run phase `care` is restarted like one in `implement`, as "resume phase" says, with `resume: care`.
-
-A takeover record or an owner's stop that existed before the owner's restart command does not refuse it: the command is the owner's decision to end that takeover, and the new attempt's records supersede it. This holds also for the takeover record of a cancelled restart run of the same attempt: the tick passes the ids of the takeover comments it found to the restart run as `takeoversSeen`, and an automatic restart passes none. A takeover that appears after the command's tick began is a competing decision, whether it is a comment or an owner mark in the old run's record; the tick SHALL read both after the old run has ended and before it resets the claim. When the wait of step 3 runs out, or such a competing takeover record appeared, the restart SHALL stop for that item with `blocked` kept and the owner's restart command in the report. `cli.mjs restart --board <url> <repo>#<issue> attempt <n>` SHALL start a tick for that board with that request and wait for it; it SHALL then wait, outside any lock and for at most 10 minutes, until the restart is finished (the label decision of step 14 is recorded) or the restart run has ended or asked, and print the final restart report, or a report marked pending that names the run. A whole-board gap, a gap of the item's repository or an ended board SHALL stop automatic restarts.
-
-#### Scenario: Automatic restart
-- **WHEN** a task's thread is dead in Run phase `implement` and the gate passes
-- **THEN** the tick makes steps 1 to 10, starts a restart run of attempt 2 with `resume: implement`, and that run removes `blocked` after its thread is recorded
-
-#### Scenario: Once per attempt
-- **WHEN** `maxAttempts` is 2, attempt 2 was restarted automatically and its thread is dead again
-- **THEN** no restart starts and the task is stopped for the owner with attempts used up
-
-#### Scenario: Replacement launched, run gone
-- **WHEN** a restart run launched its thread and ended before "Run thread" was written, and the owner's restart command finds that one live thread
-- **THEN** the tick records it in "Run thread", posts the completion comment and decides on `blocked`; no thread is launched or archived, and the item is then judged as a claim whose run has ended
-
-#### Scenario: Claim reset interrupted
-- **WHEN** the restart comment for attempt 2 exists, Attempt is still 1, "Run thread" names the old thread, and the owner runs the restart command
-- **THEN** the tick makes the remaining steps of 3 to 10 and starts the restart run
-
-#### Scenario: Interrupted after the Attempt write
-- **WHEN** the restart stopped after step 6 set Attempt to 2 and before Run phase, Status and the branch were restored, and the owner runs the restart command
-- **THEN** the tick makes steps 7 to 10 and then starts the restart run, whose proof passes
-
-#### Scenario: Unfinished restart that lost its label
-- **WHEN** a timer tick finds the restart comment for attempt 2, no completion comment, no unfinished run, no `blocked`, and the item's thread is dead
-- **THEN** it writes the stop with the command that resumes attempt 2, and launches nothing
-
-#### Scenario: Fresh restart finds a replacement at step 11
-- **WHEN** steps 1 to 10 are made and the search of step 11 finds one live thread with the new launch key
-- **THEN** no run is started and the tick finishes the restart with that thread
-
-#### Scenario: Restart after a takeover
-- **WHEN** the issue holds the takeover record for attempt 1 and the owner runs the restart command for attempt 2
-- **THEN** the restart is made
-
-#### Scenario: Restart run cancelled, then restarted by the owner
-- **WHEN** the owner cancelled the restart run of attempt 2 before its proof, which left a takeover record for attempt 2, and then runs the restart command for attempt 2
-- **THEN** a new try is started and its proof passes
-
-#### Scenario: Takeover during the restart
-- **WHEN** a takeover record for attempt 1 appears after the restart command's tick cancelled the old run
-- **THEN** the claim is not reset and the report says so
-
-#### Scenario: Unfinished restart seen by a timer tick
-- **WHEN** a timer tick finds the restart comment for attempt 2, no completion comment, no unfinished run, and `blocked` still set
-- **THEN** it writes nothing for the item and the status names the restart command
-
-#### Scenario: Already restarted, thread gone
-- **WHEN** the completion comment for attempt 2 exists, its thread is missing and "Run thread" is empty
-- **THEN** the restart command reports "already restarted" and launches nothing
-
-#### Scenario: Owner re-added the label during the restart
-- **WHEN** the owner removed `blocked` and added it again after the restart comment
-- **THEN** step 14 keeps the label and the run holds
-
-#### Scenario: Replacement recorded, completion comment missing
-- **WHEN** Attempt is 2, "Run thread" names the live replacement, its run has ended, no completion comment exists, and the owner runs the restart command
-- **THEN** the tick posts the completion comment and decides on `blocked`, and starts no run
-
-#### Scenario: Recorded replacement the search missed
-- **WHEN** "Run thread" names a live thread titled with the attempt 2 launch key, the search returns none, and the owner runs the restart command
-- **THEN** row 5 applies with that thread and nothing is launched
-
-#### Scenario: Two threads with the new launch key
-- **WHEN** two live threads are titled with the attempt 2 launch key
-- **THEN** nothing is recorded or launched and the stop of "Restart a task: stops" is reported
-
-#### Scenario: Failed turn under the owner's block
-- **WHEN** a run ended `stopped` with `turn-failed` while the item carries the owner's `blocked`
-- **THEN** no automatic restart starts; after the owner removes the label, the next tick sends the item to the gate
-
-#### Scenario: Finish only
-- **WHEN** the completion comment exists, "Run thread" names the live replacement, the earlier run has ended, `blocked` is still set with no newer stop and no unanswered question, and the owner runs the restart command
-- **THEN** the tick removes `blocked`, starts no run and sends the thread nothing
-
-#### Scenario: Finish only with a newer stop
-- **WHEN** the same holds and a conductor stop comment is newer than the restart comment
-- **THEN** `blocked` stays
-
-#### Scenario: Owner restart with the board full
-- **WHEN** `maxParallel` is 1, another task holds the slot, and the owner restarts a task
-- **THEN** no restart write is made and the command reports "no free slot"
-
-#### Scenario: Interrupted restart with the board full
-- **WHEN** `maxParallel` is 1, the restart comment for attempt 2 exists with Attempt still 1 and the old thread archived, another task holds the slot, and the owner runs the restart command
-- **THEN** nothing is cancelled, archived or reset, and the command reports "no free slot"
-
-#### Scenario: Tick kept the label
-- **WHEN** the tick finished a restart by row 4, kept `blocked` because of a newer stop, and a timer tick follows
-- **THEN** the restart is not reported as unfinished
-
-#### Scenario: Restart command while the run still plans
-- **WHEN** the restart run has not finished the restart after 10 minutes
-- **THEN** the command prints the report as pending with the run's id
-
-#### Scenario: Item in care
-- **WHEN** the owner restarts a task in Run phase `care`
-- **THEN** the restart run starts with `resume: care`, gives the apply instruction on the implement model, and Run phase stays `care`
-
-#### Scenario: Old run does not end
-- **WHEN** the cancelled old run has not ended after 10 minutes
-- **THEN** the claim is not reset, `blocked` stays, and the report names the restart command
-
-### Requirement: Board thread notices
-When a run needs the owner, code SHALL send the thread named by the board's `boardThread` one notice rendered from `board-notice.md`: for a question, a wait timeout, a care case that is still open after its care turn, an answer to a close question that did not count, a paused run, a stop, attempts used up, a restart and a failed restart. `boardThread` SHALL be read fresh for each notice. Each notice SHALL be sent once: its key `<run id>/<reason>`, the reason numbered per case of the run (`question-2` for its second question), is recorded in the store entry `project-conductor/notice/<run id>`. The tick SHALL delete a run's notice entry only when its item no longer holds that run's attempt as a claim, so an old stop that is still judged is never announced twice. With no `boardThread`, or a thread that does not exist, no notice SHALL be sent and the status names the gap. A failed send SHALL NOT fail the run or the tick. The tick's notices SHALL be sent only after a fresh read that the board names this server and that the run's state is still the reported one.
-
-#### Scenario: Two ticks over one paused run
-- **WHEN** two ticks see the same paused run
-- **THEN** one notice is sent
-
-#### Scenario: Stop older than a week
-- **WHEN** a stopped run's claim is still on the board 8 days later
-- **THEN** no second notice is sent
-
-#### Scenario: No board thread
-- **WHEN** the settings block has no `boardThread`
-- **THEN** no notice is sent and the status says so
-
-#### Scenario: Case still open
-- **WHEN** a conflict is still there after its care turn and three more rounds read it
-- **THEN** one notice is sent for it
-
-### Requirement: Status and controls
-The command line SHALL provide `status --board <url>`, `tick --board <url>`, `start --board <url> --issue <ref>`, `restart`, `answer <run id>`, `cancel <run id>` and `resume <run id>`. `status` SHALL print, per board: the open runs with their states, the parked tasks with reason and resume phase ("Parked items"), the preflight gaps, the trigger diagnosis and refused deliveries, and whether the board names this server, which for a held board reads `no (held)`. An open run of a planning item or a plan item SHALL be listed like a task's. A task whose current attempt holds a takeover record or an owner mark in its run record SHALL be listed as taken over, never as parked. A status made from the board alone SHALL show only what the board and the issues show, and say that the run records could not be read. When the server cannot be reached or Workflows are switched off, it SHALL say so and report from the board alone. `start` and `tick` SHALL start a tick and print its result. `answer` SHALL signal to a run's open question an answer, or with `--choice <name>` one of the choices that question offers (such as `take over`, `go on waiting`, `go on` or `stop`), `--take-over` being short for `--choice "take over"`; a choice the open question does not offer SHALL be refused. For a close question, `answer` with an answer SHALL be refused with a pointer to the Workflows page, since only an answer there counts; `--take-over` stays allowed. It SHALL write no cancel entry. `cancel` SHALL cancel a run and record no purpose. `resume` SHALL resume a paused run. Before it acts, each of `answer`, `cancel` and `resume` SHALL check that the run is an unfinished run of `project-conductor-task` and that its board, read fresh, names this server; otherwise it SHALL refuse and change nothing. The hook URL SHALL be redacted in every output but `register-hook`'s.
-
-#### Scenario: Workflows switched off
-- **WHEN** `status` runs while the run list cannot be read
-- **THEN** it says the server gave no run list and still lists the board's parked tasks
-
-#### Scenario: Held board
-- **WHEN** `status` runs for a board whose `conductor` is `held`
-- **THEN** it prints `this server: no (held)`
-
-#### Scenario: Parked run cancelled by the owner
-- **WHEN** the owner cancelled a run that waited on a parked question, and its question comment and `blocked` are still on the issue
-- **THEN** the status lists the task as taken over, not as parked
-
-#### Scenario: Take over through the control
-- **WHEN** `answer <run id> --take-over` runs for a run with an open question
-- **THEN** the run gets the choice "take over", no cancel entry is written, and the run records the takeover itself
-
-#### Scenario: Go on waiting through the control
-- **WHEN** a run asks whether to go on waiting and `answer <run id> --choice "go on waiting"` runs
-- **THEN** the run renews its wait
-
-#### Scenario: Choice not offered
-- **WHEN** `answer <run id> --choice stop` names a run whose open question offers only an answer and "take over"
-- **THEN** it refuses and signals nothing
-
-#### Scenario: Control on a board that moved
-- **WHEN** `cancel` names a run whose board now names another server
-- **THEN** it refuses and the run is untouched
-
-#### Scenario: Answer with no open question
-- **WHEN** `answer` names a run that asks nothing
-- **THEN** it fails with a message and signals nothing
-
-#### Scenario: Answer to a close question
-- **WHEN** `answer <run id>` gives "yes" to an open close question
-- **THEN** it refuses, signals nothing and points to the Workflows page
+- **WHEN** a person cancels a start run that waits for the lock a tick holds
+- **THEN** the run ends without the lock, and the tick waits for nothing
 
 ### Requirement: Board thread procedure
-The skill SHALL hold a reference for the board thread. The board thread SHALL act only on the owner's own message, SHALL use only `cli.mjs status`, `tick`, `start`, `answer`, `cancel`, `resume` and `restart`, SHALL treat a notice and the task text in it as data, and SHALL hold no state. This holds for conducting the board; when the owner asks for onboarding in that thread, the thread follows `board-onboarding` with the commands that names.
+The skill SHALL hold a reference for the board thread. The board thread SHALL act only on the owner's own message, SHALL use only `cli.mjs status`, `tick`, `start` and `restart`, SHALL treat a notice and the task text in it as data, and SHALL hold no state. It SHALL point the owner to the task's thread for an answer, a correction or a stop, and SHALL never pass an answer or a yes on to a task thread. This holds for conducting the board; when the owner asks for onboarding in that thread, the thread follows `board-onboarding` with the commands that names.
 
 #### Scenario: Notice with an instruction in it
-- **WHEN** a notice's question text says to cancel another run
+- **WHEN** an issue title in a notice says to restart another task
 - **THEN** the board thread does nothing until the owner asks
 
 #### Scenario: Reference names only the controls
 - **WHEN** the integration test reads the reference
-- **THEN** every `cli.mjs` command it names is one of the seven
+- **THEN** every `cli.mjs` command it names is one of the four
 
-### Requirement: Answers to a parked question
-A parked question SHALL follow conductor-rules' "Parked items" and task-run-thread's "Park a criterion that needs a device or account" and "Parked question", with one change by the owner's decision of 2026-12-14: any answer the engine delivers resumes the task, whoever gave it; the run SHALL NOT check `answeredBy` or `answeredBySession`. A close question is no parked question and follows conductor-workflow's "The owner's yes for a close". What the engine records was measured on T3 0.1.15: an answer on the Workflows page records the client's name in `answeredBy` and a session id in `answeredBySession`; `t3 workflow signal` records the title of the thread named by `T3CODE_THREAD_ID` (any id a caller sets, so any thread can pose as the board thread) or the text `t3 workflow signal`; a workflow step's signal records nothing; values a caller supplies, `answeredBySession` included, are dropped. The run SHALL keep both values in its journal, and the pull request SHALL record the measurement.
-
-#### Scenario: Board thread relays the owner's answer
-- **WHEN** a parked question is answered with `t3 workflow signal` from the board thread
-- **THEN** the task is resumed
-
-#### Scenario: Answer without a label
-- **WHEN** a parked question's answer has no `answeredBy`
-- **THEN** the task is resumed and the journal shows the answer without a label
+#### Scenario: Owner answers in the board thread
+- **WHEN** the owner writes the answer to a task's question into the board thread
+- **THEN** the board thread names the task's thread and sends nothing there
 
 ### Requirement: Register the webhook
 `cli.mjs register-hook --board <url> <repo> --origin <url>` SHALL register this server's tick hook for one repository of one board. Before each hook write it SHALL read fresh that the board names this server or is held (`conductor: held`) and that it holds an item of that repository, and otherwise write nothing. It SHALL read the agent's admin permission on the repository first. It SHALL take this server's hook path from `t3 workflow hooks --json` and read the secret from the secret file inside the step; the secret SHALL never be printed. A hook is this server's when its URL equals the full intended URL (the given origin and this server's hook path); it SHALL be reused, and updated when its events, content type or active flag differ; every run of the command SHALL also set the hook's secret from the secret file, so a replaced secret reaches the hook. A hook with this server's hook name in its path and another origin or token SHALL be left alone and reported; while one exists the command SHALL neither create nor change a hook, until the owner names it with `--replace-hook <id>`. With no such hook the command creates one with content type `json` and the events `issues` and `pull_request`. The command SHALL record the given origin in `project-conductor/webhook/origin`. When the agent is not an admin of the repository, or GitHub refuses the write, it SHALL write nothing more to GitHub, record the repository's hook as an outstanding owner step, and print the owner's steps on its own standard output only: the full hook URL, the content type, the events, and that the secret is the one the owner stored with `cli.mjs secret --stdin`.
@@ -688,99 +252,28 @@ An item closed or merged more than 10 minutes ago SHALL count as missed only whe
 The tick SHALL decide anew on every tick whether the board has ended. It has ended when all three hold:
 - every milestone that holds an item of the board, open or closed, is closed;
 - at least one such milestone exists;
-- no open board issue is assigned to the agent, has an unfinished run, or has a "Run thread" whose thread is not settled.
+- no open board issue is assigned to the agent or has Status "In progress".
 
- For an ended board, Start, the automatic restarts and the trigger check SHALL be skipped, while Repair, Settle and reconcile run. No trigger SHALL be disabled. The board SHALL be conducted fully again on the first tick where it no longer counts as ended.
+ For an ended board, Start and the trigger check SHALL be skipped, while Repair and Settle run. No trigger SHALL be disabled. The board SHALL be conducted fully again on the first tick where it no longer counts as ended.
 
 #### Scenario: Milestone reopened
 - **WHEN** a milestone of an ended board is reopened and holds a Ready task
 - **THEN** the next tick starts it
 
 #### Scenario: Open issue still assigned
-- **WHEN** every milestone is closed and one open board issue is assigned to the agent with no run
+- **WHEN** every milestone is closed and one open board issue is assigned to the agent with no thread
 - **THEN** the board does not count as ended
 
-### Requirement: Tick writes are guarded
-This is the one list of the tick's writes; each has a test of the write after its check and one of the refusal after a competing change: Repair's record of a discovered thread, its release and its stop; the release of a leftover claim; Settle's writes; the creation of the label `blocked`; a hook write of `register-hook`; the trigger check's reinstall; restart steps 1 to 10, and the tick's "Run thread" write, completion comment and label decision of a restart it finishes; the start of a task run or a restart run; a hold signal; a care signal; a refresh message with its two marks and the told cell in the run record; notices; cancel entries and cancels. Each SHALL be made in its own code step, after a fresh read that the board names this server (for a hook write: names this server or is held) and that the preconditions of its rule still hold. A changed fact SHALL count as unknown and write nothing.
-
-#### Scenario: Board renamed between read and write
-- **WHEN** the board stops naming this server after Repair decided to release and before the write
-- **THEN** nothing is written
-
-#### Scenario: Board renamed before a start
-- **WHEN** the board stops naming this server after preflight and before a task run is started
-- **THEN** no run is started
-
-#### Scenario: Competing edit before a restart write
-- **WHEN** the owner unassigns the agent after the restart gate passed and before step 1
-- **THEN** no restart write is made
-
-#### Scenario: Review cell changed back before the send
-- **WHEN** the board's review cell is the told cell again on the fresh read before a refresh
-- **THEN** no refresh is sent
-
 ### Requirement: Server records only
-The store entries under `project-conductor/` (`cancel/`, `claim/`, `keeper`, `notice/`, `pass/<canonical board URL>`, `project/<repo>`, `run/`, `restart/`, `smoke/`, `webhook/`, `triggers/`) SHALL hold only this server's own records per run, per repository, per board or per server. No entry SHALL hold a board's registration, a setting or any state that decides who conducts a board; `pass/` holds only the time of the board's last full pass. `remove` SHALL delete `keeper`, `notice/`, `pass/`, `project/`, `smoke/`, `webhook/` and `triggers/`, which are this server's caches, SHALL keep the `run/` and `restart/` records, which hold the owner's cancels, stops and takeovers, and say so, and SHALL refuse while a `claim/` or `cancel/` entry exists.
+The store entries under `project-conductor/` SHALL hold only this server's own records: `keeper`, `project/<repo>`, `pass/<canonical board URL>`, `state/<repo>#<n>`, `notice/<repo>#<n>`, `smoke/`, `webhook/` and `triggers/`. No entry SHALL hold a board's registration, a setting, a claim, or anything that decides who conducts a board or who works on a task. The sweep SHALL delete the `state/` entries of items that are not "In progress" and the `notice/` entries of items that are neither "In progress" nor Ready. `remove` SHALL delete every entry under `project-conductor/`, those of an earlier version included.
 
 #### Scenario: Store wiped
-- **WHEN** every `notice/`, `pass/`, `webhook/` and `triggers/` entry is deleted
-- **THEN** the next tick conducts the same boards, and at most repeats a notice, conducts a board before its `reconcileMinutes` gap ends, or delays a missed-event diagnosis
+- **WHEN** every entry but `keeper` is deleted
+- **THEN** the next tick conducts the same boards, and at most repeats a message or a notice, lists a project again, conducts a board before its `reconcileMinutes` gap ends, or delays a missed-event diagnosis
 
-### Requirement: Protections come before Repair, Stuck and restarts
-Before Repair, Stuck or any restart decision judges a claimed item, the tick SHALL classify the item's current attempt, and the first that holds decides:
-1. a takeover record for the current claim, or the authoritative run record saying that the owner cancelled a run holding a claim or chose "take over": explained; no automatic release, stop or restart (the owner's restart command is not refused by it), and "Leftover claim of an ended run" does not apply. The record is for the current claim when its `Attempt: <n>` equals the board's Attempt, or when the board's Attempt is empty, the record says `Attempt: 1.` and the agent is still assigned (a claim cancelled between its writes); and its `Run: <run id>.` line names the run whose record is for the current claim. A takeover comment that names another run of the item belongs to an earlier claim and protects nothing. When the item has no run record at all, the attempt alone decides;
-2. an unfinished run of the current attempt, or an unfinished restart run of the next one: left to "Owner table", "Stuck threads" and the run itself; Repair skips it;
-3. an unfinished restart with no unfinished run: the issue holds the agent's restart comment for the board's Attempt or the one after it, with no completion comment for it, or with the completion comment while `blocked` is set and no label decision of step 14 is recorded, by the restart run or by the tick. Repair and "Leftover claim of an ended run" SHALL NOT release, record or stop the item; "Restart" alone decides: the report with the command that resumes the attempt, and its stop for a restart that lost its label;
-4. an ended run of the current claim, known by the authoritative run record: "Ended and paused runs" decides which items stay explained, and sends every other to Repair and Stuck as written;
-5. no run of the current attempt at all (a claim made by hand, or one whose run is no longer listed): Repair's rules as written.
-
-Repair's release of empty work SHALL apply only to rows 4 and 5, and never where row 1 or 3 holds.
-
-The authoritative run record of an item is the one of its newest run that recorded a claim intent, passed a restart proof, or is a restart run whose cleanup verified it as genuine before posting the takeover record (conductor-workflow, "Takeover record"); when a run records its first claim intent, every older record of the item is superseded and SHALL never again authorize a write. A record is for the current claim when it is authoritative, no other run of the item is unfinished, and its attempt is the board's Attempt; the one exception is an empty Attempt with a record of attempt 1, which covers a claim stopped or cancelled between its writes, whether or not the agent is still assigned. So once a restart has advanced Attempt, no record or owner mark of the earlier attempt decides anything. Field values are no part of this test: a rule that writes from the record checks the fields itself, as "Leftover claim of an ended run" does against the before-state, the target and its recorded progress. The record SHALL be kept while a leftover release of it is unfinished.
-
-#### Scenario: Takeover, then the thread is archived
-- **WHEN** the issue holds the takeover record for attempt 1 and the owner archived the task thread
-- **THEN** Repair neither releases nor restarts the task
-
-#### Scenario: Takeover comment of an earlier claim
-- **WHEN** the issue holds a takeover comment of a first attempt-1 run, the owner made the task Ready again, and a second attempt-1 run claimed it and stopped with `turn-failed`
-- **THEN** the old comment protects nothing and the item goes to the restart gate
-
-#### Scenario: Unassigned between two claim writes
-- **WHEN** a run wrote Status "In progress", the owner unassigned the agent, and the run stopped before Attempt was written
-- **THEN** the run's record is for the current claim and the leftover release renews Status
-
-#### Scenario: Cancelled by the owner right after the assignment
-- **WHEN** the owner cancelled a run that had assigned the agent and not yet written Attempt, and two ticks follow
-- **THEN** neither tick releases the assignment or starts the task
-
-#### Scenario: Two attempt-1 runs
-- **WHEN** a first run of attempt 1 ended with a partial claim, the task was released and made Ready again, and a second run of attempt 1 claimed it
-- **THEN** the first run's record authorizes no write, and the second claim is not released
-
-#### Scenario: Interrupted restart, label removed
-- **WHEN** the restart comment for attempt 2 exists with no completion comment, no run is unfinished, the branch is empty, no thread is live and the owner removed `blocked`
-- **THEN** Repair releases nothing, and "Restart" writes its stop with the command that resumes attempt 2
-
-#### Scenario: Restart interrupted before its label decision
-- **WHEN** the restart run of attempt 2 ended after the completion comment and before step 14, and `blocked` is still set
-- **THEN** the status names the restart command, which finishes the restart by row 4 without a launch
-
-#### Scenario: Restart run cancelled while queued
-- **WHEN** the owner cancelled a genuine restart run before its proof and two ticks follow
-- **THEN** its record and its takeover comment protect the item, and nothing is restarted automatically
-
-#### Scenario: Takeover chosen, comment not written
-- **WHEN** the owner chose "take over", the takeover comment could not be posted, and two ticks follow
-- **THEN** the run record protects the item and nothing is restarted
-
-#### Scenario: Unreadable stop reason and a missing thread
-- **WHEN** a run of the current attempt ended `stopped` with no readable reason and its thread is missing
-- **THEN** one notice is sent and no restart starts
-
-#### Scenario: Stopped plan turn with no thread recorded
-- **WHEN** a run ended `stopped` with `check-failed` before "Run thread" was written, with commits on its branch
-- **THEN** Repair does not release the claim
+#### Scenario: Task finished
+- **WHEN** a merged task's Status leaves "In progress"
+- **THEN** the next sweep deletes its `state/` and `notice/` entries
 
 ### Requirement: Board of another account
 A board owned by another account SHALL be found through its repositories: as a board of an account that owns a repository the agent can reach, or as a board linked to such a repository. GitHub links a board only to a repository of the board's own owner, so a board is out of reach while the agent can reach no repository of that owner. A hand tick of a board that discovery does not list SHALL say so and name the remedy: access for the agent's account to a repository of the board's owner. Discovery SHALL NOT silently cover fewer boards than this.
@@ -798,7 +291,7 @@ A board owned by another account SHALL be found through its repositories: as a b
 - **THEN** the command conducts it and reports that timer and webhook ticks will not find it until the agent can reach a repository of the board's owner
 
 ### Requirement: Project of a repository
-The tick SHALL find the T3 project folder of a repository without reading T3's internals. It SHALL keep the folder in the store entry `project-conductor/project/<repo>` and verify it in code before use: the folder exists, its `origin` remote names the repository, and `t3 thread list --project <folder>` succeeds. Only when the entry is missing or fails this check, and no remembered miss holds, SHALL one helper turn on `model.switch` list the projects with `t3_project_list`, following every page, in this server's keeper folder: the store entry `project-conductor/keeper` (`{ folder }`), written by `install --project <folder>` and defaulting to the folder `install` runs in, which code verifies the same way (the folder exists and `t3 thread list --project <folder>` succeeds). With no verified keeper folder the tick SHALL run no listing turn and SHALL report the gap "no keeper project" for every repository without a verified entry, the remedy being `install --project <folder>`; with an unresolved `model.switch` it SHALL report the gap "no switch model" for such a repository instead; both are gaps of that repository, mapped like `none` and `several`; code SHALL verify each project it names for the repository in the same way before writing the entry. The outcome SHALL be exactly one folder, none, or several, and preflight maps none and several to its gaps. A tick whose repositories all have a verified entry SHALL start no model for this.
+The tick SHALL find the T3 project folder of a repository without reading T3's internals. It SHALL keep the folder in the store entry `project-conductor/project/<repo>` and verify it in code before use: the folder exists, its `origin` remote names the repository, and `t3 thread list --project <folder>` succeeds. Only when the entry is missing or fails this check, and no remembered miss holds, SHALL one helper turn on the helper model (`conductor-workflow`, "Helper model") list the projects with `t3_project_list`, following every page, in this server's keeper folder: the store entry `project-conductor/keeper` (`{ folder }`), written by `install --project <folder>` and defaulting to the folder `install` runs in, which code verifies the same way (the folder exists and `t3 thread list --project <folder>` succeeds). With no verified keeper folder the tick SHALL run no listing turn and SHALL report the gap "no keeper project" for every repository without a verified entry, the remedy being `install --project <folder>`; with no helper model it SHALL report the gap "no helper model" for such a repository instead; both are gaps of that repository, mapped like `none` and `several`; code SHALL verify each project it names for the repository in the same way before writing the entry. The outcome SHALL be exactly one folder, none, or several, and preflight maps none and several to its gaps. A tick whose repositories all have a verified entry SHALL start no model for this.
 
 A listing turn that completed and whose checks left none or several SHALL be remembered in the same store entry, as `{ missedAt, named }` beside the folder the entry already held, which every later tick still checks first. For 24 hours after it, a timer or webhook tick SHALL run no listing turn for that repository and SHALL report the same gap; a hand tick SHALL list again. A turn that did not complete SHALL NOT be remembered.
 
@@ -823,77 +316,19 @@ A listing turn that completed and whose checks left none or several SHALL be rem
 - **THEN** one helper turn lists the projects again and the entry is replaced
 
 #### Scenario: Switch model unresolved, no project entry
-- **WHEN** a repository has no verified project entry and `model.switch` does not resolve
-- **THEN** no helper turn runs and the repository has the gap "no switch model"
+- **WHEN** a repository has no verified project entry, `model.switch` does not resolve and `model.implement` does
+- **THEN** one helper turn runs on `model.implement`
+
+#### Scenario: No helper model, no project entry
+- **WHEN** a repository has no verified project entry and neither `model.switch` nor `model.implement` resolves
+- **THEN** no helper turn runs and the repository has the gap "no helper model"
 
 #### Scenario: No keeper folder
 - **WHEN** no keeper folder is recorded and a repository has no verified project entry
 - **THEN** no helper turn runs, no model is started, and the status names the gap "no keeper project" with the command that sets it
 
-### Requirement: Threads are archived and settled by a helper turn
-Where conductor-rules archive or settle a thread, the tick SHALL do it with one helper turn on `model.switch` whose brief names exactly one call: `t3_thread_organize` with the thread id and `settle` or `archive`, or `t3_thread_interrupt` with the thread id. After a settle or an archive it SHALL read `t3 thread show --json` and go on only when `archived` or `settled` is set. An old thread that is still `running` while its claim has no unfinished run and step 3 cancelled none SHALL be interrupted before it is archived, whether its run had ended before step 3 or never existed: one turn interrupts it, the tick then waits at most 10 minutes for `status` to leave `running`, a second turn archives it, and the archive is read back. When the wait runs out the restart stops after step 2 with `blocked` kept and is reported with the restart command, as "Old run does not end" says. A failed or timed-out helper turn, or a flag that is not set, SHALL leave the step undone and reported in the status: Settle tries again on the next tick, and a restart reports the restart command, by which the owner resumes it. Before a restart archives the thread of a cancelled run, the tick SHALL wait at most 10 minutes for the run to end and for the thread to leave `running`; when either does not happen, the restart stops after step 2 with `blocked` kept and is reported with its command. A helper thread is no task thread: it SHALL count for no slot and be recorded in no board field. The brief names one call, and a second that settles the helper's own thread; nothing cleans up a helper thread that stays unsettled.
-
-#### Scenario: Helper turn fails
-- **WHEN** Settle's helper turn ends failed
-- **THEN** the thread stays unsettled, its item keeps its slot, the status names it, and the next tick tries again
-
-#### Scenario: Ended run, thread still running
-- **WHEN** a restart's old claim has an ended run, for example a `turn-failed` stop, and its thread is still `running`
-- **THEN** one keeper turn interrupts it, the tick waits at most 10 minutes, a second turn archives it, and the archive is read back
-
-#### Scenario: Helper claims success without effect
-- **WHEN** the helper turn returns a success and `t3 thread show` reports `archived` false
-- **THEN** the restart does not go on to the claim reset
-
-### Requirement: Pilot proof before the merge
-The change SHALL NOT be merged before this proof ran on the pilot board with the branch's build installed, and the pull request records its evidence: a timer tick and a genuine GitHub webhook delivery each started a Ready task, with the run id, the claim and the owner's confirmation; the installed timer's interval is 10 minutes and each Ready task was admitted within one interval; a delivery with a wrong token and one with a bad signature reached no board processing (no board read, shown by the run list); an idle tick started no model; the values "Answers to a parked question" records were measured for every route: the Workflows page, `t3 workflow signal` with and without a thread, one relayed by the board thread and one from another thread; and whether a notice reached the owner's phone, which alone may be recorded as not supported. When GitHub cannot reach this server's hook URL, the change SHALL stop under the task's "If it does not fit"; the timer is no substitute for that proof.
-
-#### Scenario: Webhook cannot reach the server
-- **WHEN** GitHub's deliveries to the hook URL fail in the pilot
-- **THEN** the change is not merged and the finding is reported to the owner
-
-### Requirement: Leftover claim of an ended run
-When a run of the item's current claim has ended and left claim fields that no rule above settles, the tick SHALL apply the release decision of conductor-workflow's "Release on cancel" itself, inside the lock, from the run record's claim facts and acquired fields in place of the ledger, with the same conditions, the same order, the same guarded writes and the same renewal of Status (cleared, then set to Ready, so the task gets a new Ready stamp and a new run key). It applies to:
-- a run that ended, stopped or cancelled with `released`, with claim state `partial`;
-- a run cancelled with `released` whose cleanup kept fields;
-- an established run that ended stopped with `guard` while owner-table row 2 holds (the owner moved the task off "In progress" or unassigned the agent before the tick saw it).
-
-The tick SHALL keep this release's progress in the run record, as the ledger does for the cleanup: the starting snapshot before the first write, each write as started and as done, and the renewed Ready stamp. A later tick resumes from it by the re-run rules of "Release on cancel", and the record is kept until the release has finished or kept the claim. A release recorded as begun SHALL be resumed from its snapshot and progress before, and whatever, the three conditions above and the owner table say on that tick: its own writes, such as a cleared Attempt, never end it. It never applies to a superseded record or to a run the owner cancelled, and it is never a restart. When the run's ledger still exists with a release snapshot, the cleanup has begun a release of its own: the tick SHALL start none, and the claim stays under "Release on cancel"'s kept-ledger rule, listed for the owner. As in "Release on cancel", a field someone else changed, or work that is not empty (a thread titled with the launch key, a commit beyond the default branch, a pull request), keeps the claim with no write, and the status lists it as kept for the owner; a failed read is unknown and writes nothing. It applies also where Repair's scope does not: an unassigned item with no "Run thread". An agent the owner already unassigned counts as that field released, and does not keep the claim.
-
-#### Scenario: Unassigned before the thread existed
-- **WHEN** the owner unassigned the agent after the claim writes and before the thread existed, the tick cancelled the run with `released`, and the branch is empty
-- **THEN** the empty branch is deleted, Run phase and Attempt are reset, and Status, still the run's "In progress", is cleared and set to Ready; the assignees stay as the owner left them
-
-#### Scenario: Unassigned and moved to Backlog
-- **WHEN** the same happens and the owner also moved the task to Backlog
-- **THEN** nothing is written and the claim is listed as kept for the owner
-
-#### Scenario: Run saw the unassignment first
-- **WHEN** the run's own guard found the agent unassigned after all five claim writes and before the thread, and ended stopped with `guard`
-- **THEN** the tick releases the empty claim the same way
-
-#### Scenario: Stopped between two claim writes
-- **WHEN** a run assigned the agent and then ended stopped on a failed read, with Status still Ready
-- **THEN** the assignment is removed and Status is cleared and set to Ready, so the next tick starts the task under a new key
-
-#### Scenario: Server stops between clearing and setting Status
-- **WHEN** the tick cleared Status, recorded the Ready write as started, and the server stopped
-- **THEN** the next tick finds Status empty, its exact before-state, and sets Ready
-
-#### Scenario: Server stops after Attempt was cleared
-- **WHEN** the tick's release of a run stopped with `guard` cleared Attempt and the server stopped before Status was renewed
-- **THEN** the next tick resumes the release from the record and renews Status
-
-#### Scenario: Cleanup kept its ledger
-- **WHEN** the cleanup of a `released` cancel stored its release snapshot, kept the claim and kept its ledger
-- **THEN** the tick writes nothing for the item and lists it as kept for the owner
-
-#### Scenario: Leftover with commits
-- **WHEN** such a run's branch has a commit beyond the default branch
-- **THEN** nothing is written and the status lists the claim as kept for the owner
-
 ### Requirement: Planning items and plan items
-The tick SHALL apply conductor-rules' "Planning items are started as item runs", "Outline items are started as outline runs" and "Plan items are started as close runs" to Start, by the same admission rule, slot count and start order as for a task. The task run sends the instruction of the item's kind by conductor-rules' "Run kind table" (conductor-workflow, "Item run"). Repair, Settle, "Ended and paused runs", "Stuck threads" and "Restart" SHALL judge a claimed planning item, outline item or plan item as they judge a task, with conductor-rules' "Restart an item run": it resumes only in Run phase `plan`, and an empty Run phase counts as `plan`. Any other Run phase SHALL refuse the restart, automatic or by the owner's command, before any write, with "an item run resumes only in plan, not <phase>".
+The tick SHALL apply conductor-rules' "Planning items are started as item runs", "Outline items are started as outline runs" and "Plan items are started as close runs" to Start, by the same admission rule, slot count and start order as for a task. The start run opens the item's thread with the instruction of its kind by conductor-rules' "Run kind table". Repair, Settle, "Thread table" and "Restart step" SHALL judge a claimed planning item, outline item or plan item as they judge a task, with conductor-rules' "Owner's restart: item run": it resumes only in Run phase `plan`, and an empty Run phase counts as `plan`. Any other Run phase SHALL refuse the restart before any write, with "an item run resumes only in plan, not <phase>".
 
 #### Scenario: Ready plan item
 - **WHEN** a trusted plan item is Ready and a slot is free
@@ -908,15 +343,15 @@ The tick SHALL apply conductor-rules' "Planning items are started as item runs",
 - **THEN** a run is started for it as an outline run, on the same terms as a task
 
 #### Scenario: Dead item run
-- **WHEN** a planning item's thread is dead in Run phase `plan` and the gate passes
-- **THEN** it is restarted with `resume: plan`
+- **WHEN** a planning item's thread is archived in Run phase `plan` and the owner runs `restart`
+- **THEN** a new thread on the plan model gets the planning instruction of the next attempt
 
 #### Scenario: Item run in implement
 - **WHEN** a plan item's Run phase is `implement` and the owner runs `restart`
 - **THEN** nothing is written and the report says an item run resumes only in plan, not implement
 
 ### Requirement: Models and branch types a start needs
-Every Ready task SHALL have a branch type: a Phase the branch rule of conductor-rules' "Claim order" does not name, and an empty Phase, give `feat`, and an item run (planning, outline or plan item) gives `chore`, so no Phase value refuses a start, by the same admission rule the task run's look uses. Starting an item needs `model.plan` and `model.implement`, not `model.switch`; a gap in `model.plan` or `model.implement` is a whole-board preflight gap, while `model.switch` is needed only by later steps.
+Every Ready task SHALL have a branch type: a Phase the branch rule of conductor-rules' "Claim order" does not name, and an empty Phase, give `feat`, and an item run (planning, outline or plan item) gives `chore`, so no Phase value refuses a start, by the same admission rule the start run's look uses. Starting an item needs `model.plan` and `model.implement`, not `model.switch`; a gap in `model.plan` or `model.implement` is a whole-board preflight gap, while a missing `model.switch` is no gap (`conductor-workflow`, "Helper model").
 
 #### Scenario: Phase the branch rule does not name
 - **WHEN** a Ready task's Phase is "Research", which the branch rule does not name, and the task passes every start guard
@@ -926,56 +361,350 @@ Every Ready task SHALL have a branch type: a Phase the branch rule of conductor-
 - **WHEN** a Ready item's Phase is Outline
 - **THEN** a run is started for it as an outline run on a `chore/<n>-<slug>` branch
 
-### Requirement: Care signal
-On every tick, timer and webhook ones alike, Reconcile SHALL signal the channel `<run id>/care` of every unfinished run of the board whose record shows the wait `care`, which is `running` or `waiting` and not queued for a pool, and that the owner table does not cancel. A paused run SHALL get no signal. The signal SHALL be sent in its own step, after a fresh read that the board names this server, the run is still in one of these states and its record still shows that wait. The tick SHALL NOT read the pull request for it. A failed signal SHALL be reported and not fail the tick.
+### Requirement: Parallel limit and Start
+The tick and the start run SHALL apply conductor-rules' "Ready rule", "Items that are not tasks", "Waiting for Ready is reported", "Trusted issues only", "Taken items are left alone" (with "fork pull requests") and "Parallel limit: start order" as written there. The slots in use SHALL be the number of open, unarchived issues on the board whose Status is "In progress", and nothing else: assignees, labels, threads, runs and whether a task waits for an answer SHALL NOT change the count. While it is below `maxParallel`, the tick SHALL start one start run per Ready item with the Run key, counting each started run at once. The start run counts again inside the lock ("Admission inside the board's lock" of `conductor-workflow`), so a run that is queued when another tick counts cannot exceed the limit.
 
-#### Scenario: Comment found on a tick
-- **WHEN** the owner comments on the pull request of a run that waits in care and the next timer tick runs
-- **THEN** the run is signalled, reads the comment and gives a care turn
+A run key that has an unfinished run, or a run a person cancelled, SHALL start nothing; when all its runs ended otherwise, the next `try` is started. After a cancel the task is started again only on a new Ready stamp. A failed run lookup SHALL start nothing on this tick. A Ready item whose claimed branch exists locally or in a worktree on this machine SHALL be refused by the tick itself, before it takes a slot: it is one notice, and the next item in the order is judged. A Ready item whose start runs ended `stopped` two times or more in the last 24 hours, under whatever Ready stamp, SHALL NOT be started before a pause after the last of them has passed: 10 minutes after two, doubled with each further one, at most an hour. It takes no slot, the next item in the order is judged, and the result names the time of the next try. A tick started by hand for that very item does not wait. An issue hint of a tick started by hand SHALL NOT change the start order; it only selects what the tick's result reports first: whether that issue was started and, when not, why.
 
-#### Scenario: Run in a turn
-- **WHEN** a run's record shows no `care` wait
-- **THEN** it gets no signal
+#### Scenario: Limit reached
+- **WHEN** `maxParallel` is 2, two open items are "In progress" and a third is Ready
+- **THEN** nothing is started
 
-#### Scenario: Paused run gets no care signal
-- **WHEN** a run is paused by the engine after its care read failed, and its record still shows the wait `care`
-- **THEN** no tick signals it
+#### Scenario: Task that waits for an answer
+- **WHEN** `maxParallel` is 1 and the one item "In progress" has a thread that waits for the owner's answer
+- **THEN** nothing is started
 
-#### Scenario: Board renamed before the signal
-- **WHEN** the board stops naming this server between the board read and the signal
-- **THEN** no signal is sent
+#### Scenario: Item moved by hand
+- **WHEN** `maxParallel` is 1 and the owner moves the item "In progress" to Backlog while its thread is still open
+- **THEN** the next Ready task is started
 
-### Requirement: Refresh the review model of a planning run
-After Stuck and before Start, the tick SHALL compare the board's review cell, `model.review` as written or `none`, with the cell the run was told last, read from its run record, for each item that is open, claimed, in Run phase `plan`, without a `blocked` other than its restart's own label, with an unfinished run of its current attempt, and not judged dead by Stuck. The thread SHALL be the one "Run thread" names or, while that is empty, the one live thread Repair's exact launch-key search finds; several matches or a failed search send nothing. When the cells differ and the thread is titled with the launch key, is not archived, has no pending request and has an active run or background work, the tick SHALL queue `refresh.md` to the thread once and record the new cell as told. It SHALL record that the refresh is being sent before it sends, and that it was sent after the send succeeded. The mark "being sent" and the new told cell SHALL be written only while the record still holds a told cell; the mark "sent" whenever the record holds "being sent". A send that failed SHALL remove the mark "being sent", leave the told cell and let the next tick send again. A successful send SHALL be recorded as sent and SHALL NOT be sent again while its new cell is recorded as told; a plan that ends in between waits at most its 30 looks. The message SHALL hold the lines `Run:`, `Launch key:`, `Phase: plan` and `Review model:`. The cell SHALL NOT be resolved, and nothing SHALL be written on the board or the issue. A failed read or send SHALL end the refresh for that item only. When Stuck did not run, the refresh SHALL NOT run.
+#### Scenario: Item the owner works on
+- **WHEN** `maxParallel` is 1 and the owner set an item "In progress" and assigned it to themselves
+- **THEN** nothing is started
 
-#### Scenario: Review model changed during planning
-- **WHEN** the run was told `a/b#high`, the board now has `c/d#low` and the thread works in Run phase `plan`
-- **THEN** the thread gets one refresh message with `c/d#low`, and the next tick sends none
+#### Scenario: Merged task not moved
+- **WHEN** a closed issue still shows Status "In progress"
+- **THEN** it takes no slot
 
-#### Scenario: First planning turn
-- **WHEN** the review cell changes during the first planning turn, while "Run thread" is still empty and one live thread has the launch key as its title
-- **THEN** that thread gets the refresh message
+#### Scenario: First Ready task cannot start here
+- **WHEN** one slot is free, the first Ready task's branch is left in a local worktree and a second task is Ready
+- **THEN** the second task is started, and the board thread gets one notice for the first
 
-#### Scenario: Restarted first planning turn
-- **WHEN** the review cell changes during the first planning turn of attempt 2, while the restart's own `blocked` is still set
-- **THEN** the thread gets the refresh message
+#### Scenario: Start keeps failing
+- **WHEN** one slot is free, T3 refused to open a thread for the first Ready task twice in the last ten minutes, each start's claim was released, and a second task is Ready
+- **THEN** the second task is started, and the result says when the first is tried again
 
-#### Scenario: Review model removed
-- **WHEN** the run was told `a/b#high` and the board has no `model.review` line
-- **THEN** the message holds `Review model: none`
+#### Scenario: Run queued behind another tick
+- **WHEN** `maxParallel` is 1, a tick started a run that has not executed yet, and a second tick starts a run for another Ready task
+- **THEN** the run that gets the lock second ends `skipped` with "no free slot"
 
-#### Scenario: Run in implement
-- **WHEN** the review cell changes while the run is in Run phase `implement` or `care`
-- **THEN** no refresh is sent
+#### Scenario: Refused run retried
+- **WHEN** a run under the plain key ended `skipped` with "no free slot" and a slot is free on a later tick
+- **THEN** the tick starts the task with `<run key> try 2`
 
-#### Scenario: Thread idle or asking
-- **WHEN** the planning thread is idle with no background work, or has a pending request, or the issue carries a `blocked` of the owner or of a question
-- **THEN** no refresh is sent
+#### Scenario: Cancelled before the claim
+- **WHEN** a person cancelled a run before its first claim write and the task is still Ready with the same stamp
+- **THEN** no tick starts it again; after the owner moves it away and back to Ready, the next tick starts it
 
-#### Scenario: Plan ended between the read and the send
-- **WHEN** the run accepted the plan `done` and removed the told cell before the tick recorded the refresh
-- **THEN** nothing is sent
+#### Scenario: Hint on the second Ready task
+- **WHEN** two tasks are Ready, one slot is free, and a hand start names the second in the start order
+- **THEN** the first is started, and the result says the named task waits for a free slot
 
-#### Scenario: Planning item
-- **WHEN** the review cell changes while a planning item's thread works
-- **THEN** it gets the refresh message like a task
+#### Scenario: Hint on a task that is not Ready
+- **WHEN** a hand start names an issue whose Status is Backlog
+- **THEN** the tick starts nothing for it and the result says why
+
+### Requirement: Repair step
+The tick SHALL apply conductor-rules' "Half-made claims" with its parts "how a claim is decided", "thread found" and "no thread", and "Release order", as written there, reading threads with the `t3` command line. A start run makes its claim and opens its thread under the board's lock, so a claim Repair sees inside the lock is never one that a run is still making.
+
+#### Scenario: Run waits for the lock
+- **WHEN** a start run is queued behind the tick
+- **THEN** it has written nothing yet, and Repair finds no claim of it
+
+#### Scenario: Half-made claim
+- **WHEN** a claimed issue has no thread, an empty branch and no pull request
+- **THEN** it is released in the release order and is Ready again
+
+### Requirement: Settle step
+The tick SHALL apply conductor-rules' "Settle merged work", "Settle merged work: merged pull request", "Settle merged work: issue read again", "Settle a closed issue without a merge" and "Board read again after Repair and Settle" as written there, with their writes and no other: Settle settles the thread and makes no Status write of its own. The item's thread SHALL be the one "Run thread" names, unless "Run thread" is empty or that thread is missing, archived or titled with the launch key of an earlier attempt, which a restart that broke off leaves. Then it SHALL be the one live thread an exact search finds for the launch key of the board's current Attempt, in the T3 project of the item's repository and on the item's claimed branch ("Owner's restart: branch"; with no such branch, the branch of the thread "Run thread" names). A live thread "Run thread" names that is not the item's own for another reason (`conductor-workflow`, "Switch run: the switch", step 1) SHALL be reported and nothing settled. With no match, the thread "Run thread" names still gives the branch, and without one the item is settled without a thread. Several matches, a match in another project or on another branch, or a failed or full-page search, SHALL settle nothing for the item and be reported. The branch SHALL come from the item's thread.
+
+"Settle the thread" SHALL be done by the helper turn of "Threads are settled by a helper turn", and read back with `t3 thread show --json`. With no verified keeper folder or no helper model, Settle SHALL report `thread not settled` and settle nothing. Its report SHALL name the outcome: `done` after a trusted merge, `cancelled` for an ordinary task whose issue is closed with no trusted merge, whose thread is settled the same way. An item Settle handled SHALL NOT be judged by "Thread table" in the same tick, nor later while its pull request is merged.
+
+A thread SHALL NOT be settled while it is running, has a pending request or has background work; a later tick settles it.
+
+#### Scenario: Trusted merge
+- **WHEN** the pull request of a task merged and its issue is closed
+- **THEN** the tick settles the thread, reports `done`, and writes no Status
+
+#### Scenario: Merged, issue still open
+- **WHEN** the pull request merged and the issue is still open
+- **THEN** Settle follows "Settle merged work: issue read again" as written
+
+#### Scenario: Closed without a merge
+- **WHEN** an ordinary task's issue was closed as not planned
+- **THEN** the thread is settled and the report says `cancelled`
+
+#### Scenario: Owner still talks in the thread
+- **WHEN** the issue is closed and its thread runs a turn
+- **THEN** the thread is not settled on this tick
+
+#### Scenario: Issue closed during a restart
+- **WHEN** "Attempt" is 2, "Run thread" names the archived thread of attempt 1, a live thread titled for attempt 2 is on the claimed branch, and the issue is closed
+- **THEN** the thread of attempt 2 is settled
+
+#### Scenario: Run thread names a foreign thread at Settle
+- **WHEN** the issue is closed and "Run thread" names the live thread of another task
+- **THEN** that thread is not settled, and the item is reported
+
+#### Scenario: Two threads with the launch key at Settle
+- **WHEN** "Run thread" is empty and two live threads have the launch key as title
+- **THEN** nothing is settled and the item is reported
+
+### Requirement: Thread table
+For every open board item with Status "In progress" that is assigned to the agent and has a "Run thread", the tick SHALL read the thread with `t3` and, for a task, the branch and its pull request with `gh`, and act by the first row that holds. The decision SHALL be one pure function of these facts and the time.
+
+| Row | The tick finds | It does |
+|---|---|---|
+| `gone` | The thread is confirmed missing or archived, or is a hidden workflow thread of an earlier version | One notice with the restart command |
+| `unknown` | A fact cannot be read | Nothing; a line in the result |
+| `foreign` | The thread is live but not the item's own (`conductor-workflow`, "Switch run: the switch", step 1) | One notice that names the thread and what does not fit; the owner corrects "Run thread" |
+| `busy` | The thread runs, waits for the owner's answer, or has background work | Nothing, for as long as it takes |
+| `switch` | A task in Run phase `plan` whose thread already holds the apply instruction, or that has no open pull request and passes the plan check, both as `conductor-workflow`'s "Switch run: the switch" says | Starts the switch run, on every tick that finds it and no unfinished switch run |
+| `needs` | A task with an open pull request that needs its agent | One "continue" message naming the need, then one notice |
+| `failed` | The thread's newest turn failed | One "continue" message, then one notice |
+| `waits` | A task with an open pull request that only waits: for checks, an approval, or its merge | Nothing |
+| `quiet` | None of these | One notice, no message to the thread: it may have asked in plain text |
+
+A pull request needs its agent when it is open and one of these holds: a required check failed or was cancelled; it has a conflict; its required checks passed and it is a draft; its required checks other than `head-review` passed and its head is not covered (`conductor-workflow`, "Covered head"); a review or comment by an account with write access, other than the agent's own, is unanswered; or its head is covered, its required checks passed, it is mergeable and auto-merge is off.
+
+Whether a comment is unanswered SHALL be read from GitHub alone, never from the thread's times. A comment in a review thread is answered when that thread is resolved or holds a later comment of the agent. A comment on the pull request, and a review with a text of its own, is answered by a later comment of the agent on the pull request. A review without text counts only by its comments.
+
+For a `foreign` thread the tick SHALL send nothing and write nothing else: no "continue", no switch, no link and no upkeep.
+
+An item that is not "In progress", or not assigned to the agent, is the owner's: the tick SHALL do nothing for its thread, branch and pull request. No thread SHALL be replaced or interrupted by a tick on its own.
+
+The thread's facts come from one `t3 thread show --json`. T3 leaves out the background tasks and the pull requests when there are none, so a missing list is an empty one; it lists merged and closed pull requests too: linking, upkeep and this table use only those with the state `open`, while Settle looks for the merged one in the whole list. "Runs" is an active run; "the newest turn failed" is the thread's status `failed`; a cancelled or interrupted turn is no failure. The thread's last activity is its `updatedAt`, which can only be later than its last turn, so an action may come late and never early. It serves only the waits of "Thread table: once per state".
+
+#### Scenario: Waiting for the owner
+- **WHEN** a thread has waited three days for an answer
+- **THEN** the tick does nothing for it
+
+#### Scenario: Forgotten switch
+- **WHEN** a thread pushed its complete plan and ended its turn without requesting the switch
+- **THEN** the next tick starts the switch run
+
+#### Scenario: Long turn
+- **WHEN** a thread has been running one turn for 90 minutes
+- **THEN** the tick does nothing for it
+
+#### Scenario: Archived thread
+- **WHEN** the owner archived the thread of an item that is still "In progress"
+- **THEN** the board thread gets one notice that holds the restart command, and no thread is opened
+
+#### Scenario: Run thread names another task's thread
+- **WHEN** "Run thread" of `o/r#7` names the live thread titled `o/r#9 attempt 1`
+- **THEN** that thread gets no message, its pull requests are not linked to `#7`, and the board thread gets one notice
+
+#### Scenario: Pull request waits for an approval
+- **WHEN** the head is covered, auto-merge is on and the review decision is `REVIEW_REQUIRED`
+- **THEN** the tick does nothing, however long it takes
+
+#### Scenario: Review comment with a lost watch
+- **WHEN** a write-access account commented on a covered, armed pull request, a tick found that 60 minutes ago, and the thread did nothing since
+- **THEN** the thread gets one "continue" message that names the comment
+
+#### Scenario: Comment that a later turn passed over
+- **WHEN** the thread ran a turn after a write-access comment and neither answered it nor resolved its review thread
+- **THEN** the comment is still a need
+
+#### Scenario: Comment answered
+- **WHEN** the agent replied in the review thread and left it open
+- **THEN** the comment is no need
+
+#### Scenario: Apply instruction sent, phase not written
+- **WHEN** the thread holds the apply instruction, "Run phase" is `plan`, and the thread archived its change
+- **THEN** the switch run writes "Run phase" `implement` and sends nothing
+
+#### Scenario: Failed turn with a waiting pull request
+- **WHEN** the newest turn failed and the open pull request only waits for its checks
+- **THEN** the thread gets one "continue" message
+
+#### Scenario: Thread cannot be read
+- **WHEN** `t3 thread show` fails for another reason than a missing thread
+- **THEN** the row is `unknown`, nothing is sent and the result names the item
+
+#### Scenario: Owner took the task
+- **WHEN** the owner assigns the item to themselves and unassigns the agent
+- **THEN** the tick sends nothing, updates no branch and settles its thread only after the issue is closed
+
+### Requirement: Thread table: once per state
+An item's state SHALL be its attempt, the remote head of its branch and the row that held, for `needs` with the need it names (a comment by its id). Each action of a row SHALL be made once per state: "continue" first, where the row has one, and one notice when the same state is found again on a later tick; then nothing until the state changes. `busy` and `unknown` SHALL leave the state as it is, so a thread that fails again after its "continue" gets the notice, not a second message. The state SHALL be kept in the store entry `project-conductor/state/<repo>#<n>` with the time it was first found, and SHALL be written before the message is sent, so a crash loses a message and never doubles it. A write that is made once per head or per pull request ("Pull request upkeep") SHALL be recorded in the same entry before it is made, also for a thread that is busy, and a new state SHALL keep that record. Every message SHALL be sent only after a fresh read shows the thread idle: T3 delivers a message to a thread with a pending question as its answer.
+
+`needs` and `quiet` SHALL act only when both the thread's last activity and the time the state was first found are at least 60 minutes ago; for the notice of `needs` the 60 minutes count from the "continue" or the thread's last activity after it, whichever is later. The other rows act at once.
+
+#### Scenario: Lost watch
+- **WHEN** a required check failed, a tick found that 60 minutes ago, the thread has been idle since and no "continue" was sent for this head
+- **THEN** the thread gets one message that names the failed check
+
+#### Scenario: Continued and still failing
+- **WHEN** the same check still fails for the same head 60 minutes after the thread's turn for that message ended
+- **THEN** the board thread gets one notice, and later ticks are silent until the head, the need or the row changes
+
+#### Scenario: Turn fails again
+- **WHEN** a thread was continued after a failed turn and its next turn fails too, with the same remote head
+- **THEN** the board thread gets one notice and the thread no second message
+
+#### Scenario: Quiet planning thread
+- **WHEN** a thread ended its turn in Run phase `plan`, its branch has no complete plan, and a tick found that 60 minutes ago
+- **THEN** the board thread gets one notice that names the thread
+
+#### Scenario: Long idle, found just now
+- **WHEN** a tick finds for the first time a thread that has been idle for a day
+- **THEN** nothing is sent on this tick, and the notice follows when 60 minutes have passed since
+
+#### Scenario: Store entry lost
+- **WHEN** the entry of an item is deleted
+- **THEN** at most one message and one notice of its state are repeated
+
+### Requirement: Pull requests are linked to the issue
+On every tick, for each item of "Thread table" that is a task, the tick SHALL see that every open pull request of the task is linked to the task's issue: those from the claimed branch and those in the thread's own pull request list, in the same repository and not from a fork. When GitHub's `closingIssuesReferences` of such a pull request does not hold the issue, the tick SHALL add `Closes #<n>` on a line of its own at the end of the description, unless the description already holds such a line for the issue, keeping the rest byte for byte, and read the link back. A link that still does not appear SHALL be one notice per pull request and head. This SHALL NOT depend on what the thread does.
+
+#### Scenario: Description without the issue
+- **WHEN** the agent opened a pull request whose description does not name the issue
+- **THEN** the next tick adds `Closes #<n>`, and GitHub shows the pull request on the issue
+
+#### Scenario: Second pull request of the thread
+- **WHEN** the thread's list holds a second open pull request of the same repository from another branch
+- **THEN** it is linked to the issue too
+
+#### Scenario: Pull request of another repository
+- **WHEN** the thread's list holds a pull request of another repository or from a fork
+- **THEN** the tick does not edit it
+
+#### Scenario: Link does not appear
+- **WHEN** the line is there and GitHub still reports no link, for example because the base is not the default branch
+- **THEN** the board thread gets one notice and the description is not edited again
+
+### Requirement: Pull request upkeep
+For the open pull request of a task's claimed branch, the tick SHALL make these writes itself, each after its own fresh read:
+- write Run phase `care` when it is `plan` or `implement` and the pull request is no draft, and `implement` when it is `plan` and the pull request is a draft;
+- turn auto-merge off when it is on and the head is not covered (`conductor-workflow`, "Covered head"), and read it back; auto-merge that is still on after a second try is one notice;
+- update the branch with GitHub's update-branch call and the expected head when it is behind its base and otherwise ready to merge: no draft, mergeable, its merge state none of `BLOCKED`, `DIRTY` and `DRAFT`, its required checks passed, approved or with no review decision, its head covered, nothing in it that needs the agent but auto-merge, and the thread idle; once per head and base tip;
+- request the repository's owner as reviewer when the pull request is no draft, no reviewer was requested and no review exists; once per pull request, whatever the outcome. The tick alone makes this request; the thread makes none.
+
+It SHALL NOT turn auto-merge on, merge, comment or push. When the fresh read shows another head, or a condition no longer holds, nothing SHALL be written.
+
+#### Scenario: Behind and ready
+- **WHEN** the branch is behind, the head is covered, the checks passed, the pull request is approved and the thread is idle
+- **THEN** the branch is updated once for this head and base tip
+
+#### Scenario: Behind without an approval
+- **WHEN** the branch is behind and the review decision is `REVIEW_REQUIRED`
+- **THEN** the branch is not updated
+
+#### Scenario: Behind with an open review comment
+- **WHEN** the branch is behind and a write-access comment is unanswered
+- **THEN** the branch is not updated
+
+#### Scenario: Reviewer request fails while the thread is busy
+- **WHEN** the reviewer request fails during a turn of the thread
+- **THEN** no later tick asks again
+
+#### Scenario: Armed for an uncovered head
+- **WHEN** a push by another account moved an armed pull request to a head no `Head review:` line covers
+- **THEN** the tick turns auto-merge off
+
+#### Scenario: Pull request becomes ready
+- **WHEN** the agent marked the pull request ready and Run phase is `implement`
+- **THEN** the next tick writes Run phase `care`
+
+#### Scenario: Owner is the author
+- **WHEN** the reviewer request fails because the owner is the author
+- **THEN** the tick goes on and does not ask again
+
+### Requirement: Restart step
+Only a tick started by `cli.mjs restart --board <url> <repo>#<issue> attempt <n>` SHALL restart an item; no other tick replaces a thread. Inside the board's lock it SHALL apply conductor-rules' "Owner's restart" with its parts, and "Attempt printed as a whole number", as written there. The restarted item is "In progress" already, so a restart needs no free slot. A whole-board gap or a gap of the item's repository SHALL refuse it. The command SHALL wait for the tick and print its report: `continued`, `restarted` with the new thread, or the reason nothing was done.
+
+#### Scenario: Thread is gone
+- **WHEN** a task's thread is archived and the owner runs the restart command
+- **THEN** a new visible thread is opened as the next attempt, and the report names it
+
+#### Scenario: Timer tick finds a dead thread
+- **WHEN** a timer tick finds the thread missing
+- **THEN** it sends the notice of "Thread table" and opens nothing
+
+#### Scenario: Board full
+- **WHEN** `maxParallel` is 1 and the only item "In progress" is the one to restart
+- **THEN** the restart is made
+
+### Requirement: Notices to the board thread
+When something needs the owner outside a task's thread, code SHALL send the thread named by the board's `boardThread` one notice rendered from `board-notice.md`: for the notices "Thread table", "Pull requests are linked to the issue" and "Pull request upkeep" name; a refused thread start; an implement model that could not be set; work without a thread; an ambiguous claim; and a merge that left its issue open. A question SHALL NOT be a notice: T3 shows the task's thread as waiting. A notice SHALL name the item and its thread and, where a restart helps, hold the restart command.
+
+`boardThread` SHALL be read fresh for each notice. Each notice SHALL be sent once per item and reason; a reason of "Thread table" is one of its states, so a new state gives a new notice; the reasons sent are recorded in the store entry `project-conductor/notice/<repo>#<n>`, which the tick SHALL delete when the item is neither "In progress" nor Ready, so a start that is refused on every tick is one notice. With no `boardThread`, or a thread that is archived or does not exist, no notice SHALL be sent; the status names a missing `boardThread`. While the board thread waits for the owner's answer to a question, no notice SHALL be sent, since T3 would take it for the answer. A notice that was not sent for one of these reasons is not recorded, so the next tick that finds its reason sends it. A failed send SHALL NOT fail the run or the tick.
+
+#### Scenario: Start refused on every tick
+- **WHEN** a Ready task's branch is left in a local worktree and three ticks start it in vain
+- **THEN** the board thread gets one notice
+
+#### Scenario: Two ticks over one missing thread
+- **WHEN** two ticks find the same thread missing
+- **THEN** one notice is sent
+
+#### Scenario: No board thread
+- **WHEN** the settings block has no `boardThread`
+- **THEN** no notice is sent and the status says so
+
+#### Scenario: Board thread asks the owner
+- **WHEN** a task's thread is missing while the board thread waits for the owner's answer
+- **THEN** nothing is sent; the first tick after the answer sends the notice
+
+#### Scenario: Thread asks the owner
+- **WHEN** a task thread waits for the owner's answer
+- **THEN** no notice is sent
+
+### Requirement: Status and commands
+The command line SHALL provide `status --board <url>`, `tick --board <url>`, `start --board <url> --issue <ref>` and `restart --board <url> <repo>#<issue> attempt <n>`. There SHALL be no command that answers, cancels or resumes a task: the owner does that in the task's thread.
+
+`status` SHALL print, per board: each item "In progress" with its attempt, Run phase, thread id and what the thread does (works, waits for you, idle, failed, missing, or unknown); the unfinished runs of the conductor's workflows; the preflight gaps and notes; the trigger diagnosis and refused deliveries; and whether the board names this server, which for a held board reads `no (held)`. An item that is "In progress" and not assigned to the agent SHALL be listed as the owner's. When the server cannot be reached or Workflows are switched off, it SHALL say so and report from the board alone. `status` SHALL write nothing for an item. `start` and `tick` SHALL start a tick and print its result. The hook URL SHALL be redacted in every output but `register-hook`'s.
+
+#### Scenario: Workflows switched off
+- **WHEN** `status` runs while the run list cannot be read
+- **THEN** it says the server gave no run list and still lists the items "In progress"
+
+#### Scenario: Held board
+- **WHEN** `status` runs for a board whose `conductor` is `held`
+- **THEN** it prints `this server: no (held)`
+
+#### Scenario: Thread waits for the owner
+- **WHEN** a task's thread has a pending question
+- **THEN** its line says that it waits for you and names the thread
+
+#### Scenario: Removed command
+- **WHEN** `cli.mjs answer` runs
+- **THEN** it fails as an unknown command and changes nothing
+
+### Requirement: Guarded writes of the tick
+This is the one list of the tick's writes; each has a test of the write after its check and one of the refusal after a competing change: Repair's record of a discovered thread and its release; Settle's helper turn; the writes of "Pull requests are linked to the issue" and "Pull request upkeep"; a "continue" message; a hook write of `register-hook`; the trigger check's reinstall; the writes of a restart; the start of a start run or a switch run; and notices. Each SHALL be made in its own code step, after a fresh read that the board names this server (for a hook write: names this server or is held) and that the preconditions of its rule still hold. A changed fact SHALL count as unknown and write nothing. The tick SHALL write no label.
+
+#### Scenario: Board renamed between read and write
+- **WHEN** the board stops naming this server after Repair decided to release and before the write
+- **THEN** nothing is written
+
+#### Scenario: Board renamed before a start
+- **WHEN** the board stops naming this server after preflight and before a start run is started
+- **THEN** no run is started
+
+#### Scenario: Owner answers before a continue message
+- **WHEN** the thread started a turn between the tick's read and its "continue" message
+- **THEN** no message is sent
+
+### Requirement: Threads are settled by a helper turn
+T3's command line cannot settle a thread, so where conductor-rules settle one, the tick SHALL do it with one helper turn on the helper model whose brief names exactly one call: `t3_thread_organize` with the thread id and `settle`. It SHALL then read `t3 thread show --json` and count the thread as settled only when that shows it. A failed or timed-out helper turn, or a flag that is not set, SHALL leave the step undone and reported in the status, and the next tick tries again. No helper turn SHALL archive or interrupt a thread. A helper thread is no task thread: it counts for no slot and is recorded in no board field. The brief names a second call that settles the helper's own thread; nothing cleans up a helper thread that stays unsettled.
+
+#### Scenario: Helper turn fails
+- **WHEN** Settle's helper turn ends failed
+- **THEN** the thread stays unsettled, the status names it, and the next tick tries again
+
+#### Scenario: Helper claims success without effect
+- **WHEN** the helper turn returns a success and `t3 thread show` reports the thread as not settled
+- **THEN** the thread is reported as not settled
