@@ -150,6 +150,7 @@ export async function readStatus(deps: Deps, board: string): Promise<StatusRead>
     items: [],
     runs: [],
     gaps: [],
+    notes: pre.notes,
     triggers: [],
     refused: [],
   };
@@ -193,6 +194,7 @@ export function statusText(read: StatusRead): string {
     ...section('in progress:', read.items),
     ...runSection(read),
     ...section('gaps:', read.gaps),
+    ...section('notes:', read.notes),
     ...section('trigger check:', read.triggers),
     ...section(
       'refused deliveries:',

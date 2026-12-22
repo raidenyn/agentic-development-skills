@@ -74,18 +74,35 @@ test('all checks pass on a held board and leave nothing behind', async () => {
   assert.doesNotMatch(second?.brief ?? '', new RegExp(WORD));
 });
 
-test('a switch model that does not resolve fails settings and starts no turn', async () => {
+test('a switch model that does not resolve passes settings with a note, and the turns run on the implement model', async () => {
   const w = world();
   w.state.readme = HELD.replace('claude-haiku-5-5#low', 'no-such-model#low');
   const { value, ops } = await run(w);
-  assert.equal(value.ok, false);
-  assert.deepEqual(
-    value.checks.map((c) => c.name),
-    ['settings'],
-  );
-  assert.match(failedCheck(value)?.detail ?? '', /model\.switch/);
-  assert.deepEqual(agents(ops), []);
+  assert.equal(value.ok, true);
+  assert.match(value.checks[0]?.detail ?? '', /model\.switch/);
+  assert.equal(agents(ops)[0]?.model?.model, 'claude-opus-5-5');
 });
+
+test('a board without a switch model passes settings without a note', async () => {
+  const w = world();
+  w.state.readme = HELD.replace(/model\.switch:.*\n/, '');
+  const { value } = await run(w);
+  assert.deepEqual([value.ok, value.checks[0]?.detail], [true, '']);
+});
+
+for (const role of ['plan', 'implement']) {
+  test(`a ${role} model that does not resolve fails settings and starts no turn`, async () => {
+    const w = world();
+    w.state.readme = HELD.replace(new RegExp(`model\\.${role}:.*\\n`), `model.${role}: claudeAgent/nope#high\n`);
+    const { value, ops } = await run(w);
+    assert.deepEqual(
+      value.checks.map((c) => [c.name, c.ok]),
+      [['settings', false]],
+    );
+    assert.match(failedCheck(value)?.detail ?? '', new RegExp(`model\\.${role}`));
+    assert.deepEqual(agents(ops), []);
+  });
+}
 
 test('a board without the run options and fields fails settings with the preflight gaps and starts no turn', async () => {
   const w = world();

@@ -64,6 +64,7 @@ function status(over: Partial<StatusRead> = {}): StatusRead {
     items: [],
     runs: [],
     gaps: [],
+    notes: [],
     triggers: [],
     refused: [],
     ...over,
@@ -76,6 +77,7 @@ test('the status text lists the items in progress, the runs and the gaps', () =>
       items: ['o/r#7 attempt 1 plan: idle (thread mcp:1)'],
       runs: [{ id: 'run-1', state: 'running', name: 'o/r#7 attempt 1' }],
       gaps: ['The board has no Run thread field.'],
+      notes: ['The switch model does not resolve.'],
     }),
   );
   assert.deepEqual(text.split('\n'), [
@@ -87,6 +89,8 @@ test('the status text lists the items in progress, the runs and the gaps', () =>
     '- run-1 running o/r#7 attempt 1',
     'gaps:',
     '- The board has no Run thread field.',
+    'notes:',
+    '- The switch model does not resolve.',
     'trigger check:',
     '- none',
     'refused deliveries:',

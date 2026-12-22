@@ -1,6 +1,6 @@
 import { CommandError, fail } from './github.mts';
 import { render } from './messages.mts';
-import { resolveCell } from './models.mts';
+import { resolveHelper } from './models.mts';
 import { agent, attempt, isFailure } from './ops.mts';
 import { threadShow } from './server.mts';
 import type {
@@ -52,7 +52,7 @@ export function keeperBrief(call: KeeperCall): string {
 }
 
 /**
- * One keeper turn on `model.switch` in the keeper folder, workspace `root`, with the keeper template: the turn makes
+ * One keeper turn on the helper model in the keeper folder, workspace `root`, with the keeper template: the turn makes
  * exactly one call, and its answer is never trusted, since code reads every folder and flag again.
  */
 export function* keeper(
@@ -117,19 +117,16 @@ export function* keeperFolder(
 }
 
 /**
- * The keepers' model: `model.switch` of the board, resolved by the conductor's resolver, or the gap. A resolver call
- * that throws is a failure of the tick; an unresolved cell is the board's configuration and so the gap.
+ * The helper turns' model, by `resolveHelper`, or the gap. A resolver call that throws is a failure of the tick; cells
+ * that do not resolve are the board's configuration and so the gap.
  */
-export function* keeperModel(
+export function* helperModel(
   ctx: TickCtx,
   subject: string,
-): Generator<Op, Resolved | { gap: 'no switch model' } | StoreFailure, unknown> {
-  const outcome = yield* attempt(`${subject} switch-model`, () =>
-    resolveCell('switch', ctx.settings.model.switch, ctx.deps.readFile, ctx.deps.t3Home),
-  );
-  if (isFailure(outcome)) return outcome;
-  if (!outcome.ok) return { gap: 'no switch model' };
-  return outcome.value;
+): Generator<Op, Resolved | { gap: 'no helper model' } | StoreFailure, unknown> {
+  const helper = yield* attempt(`${subject} helper-model`, () => resolveHelper(ctx.deps, ctx.settings));
+  if (isFailure(helper)) return helper;
+  return helper.model ?? { gap: 'no helper model' };
 }
 
 /**
@@ -140,7 +137,7 @@ export function* organize(ctx: TickCtx, threadId: string): Generator<Op, 'done' 
   const subject = `organize settle ${threadId}`;
   const folder = yield* keeperFolder(ctx, subject);
   if (isFailure(folder) || 'gap' in folder) return isFailure(folder) ? folder : 'undone';
-  const model = yield* keeperModel(ctx, subject);
+  const model = yield* helperModel(ctx, subject);
   if (isFailure(model) || 'gap' in model) return isFailure(model) ? model : 'undone';
   const outcome = yield* keeper(`${subject} turn`, {
     project: folder.folder,

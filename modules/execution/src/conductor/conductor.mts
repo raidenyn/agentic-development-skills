@@ -84,7 +84,7 @@ export const tickDefinition = {
 /** The smoke run's workflow: a board URL in, the four checks out; it has no trigger and no `onEnd`, and holds no ledger. */
 export const smokeDefinition = {
   name: SMOKE_WORKFLOW,
-  options: () => ({ version: 1, payload: host().Schema.Struct({ board: host().Schema.String }) }),
+  options: () => ({ version: 2, payload: host().Schema.Struct({ board: host().Schema.String }) }),
   body: () =>
     host().Effect.fn((payload: { board: string }, run: { id: string }) =>
       drive(smoke(payload, run.id, realDeps()), ctx(run.id)),

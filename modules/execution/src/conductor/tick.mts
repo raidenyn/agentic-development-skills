@@ -219,6 +219,7 @@ function* openBoard(board: BoardRef, deps: Deps, result: BoardResult): Generator
   }
   result.phases.push('preflight');
   result.gaps.push(...pre.boardGaps);
+  result.notes.push(...pre.notes);
   // The step's value is JSON, so the repository gaps cross it as a list; the keys let the project phase skip them.
   result.gaps.push(...pre.repoGaps.flatMap((gaps) => gaps.gaps));
   const gapped = pre.repoGaps.map((gaps) => gaps.repo);

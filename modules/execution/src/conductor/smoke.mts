@@ -1,9 +1,18 @@
 import { readBoard } from './lib/board.mts';
-import type { Deps, EngineModel, Op, SmokeCheck, SmokeResult, SmokeStage } from './lib/conductor.types.mts';
+import type {
+  Deps,
+  EngineModel,
+  Op,
+  SmokeCheck,
+  SmokeResult,
+  SmokeSettings,
+  SmokeStage,
+} from './lib/conductor.types.mts';
 import { keeperFolder } from './lib/keeper.mts';
 import { loadTemplates, render } from './lib/messages.mts';
-import { resolveCell } from './lib/models.mts';
+import { resolveHelper } from './lib/models.mts';
 import { agent, attempt, isFailure, step } from './lib/ops.mts';
+import { modelGaps } from './lib/preflight.mts';
 import { threadShow } from './lib/server.mts';
 import { gapMessage, parseSettings } from './lib/settings.mts';
 
@@ -24,36 +33,30 @@ function failed<T>(name: SmokeCheck['name'], detail: string): SmokeStage<T> {
 }
 
 /**
- * The board's settings gaps, its whole-board field gaps with the preflight's wording, and the switch model's engine; the
- * review cell is not read, so it is never a failure.
+ * The board's settings gaps, its whole-board field gaps with the preflight's wording and the gaps of the models a
+ * start needs; the review cell is not read, and an unresolved switch cell is only the helper model's note.
  */
-async function readSettings(deps: Deps, board: string): Promise<{ gaps: string[]; engine: EngineModel | null }> {
+async function readSettings(deps: Deps, board: string): Promise<SmokeSettings> {
   const { readme, fields } = await readBoard(deps.gh, board);
   const parsed = parseSettings(readme);
-  const { model } = parsed.settings;
-  const cells = await Promise.all(
-    (['plan', 'implement', 'switch'] as const).map((role) =>
-      resolveCell(role, model[role], deps.readFile, deps.t3Home),
-    ),
-  );
   const gaps = [
     ...parsed.gaps.map(gapMessage),
     ...('gap' in fields ? [fields.gap] : []),
-    ...cells.flatMap((cell) => (cell.ok ? [] : [cell.gap])),
+    ...(await modelGaps(deps, parsed.settings)),
   ];
-  const last = cells[2];
-  return { gaps, engine: last?.ok ? last.value.engine : null };
+  return { gaps, helper: await resolveHelper(deps, parsed.settings) };
 }
 
-/** The settings check: the readme, the board's run fields, the three models and the keeper folder. */
+/** The settings check: the readme, the board's run fields, the models and the keeper folder. */
 function* settingsStage(deps: Deps, board: string): Gen<SmokeStage<{ folder: string; engine: EngineModel }>> {
   const read = yield* attempt('smoke settings', () => readSettings(deps, board));
   if (isFailure(read)) return failed('settings', read.failed);
-  if (read.gaps.length > 0 || read.engine === null) return failed('settings', read.gaps.join(' '));
+  const { model, note } = read.helper;
+  if (read.gaps.length > 0 || model === null) return failed('settings', read.gaps.join(' '));
   const folder = yield* keeperFolder({ deps }, 'smoke');
   if (isFailure(folder)) return failed('settings', folder.failed);
   if ('gap' in folder) return failed('settings', folder.gap);
-  return { check: check('settings', true), carry: { folder: folder.folder, engine: read.engine } };
+  return { check: check('settings', true, note ?? ''), carry: { folder: folder.folder, engine: model.engine } };
 }
 
 /** Whether the value read back is the one put; a read that failed is its failure text. */

@@ -465,6 +465,8 @@ export interface StatusRead {
   items: string[];
   runs: StatusRun[];
   gaps: string[];
+  /** The preflight's notes, which prevent nothing. */
+  notes: string[];
   /** The trigger diagnosis from the stored records of each repository, then the command of the full check. */
   triggers: string[];
   refused: StatusRefusal[];
@@ -579,12 +581,20 @@ export interface Preflight {
   boardGaps: string[];
   /** The gaps of one repository each; a repository without a gap is absent. */
   repoGaps: RepoGaps[];
+  /** What the owner should know and what prevents nothing: a `model.switch` that does not resolve. */
+  notes: string[];
   /** The board's settings, or null when its block cannot be read. */
   settings: Settings | null;
 }
 
+/** The model the helper turns run on, null when none resolves, and the note on a `model.switch` that does not. */
+export interface HelperModel {
+  model: Resolved | null;
+  note: string | null;
+}
+
 /** Why a repository has no usable T3 project. */
-export type ProjectGap = 'no project' | 'no keeper project' | 'no switch model' | 'several projects';
+export type ProjectGap = 'no project' | 'no keeper project' | 'no helper model' | 'several projects';
 
 /** The T3 project of one repository: the one folder whose origin names it, or the gap. */
 export type ProjectOutcome = { folder: string } | { gap: ProjectGap; named?: string[] };
@@ -1707,3 +1717,9 @@ export interface StateEntry {
 }
 
 export type DueAction = 'continue' | 'notice' | 'switch';
+
+/** What the settings check reads of the board: the gaps that fail it, and the helper turns' model with its note. */
+export interface SmokeSettings {
+  gaps: string[];
+  helper: HelperModel;
+}

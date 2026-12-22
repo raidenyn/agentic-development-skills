@@ -250,11 +250,11 @@ describe('definition', () => {
     ]);
   });
 
-  it('the smoke definition is version 1 with a board payload and neither triggers nor onEnd', (t) => {
+  it('the smoke definition is version 2 with a board payload and neither triggers nor onEnd', (t) => {
     const { g } = fakeHost();
     withGlobals(t, g);
     const o = smokeOf().options() as Record<string, any>;
-    assert.equal(o.version, 1);
+    assert.equal(o.version, 2);
     assert.deepEqual(Object.keys(o.payload.struct), ['board']);
     assert.equal('triggers' in o, false);
     assert.equal('onEnd' in o, false);

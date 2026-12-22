@@ -166,6 +166,14 @@ test('Board names a thread id of an earlier version: it is not this server, noth
   assert.deepEqual(w.gh.writes(), []);
 });
 
+test('Switch model does not resolve: the board is conducted and the result holds the note', async () => {
+  const w = world();
+  w.state.readme = README.replace('claude-haiku-5-5#low', 'nope#low');
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.match(results[0]?.notes.join('\n') ?? '', /model\.switch.*helper turns run on `model\.implement`/);
+  assert.ok(results[0]?.phases.includes('pass'));
+});
+
 test('Board renamed to another server: the next tick does not conduct it', async () => {
   const w = world();
   w.state.readme = README.replace('server:env-1', 'server:env-2');
