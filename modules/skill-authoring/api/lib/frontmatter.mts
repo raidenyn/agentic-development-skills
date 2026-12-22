@@ -2,7 +2,8 @@
 // reader disputes: top-level `key: value` lines, plain single-line values that start with a letter and
 // are no YAML 1.1 boolean or null word, double-quoted values with the JSON escapes, single-quoted
 // values, and one indented level of those under `metadata`. Anything else is `unreadable`; it never guesses.
-// Every reader of a SKILL.md's frontmatter uses this one; it takes the text and reads no file.
+// Its callers are the tool's check, and the repository's validator and release stamp read-back. It takes
+// the text and reads no file.
 import type { FrontmatterResult } from './frontmatter.types.mts';
 
 /** The message for each result that is not a reading, the same for every caller. */

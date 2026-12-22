@@ -25,7 +25,7 @@ import { DIST } from '../build.mts';
 import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
 import { skillDirs, validate } from './validate.mts';
 import type { SkillDir } from './validate.types.mts';
-import { loadYaml, pyYamlTags } from './yaml.mts';
+import { loadYaml } from './yaml.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -280,7 +280,6 @@ function parseFrontmatter(yaml: typeof import('yaml'), region: string, where: st
     uniqueKeys: false,
     logLevel: 'error',
     keepSourceTokens: true,
-    customTags: pyYamlTags,
   });
   const invalid = doc.errors[0];
   if (invalid !== undefined) {
