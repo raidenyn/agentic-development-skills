@@ -107,6 +107,18 @@ test('install: a repeated install exits 0 and changes nothing', async () => {
   assert.equal(read(r, `${HR_TOOL}/handler.mjs`), before.handler);
 });
 
+const NO_RUNTIME =
+  'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install hook-runtime first, with the harness-setup skill.';
+
+test('install without the hook runtime is refused', async () => {
+  const r = await repo();
+  const out = await hr(r, 'install');
+  assert.equal(out.code, 1);
+  assert.ok(out.stderr.includes(NO_RUNTIME), out.stderr);
+  assert.equal(existsSync(join(r.dir, HR_TOOL)), false);
+  assert.equal(existsSync(join(r.dir, CONFIG)), false);
+});
+
 test('install: a lock with hook-runtime 0.2.2 refuses and changes nothing; check also fails', async () => {
   const r = await withRuntime();
   setLockVersion(r, 'hook-runtime', '0.2.2');
@@ -114,7 +126,10 @@ test('install: a lock with hook-runtime 0.2.2 refuses and changes nothing; check
 
   const out = await hr(r, 'install');
   assert.equal(out.code, 1);
-  assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.8\.0 or newer; update it first\./);
+  assert.match(
+    out.stderr,
+    /hooked-rules needs hook-runtime 0\.8\.0 or newer; update it first, with the harness-setup skill\./,
+  );
   assert.equal(read(r, LOCK), lockText);
   assert.equal(existsSync(join(r.dir, HR_TOOL)), false);
   assert.equal(json(r, CONFIG)['hooked-rules'], undefined);
@@ -131,7 +146,10 @@ test('install: a lock with hook-runtime 0.7.0, the release before launch results
 
   const out = await hr(r, 'install');
   assert.equal(out.code, 1);
-  assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.8\.0 or newer; update it first\./);
+  assert.match(
+    out.stderr,
+    /hooked-rules needs hook-runtime 0\.8\.0 or newer; update it first, with the harness-setup skill\./,
+  );
   assert.equal(read(r, LOCK), lockText);
   assert.equal(existsSync(join(r.dir, HR_TOOL)), false);
 });
@@ -409,7 +427,10 @@ test('install and check: a malformed hook-runtime version is refused instead of 
 
     const out = await hr(r, 'install');
     assert.equal(out.code, 1, version);
-    assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.8\.0 or newer; update it first\./);
+    assert.match(
+      out.stderr,
+      /hooked-rules needs hook-runtime 0\.8\.0 or newer; update it first, with the harness-setup skill\./,
+    );
     assert.equal(json(r, LOCK).tools['hooked-rules'], undefined, version);
 
     const check = await hr(r, 'check');
@@ -427,7 +448,10 @@ test('install, update and check: a non-string hook-runtime version is refused', 
   for (const mode of ['install', 'update']) {
     const out = await hr(r, mode);
     assert.equal(out.code, 1, mode);
-    assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.8\.0 or newer; update it first\./);
+    assert.match(
+      out.stderr,
+      /hooked-rules needs hook-runtime 0\.8\.0 or newer; update it first, with the harness-setup skill\./,
+    );
     assert.equal(json(r, LOCK).tools['hooked-rules'], undefined, mode);
   }
 

@@ -49,7 +49,7 @@ Each `modules/<name>/module.json` SHALL be a JSON object with exactly these fiel
 - `external` (array of strings): outside dependencies, such as `superspec`; not checked.
 - `offers` (object with exactly `api`, `contracts` and `extensionPoints`): `api` is an array of paths relative to the module's `api/` folder and is the complete list of the module's files other modules may import; `contracts` is an array of paths relative to the repository root, each under `contracts/`; `extensionPoints` is an array of objects with exactly `name` (string) and `description` (string).
 - `specs` (array of spec names): the folders of `openspec/specs/` the module owns.
-- `tools` (object): keyed by tool folder name under the module's `src/`, each value an object with exactly `skill` (the module's skill that ships the tool) and `copy` (an array of paths relative to `modules/`, each `<module>/api/<path>`); `{}` for a module without a tool.
+- `tools` (object): keyed by tool folder name under the module's `src/`, each value an object with exactly `skill` (the skill that ships the tool: one of this module or of a module that lists this one in `uses`) and `copy` (an array of paths relative to `modules/`, each `<module>/api/<path>`); `{}` for a module without a tool.
 - `misplaced` (array): entries with `path` (relative to the repository root), `target` (a module name), `reason` (string) and an optional `marker` (a text the file contains, when only part of the file is meant).
 
 Arrays MAY be empty. `modules/repo.json` SHALL be a JSON object with exactly one field, `specs`, the array of spec names the repo group owns. A skill SHALL NOT be listed in a manifest: it belongs to the module whose `skills/` folder holds it.
@@ -67,7 +67,7 @@ A manifest has this form:
   "specs": ["commit-validation"],
   "tools": {
     "commits": {
-      "skill": "agent-harness-commits",
+      "skill": "harness-setup",
       "copy": ["hook-runtime/api/lib/config.mts", "hook-runtime/api/lib/state.mts", "hook-runtime/api/lib/install.mts", "telemetry/api/lib/telemetry.mts"]
     }
   },
@@ -77,7 +77,7 @@ A manifest has this form:
 
 #### Scenario: A complete manifest
 - **WHEN** `modules/commits/module.json` is read
-- **THEN** it names `commits`, layer `checks`, uses `["hooked-rules", "hook-runtime"]`, owns the spec `commit-validation`, and has a `tools.commits` entry whose `skill` is `agent-harness-commits`
+- **THEN** it names `commits`, layer `checks`, uses `["hooked-rules", "hook-runtime"]`, owns the spec `commit-validation`, and has a `tools.commits` entry whose `skill` is `harness-setup`
 
 #### Scenario: An unknown field
 - **WHEN** a manifest has a field not in the list
@@ -101,14 +101,14 @@ The modules SHALL own the skills, tool source and specs below, and declare these
 | `superspec-guards` | `hooked-rules`, `hook-runtime` | none | none | `openspec-stop-reminder`, `writable-child-guard` |
 | `planning` | none | `feature-rfc`, `rfc-breakdown`, `milestone-breakdown`, `task-publishing` | none | `milestone-task-sizing` |
 | `execution` | `superspec-guards`, `hooked-rules`, `hook-runtime` | `project-conductor`, `task-run` | `conductor` | `conductor-workflow`, `conductor-rules`, `conductor-tick`, `conductor-phase-stop`, `board-onboarding`, `task-run-thread`, `head-review-coverage` |
-| `onboarding` | every other module | `harness-audit`, `superspec-setup` | none | `harness-audit-checklist`, `superspec-onboarding`, `superspec-migration` |
+| `onboarding` | every other module | `harness-audit`, `harness-setup`, `superspec-setup` | none | `harness-audit-checklist`, `harness-setup-skill`, `superspec-onboarding`, `superspec-migration` |
 | `skill-authoring` | none | `skill-authoring` | `skill-authoring` | `skill-authoring` |
 
-`execution` SHALL list `superspec` in `external`; `planning` MAY list it.
+The tools `hook-runtime`, `verify-gate`, `hooked-rules`, `commits` and `instruction-files` SHALL name `harness-setup` as the skill that ships them; `conductor` and `skill-authoring` SHALL name the skill of their own module. `execution` SHALL list `superspec` in `external`; `planning` MAY list it.
 
 #### Scenario: Every skill has one module
 - **WHEN** the change is applied
-- **THEN** each of the fifteen skills is in exactly one module's `skills/` folder, as the table gives
+- **THEN** each of the sixteen skills is in exactly one module's `skills/` folder, as the table gives
 
 #### Scenario: A module with no code yet
 - **WHEN** `modules/superspec-guards/module.json` is read

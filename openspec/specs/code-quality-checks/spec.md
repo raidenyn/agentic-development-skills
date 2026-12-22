@@ -105,7 +105,7 @@ On an edit trigger it SHALL run Biome on an edited `.mts`, `.mjs` or `.md` file 
 - **THEN** it runs Biome on that file, `node scripts/build.mts`, `node scripts/modules.mts check`, and only the unit tests whose imports reach that file
 
 #### Scenario: Edit of a generated file
-- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` under `dist/skills/agent-harness-verify-gate/assets/`
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` under `dist/skills/harness-setup/assets/`
 - **THEN** it runs `node scripts/build.mts`, which writes the file again from its source, and no other check
 
 #### Scenario: Edit of a Markdown file
@@ -238,7 +238,7 @@ A changed script SHALL also select the named integration test of each script tha
 - **THEN** the plan includes `node scripts/build.mts`, `tests/unit/shipped-rules.test.mts` and `modules/hooked-rules/tests/integration/shipped-rules.test.mts`
 
 ### Requirement: The verify gate runs related tests: module loads at run time
-A runtime module load the static scanner cannot see SHALL be listed as an explicit edge: `modules/hook-runtime/src/hook-runtime/lib/supervisor.mts` to `modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts`, `modules/hook-runtime/src/hook-runtime/lib/send-start.mts` to `modules/hook-runtime/src/hook-runtime/send.mts`, `tests/support/source-tool.mts` to `modules/hooked-rules/src/hooked-rules/handler.mts` and `modules/verify-gate/src/verify-gate/handler.mts`, and both `scripts/skills/commit-msg.mts` and `tests/integrations/scripts/skills.test.mts` to `dist/skills/agent-harness-commits/assets/commits/cli.mjs`, the built asset whose copy in `.agents/harness/commits/` they load or run. Every module path built at run time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script) SHALL be added to that list.
+A runtime module load the static scanner cannot see SHALL be listed as an explicit edge: `modules/hook-runtime/src/hook-runtime/lib/supervisor.mts` to `modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts`, `modules/hook-runtime/src/hook-runtime/lib/send-start.mts` to `modules/hook-runtime/src/hook-runtime/send.mts`, `tests/support/source-tool.mts` to `modules/hooked-rules/src/hooked-rules/handler.mts` and `modules/verify-gate/src/verify-gate/handler.mts`, and both `scripts/skills/commit-msg.mts` and `tests/integrations/scripts/skills.test.mts` to the built `cli.mjs` of the `commits` tool (`dist/skills/<skill>/assets/commits/cli.mjs`, `<skill>` from the tool's manifest entry), the built asset whose copy in `.agents/harness/commits/` they load or run. Every module path built at run time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script) SHALL be added to that list.
 
 #### Scenario: A worker loaded at run time
 - **WHEN** the changed list contains `modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts`, which `supervisor.mts` loads through `new URL`

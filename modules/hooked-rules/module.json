@@ -17,7 +17,7 @@
   "specs": ["hooked-rules-delivery"],
   "tools": {
     "hooked-rules": {
-      "skill": "agent-harness-hooked-rules",
+      "skill": "harness-setup",
       "copy": [
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",

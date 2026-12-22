@@ -1,6 +1,6 @@
 ---
 name: harness-audit
-description: Use when auditing a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) to produce a prioritized TODO list of harness improvements for that repo.
+description: Use when auditing a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) to produce a prioritized TODO list of harness improvements for that repo, and to offer to set up the modules that cover its findings.
 ---
 
 # Harness audit
@@ -39,6 +39,7 @@ Audit the current repository against a validated checklist of agentic-coding har
    ```
 
    Sort TODOs by priority, then effort. Show the report in chat. Write it to a file only if the user asks (suggested path `docs/harness-audit-<date>.md`).
+7. **Offer setup.** After the report, list the setup targets that cover a TODO of it, each with the TODO IDs it covers and the part of each item it covers; [references/setup-modules.md](references/setup-modules.md) has the map and the order. Ask which of them to set up. For the harness targets the user picks, hand over to the `harness-setup` skill and follow its install order; `superspec-setup` comes last. This audit itself installs nothing, a pick does not change the variants a TODO offers, and `harness-setup` also sets up the commits checker on request.
 
 **Legend.** Priority: P0 = do first, every repo · P1 = high value soon · P2 = conditional, when scale demands · P3 = advanced, only at large scale or after foundations. "Backed by": C = Claude, G = Gemini, D = DeepSeek, O = GPT report. An item may name its own source instead ("own research"), when the practice is not from one of the four reports.
 

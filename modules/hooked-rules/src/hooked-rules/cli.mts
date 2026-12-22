@@ -30,9 +30,9 @@ const TOOL = 'hooked-rules';
 const RUNTIME = 'hook-runtime';
 const MIN_RUNTIME = '0.8.0';
 const USAGE = 'usage: node cli.mjs install|update|check|pointers [--check]|head-review [--pr X] [--ci] [--repo DIR]\n';
-const RUNTIME_OLD = `${TOOL} needs agent-harness-hook-runtime ${MIN_RUNTIME} or newer; update it first.`;
+const RUNTIME_OLD = `${TOOL} needs ${RUNTIME} ${MIN_RUNTIME} or newer; update it first, with the harness-setup skill.`;
 const NO_RUNTIME =
-  'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install agent-harness-hook-runtime first.';
+  'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install hook-runtime first, with the harness-setup skill.';
 const AGENTS = 'AGENTS.md';
 const FIX = 'run: node .agents/harness/hooked-rules/cli.mjs pointers';
 // Decode AGENTS.md fatally so invalid bytes are refused instead of being replaced on a rewrite;

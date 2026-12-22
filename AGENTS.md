@@ -14,7 +14,7 @@ This repo publishes Agent Skills, grouped into modules. Each skill lives in `mod
 - `modules/planning/` — Turns a feature into an RFC, milestones and PR-sized tasks, and publishes those tasks to a tracker.
 - `modules/execution/` — Runs board tasks unattended: the project conductor, its tool and the task-run protocol around OpenSpec.
 - `modules/skill-authoring/` — Creates skills from a template and checks skill folders against the Agent Skills conventions, in any repository.
-- `modules/onboarding/` — Audits a repository's agent harness and sets up Superspec, so it may name and install every other module.
+- `modules/onboarding/` — Audits a repository's agent harness and sets up its tools and Superspec, so it may name and install every other module.
 
 ## Conventions
 

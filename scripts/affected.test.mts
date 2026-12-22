@@ -17,10 +17,12 @@ import {
   MODULES_CHECK,
   POINTERS,
   planChecks,
+  runtimeEdges,
   selectsModulesCheck,
   TYPECHECK,
   VALIDATE,
 } from './affected.mts';
+import { loadModules } from './modules/manifest.mts';
 
 // Two fixture repositories: `root` for most cases, `root2` for the commits, shipped-rule and module-chain
 // cases. Neither has a dist/ folder unless a test writes a stale one, and none reads the real dist/.
@@ -490,6 +492,40 @@ const fixture2: Record<string, string> = {
   'modules/c/tests/integration/c.test.mts': 'installTool({ sourceDir: ASSETS.ctool });\n',
 };
 for (const [relPath, text] of Object.entries(fixture2)) await putIn(root2, relPath, text);
+
+/** A copy of the `root2` fixture tree whose commits manifest names these tools. */
+async function runtimeTree(tools: Record<string, { skill: string; copy: string[] }>): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'affected-runtime-'));
+  for (const [relPath, text] of Object.entries(fixture2)) {
+    await putIn(dir, relPath, relPath === 'modules/commits/module.json' ? manifest('commits', [], tools) : text);
+  }
+  return dir;
+}
+
+test('runtimeEdges takes the commits CLI from its manifest', async () => {
+  const dir = await runtimeTree({ commits: { skill: 'agent-harness-commits', copy: [] } });
+  try {
+    const edges = new Map(runtimeEdges(loadModules(dir)));
+    assert.deepEqual(edges.get('scripts/skills/commit-msg.mts'), [
+      'dist/skills/agent-harness-commits/assets/commits/cli.mjs',
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('runtimeEdges without a commits tool keeps the other edges', async () => {
+  const dir = await runtimeTree({});
+  try {
+    const edges = new Map(runtimeEdges(loadModules(dir)));
+    assert.equal(edges.has('scripts/skills/commit-msg.mts'), false);
+    assert.deepEqual(edges.get('modules/hook-runtime/src/hook-runtime/lib/supervisor.mts'), [
+      'modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts',
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('a commits source selects the wrapper tests and the skills integration test, with no dist/ or a stale one', async () => {
   const wanted = [

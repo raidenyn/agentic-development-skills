@@ -60,7 +60,7 @@ With no `metadata` key, the build SHALL add a `metadata:` block holding only the
 
 #### Scenario: A tool skill in the catalog
 - **WHEN** `build-pages --version 0.2.0 --out DIR` runs in a clone where `dist/` does not exist
-- **THEN** `DIR/opencode/agent-harness-verify-gate/assets/verify-gate/cli.mjs` exists and is listed in that skill's `files`
+- **THEN** `DIR/opencode/harness-setup/assets/verify-gate/cli.mjs` exists and is listed in that skill's `files`
 
 ### Requirement: Claude Code URL marketplace pinned to the release tag
 `build-pages` SHALL write `claude/marketplace.json` with the same `name`, `owner` and `description` as `.claude-plugin/marketplace.json`. In every plugin entry, `version` SHALL be the release version, and `source` SHALL be `{"source":"git-subdir","url":"https://github.com/<slug>.git","path":"skills/<name>","ref":"dist-v<version>"}`, the built tag of that release (`skill-release-pipeline`, Requirement: Built skills are published under their own tag). The committed `.claude-plugin/marketplace.json` SHALL keep relative sources of the form `./modules/<module>/skills/<name>` and no `version`.

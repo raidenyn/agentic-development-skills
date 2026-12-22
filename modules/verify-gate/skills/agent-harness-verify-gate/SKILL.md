@@ -1,21 +1,25 @@
 ---
 name: agent-harness-verify-gate
-description: "Use when a repo's verify command should run automatically on agent edits, on ticked tasks and at every turn end, blocking the agent while it fails; when onboarding, configuring, updating or removing the agent harness verify gate; when choosing or speeding up the verify command (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES); or when a verify block, notice or the verify-pass proof needs explaining."
+description: "Use when a repo's verify command should run automatically on agent edits, on ticked tasks and at every turn end, blocking the agent while it fails; when choosing or speeding up the verify command (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES); or when a verify block, notice or the verify-pass proof needs explaining."
 ---
 
 # Agent harness verify gate
 
 A handler for the agent harness hook runtime (skill `agent-harness-hook-runtime`). It runs one command, the repo's verify command, when an agent edits a file, when it ticks a task, and at every turn end. A failing turn end blocks the agent until the command passes, at most three times for the same failure. When nothing changed since the last full pass, nothing runs.
 
+Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
+once it is installed.
+
 Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit in scope and at every turn end.
 
 ## When to use
 
-- A repo has, or should get, a single command that says whether the work is done, and agents should not end a turn while it fails.
-- You are onboarding the gate, choosing its command or making that command fast.
-- An agent got a `verify: ...` block or notice and you need to know why, or the gate should be updated or removed.
+- A repo has a single command that says whether the work is done, and agents should not end a turn while it fails.
+- You are choosing the command or making it fast.
+- An agent got a `verify: ...` block or notice and you need to know why.
 
-The hook runtime must be installed first. The gate's `install` refuses without it.
+The gate is a handler of the hook runtime: it does nothing until the runtime is installed, and its
+`install` refuses without one.
 
 ## The one command
 
@@ -96,7 +100,7 @@ Every trigger that reaches the gate first compares the working-tree content key 
 ## Telemetry
 
 Each hook-started run that ran the verify command can send one `harness.verify_run` record to the receiver in `~/.config/agent-harness/telemetry.json`; see the Telemetry section of the hook runtime skill for the settings file. A machine with no usable `endpoint` sends nothing.
-For host wiring, onboarding a repository and what each harness metric means, see the `agent-harness-telemetry` skill.
+For host wiring and what each harness metric means, see the `agent-harness-telemetry` skill.
 
 - **Which runs send.** Each `edit`, `task` and `turn-end` run that started the command sends one record. A run skipped by the no-change shortcut, a contended run, a run started with `cli.mjs run`, the `verify-pass` proof and every run on a machine without a receiver send nothing.
 - **The fields.** `trigger` (`edit`, `task`, `turn-end`), `status` (`passed`, `failed`), `exit_kind` (`exit`, `timeout`, `signal`, `aborted`, `spawn-error`; `aborted` is not sent through a host today: a hook-deadline overrun arrives as `timeout`), `duration_ms` (the command's wall time only: the lock wait, the content key and the changed list are excluded), `time_source` (`host`, `receipt` or `receipt-late`, from the runtime's `hostCreatedAt` and `receivedAt`), and `phases` when the command wrote valid phase lines, as `<phase>:<ms>:<ok>[:<cached>]` entries joined by `,`, with `1` or `0` for the flags. No command, file name or output is sent.
@@ -160,44 +164,19 @@ The gate registers the proof `verify-pass`. Another handler calls `context.proof
 - It returns null when they match.
 - Otherwise it returns one of: `verify-pass: no full pass yet`, `verify-pass: the content changed since the last pass`, `verify-pass: the verify-gate config changed since the last pass`, or `verify-pass: verification is running`.
 
-## Onboard
+## Check
 
-1. **Install the hook runtime first**, by its skill's Onboard.
-2. **Install the gate.** From the installed skill folder, run `node <skill>/assets/verify-gate/cli.mjs install --repo <repo>`. It copies the tool to `.agents/harness/verify-gate/`, writes its lock entry and adds `"verify-gate": {"command": []}`. It does not touch the host configs. Install also creates `~/.config/agent-harness/telemetry.json`, without an address, when it is missing; see the Telemetry section of the hook runtime skill.
-3. **Set the config.** These values need judgement:
-   - **`command`.** Find what the repo already uses to say the work is done: its CI steps, `AGENTS.md`, the `Makefile` or the `package.json` scripts. Prefer a repo-owned script that branches on `VERIFY_TRIGGER`, and make it fast as described above. Check that it prints nothing on a passing edit, unless it means to hand the model a note.
-   - **`base`.** The default branch's remote ref.
-   - **`taskFiles`.** Where the repo keeps its checkbox task lists.
-   - **`editFiles`.** Optional speed-up: the globs of the files the edit command checks, so other edits start no verify process.
-   - **`timeoutSeconds`.** Above the slowest honest full run.
-4. **Ignore build output.** Make sure everything the command and the build write is in `.gitignore`.
-5. **Run it once by hand.** Run `node .agents/harness/verify-gate/cli.mjs run`. It must pass on a clean tree, and its pass seeds the no-change shortcut.
-6. **CI.** Add `node .agents/harness/verify-gate/cli.mjs check` to CI, next to the runtime's `check`. It fails until `command` is set, and on lock or config errors. Name the verify command and `.agents/harness/` in one line of `AGENTS.md`.
-7. **Commit** `.agents/`.
-8. **Verify live.** Start a new session on each host the repo uses, then:
-   - make one edit, of a file in `editFiles` when it is set, that breaks the command and check that the failure arrives after the tool call;
-   - let one turn end and check that it is blocked;
-   - fix the edit, and check that the next turn end passes and that a turn end with no change runs nothing.
-   - For timings, set `AGENT_HARNESS_TRACE=1`: `<git dir>/agent-harness/hook-runtime/trace.jsonl` records `no-change`, `ran`, `contended` or `edit-skipped` per event.
+```sh
+node .agents/harness/verify-gate/cli.mjs check
+```
 
-## Update
+It checks the installed copy and the `verify-gate` section without running the command. It fails until
+`command` is set, and on a copied file that differs from its lock entry, is missing or is extra, and on a
+section error. CI needs it beside the other harness checks.
 
-1. **Update.** From the newer skill folder, run `node <skill>/assets/verify-gate/cli.mjs update --repo <repo>`.
-   - It replaces a copy whose files all match its lock, removes files the new version no longer has and rewrites the lock entry.
-   - It refuses on an edited, missing or extra file, naming it. Restore the file with `git checkout -- .agents/harness/<tool>/<file>`, or delete the tool folder and its lock entry and install again. There is no override flag.
-   - `install` refuses when a different version is installed, so use `update` for that.
-2. **Review** the diff of `.agents/`. Since 0.2.2, output of a passing edit run reaches the model, so a command that printed a progress line now sends it there. Check that it prints nothing on a passing edit, unless it means to hand the model a note.
-3. **Check.** Run `node .agents/harness/verify-gate/cli.mjs check`.
-4. **Restart OpenCode sessions**, which load handlers once per process.
+`node .agents/harness/verify-gate/cli.mjs run` is a full run by hand with `VERIFY_TRIGGER=turn-end`: it
+exits 0 on a pass or when nothing changed since the last full pass, and 1 otherwise, and a pass is recorded
+like any other full pass.
 
-In the skill's own source repo, `assets/verify-gate/` is generated from TypeScript under `modules/verify-gate/src/verify-gate/`; edit the source, never the assets. When you change it, bump `version` in `modules/verify-gate/src/verify-gate/tool.json` by hand and rebuild. Nothing enforces the bump yet.
-
-## Remove
-
-1. Delete `.agents/harness/verify-gate/`, the `verify-gate` entry in `.agents/harness/lock.json` and the `verify-gate` key in `.agents/harness.json`.
-2. Delete its `check` step from CI and its line in `AGENTS.md`.
-3. Optionally, delete `<git dir>/agent-harness/verify-gate/`.
-
-The host configs belong to the hook runtime. Remove them with that skill if no handler is left.
-
-Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit in scope and at every turn end.
+For timings, set `AGENT_HARNESS_TRACE=1`: `<git dir>/agent-harness/hook-runtime/trace.jsonl` records
+`no-change`, `ran`, `contended` or `edit-skipped` per event.

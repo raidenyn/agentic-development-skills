@@ -8,6 +8,6 @@ Owns the instruction-file check (`src/instruction-files/`) and the `agent-harnes
 - Offers api: none
 - Offers contracts: none
 - Extension points: none
-- Tools: `instruction-files` (skill `agent-harness-instruction-files`)
+- Tools: `instruction-files` (skill `harness-setup`)
 - Specs: `instruction-file-check`
 <!-- /modules:generated -->

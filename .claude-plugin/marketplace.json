@@ -8,37 +8,37 @@
     {
       "name": "agent-harness-commits",
       "source": "./modules/commits/skills/agent-harness-commits",
-      "description": "Use when a repository's commit messages and PR titles must be checked against Conventional Commits with the copied commits validator: onboarding, updating or removing agent-harness-commits, configuring its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules), or wiring its git hook, PR-title workflow or CI range check.",
+      "description": "Use when a repository's commit messages and PR titles are checked against Conventional Commits with the copied commits validator: running lint on a message file, a PR title or a commit range, explaining its output, or changing its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules).",
       "category": "development"
     },
     {
       "name": "agent-harness-hook-runtime",
       "source": "./modules/hook-runtime/skills/agent-harness-hook-runtime",
-      "description": "Use when wiring agent hooks into a repo through a host adapter (Claude Code and OpenCode adapters exist), writing a hook handler, or checking which environment requirements an agent host must meet.",
+      "description": "Use when writing a hook handler for the harness runtime (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice.",
       "category": "development"
     },
     {
       "name": "agent-harness-hooked-rules",
       "source": "./modules/hooked-rules/skills/agent-harness-hooked-rules",
-      "description": "Use when writing, reviewing or onboarding hook-delivered rules in .agents/hooked-rules/, or when a rule file is invalid and the frontmatter grammar, pointer block or supported keys need explaining.",
+      "description": "Use when a repo wants rules delivered to an agent at a skill, after a successful command, before a gated command or as a block at a turn end; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale.",
       "category": "development"
     },
     {
       "name": "agent-harness-instruction-files",
       "source": "./modules/instruction-files/skills/agent-harness-instruction-files",
-      "description": "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, when onboarding, updating or removing the instruction-file check, or when its lint output needs explaining.",
+      "description": "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, or when its lint output needs explaining.",
       "category": "development"
     },
     {
       "name": "agent-harness-telemetry",
       "source": "./modules/telemetry/skills/agent-harness-telemetry",
-      "description": "Use when setting up or checking harness telemetry in a repository or on a machine: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions or harness.verify_run record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn or blocked turn ends means and where agent-stats shows it.",
+      "description": "Use when wiring a machine for harness telemetry or checking it: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions or harness.verify_run record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn or blocked turn ends means and where agent-stats shows it.",
       "category": "development"
     },
     {
       "name": "agent-harness-verify-gate",
       "source": "./modules/verify-gate/skills/agent-harness-verify-gate",
-      "description": "Use when running a repo's verify command on edit, on a ticked task and at turn end, or when onboarding or updating the verify gate in a repo.",
+      "description": "Use when a repo's verify command should run automatically on agent edits, on ticked tasks and at every turn end, blocking the agent while it fails; when choosing or speeding up the verify command (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES); or when a verify block, notice or the verify-pass proof needs explaining.",
       "category": "development"
     },
     {
@@ -46,60 +46,41 @@
       "source": "./modules/planning/skills/feature-rfc",
       "description": "Write and review a feature RFC: a system-level design with milestones and shared contracts, approved before the work is split into tasks, OpenSpec changes and PRs. An accepted RFC is frozen; a later change is a new RFC.",
       "category": "development",
-      "tags": [
-        "rfc",
-        "design-doc",
-        "openspec",
-        "planning"
-      ]
+      "tags": ["rfc", "design-doc", "openspec", "planning"]
     },
     {
       "name": "harness-audit",
       "source": "./modules/onboarding/skills/harness-audit",
-      "description": "Read-only audit of a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) that returns a prioritized TODO list.",
+      "description": "Use when auditing a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) to produce a prioritized TODO list of harness improvements for that repo, and to offer to set up the modules that cover its findings.",
       "category": "development",
-      "tags": [
-        "harness",
-        "audit",
-        "agents-md",
-        "agentic-coding"
-      ]
+      "tags": ["harness", "audit", "agents-md", "agentic-coding"]
+    },
+    {
+      "name": "harness-setup",
+      "source": "./modules/onboarding/skills/harness-setup",
+      "description": "Use when onboarding, updating or removing the agent harness in a repository: the hook runtime, the verify gate, hooked rules, the commits checker, the instruction-file check or harness telemetry; when harness-audit hands over the modules a user picked; or when a harness tool says that the hook runtime is missing or too old.",
+      "category": "development"
     },
     {
       "name": "milestone-breakdown",
       "source": "./modules/planning/skills/milestone-breakdown",
       "description": "Split one milestone of an accepted feature RFC into PR-sized tasks for coding agents: slice vertically, size for review, handle gaps in the RFC, check dependencies and coverage, then keep the remaining tasks current after each merge and close the milestone.",
       "category": "development",
-      "tags": [
-        "rfc",
-        "planning",
-        "task-breakdown",
-        "openspec"
-      ]
+      "tags": ["rfc", "planning", "task-breakdown", "openspec"]
     },
     {
       "name": "project-conductor",
       "source": "./modules/execution/skills/project-conductor",
       "description": "Prepare a GitHub Project board and its repositories for unattended task runs: onboard the board, check its triggers, register a repository's webhook, and, from the board thread, give the board status, tick it, start a task or restart one.",
       "category": "development",
-      "tags": [
-        "github-projects",
-        "unattended",
-        "agents",
-        "onboarding"
-      ]
+      "tags": ["github-projects", "unattended", "agents", "onboarding"]
     },
     {
       "name": "rfc-breakdown",
       "source": "./modules/planning/skills/rfc-breakdown",
       "description": "Turn an accepted feature RFC into a backlog that covers all its milestones: full tasks only for the milestones that can start now, usually the first, outline tasks for the rest and a consistency check across milestones.",
       "category": "development",
-      "tags": [
-        "rfc",
-        "planning",
-        "task-breakdown",
-        "subagents"
-      ]
+      "tags": ["rfc", "planning", "task-breakdown", "subagents"]
     },
     {
       "name": "skill-authoring",
@@ -118,12 +99,7 @@
       "source": "./modules/planning/skills/task-publishing",
       "description": "Publish the task files of a milestone or RFC breakdown to a tracker and keep it in step: a GitHub Project with issues, milestones, blocked-by links, sub-issues and Status, Phase and Area fields.",
       "category": "development",
-      "tags": [
-        "github-projects",
-        "issues",
-        "planning",
-        "task-breakdown"
-      ]
+      "tags": ["github-projects", "issues", "planning", "task-breakdown"]
     },
     {
       "name": "task-run",

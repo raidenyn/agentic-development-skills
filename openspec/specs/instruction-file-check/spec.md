@@ -4,8 +4,8 @@
 
 Check a repository's agent instruction files against that repository's own settings: the `lint` command
 of the shipped `instruction-files` tool, its `instruction-files` config section in
-`.agents/harness.json`, the finding format and exit codes it prints, the scoped-rule grammar, and the
-skill's onboarding, update and remove guidance.
+`.agents/harness.json`, the finding format and exit codes it prints, the scoped-rule grammar, and how `harness-setup`
+onboards, updates and removes it.
 
 ## Requirements
 
@@ -175,8 +175,8 @@ When `links.rules` is true, `.claude/rules` SHALL be a symlink to `../<rules.dir
 - **THEN** `check` exits non-zero naming that file
 
 ### Requirement: Skill with onboarding guidance
-The skill `agent-harness-instruction-files` SHALL document the settings, the `lint` command and its output, and SHALL have Onboard (install, choose the settings, add `check` and `lint` to CI, run `lint`), Update (run `update`, review the diff, run `check` and `lint`) and Remove sections, and the warning to read a checkout's `.agents/harness.json` and `.agents/harness/` before starting an agent in an untrusted clone.
+The skill `agent-harness-instruction-files` SHALL document the settings, the `lint` command and its output, and SHALL have the warning to read a checkout's `.agents/harness.json` and `.agents/harness/` before starting an agent in an untrusted clone, and no Onboard, Update or Remove section. `harness-setup`'s `references/instruction-files.md` SHALL have the Onboard (install, choose the settings, add `check` and `lint` to CI, run `lint`), Update (run `update`, review the diff, run `check` and `lint`) and Remove sections.
 
 #### Scenario: Sections present
-- **WHEN** the skill's `SKILL.md` is read
-- **THEN** it has the Onboard, Update and Remove sections and the untrusted-checkout warning
+- **WHEN** the skill's `SKILL.md` and `harness-setup`'s `references/instruction-files.md` are read
+- **THEN** the first has the settings, the `lint` output and the untrusted-checkout warning and none of the Onboard, Update and Remove sections, and the second has those three

@@ -12,7 +12,7 @@
   "specs": ["commit-validation"],
   "tools": {
     "commits": {
-      "skill": "agent-harness-commits",
+      "skill": "harness-setup",
       "copy": [
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",

@@ -775,7 +775,7 @@ async function builtRepoCopy(): Promise<TempRepo> {
 test('an edit that breaks a built tool.json is written again by the build and passes', async () => {
   const r = await builtRepoCopy();
   try {
-    const file = 'dist/skills/agent-harness-verify-gate/assets/verify-gate/tool.json';
+    const file = 'dist/skills/harness-setup/assets/verify-gate/tool.json';
     const source = await readFile(join(r.dir, 'modules/verify-gate/src/verify-gate/tool.json'), 'utf8');
     await writeFile(join(r.dir, file), '{');
     const out = await runNode(script, [], {

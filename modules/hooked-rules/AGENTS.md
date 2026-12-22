@@ -11,6 +11,6 @@ It still holds stop code that belongs to `execution` and `superspec-guards`; `mi
 - Offers contracts: none
 - Extension points:
   - `rules`: Hook-delivered rules a module ships: modules/<module>/rules/<name>.md is collected into the hooked-rules tool.
-- Tools: `hooked-rules` (skill `agent-harness-hooked-rules`)
+- Tools: `hooked-rules` (skill `harness-setup`)
 - Specs: `hooked-rules-delivery`
 <!-- /modules:generated -->

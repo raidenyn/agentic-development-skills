@@ -6,7 +6,7 @@ Each release publishes versioned catalogs to [GitHub Pages](https://raidenyn.git
 
 ## Skills
 
-The skills cover three jobs: keeping a coding agent inside a repository's rules (the `agent-harness-*` tools and `harness-audit`), planning large work so agents can take it in reviewable pieces (`feature-rfc` to `task-publishing`), and running that work unattended from a project board (`project-conductor`, `task-run`).
+The skills cover three jobs: keeping a coding agent inside a repository's rules (the `agent-harness-*` tools, `harness-audit` and `harness-setup`), planning large work so agents can take it in reviewable pieces (`feature-rfc` to `task-publishing`), and running that work unattended from a project board (`project-conductor`, `task-run`).
 
 | Skill                                                                                                          | What it is for                                                                                                                                                                            |
 | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -17,6 +17,7 @@ The skills cover three jobs: keeping a coding agent inside a repository's rules 
 | [`agent-harness-commits`](modules/commits/skills/agent-harness-commits/SKILL.md)                               | Keeps commit messages and PR titles in Conventional Commits form, so releases and changelogs can be derived from them.                                                                    |
 | [`agent-harness-telemetry`](modules/telemetry/skills/agent-harness-telemetry/SKILL.md)                         | Shows whether the harness is helping: how its events reach a telemetry receiver and what each metric says about the agent's work.                                                         |
 | [`harness-audit`](modules/onboarding/skills/harness-audit/SKILL.md)                                            | Tells a team what to improve first in a repository's agent setup, as a prioritized list with evidence and tool options, without changing anything.                                        |
+| [`harness-setup`](modules/onboarding/skills/harness-setup/SKILL.md)                                            | Sets up, updates and removes the harness tools in a repository, in the right order, so the day-to-day skills carry no setup text.                                                         |
 | [`feature-rfc`](modules/planning/skills/feature-rfc/SKILL.md)                                                  | Gets a system-level design agreed before a large feature is split into tasks, so the pieces fit together. An accepted RFC is frozen; a later change is a new RFC.                         |
 | [`rfc-breakdown`](modules/planning/skills/rfc-breakdown/SKILL.md)                                              | Turns an accepted RFC into a backlog for all its milestones, splitting in detail only what can be planned now.                                                                            |
 | [`milestone-breakdown`](modules/planning/skills/milestone-breakdown/SKILL.md)                                  | Splits one milestone into PR-sized tasks an agent can finish and a person can review, and keeps them true to the merged code as work lands.                                               |
@@ -29,6 +30,9 @@ The skills cover three jobs: keeping a coding agent inside a repository's rules 
 What each skill does step by step is in its `SKILL.md`.
 
 ## Install
+
+Setting up, updating or removing a harness tool needs the `harness-setup` skill; the `agent-harness-*`
+skills explain the tools once they are installed.
 
 ### Claude Code (updates automatically)
 

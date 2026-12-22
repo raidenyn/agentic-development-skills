@@ -29,12 +29,14 @@ import { checkPin, pin, RECORD, readRecord, status as pinStatus } from '../../..
 import { publishBuilt } from '../../../scripts/publish-built.mts';
 import { realRun } from '../../../scripts/skills/git.mts';
 import type { Run } from '../../../scripts/skills/git.types.mts';
+import { stubOnboarding } from '../../support/stub-onboarding.mts';
 
 const REPO = fileURLToPath(new URL('../../..', import.meta.url));
 const MODULES = ['hook-runtime', 'telemetry', 'verify-gate'];
+// Both tools ship from the one setup skill, which holds the runtime and the gate together.
 const TOOLS: Record<string, string> = {
-  'hook-runtime': 'agent-harness-hook-runtime',
-  'verify-gate': 'agent-harness-verify-gate',
+  'hook-runtime': 'harness-setup',
+  'verify-gate': 'harness-setup',
 };
 const HARNESS_CONFIG = '{"verify-gate": {"command": ["node", "--version"]}}\n';
 
@@ -83,6 +85,7 @@ function copyModules(root: string): void {
     }
   }
   writeFileSync(join(root, 'modules', 'repo.json'), '{"specs": []}\n');
+  stubOnboarding(root, MODULES);
   writeFileSync(join(root, '.gitignore'), 'dist/\n');
 }
 
@@ -167,7 +170,8 @@ async function makeBase(): Promise<string> {
     writeFileSync(join(skills, TOOLS['verify-gate'], 'assets', 'verify-gate', 'cli.mjs'), 'process.exit(1);\n');
   });
   deriveRelease(root, '0.2.2', (skills) => {
-    rmSync(join(skills, TOOLS['verify-gate']), { recursive: true });
+    // Only the gate is missing: the skill folder still holds the hook runtime.
+    rmSync(join(skills, TOOLS['verify-gate'], 'assets', 'verify-gate'), { recursive: true });
   });
   return root;
 }
@@ -323,6 +327,7 @@ test('a release without an installed tool is refused naming the tool', async (t)
   const pinned = runPin(t, root, '0.2.2');
   assert.equal(pinned.code, 1, pinned.out);
   assert.match(pinned.out, /verify-gate/);
+  assert.ok(!pinned.out.includes('hook-runtime'), pinned.out);
   assert.equal(status(root), '');
   assertCleanedUp(root, pinned);
 });

@@ -1,11 +1,14 @@
 ---
 name: agent-harness-hook-runtime
-description: "Use when wiring agent hooks for Claude Code and OpenCode into a repo, onboarding, updating or removing the agent harness hook runtime, writing a hook handler for it (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice, or before installing the verify gate."
+description: "Use when writing a hook handler for the harness runtime (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice."
 ---
 
 # Agent harness hook runtime
 
-A small Node runtime that is copied into a repo, under `.agents/harness/hook-runtime/`, and wired to the hooks of an agent host through a host adapter. It turns the host's hook calls into six host-neutral events and runs the installed handlers on them. The handlers never see a host API. The first handler is the verify gate (skill `agent-harness-verify-gate`).
+A small Node runtime that is copied into a repo, under `.agents/harness/hook-runtime/`, and wired to the hooks of an agent host through a host adapter. It turns the host's hook calls into six host-neutral events and runs the installed handlers on them. The handlers never see a host API. The first handler is the verify gate.
+
+Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
+once it is installed.
 
 ## Environment requirements
 
@@ -32,10 +35,8 @@ Before starting an agent in a clone you do not trust, read its `.claude/settings
 
 ## When to use
 
-- A repo should get agent hooks: install this runtime first, then the handlers (the verify gate refuses to install without it).
 - You are writing a handler and need the event, result and context shapes.
 - A hook printed `hook <name> failed on <event>: ...`, or you need to know whether a host meets a requirement such as deny, block or re-deliver context.
-- A new runtime version should be brought into a repo, or the hooks should be removed.
 
 ## What it installs
 
@@ -67,7 +68,7 @@ The second key is `hook-runtime.buildFiles`: a non-empty list of repository-rela
 ## Telemetry
 
 The runtime can post a `harness.versions` record when a root session starts, so a team can tell which tool and skill versions run where. It also posts the records a handler reports (see `report` below). It sends nothing unless the machine's settings file gives a receiver.
-For host wiring, onboarding a repository and what each harness metric means, see the `agent-harness-telemetry` skill.
+For host wiring and what each harness metric means, see the `agent-harness-telemetry` skill.
 
 **Settings.** The address lives in `~/.config/agent-harness/telemetry.json`, under the home folder; `XDG_CONFIG_HOME` is not read. It is a user-level file outside the repository:
 
@@ -99,7 +100,7 @@ A field whose source cannot be read is left out and the record is still sent. Th
 
 ## Handler interface
 
-A handler is its own tool folder `.agents/harness/<name>/` with a lock entry, a `tool.json` of `{"name", "version", "handler": true, "tools"?}` and a `handler.mjs` whose default export is the handler object. The verify gate (the `agent-harness-verify-gate` skill's `assets/verify-gate/`) is the reference: its `cli.mjs` installs it with the shared `lib/install.mjs`. A tool without `"handler": true` is not loaded. A copy that differs from its lock is not loaded, and a `hook <tool> was not loaded` notice says why: on Claude Code at every event that has a channel and reaches handler loading, on OpenCode at `session.start`. On Claude Code, a tool call whose kind every installed handler's `tools` list provably excludes returns before handlers load and prints nothing.
+A handler is its own tool folder `.agents/harness/<name>/` with a lock entry, a `tool.json` of `{"name", "version", "handler": true, "tools"?}` and a `handler.mjs` whose default export is the handler object. The installed verify gate under `.agents/harness/verify-gate/` (`handler.mjs`, `tool.json`) is the reference for that shape. A tool without `"handler": true` is not loaded. A copy that differs from its lock is not loaded, and a `hook <tool> was not loaded` notice says why: on Claude Code at every event that has a channel and reaches handler loading, on OpenCode at `session.start`. On Claude Code, a tool call whose kind every installed handler's `tools` list provably excludes returns before handlers load and prints nothing.
 
 ```
 handler: { name, events, handle(event, context) -> result | null,
@@ -236,41 +237,21 @@ Host behaviour to know when you write a handler:
 - **On OpenCode, context after a failed tool call is not delivered.** The model gets a notice that it was not delivered.
 - **On Claude Code, the runtime follows the agent into a linked worktree of the same repository.** It reads the git top level and common directory of the event's `cwd`, with two git calls that run in parallel, each bounded at 2 s. A `cwd` in another repository, a separate clone or submodule, outside any checkout, or in a worktree without `.agents/harness/hook-runtime/`, gets no output at all. When git cannot answer, `$CLAUDE_PROJECT_DIR` is used. A tool call that moves the agent has its `tool.before` in the old checkout and its `tool.after` in the new one, and `session.start` does not repeat after a move. Commands still see the session's original `CLAUDE_PROJECT_DIR` in their environment. OpenCode's session directory does not move.
 
-## Onboard
+## Check
 
-1. **Install.** From the installed skill folder, run `node <skill>/assets/hook-runtime/cli.mjs install --repo <repo>`. Without `--repo`, it uses the git checkout around the current directory.
-   - It checks Node 24 and that the target is a git work tree. It copies the tool, merges both host configs and writes the lock last.
-   - It refuses before writing anything if `.claude/settings.json` or `opencode.json` is not plain JSON, for example with comments. In that case it prints the entries to add by hand.
-   - Running it twice changes nothing.
-2. **Config.** `"hook-runtime": {}` needs nothing. Add `deadlines` only if a handler without its own `timeouts` needs more than 5 s.
-3. **CI.** Add `node .agents/harness/hook-runtime/cli.mjs check` to CI. It exits 1 when a copied file is missing, extra or differs from the lock, when the section has errors, or when a runtime hook entry is missing or its timeout differs from the mapped value (naming the event, the found and expected values and the `update` command). A repo with no `.claude/settings.json` passes: there is no entry to drift.
-4. **Commit** `.agents/`, `.claude/settings.json` and `opencode.json`.
-5. **Install handlers.** For example, run the `agent-harness-verify-gate` Onboard.
-6. **Verify live.** Start a new session on each host the repo uses, then:
-   - make one edit and let one turn end;
-   - run `node .agents/harness/hook-runtime/cli.mjs capabilities` and confirm the host's adapter meets every requirement;
-   - confirm that the handlers' effects show up and that no `hook ... failed` or `was not loaded` notice appears.
-   - For timings, set `AGENT_HARNESS_TRACE=1` and read `trace.jsonl`. `AGENT_HARNESS_SEND_BUDGET_MS` (a positive integer of ms that replaces the telemetry send windows) is for tests only; do not set it in a repo in use.
+```sh
+node .agents/harness/hook-runtime/cli.mjs check
+```
 
-## Update
+It exits 1 when a copied file is missing, extra or differs from the lock, when the `hook-runtime` section
+has errors, or when a runtime hook entry is missing or its `timeout` differs from the mapped value (naming
+the event, the found and expected values and the `update` command). A repo with no `.claude/settings.json`
+passes: there is no entry to drift.
 
-1. **Update.** From the newer skill folder, run `node <skill>/assets/hook-runtime/cli.mjs update --repo <repo>`.
-   - It replaces a copy whose files all match its lock, removes files the new version no longer has, rewrites the lock entry, merges the host configs again, and sets each of its own hook entries' `timeout` to the mapped value.
-   - When it changed a timeout, it prints `restart Claude Code sessions, or review the hooks in /hooks, so the new timeouts apply`: a running session can keep the hook snapshot it started with, including an old timeout.
-   - It refuses on an edited, missing or extra file, naming it. Restore the file with `git checkout -- .agents/harness/<tool>/<file>`, or delete the tool folder and its lock entry and install again. There is no override flag.
-   - `install` refuses when a different version is installed, so use `update` for that.
-2. **Review** the diff of `.agents/` and the host configs.
-3. **Check.** Run `node .agents/harness/hook-runtime/cli.mjs check`; it also fails on a runtime hook entry whose timeout is not the mapped one.
-4. **Restart host sessions.** OpenCode reloads the hook-runtime plugin when files in its plugin folder change, at its next request (handler workers load again with it); if a session still runs the old copy, restart OpenCode. An update that changes only a handler tool (for example the verify gate alone) does not touch the plugin's files, so restart OpenCode for it. Claude Code loads the runtime for each hook call.
+An `update` that changes a timeout prints `restart Claude Code sessions, or review the hooks in /hooks, so
+the new timeouts apply`: a running session can keep the hook snapshot it started with, including an old
+timeout. OpenCode reloads the plugin when files in its plugin folder change, at its next request.
 
-In the skill's own source repo, `assets/hook-runtime/` is generated from TypeScript under `modules/hook-runtime/src/hook-runtime/`; edit the source, never the assets. When you change it, bump `version` in `modules/hook-runtime/src/hook-runtime/tool.json` by hand and rebuild. Nothing enforces the bump yet. The lock's per-file hashes still show an outdated copy in a target repo.
-
-## Remove
-
-1. Remove the handlers first, for example the verify gate. They do nothing without the runtime.
-2. Delete `.agents/harness/hook-runtime/`, the `hook-runtime` entry in `.agents/harness/lock.json` and the `hook-runtime` key in `.agents/harness.json`.
-3. Delete the hook entries in `.claude/settings.json` whose command is `node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"`, and `./.agents/harness/hook-runtime/opencode` from `plugins` in `opencode.json`.
-4. Delete the `check` step from CI.
-5. Optionally, delete `<git dir>/agent-harness/`.
-
-Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit and at every turn end.
+For timings, set `AGENT_HARNESS_TRACE=1` and read `trace.jsonl` under
+`<git dir>/agent-harness/hook-runtime/`. `AGENT_HARNESS_SEND_BUDGET_MS` (a positive integer of ms that
+replaces the telemetry send windows) is for tests only; do not set it in a repo in use.

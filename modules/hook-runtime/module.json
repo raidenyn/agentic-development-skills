@@ -12,7 +12,7 @@
   "specs": ["agent-hook-runtime", "harness-tool-install"],
   "tools": {
     "hook-runtime": {
-      "skill": "agent-harness-hook-runtime",
+      "skill": "harness-setup",
       "copy": [
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",

@@ -77,6 +77,14 @@ test('this repository enables shipped rules and keeps no copy of them', () => {
   }
 });
 
+test('harness-read-only is delivered at the setup skill', () => {
+  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOP_PREDICATES });
+  const missing = ['harness-setup', 'harness-setup:harness-setup', 'agent-harness-commits'].filter(
+    (name) => !parsed.skills.includes(name),
+  );
+  assert.deepEqual(missing, []);
+});
+
 test('commit-types names no release rule of this repository', () => {
   const text = read(rules.get('commit-types')!);
   const body = text.slice(head(text).length);

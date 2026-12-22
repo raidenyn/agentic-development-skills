@@ -25,10 +25,11 @@ import { publishBuilt } from '../../../scripts/publish-built.mts';
 import { realRun } from '../../../scripts/skills/git.mts';
 import type { Run } from '../../../scripts/skills/git.types.mts';
 import { runNode } from '../../support/process.mts';
+import { stubOnboarding } from '../../support/stub-onboarding.mts';
 import { tempRepo } from '../../support/temp.mts';
 
 const REPO = fileURLToPath(new URL('../../..', import.meta.url));
-const TOOL_SKILL = 'agent-harness-hook-runtime';
+const TOOL_SKILL = 'harness-setup';
 const TEXT_SKILL = 'agent-harness-telemetry';
 const TOOL_CLI = `skills/${TOOL_SKILL}/assets/hook-runtime/cli.mjs`;
 // A data file in the tool whose bytes hold multi-byte UTF-8 characters, copied by the build unchanged.
@@ -80,6 +81,7 @@ function copyModules(root: string): void {
       });
     }
   }
+  stubOnboarding(root, ['hook-runtime', 'telemetry']);
 }
 
 function writeFixtureFiles(root: string): void {
