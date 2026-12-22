@@ -887,8 +887,7 @@ test('Keeper folder set while a run is unfinished: only the keeper entry is repl
   s.outs.length = 0;
   s.deps.t3 = fakeCaller([
     [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
-    [/^workflow list /, { stdout: '[]' }],
-    [/^workflow store list /, { stdout: JSON.stringify([{ key: 'project-conductor/claim/r1' }]) }],
+    [/^workflow list /, { stdout: JSON.stringify([{ workflow: 'project-conductor-task', runId: 'run-9' }]) }],
     [/^workflow store set /, { stdout: '' }],
   ]);
   assert.equal(await main(['install', '--dir', s.target, '--project', '/keeper'], s.deps), 0);
@@ -909,19 +908,18 @@ test('a busy install with a differing file refuses and leaves the keeper as it w
   s.errs.length = 0;
   s.deps.t3 = fakeCaller([
     [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
-    [/^workflow list /, { stdout: '[]' }],
-    [/^workflow store list /, { stdout: JSON.stringify([{ key: 'project-conductor/claim/r1' }]) }],
+    [/^workflow list /, { stdout: JSON.stringify([{ workflow: 'project-conductor-task', runId: 'run-9' }]) }],
     [/^workflow store set /, { stdout: '' }],
   ]);
   assert.equal(await main(['install', '--dir', s.target, '--project', '/keeper'], s.deps), 1);
-  assert.match(s.errs.join('\n'), /project-conductor\/claim\/r1/);
+  assert.match(s.errs.join('\n'), /unfinished runs: run-9/);
   assert.equal(
     s.deps.t3.calls.some((call) => call.startsWith('workflow store set')),
     false,
   );
 });
 
-test('remove says the hooks and the secret file were kept, and the run and restart records too', async (t) => {
+test('remove says the hooks and the secret file were kept, and names no kept record', async (t) => {
   const s = await setup(t);
   await main(['install', '--dir', s.target], s.deps);
   s.outs.length = 0;
@@ -929,7 +927,7 @@ test('remove says the hooks and the secret file were kept, and the run and resta
   const out = s.outs.join('\n');
   assert.match(out, /hooks/);
   assert.match(out, /secret/);
-  assert.match(out, /kept the run\/ and restart\/ records/);
+  assert.doesNotMatch(out, /run\/|restart\//);
 });
 
 test('register-hook creates this server hook, prints no secret, and records the origin', async (t) => {

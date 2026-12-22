@@ -13,7 +13,6 @@ export const SMOKE_WORKFLOW = 'project-conductor-smoke';
 export const WORKFLOWS: readonly string[] = [TASK_WORKFLOW, SWITCH_WORKFLOW, TICK_WORKFLOW, SMOKE_WORKFLOW];
 /** A send that takes longer than this has failed. */
 const SEND_TIMEOUT_MS = 60_000;
-const CLAIM_PREFIX = 'project-conductor/claim/';
 const STOPPED = new Set(['cancelled', 'interrupted', 'stopped']);
 const UNFINISHED = ['running', 'waiting', 'paused'];
 
@@ -158,13 +157,6 @@ export async function unfinishedRuns(t3: Caller, workflow: string | readonly str
     .filter((run) => wanted.includes(String(run.workflow)))
     .map((run) => String(run.runId));
   return [...new Set(ids)];
-}
-
-/** The keys of the claim ledgers in the workflow store. */
-export async function claimEntries(t3: Caller): Promise<string[]> {
-  const name = 't3 workflow store list';
-  const list = rows(name, decodeJson(name, await t3(['workflow', 'store', 'list', CLAIM_PREFIX, '--json'])));
-  return list.map((e) => String(e.key));
 }
 
 /** The literal, unescaped text of a regular expression. */

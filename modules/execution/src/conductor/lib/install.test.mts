@@ -148,40 +148,6 @@ test('check on a clean install finds nothing', async (t) => {
   assert.deepEqual(await check(dir.dir, s.src), { missing: [], differing: [], extra: [] });
 });
 
-test('install and remove refuse while a run is unfinished, and write nothing', async (t) => {
-  const dir = await tempDir();
-  const s = await source();
-  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
-  await install(dir.dir, s.src, idle());
-  const t3 = fakeCaller([
-    [
-      /^workflow list --status running/,
-      { stdout: JSON.stringify([{ workflow: 'project-conductor-task', runId: 'run9' }]) },
-    ],
-    [/^workflow list /, { stdout: '[]' }],
-    [/^workflow store list /, { stdout: '[]' }],
-  ]);
-  await assert.rejects(install(dir.dir, s.src, t3), /run9/);
-  await assert.rejects(remove(dir.dir, t3), /run9/);
-  assert.deepEqual((await nodeFs.readdir(dir.dir)).sort(), ['project-conductor', 'project-conductor.mjs']);
-});
-
-test('install refuses while a claim entry is in the store, naming it', async (t) => {
-  const dir = await tempDir();
-  const s = await source();
-  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
-  await install(dir.dir, s.src, idle());
-  const t3 = fakeCaller([
-    [/^workflow list /, { stdout: '[]' }],
-    [/^workflow store list /, { stdout: JSON.stringify([{ key: 'project-conductor/claim/r1' }]) }],
-  ]);
-  assert.match((await refusal(t3)) as string, /project-conductor\/claim\/r1/);
-  await assert.rejects(install(dir.dir, s.src, t3), /project-conductor\/claim\/r1/);
-  await assert.rejects(remove(dir.dir, t3), /project-conductor\/claim\/r1/);
-  assert.deepEqual((await nodeFs.readdir(dir.dir)).sort(), ['project-conductor', 'project-conductor.mjs']);
-  assert.equal(await refusal(idle()), null);
-});
-
 test('a missing source throws and leaves the earlier install whole', async (t) => {
   const dir = await tempDir();
   const s = await source();
@@ -260,88 +226,54 @@ function stored(keys: string[]): ReturnType<typeof fakeCaller> {
   ]);
 }
 
-test('remove deletes this server caches and keeps the run and restart records', async (t) => {
+const OLD_RECORDS = ['claim/r1', 'run/run-1', 'restart/11', 'cancel/run-7'].map((key) => `project-conductor/${key}`);
+
+test('Cleanup still pending: records of the earlier version hold no install back and nothing reads them', async (t) => {
+  const dir = await tempDir();
+  const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+  const t3 = stored(OLD_RECORDS);
+  assert.equal(await refusal(t3), null);
+  await install(dir.dir, s.src, t3);
+  assert.deepEqual(await check(dir.dir, s.src), { missing: [], differing: [], extra: [] });
+  assert.ok(t3.calls.every((call) => call.startsWith('workflow list ')));
+});
+
+test('remove deletes every store entry of the conductor, those of the earlier version included', async (t) => {
   const dir = await tempDir();
   const s = await source();
   t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
   await install(dir.dir, s.src, stored([]));
-  const keys = [
+  const own = [
+    ...OLD_RECORDS,
+    'project-conductor/item/https://github.com/users/o/projects/1 o/r#7',
     'project-conductor/keeper',
-    'project-conductor/notice/run-1',
-    'project-conductor/pass/https://github.com/users/o/projects/1',
     'project-conductor/project/o/r',
-    'project-conductor/webhook/repo/o/r',
-    'project-conductor/webhook/origin',
-    'project-conductor/triggers/o/r',
-    'project-conductor/smoke/run-9',
-    'project-conductor/run/run-1',
-    'project-conductor/restart/11',
-  ];
-  const t3 = stored(keys);
-  const result = await remove(dir.dir, t3);
-  assert.deepEqual(result.entries.sort(), [
-    'project-conductor/keeper',
-    'project-conductor/notice/run-1',
-    'project-conductor/pass/https://github.com/users/o/projects/1',
-    'project-conductor/project/o/r',
-    'project-conductor/smoke/run-9',
-    'project-conductor/triggers/o/r',
-    'project-conductor/webhook/origin',
-    'project-conductor/webhook/repo/o/r',
-  ]);
-  const deleted = t3.calls.filter((call) => call.startsWith('workflow store delete')).sort();
-  assert.deepEqual(deleted, result.entries.map((key) => `workflow store delete ${key}`).sort());
-  assert.equal(
-    t3.calls.some((call) => call.startsWith('workflow store delete project-conductor/run/')),
-    false,
-  );
-  assert.equal(
-    t3.calls.some((call) => call.startsWith('workflow store delete project-conductor/restart/')),
-    false,
+  ].sort();
+  const t3 = stored([...own, 'project-conductor-other/x', 'another/y']);
+  assert.deepEqual((await remove(dir.dir, t3)).entries, own);
+  assert.deepEqual(
+    t3.calls.filter((call) => call.startsWith('workflow store delete')),
+    own.map((key) => `workflow store delete ${key}`),
   );
   assert.deepEqual(await nodeFs.readdir(dir.dir), []);
 });
 
-test('install and remove refuse while a cancel entry is in the store, naming it', async (t) => {
-  const dir = await tempDir();
-  const s = await source();
-  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
-  await install(dir.dir, s.src, stored([]));
-  const t3 = stored(['project-conductor/cancel/run-7']);
-  assert.match((await refusal(t3)) as string, /project-conductor\/cancel\/run-7/);
-  await assert.rejects(install(dir.dir, s.src, t3), /project-conductor\/cancel\/run-7/);
-  await assert.rejects(remove(dir.dir, t3), /project-conductor\/cancel\/run-7/);
-  assert.deepEqual((await nodeFs.readdir(dir.dir)).sort(), ['project-conductor', 'project-conductor.mjs']);
-});
-
-test('install refuses while a tick run is unfinished', async (t) => {
-  const dir = await tempDir();
-  const s = await source();
-  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
-  await install(dir.dir, s.src, stored([]));
-  const t3 = fakeCaller([
-    [
-      /^workflow list --status running /,
-      { stdout: JSON.stringify([{ workflow: 'project-conductor-tick', runId: 't1' }]) },
-    ],
-    [/^workflow list /, { stdout: '[]' }],
-    [/^workflow store list /, { stdout: '[]' }],
-  ]);
-  await assert.rejects(install(dir.dir, s.src, t3), /t1/);
-});
-
-test('install refuses while a smoke run is unfinished', async (t) => {
-  const dir = await tempDir();
-  const s = await source();
-  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
-  await install(dir.dir, s.src, stored([]));
-  const t3 = fakeCaller([
-    [
-      /^workflow list --status waiting /,
-      { stdout: JSON.stringify([{ workflow: 'project-conductor-smoke', runId: 's1' }]) },
-    ],
-    [/^workflow list /, { stdout: '[]' }],
-    [/^workflow store list /, { stdout: '[]' }],
-  ]);
-  await assert.rejects(install(dir.dir, s.src, t3), /s1/);
-});
+for (const workflow of ['task', 'switch', 'tick', 'smoke']) {
+  for (const status of ['running', 'waiting', 'paused']) {
+    test(`a ${status} run of project-conductor-${workflow} refuses the install and the remove, and is named`, async (t) => {
+      const dir = await tempDir();
+      const s = await source();
+      t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+      await install(dir.dir, s.src, idle());
+      const runs = JSON.stringify([{ workflow: `project-conductor-${workflow}`, runId: 'run-9' }]);
+      const t3 = fakeCaller([
+        [new RegExp(`^workflow list --status ${status} `), { stdout: runs }],
+        [/^workflow list /, { stdout: '[]' }],
+      ]);
+      await assert.rejects(install(dir.dir, s.src, t3), /unfinished runs: run-9/);
+      await assert.rejects(remove(dir.dir, t3), /unfinished runs: run-9/);
+      assert.deepEqual((await nodeFs.readdir(dir.dir)).sort(), ['project-conductor', 'project-conductor.mjs']);
+    });
+  }
+}

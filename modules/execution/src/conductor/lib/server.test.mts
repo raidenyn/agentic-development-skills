@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { CommandError } from './github.mts';
 import {
-  claimEntries,
   environmentId,
   pauseOf,
   readThread,
@@ -169,14 +168,6 @@ test('unfinishedRuns is empty for empty answers and throws when a call fails', a
     [/./, { stdout: '[]' }],
   ]);
   await assert.rejects(unfinishedRuns(t3, 'w'), CommandError);
-});
-
-test('claimEntries lists the keys', async () => {
-  const t3 = fakeCaller([
-    [/^workflow store list project-conductor\/claim\/ --json$/, { stdout: fixture('t3-store-list.json') }],
-  ]);
-  assert.deepEqual(await claimEntries(t3), ['project-conductor/claim/fixture']);
-  assert.deepEqual(await claimEntries(fakeCaller([[/./, { stdout: '[]' }]])), []);
 });
 
 test('runView reads a run’s status and its recorded result', async () => {
