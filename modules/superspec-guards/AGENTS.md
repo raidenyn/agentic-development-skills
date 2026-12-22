@@ -1,6 +1,6 @@
 # superspec-guards
 
-Owns the guards of the Superspec workflow: the `superspec-guards` tool (`src/superspec-guards/`), which `rule-engine` loads as a plug-in with its OpenSpec stop reminder and writable-child guard, and the `superspec-finalize` rule in `rules/`. It has no skill of its own.
+Owns the guards of the Superspec workflow: the `superspec-guards` tool (`src/superspec-guards/`), which `rule-engine` loads as a plug-in with its OpenSpec stop reminder and writable-child guard, and the `superspec-finalize` rule in `rules/`. Its `agent-harness-superspec-guards` skill documents the installed tool.
 
 <!-- modules:generated -->
 - Uses: `rule-engine`, `hook-runtime`
