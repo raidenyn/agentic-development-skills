@@ -118,12 +118,32 @@ jobs:
 
       - name: Check that the head review covers the PR head
         run: |
-          if [ ! -f .agents/harness/hooked-rules/lib/head-review.mjs ]; then
+          for tool in conductor-guards hooked-rules; do
+            if [ -f ".agents/harness/$tool/lib/head-review.mjs" ]; then
+              gh auth setup-git
+              node ".agents/harness/$tool/cli.mjs" head-review --pr "$PR" --ci
+              exit 0
+            fi
+          done
+          lock=.agents/harness/lock.json
+          engine=false
+          if [ -f "$lock" ]; then
+            engine="$(jq '.tools | has("rule-engine") or has("conductor-guards")' "$lock")"
+          fi
+          if [ "$engine" != true ]; then
             echo "::notice::The base commit has no head-review check yet; skipping."
             exit 0
           fi
+          # The base has the rule engine without the check. Read the head's tree; run nothing from it.
           gh auth setup-git
-          node .agents/harness/hooked-rules/cli.mjs head-review --pr "$PR" --ci
+          git fetch --quiet origin "refs/pull/$PR/head"
+          brings="$(git show "FETCH_HEAD:$lock" | jq '.tools | has("conductor-guards")')" || brings=false
+          if [ "$brings" = true ] && git cat-file -e FETCH_HEAD:.agents/harness/conductor-guards/lib/head-review.mjs; then
+            echo "::notice::This pull request brings the head-review check; skipping."
+            exit 0
+          fi
+          echo "::error::This repository has the rule engine without the head-review check. Install conductor-guards with the harness-setup skill."
+          exit 1
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
