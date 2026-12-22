@@ -61,7 +61,7 @@ The tick SHALL apply conductor-rules' "Half-made claims" with its parts "how a c
 - **THEN** it is released in the release order and is Ready again
 
 ### Requirement: Settle step
-The tick SHALL apply conductor-rules' "Settle merged work", "Settle merged work: merged pull request", "Settle merged work: issue read again", "Settle a closed issue without a merge" and "Board read again after Repair and Settle" as written there, with their writes and no other: Settle settles the thread and makes no Status write of its own. The branch SHALL come from the thread named in "Run thread". When "Run thread" is empty, the thread SHALL be the one live thread an exact search finds for the launch key of the board's current Attempt; with none, the item is settled without one. Several matches, or a failed or full-page search, SHALL settle nothing for the item and be reported.
+The tick SHALL apply conductor-rules' "Settle merged work", "Settle merged work: merged pull request", "Settle merged work: issue read again", "Settle a closed issue without a merge" and "Board read again after Repair and Settle" as written there, with their writes and no other: Settle settles the thread and makes no Status write of its own. The item's thread SHALL be the one "Run thread" names, unless "Run thread" is empty or that thread is missing, archived or titled with the launch key of an earlier attempt, which a restart that broke off leaves. Then it SHALL be the one live thread an exact search finds for the launch key of the board's current Attempt, in the T3 project of the item's repository and on the item's claimed branch ("Owner's restart: branch"; with no such branch, the branch of the thread "Run thread" names). With no match, the thread "Run thread" names still gives the branch, and without one the item is settled without a thread. Several matches, a match in another project or on another branch, or a failed or full-page search, SHALL settle nothing for the item and be reported. The branch SHALL come from the item's thread.
 
 "Settle the thread" SHALL be done by the helper turn of "Threads are settled by a helper turn", and read back with `t3 thread show --json`. With no verified keeper folder or no helper model, Settle SHALL report `thread not settled` and settle nothing. Its report SHALL name the outcome: `done` after a trusted merge, `cancelled` for an ordinary task whose issue is closed with no trusted merge, whose thread is settled the same way. An item Settle handled SHALL NOT be judged by "Thread table" in the same tick, nor later while its pull request is merged.
 
@@ -83,6 +83,10 @@ A thread SHALL NOT be settled while it is running, has a pending request or has 
 - **WHEN** the issue is closed and its thread runs a turn
 - **THEN** the thread is not settled on this tick
 
+#### Scenario: Issue closed during a restart
+- **WHEN** "Attempt" is 2, "Run thread" names the archived thread of attempt 1, a live thread titled for attempt 2 is on the claimed branch, and the issue is closed
+- **THEN** the thread of attempt 2 is settled
+
 #### Scenario: Two threads with the launch key at Settle
 - **WHEN** "Run thread" is empty and two live threads have the launch key as title
 - **THEN** nothing is settled and the item is reported
@@ -101,11 +105,13 @@ For every open board item with Status "In progress" that is assigned to the agen
 | `waits` | A task with an open pull request that only waits: for checks, an approval, or its merge | Nothing |
 | `quiet` | None of these | One notice, no message to the thread: it may have asked in plain text |
 
-A pull request needs its agent when it is open and one of these holds: a required check failed or was cancelled; it has a conflict; its required checks passed and it is a draft; its required checks other than `head-review` passed and its head is not covered (`conductor-workflow`, "Covered head"); a review or comment by an account with write access, other than the agent's own, came after the thread's last activity; or its head is covered, its required checks passed, it is mergeable and auto-merge is off.
+A pull request needs its agent when it is open and one of these holds: a required check failed or was cancelled; it has a conflict; its required checks passed and it is a draft; its required checks other than `head-review` passed and its head is not covered (`conductor-workflow`, "Covered head"); a review or comment by an account with write access, other than the agent's own, is unanswered; or its head is covered, its required checks passed, it is mergeable and auto-merge is off.
+
+Whether a comment is unanswered SHALL be read from GitHub alone, never from the thread's times. A comment in a review thread is answered when that thread is resolved or holds a later comment of the agent. A comment on the pull request, and a review with a text of its own, is answered by a later comment of the agent on the pull request. A review without text counts only by its comments.
 
 An item that is not "In progress", or not assigned to the agent, is the owner's: the tick SHALL do nothing for its thread, branch and pull request. No thread SHALL be replaced or interrupted by a tick on its own.
 
-The thread's facts come from `t3 thread show --json` (title, branch, archived, status, active run, pending requests, `updatedAt`) and its row in `t3 thread list --project <id> --json` (background tasks, open pull requests). A live thread without such a row is `unknown`. "Runs" is an active run; "the newest turn failed" is the thread's status `failed`; a cancelled or interrupted turn is no failure. The thread's last activity is its `updatedAt`, which can only be later than its last turn, so an action may come late and never early.
+The thread's facts come from one `t3 thread show --json`. T3 leaves out the background tasks and the pull requests when there are none, so a missing list is an empty one; it lists merged and closed pull requests too, and only those with the state `open` count. "Runs" is an active run; "the newest turn failed" is the thread's status `failed`; a cancelled or interrupted turn is no failure. The thread's last activity is its `updatedAt`, which can only be later than its last turn, so an action may come late and never early. It serves only the waits of "Thread table: once per state".
 
 #### Scenario: Waiting for the owner
 - **WHEN** a thread has waited three days for an answer
@@ -128,8 +134,16 @@ The thread's facts come from `t3 thread show --json` (title, branch, archived, s
 - **THEN** the tick does nothing, however long it takes
 
 #### Scenario: Review comment with a lost watch
-- **WHEN** a write-access account commented on a covered, armed pull request 60 minutes ago and the thread did nothing since
+- **WHEN** a write-access account commented on a covered, armed pull request, a tick found that 60 minutes ago, and the thread did nothing since
 - **THEN** the thread gets one "continue" message that names the comment
+
+#### Scenario: Comment that a later turn passed over
+- **WHEN** the thread ran a turn after a write-access comment and neither answered it nor resolved its review thread
+- **THEN** the comment is still a need
+
+#### Scenario: Comment answered
+- **WHEN** the agent replied in the review thread and left it open
+- **THEN** the comment is no need
 
 #### Scenario: Apply instruction sent, phase not written
 - **WHEN** the thread holds the apply instruction, "Run phase" is `plan`, and the thread archived its change
@@ -200,7 +214,7 @@ For the open pull request of a task's claimed branch, the tick SHALL make these 
 - write Run phase `care` when it is `plan` or `implement` and the pull request is no draft, and `implement` when it is `plan` and the pull request is a draft;
 - turn auto-merge off when it is on and the head is not covered (`conductor-workflow`, "Covered head"), and read it back; auto-merge that is still on after a second try is one notice;
 - update the branch with GitHub's update-branch call and the expected head when it is behind its base and otherwise ready to merge: no draft, mergeable, its merge state none of `BLOCKED`, `DIRTY` and `DRAFT`, its required checks passed, approved or with no review decision, its head covered, nothing in it that needs the agent but auto-merge, and the thread idle; once per head and base tip;
-- request the repository's owner as reviewer when no reviewer was requested and no review exists; once per pull request, whatever the outcome.
+- request the repository's owner as reviewer when the pull request is no draft, no reviewer was requested and no review exists; once per pull request, whatever the outcome. The tick alone makes this request; the thread makes none.
 
 It SHALL NOT turn auto-merge on, merge, comment or push. When the fresh read shows another head, or a condition no longer holds, nothing SHALL be written.
 
@@ -213,7 +227,7 @@ It SHALL NOT turn auto-merge on, merge, comment or push. When the fresh read sho
 - **THEN** the branch is not updated
 
 #### Scenario: Behind with an open review comment
-- **WHEN** the branch is behind and a write-access comment came after the thread's last activity
+- **WHEN** the branch is behind and a write-access comment is unanswered
 - **THEN** the branch is not updated
 
 #### Scenario: Reviewer request fails while the thread is busy

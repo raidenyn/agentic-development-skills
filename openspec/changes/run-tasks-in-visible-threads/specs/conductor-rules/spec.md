@@ -72,7 +72,7 @@ A failed write MUST stop that item, not the tick. Repair SHALL write no label an
 
 ### Requirement: Owner's restart
 A restart SHALL be made only by the owner's `cli.mjs restart` command (`conductor-tick`, "Restart step"), for one item and one attempt. `<n>` in the command is the attempt to reach. It SHALL have one of two outcomes:
-- **continued:** "Run thread" names a visible thread that exists and is not archived. The thread gets the "continue" message, the item's store entry of `conductor-tick`'s "Thread table: once per state" is deleted, and "Attempt" and the board stay as they are. A thread that runs, has a pending request or has background work gets no message, since T3 would deliver it as the answer: the report says what the thread does.
+- **continued:** "Run thread" names a visible thread that exists and is not archived. The thread gets the "continue" message, the item's store entry of `conductor-tick`'s "Thread table: once per state" starts a new state, with its record of once-only writes kept, and "Attempt" and the board stay as they are. A thread that runs, has a pending request or has background work gets no message, since T3 would deliver it as the answer: the report says what the thread does.
 - **restarted:** that thread is missing, archived or a hidden workflow thread of an earlier version, or "Run thread" is empty. A new visible thread is opened as attempt `<n>`, by "Owner's restart: replace the thread".
 
 A read that fails MUST refuse the restart. A refusal SHALL write nothing further and name its reason and the owner's step.
@@ -80,6 +80,10 @@ A read that fails MUST refuse the restart. A refusal SHALL write nothing further
 #### Scenario: Thread is only silent
 - **WHEN** "Run thread" names a visible, idle thread, "Attempt" is 1 and the owner gives `restart o/r#108 attempt 2`
 - **THEN** that thread gets a "continue" message, "Attempt" stays 1 and no thread is opened
+
+#### Scenario: Continue keeps what was tried
+- **WHEN** the reviewer request of the pull request was tried, and the owner's restart continues the thread
+- **THEN** the next tick may continue or report the item anew, and requests no reviewer again
 
 #### Scenario: Thread waits for an answer
 - **WHEN** the thread has a pending question and the owner gives a restart command
@@ -115,7 +119,7 @@ A read that fails MUST refuse the restart. A refusal SHALL write nothing further
 ### Requirement: Owner's restart: replace the thread
 The restart SHALL make these steps in this order, each only when its effect is not there yet, and stop at the first that fails:
 1. Refuse when the old thread still runs, has a pending request or has background work.
-2. Free the claimed branch on this machine: remove its worktree and its local branch, only when the worktree is clean and the local head is an ancestor of the branch's remote head or of the default branch's remote head. Otherwise refuse, naming the worktree and what is not pushed. A branch or worktree that is not there needs nothing. The project's main checkout MUST NOT be removed. The worktree of an item run holds a tasks folder git does not track, so it SHALL be kept: its path is recorded in the item's store entry, it is detached from the branch, then only the local branch is removed, and the new instruction names its path.
+2. Free the claimed branch on this machine: remove its worktree and its local branch, only when the worktree is clean and the local head is an ancestor of the branch's remote head; for an item run, which pushes nothing, an ancestor of the default branch's remote head will do too. Otherwise refuse, naming the worktree and what is not pushed. A branch or worktree that is not there needs nothing. The project's main checkout MUST NOT be removed. The worktree of an item run holds a tasks folder git does not track, so it SHALL be kept: its path is recorded in the item's store entry, it is detached from the branch, then only the local branch is removed, and the new instruction names its path.
 3. Set "Attempt" to `<n>` and read it back. "Run phase", Status, the assignee, the branch and "Run thread" stay, so the old thread's id is on the board until it is replaced and Repair cannot take the item for an unfinished claim.
 4. Write one agent comment on the issue, unless one for attempt `<n>` is there: `Run restarted by the conductor.`, `Attempt: <n>` and `Previous thread: <id or none>`.
 5. Open the thread (`conductor-workflow`, "Open a task thread") with the model and the instruction of "Owner's restart: resume phase".
@@ -126,6 +130,10 @@ Everything that can refuse the restart SHALL be checked before step 2: the preco
 #### Scenario: Unpushed commit
 - **WHEN** the old worktree is clean and its branch has a commit that is not on the remote branch
 - **THEN** nothing is removed or written, and the report names the worktree and the commit
+
+#### Scenario: Task commit that reached only the default branch
+- **WHEN** a task's local head is on the default branch's remote head and not on the task branch's remote head
+- **THEN** the restart refuses and names the worktree
 
 #### Scenario: Dirty old worktree
 - **WHEN** the old worktree has uncommitted changes
@@ -296,7 +304,7 @@ The thread launch, the instruction it gets and the write of "Run thread" come af
 - **THEN** it gives `chore/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>`, `chore/<n>-<slug>`, `feat/<n>-<slug>`, `feat/<n>-<slug>` and `chore/<n>-<slug>`
 
 ### Requirement: Settle merged work
-Settle SHALL run after Repair, under the same check that the board names this server, even when the settings block has a gap. It covers each board item of any run kind that was closed in the last 7 days, or that is open, "In progress" and assigned to the agent, and that has a "Run thread" or, with an empty one and an "Attempt", exactly one live thread that `conductor-tick`'s "Settle step" finds for its launch key.
+Settle SHALL run after Repair, under the same check that the board names this server, even when the settings block has a gap. It covers each board item of any run kind that was closed in the last 7 days, or that is open, "In progress" and assigned to the agent, and that has a "Run thread" or an "Attempt". The item's thread is the one `conductor-tick`'s "Settle step" finds, which searches the current launch key when "Run thread" is empty, gone or of an earlier attempt.
 1. The branch MUST be the thread's `branch` as T3 reports it. A thread with no branch MUST be skipped and reported.
 
 #### Scenario: Closed before the thread was recorded

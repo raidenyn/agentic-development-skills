@@ -140,7 +140,7 @@ File layout, names, message wording, the store entries kept for deduplication, h
 Outcome: ready
 Authority: the owner approved this design on 2026-12-22 (Key Decisions).
 Assumptions:
-- Workflow code can open a visible thread — `t3 thread start` (T3 0.1.16), run with a stripped environment, made a top-level `mcp:` thread, the same kind as the board thread; workflow agent threads are `workflow:` and hidden. Tested 2026-12-22. Not run from inside a workflow step; the conductor already calls `t3 thread send` from steps.
+- Workflow code can open a visible thread — `t3 thread start` (T3 0.1.16), run with a stripped environment, made a top-level `mcp:` thread, the same kind as the board thread; workflow agent threads are `workflow:` and hidden. Tested 2026-12-22. Not run from inside a workflow step; the conductor already calls `t3 thread send` from steps. Start, model switch, send and the refusal of an existing local branch were repeated on T3 0.1.17 the same day, with the same results.
 - A thread's model can be switched across providers from outside — tested: Haiku to DeepSeek on OpenCode; the next turn ran there and remembered the first.
 - A switch during a turn is refused with a clear error — tested: "has an active turn", exit 1.
 - `t3 thread configure` does not check option ids — tested: a wrong id was accepted; the conductor's own model resolution must supply it.
@@ -197,9 +197,12 @@ The owner's words, 2026-12-22: "review all of them with Astra. Max 3 times." The
 - A restart of an item run keeps the old worktree, detached from the branch: its tasks folder is not in git, so "clean" would not protect it.
 - A draft whose required checks passed counts as a pull request with something to do; no row of the approved table covered it.
 - `remove` deletes every store entry of the conductor, since none outlives its use.
-- A write-access review comment that the thread has not reacted to counts as something to do on a pull request, so a lost watch does not hide it.
+- A write-access review comment that is neither resolved nor answered on GitHub counts as something to do on a pull request, so a lost watch does not hide it.
 - A restart keeps the old thread's id in "Run thread" until the new thread replaces it, and leaves a busy or waiting thread alone.
-- A thread's last activity is T3's `updatedAt`: T3 0.1.16 reports no turn times, so an action may come late, never early.
+- A thread's last activity is T3's `updatedAt`: T3 reports no turn times, so an action may come late, never early.
+- In a conductor run only the tick requests the owner as reviewer; the thread skips the schema's request, so there are not two.
+- A restarted close run takes a yes as given only when the milestone's plan records it for exactly the entry in the tracker; else it asks again.
+- The owner may rename a task's thread: it stays the task's thread unless its title is the launch key of another item or attempt.
 - Reviewer: openai/gpt-6.3-astra for planning reviews (owner instruction: "review all of them with Astra. Max 3 times")
 - Review cap: 3 for planning reviews (owner instruction: "Max 3 times.")
 

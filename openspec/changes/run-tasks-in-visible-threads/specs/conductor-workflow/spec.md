@@ -61,13 +61,13 @@ The run SHALL wait until the thread is idle: no active turn, no pending request 
 
 ### Requirement: Switch run: the switch
 Once the thread is idle, the run SHALL do the following in one step inside the board's lock:
-1. Read again that the board names this server, the issue is open, "In progress" and assigned to the agent, "Attempt" is the payload's attempt and "Run thread" is set. Else end with the reason.
+1. Read again that the board names this server, the issue is open, "In progress" and assigned to the agent, "Attempt" is the payload's attempt, and "Run thread" names the task's thread: a live, visible thread in the T3 project of the repository, on the claimed branch, whose title is not the launch key of another item or attempt (the owner may have renamed it). Else end with the reason.
 2. End as already switched when "Run phase" is `implement` or `care`.
 3. When the thread already holds an apply instruction of this launch key, write "Run phase" `implement` and end. An apply instruction is a user message whose first line starts with the apply command and names a change "within task-run", and which has the lines `Phase: implement` and `Launch key: <this key>`; the newest 100 messages are read.
 4. Check the plan: the remote head of the branch is the payload's head; the branch adds exactly one folder under `openspec/changes/`; the folder holds `tasks.md`, and `plan.md` when its `.openspec.yaml` names the schema `superspec`.
 5. End when the thread is no longer idle.
 6. Resolve `model.implement`, set it with `t3 thread configure` and read the provider and the model back.
-7. Read the thread once more, and end when it is no longer idle: T3 delivers a message to a thread with a pending question as its answer.
+7. Read the thread once more, and end when it is no longer idle or no longer the task's thread by step 1: T3 delivers a message to a thread with a pending question as its answer.
 8. Send the apply instruction with `t3 thread send`, then write "Run phase" `implement` and read it back.
 
 A run that dies between the two effects of step 8 may cause a second apply instruction when the first is no longer among the messages read; a thread that already implements ignores it (`task-run-thread`).
@@ -89,6 +89,14 @@ A failed plan check SHALL send its reason to the thread, once per head, and chan
 #### Scenario: Implement model does not resolve
 - **WHEN** `model.implement` names a model the server does not offer
 - **THEN** the board thread gets one notice, and the thread stays on the plan model
+
+#### Scenario: Thread of an earlier attempt
+- **WHEN** "Attempt" is 2 and "Run thread" still names the thread of attempt 1
+- **THEN** no model is set and no instruction is sent
+
+#### Scenario: Thread renamed by the owner
+- **WHEN** the owner gave the task's thread another title, and it is on the claimed branch
+- **THEN** the switch is made
 
 #### Scenario: Owner quotes the instruction
 - **WHEN** an owner's message quotes the lines of an apply instruction below a sentence of their own
@@ -138,7 +146,7 @@ The start, the planning, the close and the apply instruction SHALL carry the `mo
 ### Requirement: Message templates render in one pass
 The message templates SHALL be files in the `project-conductor` skill's `templates/`: the five instructions with their restart paragraphs, as conductor-rules' "Run kind table" pairs them; the "continue" message; the message of a failed plan check; the briefs of the helper and smoke turns; the restart comment; and `board-notice.md`, which covers every notice reason. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value. It SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders.
 
-The "continue", plan-check and apply messages SHALL say in their first lines that they come from the conductor and answer no question. The "continue" message SHALL name the launch key and what the thread should look at, and SHALL say to change nothing when the owner told the thread to stop or took the task over.
+The "continue" and plan-check messages SHALL say in their first line that they come from the conductor, and the apply instruction, whose first line is its command, directly below that line; each SHALL say there that it answers no question. The "continue" message SHALL name the launch key and what the thread should look at, and SHALL say to change nothing when the owner told the thread to stop or took the task over.
 
 #### Scenario: Missing value
 - **WHEN** a template names `{{head}}` and no value is given

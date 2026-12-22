@@ -33,7 +33,7 @@ Planning: detailed
 
 ## Order and intermediate states
 
-Group 1 only adds modules, so the old run still works. Task 2.2 replaces the task run; from then until 3.4 the old tick phases still compile but find no run to judge. A file is deleted in the task that replaces its last importer: 3.3 stops calling the old phases, 3.4 replaces the old restart, 4.1 the old status, and 4.4 removes what is left without an importer. Each task ends with `pnpm run test:unit` and `node scripts/verify.mts` passing, so every commit is sound, but only the state after 4.4 may be installed. Nothing is installed on this server by this change: the pull request hands that to the owner. Texts (group 5) follow the code because the templates of 2.1 fix the words they quote. Integration tests that check the old behaviour fail from 2.2 on; they are rewritten in 6.1 and not run before.
+Group 1 only adds modules, so the old run still works. Task 2.2 replaces the task run; from then until 3.4 the old tick phases still compile but find no run to judge. A file is deleted in the task that replaces its last importer: 3.3 stops calling the old phases, 3.4 replaces the old restart and takes `readInUse`, `ended`, `leftover`, `restart-run`, `stuck` and `stop` with it, 3.5 takes `readThreads`, 4.1 replaces the old status and takes `classify`, and 4.4 removes what is left without an importer. Each task ends with `pnpm run test:unit` and `node scripts/verify.mts` passing, so every commit is sound, but only the state after 4.4 may be installed. Nothing is installed on this server by this change: the pull request hands that to the owner. Texts (group 5) follow the code because the templates of 2.1 fix the words they quote. Integration tests that check the old behaviour fail from 2.2 on; they are rewritten in 6.1 and not run before.
 
 Paths below are relative to `modules/execution/src/conductor/` unless they start with a repository folder. Test files sit beside their source.
 
@@ -72,12 +72,13 @@ export function checkPlan(deps: Deps, facts: { repo: string; defaultBranch: stri
 `head` null takes the remote head. A failed read throws; a plan that is not complete is `ok: false`.
 
 - [ ] Write tests: complete superspec folder passes; schema other than `superspec` passes without `plan.md`; the reasons "the branch adds no change folder", "the branch adds 2 change folders: <a>, <b>", "<folder> has no tasks.md", "<folder> has no plan.md", "the change folder is archived already", "the branch is at <remote head>, not <head>"; a 500 of `gh` throws.
+- [ ] `readChange` tests: it takes the merge base from `compare` and lists `openspec/changes` and `openspec/changes/archive` with `gh api repos/<repo>/contents/<path>?ref=<commit>` at the head and at the merge base; the added folders are the directories only the head has (without `archive` itself). A compare answer with 300 files finds the one folder like any other; a 404 is an empty list; a list of 1000 entries, the API's limit, throws. The refusal "the branch changes 300 files or more" goes.
 - [ ] Implement with `remoteHead`, `readChange` (its reason for several folders now names them) and `gh api repos/<repo>/contents/<path>?ref=<head>`; the schema is the `schema:` line of `.openspec.yaml`, decoded from the base64 `content`.
 - [ ] Tests and verify pass. Commit `feat(execution): check a pushed plan before the model switch`.
 
 ### Task 1.3: The thread table and its states
 
-**Files:** Modify `lib/server.mts`: `threadShow` reads `lastActivityAt` from `thread.updatedAt` and `newestTurn` from `thread.status` (`failed`, `running`, else `done`; `cancelled` and `interrupted` give `stopped`); `activityOf` goes. Add `threadFacts(t3, id): Promise<ThreadShow>`, which joins `thread list --project <projectId> --json` for `pendingBackgroundTasks` and `pullRequests` and throws "no row in the thread list" when a live thread has none. Replace `modules/execution/tests/support/fixtures/conductor/t3-thread-{show,list}.json` by answers of the real 0.1.16 shape (fields named in `design.md` D5, ids and texts made up), and give the fake T3 of `fake-driver.mts` the same shape. Create `lib/thread-table.mts`, `lib/states.mts` and their tests.
+**Files:** Modify `lib/server.mts`: `threadShow` reads `lastActivityAt` from `thread.updatedAt` and `newestTurn` from `thread.status` (`failed`, `running`, else `done`; `cancelled` and `interrupted` give `stopped`); `activityOf` goes; `pullRequests` keeps only entries whose `state` is `open`, and a missing `pendingBackgroundTasks` or `pullRequests` is none. Replace `modules/execution/tests/support/fixtures/conductor/t3-thread-{show,list}.json` by answers of the real 0.1.17 shape (fields named in `design.md` D5, ids and texts made up), and give the fake T3 of `fake-driver.mts` the same shape. Create `lib/thread-table.mts`, `lib/states.mts` and their tests.
 
 **Interfaces — produces:**
 
@@ -106,7 +107,8 @@ export const WAIT_MS = 60 * 60 * 1000
 ```
 
 - [ ] Table tests: one per row of "Thread table" and each of its scenarios; `workflow:` id is `gone` whatever `thread show` says; `failed` wins over `waits`, `needs` over `failed`; `quiet` needs no elapsed time to be the row (time only decides the action).
-- [ ] `needOf` tests, in this order of need: failed or cancelled required check (names it), `CONFLICTING`, draft with passed required checks, uncovered head while every required check but `head-review` passed, a remark of the read (its cutoff is the thread's last activity), covered head with passed checks, mergeable, auto-merge off. Pending checks, `mergeable: UNKNOWN` and `REVIEW_REQUIRED` with auto-merge on give null.
+- [ ] `needOf` tests, in this order of need: failed or cancelled required check (names it), `CONFLICTING`, draft with passed required checks, uncovered head while every required check but `head-review` passed, an unanswered remark of the read, covered head with passed checks, mergeable, auto-merge off. Pending checks, `mergeable: UNKNOWN` and `REVIEW_REQUIRED` with auto-merge on give null.
+- [ ] Remark tests in `lib/pr.test.mts`: `readCare` loses `cutoff` and reads the review threads with `gh api graphql` (`reviewThreads`, paginated, `isResolved` and each comment's `databaseId`, author and `createdAt`). A write-access comment in an unresolved thread is a remark; a resolved thread, or a later comment of the agent in it, is none; a later comment of the agent in another thread changes nothing; a pull request comment or a review text is answered by a later pull request comment of the agent; a review without text is none; a failed or partial read throws.
 - [ ] State tests: a new state resets `since` and `done` and keeps `tried`; a malformed entry counts as none; `needs` continues only when both `since` and the last activity are 60 minutes old, and notices 60 minutes after the later of `done.continue` and the last activity; `failed` continues at once and notices when found again; `gone` notices at once; `quiet` notices after 60 minutes; every row with its actions done gives null, except `switch`, which is always due; a thread idle for a day and found now gives null; no last activity counts as `since`.
 - [ ] Implement both as pure functions; a check is read with `checksOf`'s classes (keep its helper in `lib/care.mts`, drop its `CareState` argument when 2.2 removes the rounds).
 - [ ] Tests and verify pass. Commit `feat(execution): judge a task by its thread, branch and pull request`.
@@ -131,7 +133,7 @@ export function restartNeed(board: string, repo: string, issue: number, attempt:
 
 ### Task 1.5: Pull request upkeep
 
-**Files:** Create `lib/pulls.mts`, `lib/pulls.test.mts`. `taskPulls` lists `gh pr list --head <branch> --state open` without a filter on closing references and joins the thread's own open list (from `threadFacts`), each entry read with `viewPullRequest`. Uses `readCare` (`lib/pr.mts`) and the writes of `lib/care-writes.mts`, which change from `RunState` to plain facts.
+**Files:** Create `lib/pulls.mts`, `lib/pulls.test.mts`. `taskPulls` lists `gh pr list --head <branch> --state open` without a filter on closing references and joins the thread's own open list (`ThreadShow.pullRequests`), each entry read with `viewPullRequest`. Uses `readCare` (`lib/pr.mts`) and the writes of `lib/care-writes.mts`, which change from `RunState` to plain facts.
 
 **Interfaces — produces:**
 
@@ -212,7 +214,7 @@ Order: `named`, then inside `within(boardPool(board))`: step `claim` (look, coun
 
 ### Task 2.3: The switch run
 
-**Files:** Create `switch-run.mts`, `switch-run.test.mts`. Modify `conductor.mts` (`switchDefinition`, version 1, payload `{board, repo, issue, attempt, head}`), `lib/server.mts` (`SWITCH_WORKFLOW = 'project-conductor-switch'`, in `WORKFLOWS`), `lib/run-key.mts` (`switchKey(repo, issue, attempt, head, tryNumber?)`).
+**Files:** Create `switch-run.mts`, `switch-run.test.mts`, `lib/items.mts`, `lib/items.test.mts`. Modify `conductor.mts` (`switchDefinition`, version 1, payload `{board, repo, issue, attempt, head}`), `lib/server.mts` (`SWITCH_WORKFLOW = 'project-conductor-switch'`, in `WORKFLOWS`), `lib/run-key.mts` (`switchKey(repo, issue, attempt, head, tryNumber?)`).
 
 **Interfaces — produces:**
 
@@ -221,7 +223,7 @@ export interface SwitchInput { board: string; repo: string; issue: number; attem
 export function* switchRun(input: SwitchInput, runId: string, deps: Deps): Generator<Op, RunEnd, unknown>
 ```
 
-- [ ] Tests: every scenario of "Switch run" and "Switch run: the switch". The wait makes step `thread <k>` and `sleep` 30 seconds, `k` from 1 to 40, then ends `skipped` with "the thread stayed busy for 20 minutes". The lock is taken only for step `switch`. `applyIn(messages: ThreadShow['messages'], launchKey: string): boolean` in `lib/messages.mts` finds the instruction in the newest 100 messages: role `user`, first line matching `^[/$]openspec-apply-change \S+ within [/$]task-run`, and the two lines `Phase: implement` and `Launch key: <key>` below it. A thread that is not idle after `configure` gets no instruction. `t3 thread configure <id> --provider … --model … --option …` comes before `t3 thread send <id> -`, and the Run phase write after it. A thread that already holds the instruction gets no second one. An item run ends stopped. A failed `configure` or read-back sends one notice keyed `switch model <head>` and leaves `plan`.
+- [ ] Tests: every scenario of "Switch run" and "Switch run: the switch". The wait makes step `thread <k>` and `sleep` 30 seconds, `k` from 1 to 40, then ends `skipped` with "the thread stayed busy for 20 minutes". The lock is taken only for step `switch`. `applyIn(messages: ThreadShow['messages'], launchKey: string): boolean` in `lib/messages.mts` finds the instruction in the newest 100 messages: role `user`, first line matching `^[/$]openspec-apply-change \S+ within [/$]task-run`, and the two lines `Phase: implement` and `Launch key: <key>` below it. A thread that is not idle after `configure` gets no instruction. `t3 thread configure <id> --provider … --model … --option …` comes before `t3 thread send <id> -`, and the Run phase write after it. A thread that already holds the instruction gets no second one. `ownThread(thread: ThreadShow, want: { projectId: string; branch: string; launchKey: string }): string | null` (`lib/items.mts`, the reason it is not the task's) runs before `configure` and again before the send: tests for another project, another branch, an archived or `workflow:` thread, the launch key of attempt 1, and a renamed thread, which passes. An item run ends stopped. A failed `configure` or read-back sends one notice keyed `switch model <head>` and leaves `plan`.
 - [ ] A failed plan check sends `planCheckMessage` once per head: `tried` of the item's state entry gets `plan-check <head>` before the send.
 - [ ] Implement; tests and verify pass. Commit `feat(execution): switch the model in the task's own thread`.
 
@@ -230,12 +232,12 @@ export function* switchRun(input: SwitchInput, runId: string, deps: Deps): Gener
 **Files:** Modify `lib/ready.mts` and its test.
 
 - [ ] Tests: every scenario of "Parallel limit and Start" and "Parallel limit: start order".
-- [ ] For each candidate in order, step `local <item>` runs `localBranch` in the repository's project folder; a left branch is a notice keyed `left branch <branch>` and the next candidate is judged. `start(ctx)` counts `countInProgress(ctx.board.items)` and adds each start. `nextTry(runs, item)` takes the runs under the key: unfinished or `cancelled` gives null, else the next number. Delete `inUse`, `readInUse`, `readThreads` and `readRuns`' record reads.
+- [ ] For each candidate in order, step `local <item>` runs `localBranch` in the repository's project folder; a left branch is a notice keyed `left branch <branch>` and the next candidate is judged. `start(ctx)` counts `countInProgress(ctx.board.items)` and adds each start. `nextTry(runs, item)` takes the runs under the key: unfinished or `cancelled` gives null, else the next number. `inUse`, `readInUse`, `readThreads` and `readRuns`' record reads stay for the old restart and triggers until 3.4 and 3.5.
 - [ ] Tests and verify pass. Commit `feat(execution): count only items in progress against maxParallel`.
 
 ### Task 3.2: Repair and Settle
 
-**Files:** Modify `lib/repair.mts`, `lib/settle.mts`, `lib/keeper.mts` and their tests. Create `lib/items.mts` with the new item read.
+**Files:** Modify `lib/repair.mts`, `lib/settle.mts`, `lib/keeper.mts` and their tests. Add the new item read to `lib/items.mts` of 2.3.
 
 **Interfaces — produces:**
 
@@ -247,13 +249,14 @@ export function* settle(ctx: TickCtx): Generator<Op, SettleResult[], unknown> //
 
 `TickCtx` gains `agent: string`, `claimed: ClaimedItem[]`, `settled: Set<string>`; the fields `items`, `gate` and `stuck` go in 3.3 and 3.4.
 
-- [ ] Repair tests: every scenario of "Half-made claims" with its parts and "Repair step"; a thread found while Status is Ready is only reported; a match is read with `threadFacts` and must have the claimed branch; an item whose "Run thread" is gone is searched and recorded, never released; the release makes today's writes in "Release order".
+- [ ] Repair tests: every scenario of "Half-made claims" with its parts and "Repair step"; a thread found while Status is Ready is only reported; a match is read with `threadShow` and must have the claimed branch; an item whose "Run thread" is gone is searched and recorded, never released; the release makes today's writes in "Release order".
+- [ ] `itemThread(ctx, item): Promise<{ kind: 'one'; thread: ThreadShow } | { kind: 'none'; branch: string | null } | { kind: 'refused'; reason: string }>` in `lib/items.mts` is Settle's search by "Settle step": tests for an empty "Run thread", a gone one, one of an earlier attempt, a renamed live one (kept), and a match in another project or on another branch (refused).
 - [ ] Settle tests: every scenario of "Settle step", "Settle merged work" with its parts and "Threads are settled by a helper turn"; a thread with an active run, a pending request or background work is left for a later tick; a merge that left the issue open is a notice keyed `merged <pull request number>`.
 - [ ] Implement; `settleAfterCancel`, the archive call of `organize` and every `writeStop` in both files go. Tests and verify pass. Commit `feat(execution): repair and settle by the board and T3 alone`.
 
 ### Task 3.3: The threads phase
 
-**Files:** Create `lib/threads.mts`, `lib/threads.test.mts`. Modify `tick.mts` and `tick.test.mts`. Delete `lib/{reconcile,refresh,ended,leftover}.mts` with their tests; `threadMissing` moves to `lib/server.mts`; the old `gate`, `stuck` and `items` of `TickCtx` stay for the old restart until 3.4.
+**Files:** Create `lib/threads.mts`, `lib/threads.test.mts`. Modify `tick.mts` and `tick.test.mts`. Delete `lib/{reconcile,refresh}.mts` with their tests and their cases in `tick-guards.test.mts`; `sweepRecords` moves to `lib/sweep.mts` until 3.5 rewrites it; `lib/{ended,leftover}.mts` stay for the old restart until 3.4; `threadMissing` moves to `lib/server.mts`; the old `gate`, `stuck` and `items` of `TickCtx` stay for the old restart until 3.4.
 
 **Interfaces — consumes** 1.2–1.5, 2.3. **Produces** `threads(ctx: TickCtx): Generator<Op, void, unknown>`; each acted item adds a line to `ctx.notes`.
 
@@ -267,7 +270,7 @@ For each item of the phase, in this order: step `facts <item>` (thread, branch, 
 
 ### Task 3.4: The owner's restart
 
-**Files:** Rewrite `lib/restart.mts` and its test. Create `lib/restart-read.mts` (preconditions, branch, resume). Delete `lib/{restart-run,stuck,classify}.mts`, `lib/restart-table.test.mts` and their tests.
+**Files:** Rewrite `lib/restart.mts` and its test. Create `lib/restart-read.mts` (preconditions, branch, resume). Delete `lib/{restart-run,stuck,ended,leftover,stop}.mts`, `inUse` and `readInUse` with their tests, `lib/restart-table.test.mts`, and the `ended` and `leftover` cases of `tick-guards.test.mts`. `lib/classify.mts` stays for the old status until 4.1.
 
 **Interfaces — produces:**
 
@@ -283,12 +286,13 @@ export function* restart(ctx: TickCtx): Generator<Op, void, unknown> // fills ct
 `RestartReport.outcome` is `continued`, `restarted` or `refused`.
 
 - [ ] Tests: every scenario of "Owner's restart" with its parts, "Restart step" and "Planning items and plan items". For the replace: a crash after each of its steps, then the same command, ends with one new thread, Attempt `<n>` and one comment; the same with a whole timer tick between the crash and the command, for a task with an empty branch and for an item run, whose instruction still names the old worktree. The step order is free branch, Attempt, comment, thread, Run thread.
-- [ ] Git steps, all with `git -C <project>`: `fetch origin <branch>`, `worktree list --porcelain`, `git -C <worktree> status --porcelain`, `merge-base --is-ancestor <branch> origin/<branch>` or, when that says no, `… origin/<default branch>` (both fetched first), then `worktree remove <path>` (never `--force`) and `branch -D <branch>`; an item run gets `markTried(… 'worktree <path>')` and `git -C <worktree> checkout --detach` in place of the removal. The project's own checkout refuses.
+- [ ] Test `continued`: the entry's `state` becomes empty and `done` is emptied, `tried` is the same as before.
+- [ ] Git steps, all with `git -C <project>`: `fetch origin <branch>`, `worktree list --porcelain`, `git -C <worktree> status --porcelain`, `merge-base --is-ancestor <branch> origin/<branch>` or, for an item run when that says no, `… origin/<default branch>` (both fetched first), then `worktree remove <path>` (never `--force`) and `branch -D <branch>`; an item run gets `markTried(… 'worktree <path>')` and `git -C <worktree> checkout --detach` in place of the removal. The project's own checkout refuses.
 - [ ] In `plan` a missing branch is created with `createBranch` before the thread. Tests and verify pass. Commit `feat(execution): restart a task into its thread or a new visible one`.
 
 ### Task 3.5: Tick order, end of the board and sweep
 
-**Files:** Modify `tick.mts`, `lib/triggers.mts` (`boardEnded(board, milestones, agent)` without runs and threads) and their tests.
+**Files:** Modify `tick.mts`, `lib/sweep.mts`, `lib/triggers.mts` (`boardEnded(board, milestones, agent)` without runs and threads) and their tests. Delete `readThreads` and `readRuns`' record reads from `lib/ready.mts`.
 
 - [ ] Test the phase list of a full timer tick: `preflight, read, repair, settle, read-again, identity-again, projects, end-of-board, threads, start, missed-event, sweep, pass`; a hand tick with a restart has `restart` before `threads`, and `listed`; an ended board has neither `restart`, `threads`, `start` nor the trigger phases.
 - [ ] Test the sweep: `state/` goes for items not "In progress", `notice/` for items neither "In progress" nor Ready; no other entry is touched; entries of other boards' items stay (an entry is judged only when the board holds its issue).
@@ -296,7 +300,7 @@ export function* restart(ctx: TickCtx): Generator<Op, void, unknown> // fills ct
 
 ### Task 4.1: Commands and status
 
-**Files:** Modify `cli.mts`, `lib/status.mts` and their tests.
+**Files:** Modify `cli.mts`, `lib/status.mts` and their tests. Delete `lib/classify.mts` and its test.
 
 - [ ] Tests: every scenario of "Status and commands"; the line of an item is `<repo>#<n> attempt <n> <Run phase>: <works|waits for you|idle|failed|missing|unknown> (thread <id>)`, and `<repo>#<n>: the owner's (not assigned to the agent)`; `answer`, `cancel` and `resume` exit as any unknown command does; `restart` prints its report and exits 1 on `refused`.
 - [ ] Implement; `controlCheck`, `openQuestion`, `parkedItems` and `parkedReason` go. Tests and verify pass. Commit `feat(execution)!: drop the answer, cancel and resume commands`.
@@ -317,7 +321,7 @@ export function* restart(ctx: TickCtx): Generator<Op, void, unknown> // fills ct
 
 ### Task 4.4: What nothing uses any more
 
-**Files:** Delete `lib/{ledger,run-record,cancel,stop,owner}.mts` and their tests. Modify `engine.mts`, `lib/ops.mts`, `lib/conductor.types.mts`, `lib/care.mts`, `lib/care-writes.mts`, `lib/advance.mts`, `lib/board.mts`, `conductor.mts`, `modules/execution/tests/support/conductor/*`.
+**Files:** Delete `lib/{ledger,run-record,cancel,owner}.mts` and their tests. Modify `engine.mts`, `lib/ops.mts`, `lib/conductor.types.mts`, `lib/care.mts`, `lib/care-writes.mts`, `lib/advance.mts`, `lib/board.mts`, `conductor.mts`, `modules/execution/tests/support/conductor/*`.
 
 - [ ] Remove `cancel` and `signal`, `onEnd` of the tick (version 3), the ledger stores and every type, fake and export without a user: search each remaining export of `lib/` and delete those only their own test uses.
 - [ ] `pnpm run test:unit` and verify pass. Commit `refactor(execution): drop the long run's ledger, records and stops`.
