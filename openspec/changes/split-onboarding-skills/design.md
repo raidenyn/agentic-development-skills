@@ -106,7 +106,7 @@ modules/onboarding/skills/harness-setup/
   instruction-files in any order the user picked; telemetry after hook-runtime. It holds once what every
   tool's update shares (replaces a copy that matches its lock, refuses on an edited, missing or extra
   file, `install` refuses a different version), so the references keep only what is particular to a tool.
-- Each reference runs commands as `node <skill>/assets/<tool>/cli.mjs …`, where `<harness-setup>`
+- Each reference runs commands as `node <skill>/assets/<tool>/cli.mjs …`, where `<skill>`
   is the installed skill folder.
 - Each reference names the day-to-day skill to read for the settings and checks it sets up ("see the
   `agent-harness-commits` skill, section Config"), in words, never as a link: the link rule counts a link
