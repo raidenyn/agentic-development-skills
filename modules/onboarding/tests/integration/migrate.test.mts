@@ -634,3 +634,59 @@ test('undo restores', async () => {
   const report = writeReport(f.consumer);
   undoRestores(f, report);
 });
+
+// ---- superspec-guards installed by the migration ----------------------------------------------------
+
+const LOCK = '.agents/harness/lock.json';
+const GUARDS = '.agents/harness/superspec-guards/cli.mjs';
+
+test('prepare stops on an uncommitted harness lock', async () => {
+  const f = await fixture({ consumerFiles: { [LOCK]: '{}\n' } });
+  await f.consumer.write(LOCK, '{"tools": {}}\n');
+  stops(run(f.consumer, 'prepare', { SUPERSPEC_SOURCE: f.fork.dir }), /\.agents\/harness has uncommitted changes/);
+});
+
+/** A migration whose reminder step installed superspec-guards, recorded and ready to commit or undo. */
+async function withGuards(): Promise<Fixture> {
+  const f = await fixture({ consumerFiles: { [LOCK]: '{}\n' } });
+  await f.consumer.write('staged', 'staged\n');
+  f.consumer.git('add', 'staged');
+  start(f);
+  ok(run(f.consumer, 'apply'), 'apply');
+  const paths = await addExtras(f.consumer);
+  await f.consumer.write(LOCK, '{"tools": {}}\n');
+  await f.consumer.write(GUARDS, 'export {};\n');
+  setExtra(f.consumer, [...paths, LOCK, GUARDS]);
+  ok(run(f.consumer, 'record'), 'record');
+  return f;
+}
+
+test('the migration commit holds what the superspec-guards install wrote', async () => {
+  const f = await withGuards();
+  writeReport(f.consumer);
+  ok(run(f.consumer, 'commit'), 'commit');
+  const paths = f.consumer.git('show', '--name-only', '--format=', 'HEAD').split('\n');
+  assert.ok(paths.includes(LOCK) && paths.includes(GUARDS), paths.join(' '));
+});
+
+test('undo removes the superspec-guards the migration installed', async () => {
+  const f = await withGuards();
+  undoRestores(f);
+  assert.equal(read(f.consumer, LOCK), '{}\n');
+  assert.equal(existsSync(join(f.consumer.dir, '.agents/harness/superspec-guards')), false);
+});
+
+test('migrate takes the reminder as onboard does and counts both CLIs for an own runtime', () => {
+  const text = readFileSync(MIGRATE, 'utf8');
+  const step = text
+    .slice(text.indexOf('4. Install the reminder'), text.indexOf('5. Move, rewrite or delete'))
+    .replace(/\s+/g, ' ');
+  for (const phrase of [
+    'superspec-guards',
+    'no `.agents/harness/rule-engine/cli.mjs`',
+    'no `.agents/harness/hooked-rules/cli.mjs`',
+    '`$work/extra`',
+  ]) {
+    assert.ok(step.includes(phrase), `step 4 says ${phrase}`);
+  }
+});

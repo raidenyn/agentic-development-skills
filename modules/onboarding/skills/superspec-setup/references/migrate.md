@@ -33,7 +33,7 @@ root="$(git rev-parse --show-toplevel)" && cd "$root" && root="$(pwd -P)" || sto
 dir=openspec/schemas/superspec
 work="$(git rev-parse --absolute-git-dir)/superspec-migrate"
 tab="$(printf '\t')"
-targets="AGENTS.md CLAUDE.md .agents/harness.json .agents/hooked-rules .agents/rules openspec/config.yaml openspec/decision-policy.md openspec/specs"
+targets="AGENTS.md CLAUDE.md .agents/harness.json .agents/harness .agents/hooked-rules .agents/rules openspec/config.yaml openspec/decision-policy.md openspec/specs"
 for c in openspec git; do command -v "$c" >/dev/null || stop "$c is missing"; done
 [ -d "$dir" ] || stop "$dir is missing; onboard first"
 { [ ! -e "$dir/.superspec-source.yaml" ] && [ ! -L "$dir/.superspec-source.yaml" ]; } || stop "$dir has a stamp; follow references/update.md"
@@ -180,8 +180,9 @@ the counts the report needs: the rules found and the questions asked.
 ## Apply
 
 Before the block, list every path outside `openspec/schemas/superspec/` the answers will write or change — a rule
-file, `openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved,
-renamed or deleted rule file — and stop when any of them is already dirty at prepare: `grep -qixF -- "<path>"
+file, `openspec/decision-policy.md`, the reminder, `AGENTS.md`,
+`.agents/harness.json`, the files under `.agents/harness/` when step 4 installed `superspec-guards`, a check updated
+for a moved, renamed or deleted rule file — and stop when any of them is already dirty at prepare: `grep -qixF -- "<path>"
 "$work/prepared-paths"` (the plain list prepare wrote from `status-at-prepare`, compared without case) prints it. That path holds the owner's
 own work; after `apply`, `record` refuses it and `undo` would restore over it. Write nothing, show the path, and ask the
 owner to commit or revert it, then start again at prepare.
@@ -282,15 +283,17 @@ order:
 3. Install `openspec/decision-policy.md` as onboard step 6 does ([SKILL.md](../SKILL.md) step 6): copy
    `references/decision-policy.md` when the file is missing. Keep an existing policy file, and add the rows the
    answers add to the policy whether it was just copied or already there, keeping its other rows and wording.
-4. Install the reminder as [SKILL.md](../SKILL.md) "Reminder" says: its handler branch when
-   `.agents/harness/hooked-rules/cli.mjs` exists. Without the handler it gets the `AGENTS.md` line, except where the
-   repository has its own rule runtime (`.agents/hooked-rules/`, no `.agents/harness/hooked-rules/cli.mjs`, and a
-   script of its own that renders the pointer block): write the reminder as a rule file named by that repository's
-   naming rule (`repo-superspec-reminder.md` in a repository whose rule files take a `repo-` prefix), regenerate the
-   pointer block with that script, and keep an existing reminder under that name instead of adding a second. This one
-   reminder file is the single home of the reminder text: a rule step 2 kept names only its own pointer, and a rule
-   that repeated the reminder was deleted. A leftover `.agents/hooked-rules/` with no such script gets the `AGENTS.md`
-   line.
+4. Install the reminder as [SKILL.md](../SKILL.md) "Reminder" says: run its block, which picks `rule-engine` or a
+   `hooked-rules` of 0.17 or older, and on `install: superspec-guards` install that tool first. Every file the install
+   wrote under `.agents/harness/` (`git status` lists them: the tool's folder and `.agents/harness/lock.json`) goes
+   into `$work/extra`, so the commit holds them and the undo restores them. On `tool: none` it gets the `AGENTS.md`
+   line, except where the repository has its own rule runtime (`.agents/hooked-rules/`, no
+   `.agents/harness/rule-engine/cli.mjs`, no `.agents/harness/hooked-rules/cli.mjs`, and a script of its own that
+   renders the pointer block): write the reminder as a rule file named by that repository's naming rule
+   (`repo-superspec-reminder.md` in a repository whose rule files take a `repo-` prefix), regenerate the pointer block
+   with that script, and keep an existing reminder under that name instead of adding a second. This one reminder file
+   is the single home of the reminder text: a rule step 2 kept names only its own pointer, and a rule that repeated
+   the reminder was deleted. A leftover `.agents/hooked-rules/` with no such script gets the `AGENTS.md` line.
 5. Move, rewrite or delete the other rule files where the answers say, and make every file that mentioned the rule
    point to its one home. Update each check that pins a moved, renamed or deleted rule file's path.
 6. After those edits, run [SKILL.md](../SKILL.md) [Lifecycle action](../SKILL.md#lifecycle-action) (follow the link; do
@@ -303,8 +306,9 @@ step 2 rewrote names only its own pointer and never repeats it, and a rule the r
 
 List every path outside `openspec/schemas/superspec/` that this work wrote or changed in `$work/extra`, one repository
 path per line, exactly as `git status` prints it: a rule file an answer edited, moved or deleted,
-`openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved, renamed
-or deleted rule file's path, `openspec/config.yaml` (when the lifecycle step changed it).
+`openspec/decision-policy.md`, the reminder, `AGENTS.md`,
+`.agents/harness.json`, the files under `.agents/harness/` when step 4 installed `superspec-guards`, a check updated
+for a moved, renamed or deleted rule file's path, `openspec/config.yaml` (when the lifecycle step changed it).
 Run the `record` block after the owner has seen the edits; it writes the manifest `commit` and `undo` compare against.
 
 ## Record
@@ -497,7 +501,7 @@ Every plan entry whose kind is not `unchanged` has a row, and so does every rule
 answer for a rule that was asked, and `-` for a plan row and for a `kept` rule that was left alone. `kept` is an
 additive kind, used by migration alone; a stamped update uses neither it nor `placement`. Below the table, name the
 paths in `$work/extra` that are not a rule's destination with `wrote` or `kept`: the policy, the reminder, the
-`AGENTS.md` pointer block, the `.agents/harness.json` stop and the lifecycle action in `openspec/config.yaml`.
+`AGENTS.md` pointer block, the `.agents/harness.json` stop, the `superspec-guards` install and the lifecycle action in `openspec/config.yaml`.
 
 End the report with a `## Differences the replace dropped (local edits and fork changes alike)` section whose body is
 the contents of `$work/dropped.diff` in one diff code block, whole: it holds the fork's changes and the copy's local
@@ -652,6 +656,9 @@ while IFS= read -r p; do
     rm -f "$root/$p" || stop "cannot remove $p"
   fi
 done < "$work/extra-ok"
+# A tool folder the migration installed leaves no empty folder behind.
+[ ! -d "$root/.agents/harness" ] || find "$root/.agents/harness" -mindepth 1 -depth -type d -empty -exec rmdir {} + \
+  || stop "cannot remove an empty folder under .agents/harness"
 if [ -n "$pinned" ] && { [ -e "./$leaf" ] || [ -L "./$leaf" ]; }; then
   rm -f "./$leaf" || stop "cannot remove $report"
 fi
