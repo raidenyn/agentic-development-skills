@@ -21,7 +21,8 @@ This repo publishes Agent Skills, grouped into modules. Each skill lives in `mod
 They keep every skill loadable by any agent, by claude.ai and by the Skills API, and let an agent tell from the description alone when to load it. `node scripts/skills.mts validate` enforces them in CI; the two marked "warns" are reported but do not fail.
 
 - Folder name, frontmatter `name` and marketplace plugin `name` are identical: lowercase `a-z`, `0-9` and single hyphens, at most 64 characters, and not a name Claude Code reserves for plugins (such as a `claude-` or `anthropic-` prefix; `RESERVED_*` in `modules/skill-authoring/api/lib/conventions.mts` has the full list).
-- Marketplace entry `source` is `./modules/<module>/skills/<name>`. Every skill has exactly one entry, and every entry has a skill.
+- Marketplace entry `source` is `./modules/<module>/skills/<name>`, or `./groups/<name>` for a group. Every skill has exactly one entry, and every other entry is a group.
+- A skill's `category` names its group, and the group's `groups/<name>/.claude-plugin/plugin.json` lists exactly those skills.
 - `description` is required, at most 1024 characters, no `<` or `>`. Start it with "Use when" and name the triggers, because it decides when an agent loads the skill.
 - Keep frontmatter to spec keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`). Claude Code-only keys work there but are rejected by claude.ai and the Skills API (warns).
 - Keep `SKILL.md` under about 500 lines, so it fits an agent's context; move long material to `references/` and link it (warns).
@@ -30,7 +31,7 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 ## Workflow
 
 0. Run `node scripts/skills.mts install-hooks` once per clone; commits and PR titles must follow Conventional Commits (`feat:`, `fix:`, `docs:` …).
-1. `node scripts/skills.mts new --module <module> <name> "<description>"`, then write the skill (the `skill-authoring` skill explains the conventions), run `node scripts/modules.mts map` and add the skill to the Skills table in `README.md`.
+1. `node scripts/skills.mts new --module <module> <name> "<description>"`, then write the skill (the `skill-authoring` skill explains the conventions), run `node scripts/modules.mts map` and add the skill to its group's table in `README.md`.
 2. `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` must all pass (`pnpm install --frozen-lockfile` first; pnpm is the only package manager). `pnpm run test:unit` is the fast loop; `pnpm run check` runs everything.
 
 ## Node code

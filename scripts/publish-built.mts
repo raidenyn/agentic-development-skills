@@ -2,17 +2,18 @@
 // workflow runs it after semantic-release has pushed v<version> and published the GitHub release.
 //
 // When HEAD carries a release tag that has a published GitHub release, it builds dist/skills/, commits
-// a copy of it as skills/<name>/... in a temporary repository (a commit with no parent, on no branch),
+// a copy of it as skills/<name>/..., with groups/<name>/... from the checkout, in a temporary repository (a commit with no parent, on no branch),
 // fetches that commit into this repository's object store by path and pushes it to the built tag. The
 // built tag is made once and never moved: when the remote has it, an equal tree passes and a different
 // one fails. It writes no index, working tree, branch or local tag here, and never forces a push.
 //
 // Usage: node scripts/publish-built.mts [--remote origin]
-import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
 import { DIST, writeBuild } from './build.mts';
+import { GROUPS_REL } from './skills/groups.mts';
 import { realRun } from './skills/git.mts';
 import type { Run } from './skills/git.types.mts';
 import { builtTag } from './skills/pages.mts';
@@ -100,17 +101,25 @@ function filesUnder(base: string, dir: string): string[] {
 function assertAllCommitted(ctx: Ctx, tmp: string): void {
   const out = must(ctx.run, tmp, 'git', ['ls-tree', '-r', '--name-only', '-z', 'HEAD']);
   const committed = new Set(out.split('\0').filter((path) => path !== ''));
-  const missing = filesUnder(tmp, join(tmp, 'skills')).filter((path) => !committed.has(path));
+  const folders = ['skills', GROUPS_REL].map((name) => join(tmp, name)).filter((dir) => existsSync(dir));
+  const missing = folders.flatMap((dir) => filesUnder(tmp, dir)).filter((path) => !committed.has(path));
   if (missing.length > 0) {
     throw new StepError(`built files not committed (ignored by git?):\n${missing.join('\n')}`);
   }
 }
 
-/** Commits a copy of dist/skills/ as skills/ in the temporary repository tmp. */
+/** Copies the release checkout's groups/ as it is: nothing in it is built. */
+function copyGroups(root: string, tmp: string): void {
+  const source = join(root, GROUPS_REL);
+  if (existsSync(source)) cpSync(source, join(tmp, GROUPS_REL), { recursive: true });
+}
+
+/** Commits a copy of dist/skills/ as skills/, and groups/, in the temporary repository tmp. */
 function commitBuild(ctx: Ctx, tmp: string, source: string): Built {
   const git = (args: string[]): string => must(ctx.run, tmp, 'git', args).trim();
   git(['init']);
   cpSync(join(ctx.root, DIST), join(tmp, 'skills'), { recursive: true });
+  copyGroups(ctx.root, tmp);
   git(['add', '-A']);
   git([
     '-c',

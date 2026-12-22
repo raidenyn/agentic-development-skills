@@ -12,7 +12,7 @@ import test, { after } from 'node:test';
 import { opencodeSkillRelease } from '../../modules/hook-runtime/src/hook-runtime/lib/opencode-release.mts';
 import { MAX_RELEASE_LENGTH } from '../../modules/hook-runtime/src/hook-runtime/lib/release.mts';
 import { readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
-import { makeRepo, skillRel, writeDist } from '../../tests/support/skills-repo.mts';
+import { makeRepo, skillRel, writeDist, writeGroups } from '../../tests/support/skills-repo.mts';
 import {
   BuildError,
   buildPages,
@@ -1027,4 +1027,91 @@ test('escapes non-ASCII like Python', async () => {
 test('BuildError is an Error subclass', () => {
   assert.ok(new BuildError('x') instanceof Error);
   assert.equal(new BuildError('x').message, 'x');
+});
+
+// -- skill groups ----------------------------------------------------------------------------
+
+/** A repo with skills a, b and c, where a and b are in the group g. */
+async function groupedRepo(): Promise<string> {
+  const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Use when testing.\n---\n`;
+  const repo = await makeRepo(await mkdtemp(join(root, 'repo-')), {
+    a: { 'SKILL.md': skillMd('a'), 'references/r.md': 'r\n' },
+    b: { 'SKILL.md': skillMd('b') },
+    c: { 'SKILL.md': skillMd('c') },
+  });
+  await writeGroups(repo, { g: ['a', 'b'] });
+  return repo;
+}
+
+/** Builds the grouped repo, or another one, and returns the output folder. */
+async function builtGroups(repo?: string): Promise<string> {
+  const out = await outDir();
+  const result = await build('0.2.0', out, 'o/r', repo ?? (await groupedRepo()));
+  assert.equal(result.code, 0, result.output);
+  return out;
+}
+
+const json = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
+
+test('publishes a group from groups/<name>', async () => {
+  const out = await builtGroups();
+  const entry = json(join(out, 'claude', 'marketplace.json')).plugins.find((plugin: any) => plugin.name === 'g');
+  assert.deepEqual(entry, {
+    name: 'g',
+    description: 'g test group.',
+    category: 'g',
+    version: '0.2.0',
+    source: { source: 'git-subdir', url: 'https://github.com/o/r.git', path: 'groups/g', ref: 'dist-v0.2.0' },
+  });
+});
+
+test('writes one OpenCode catalog per group', async () => {
+  const out = await builtGroups();
+  const catalog = join(out, 'opencode', 'groups', 'g');
+  const listed = json(join(catalog, 'index.json')).skills;
+  assert.deepEqual(listed, [
+    { name: 'a', version: '0.2.0', files: ['SKILL.md', 'references/r.md'] },
+    { name: 'b', version: '0.2.0', files: ['SKILL.md'] },
+  ]);
+  for (const { name, files } of listed) {
+    for (const rel of files) {
+      assert.deepEqual(readFileSync(join(catalog, name, rel)), readFileSync(join(out, 'opencode', name, rel)), rel);
+    }
+  }
+  const full = json(join(out, 'opencode', 'index.json')).skills.map((skill: any) => skill.name);
+  assert.deepEqual(full, ['a', 'b', 'c']);
+});
+
+test('the index shows the skills by group', async () => {
+  const page = readFileSync(join(await builtGroups(), 'index.html'), 'utf8');
+  for (const text of [
+    '<h2>g</h2>',
+    'claude plugin install g@test-marketplace',
+    'https://o.github.io/r/opencode/groups/g/',
+  ]) {
+    assert.ok(page.includes(text), text);
+  }
+  const other = page.indexOf('<h2>Other skills</h2>');
+  assert.ok(other > 0 && page.indexOf('<td>c</td>') > other, page);
+  assert.ok(page.indexOf('<td>a</td>') < other, page);
+  assert.ok(page.includes('a@test-marketplace'), 'the settings snippet lists the skills');
+  assert.ok(!page.includes('&quot;g@test-marketplace'), 'the settings snippet lists no group');
+});
+
+test('the index escapes a group description', async () => {
+  const repo = await groupedRepo();
+  const path = join(repo, '.claude-plugin', 'marketplace.json');
+  const market = json(path);
+  market.plugins.at(-1).description = 'R&D "set"';
+  writeFileSync(path, `${JSON.stringify(market, null, 2)}\n`);
+  const page = readFileSync(join(await builtGroups(repo), 'index.html'), 'utf8');
+  assert.ok(page.includes('R&amp;D &quot;set&quot;'), page);
+});
+
+test('a repository without groups keeps its single table', async () => {
+  const out = await builtGroups(await demoRepo());
+  const page = readFileSync(join(out, 'index.html'), 'utf8');
+  assert.ok(!page.includes('Other skills'), page);
+  assert.equal(page.split('<table>').length, 2);
+  assert.ok(!relativeFiles(join(out, 'opencode')).some((rel) => rel.startsWith('groups/')));
 });

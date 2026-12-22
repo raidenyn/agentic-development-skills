@@ -6,6 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { checkNewDescription, renderTemplate } from '../../modules/skill-authoring/api/lib/template.mts';
+import { addToGroup } from './groups.mts';
 import { checkName, moduleNames, skillDirs, skillFolder } from './validate.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
@@ -24,10 +25,32 @@ function checkModule(root: string, module: string, errors: string[]): void {
   if (!modules.includes(module)) errors.push(`--module must name one of: ${modules.join(', ')}`);
 }
 
-/** A skill of the same name in any module, including the target one, is an existing skill. */
-function checkExisting(root: string, name: string, errors: string[]): void {
+/** A skill of the same name in any module, a plugin of that name, or the reserved name is refused. */
+function checkExisting(root: string, name: string, entries: MarketEntry[], errors: string[]): void {
   const existing = skillDirs(root).find((skill) => skill.name === name);
   if (existing !== undefined) errors.push(`${skillFolder(existing.module, name)} already exists`);
+  else if (entries.some((entry) => entry.name === name)) {
+    errors.push(`a plugin named '${name}' is already in ${MARKET_REL}`);
+  }
+  if (name === 'groups') {
+    errors.push("skill name 'groups' is reserved: the OpenCode group catalogs use opencode/groups/");
+  }
+}
+
+async function marketEntries(root: string): Promise<MarketEntry[]> {
+  return JSON.parse(await readFile(join(root, MARKET_REL), 'utf8')).plugins ?? [];
+}
+
+/** The category the listed skills of the module share, else the module's name. */
+function moduleCategory(entries: MarketEntry[], module: string): string {
+  const prefix = `./modules/${module}/skills/`;
+  const found = new Set(
+    entries
+      .filter((entry) => typeof entry.source === 'string' && entry.source.startsWith(prefix))
+      .map((entry) => entry.category),
+  );
+  const [only] = found;
+  return found.size === 1 && only !== undefined ? only : module;
 }
 
 /** Appends the plugin entry, sorts by name, and writes the marketplace with a trailing newline. */
@@ -44,7 +67,7 @@ async function addPlugin(root: string, entry: MarketEntry): Promise<void> {
 export async function newSkill(
   name: string,
   description: string,
-  category: string,
+  category: string | undefined,
   root: string,
   module: string,
   log: (line: string) => void = console.log,
@@ -53,7 +76,8 @@ export async function newSkill(
   checkName(name, 'name', errors);
   checkNewDescription(description, errors);
   checkModule(root, module, errors);
-  checkExisting(root, name, errors);
+  const entries = await marketEntries(root);
+  checkExisting(root, name, entries, errors);
   if (errors.length > 0) {
     for (const error of errors) log(`error: ${error}`);
     return 1;
@@ -63,7 +87,9 @@ export async function newSkill(
   const target = join(root, rel);
   mkdirSync(target, { recursive: true });
   await writeFile(join(target, 'SKILL.md'), renderTemplate(name, description), 'utf8');
-  await addPlugin(root, { name, source: `./${rel}`, description, category });
+  const chosen = category ?? moduleCategory(entries, module);
+  await addPlugin(root, { name, source: `./${rel}`, description, category: chosen });
+  await addToGroup(root, chosen, name);
   log(`Created ${rel}/SKILL.md and added it to ${MARKET_REL}`);
   return 0;
 }

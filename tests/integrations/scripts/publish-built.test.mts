@@ -34,6 +34,7 @@ const TEXT_SKILL = 'agent-harness-telemetry';
 const TOOL_CLI = `skills/${TOOL_SKILL}/assets/hook-runtime/cli.mjs`;
 // A data file in the tool whose bytes hold multi-byte UTF-8 characters, copied by the build unchanged.
 const GLYPH_REL = 'modules/hook-runtime/src/hook-runtime/glyph.json';
+const GROUP_REL = 'groups/demo-group/.claude-plugin/plugin.json';
 const GLYPH = Buffer.from('{"glyph": "é → ✓ 日本"}\n', 'utf8');
 
 const dirs: string[] = [];
@@ -89,6 +90,8 @@ function writeFixtureFiles(root: string): void {
   writeFileSync(join(root, 'modules', 'repo.json'), '{"specs": []}\n');
   writeFileSync(join(root, '.gitignore'), 'dist/\n');
   writeFileSync(join(root, GLYPH_REL), GLYPH);
+  mkdirSync(dirname(join(root, GROUP_REL)), { recursive: true });
+  writeFileSync(join(root, GROUP_REL), '{"name":"demo-group","dependencies":[]}\n');
 }
 
 /** A fixture repository with one commit on main, pushed to a bare file:// remote, and a staged file. */
@@ -167,10 +170,11 @@ function assertSameFiles(actual: string, expected: string): void {
 function assertBuiltTag(f: Fixture, sha: string): void {
   const paths = git(f.bare, 'ls-tree', '-r', '--name-only', 'dist-v0.3.0').split('\n');
   assert.ok(
-    paths.every((path) => path.startsWith('skills/')),
+    paths.every((path) => path.startsWith('skills/') || path.startsWith('groups/')),
     paths.join('\n'),
   );
-  for (const path of [TOOL_CLI, `skills/${TOOL_SKILL}/SKILL.md`, `skills/${TEXT_SKILL}/SKILL.md`]) {
+  assert.equal(git(f.bare, 'show', `dist-v0.3.0:${GROUP_REL}`), readFileSync(join(f.root, GROUP_REL), 'utf8').trim());
+  for (const path of [TOOL_CLI, `skills/${TOOL_SKILL}/SKILL.md`, `skills/${TEXT_SKILL}/SKILL.md`, GROUP_REL]) {
     assert.ok(paths.includes(path), `${path} in the built tag`);
   }
   assert.equal(git(f.bare, 'rev-list', '--parents', '-n', '1', sha), sha, 'the built commit has no parent');

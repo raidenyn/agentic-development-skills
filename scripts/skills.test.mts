@@ -210,7 +210,7 @@ async function scaffolded(repo: string): Promise<unknown> {
 
 for (const [label, extra, category] of [
   ['an explicit --category', ['--category', 'planning'], 'planning'],
-  ['the default category', [], 'development'],
+  ["the default category of its module's skills", [], 'development'],
 ] as const) {
   test(`new scaffolds into a module with ${label}`, async () => {
     const { repo, temp } = await scaffoldRepo();

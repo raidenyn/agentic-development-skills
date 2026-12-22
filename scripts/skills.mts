@@ -38,17 +38,20 @@ const TOP_HELP = [
   '`validate` checks every modules/<module>/skills/<name>/SKILL.md against the',
   'Agent Skills spec (https://agentskills.io/specification) and checks that',
   '.claude-plugin/marketplace.json lists exactly one plugin entry per skill, with',
-  'the source ./modules/<module>/skills/<name>.',
+  'the source ./modules/<module>/skills/<name>, plus one entry per skill group,',
+  "with the source ./groups/<name> and a manifest that lists the group's skills.",
   '',
   '`new` creates a skill from the skill-authoring template in',
   'modules/<module>/skills/<name>/, where <module> must be an existing folder',
-  'under modules/, and adds the matching marketplace entry.',
+  "under modules/, adds the matching marketplace entry and, when the skill's",
+  "category names a group, adds it to that group's manifest.",
   '',
   '`build-pages` validates the repository, then writes the static catalogs for a',
   'release into DIR: opencode/index.json plus a copy of every skill file, byte for',
   'byte except the release stamp in SKILL.md, under DIR/opencode/<name>/, a',
-  'URL-based Claude marketplace at DIR/claude/marketplace.json, and DIR/index.html',
-  'with the skill table and the install snippets. It builds into a temporary',
+  'URL-based Claude marketplace at DIR/claude/marketplace.json, one catalog per',
+  'skill group under DIR/opencode/groups/<group>/, and DIR/index.html with the',
+  'skills by group and the install snippets. It builds into a temporary',
   'directory and renames it into place at the end, so a failed build leaves no',
   'partial catalog.',
   '',
@@ -115,7 +118,7 @@ const SPECS: Record<string, CommandSpec> = {
       'options:',
       '  -h, --help           show this help message and exit',
       '  --module MODULE      an existing folder under modules/',
-      '  --category CATEGORY',
+      "  --category CATEGORY  default: the category the module's skills share",
     ].join('\n'),
   },
   'check-commit-msg': {
@@ -339,7 +342,7 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv, roo
       return commands.new(
         state.positionals[0],
         state.positionals[1],
-        (state.values['--category'] as string | undefined) ?? 'development',
+        state.values['--category'] as string | undefined,
         (state.values['--module'] as string | undefined) ?? '',
         root,
       );
@@ -358,7 +361,7 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv, roo
 
 export const commands = {
   validate: async () => (await import('./skills/validate.mts')).validate(ROOT),
-  new: async (name: string, description: string, category: string, module: string, root: string) =>
+  new: async (name: string, description: string, category: string | undefined, module: string, root: string) =>
     (await import('./skills/new.mts')).newSkill(name, description, category, root, module),
   checkCommitMsg: (path: string | undefined, text: string | undefined) => checkCommitMsgCli(path, text),
   installHooks: (force: boolean) => installHooksCli(force),

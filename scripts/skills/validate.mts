@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { checkFrontmatter, checkName } from '../../modules/skill-authoring/api/lib/conventions.mts';
 import type { Report } from '../../modules/skill-authoring/api/lib/conventions.types.mts';
 import { FRONTMATTER_PROBLEMS, readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
+import { checkGroups, isGroupEntry } from './groups.mts';
 import { isMapping, pyStr } from './pyformat.mts';
 import type { SkillDir } from './validate.types.mts';
 
@@ -97,6 +98,13 @@ function checkDuplicates(skills: SkillDir[], errors: string[]): void {
   }
 }
 
+/** `groups` would collide with the OpenCode group catalogs under opencode/groups/. */
+function checkReserved(skills: SkillDir[], errors: string[]): void {
+  if (skills.some((skill) => skill.name === 'groups')) {
+    errors.push("skill name 'groups' is reserved: the OpenCode group catalogs use opencode/groups/");
+  }
+}
+
 /** Checks every skill folder; returns each counted skill's name mapped to its first module. */
 async function collectSkills(root: string, report: Report): Promise<Map<string, string>> {
   const modules = new Map<string, string>();
@@ -105,6 +113,7 @@ async function collectSkills(root: string, report: Report): Promise<Map<string, 
     if ((await checkSkill(skill, report)) && !modules.has(skill.name)) modules.set(skill.name, skill.module);
   }
   checkDuplicates(skills, report.errors);
+  checkReserved(skills, report.errors);
   return modules;
 }
 
@@ -117,6 +126,28 @@ async function readMarketplace(root: string, errors: string[]): Promise<any> {
   }
 }
 
+/** A skill entry names its skill folder; a group entry is checked by checkGroups and lists no skill. */
+function checkSkillSource(
+  entry: MarketEntry,
+  where: string,
+  skills: Map<string, string>,
+  listed: Set<string>,
+  errors: string[],
+): void {
+  const name = entry.name;
+  if (typeof name === 'string') listed.add(name);
+  const module = typeof name === 'string' ? skills.get(name) : undefined;
+  if (module === undefined) {
+    // With no folder there is no module to name, so the source cannot be checked.
+    errors.push(`${where}: no skill directory ${MODULES_REL}/*/skills/${pyStr(name)}/`);
+    return;
+  }
+  const expected = `./${skillFolder(module, name as string)}`;
+  if (entry.source !== expected) {
+    errors.push(`${where}: source must be '${expected}', found '${pyStr(entry.source)}'`);
+  }
+}
+
 function checkEntry(
   entry: MarketEntry,
   index: number,
@@ -124,27 +155,16 @@ function checkEntry(
   listed: Set<string>,
   errors: string[],
 ): void {
-  const name = entry.name;
   const where = `${MARKET_REL} plugins[${index}]`;
-  checkName(name, where, errors);
-  if (typeof name === 'string') listed.add(name);
-  const module = typeof name === 'string' ? skills.get(name) : undefined;
-  if (module === undefined) {
-    // With no folder there is no module to name, so the source cannot be checked.
-    errors.push(`${where}: no skill directory ${MODULES_REL}/*/skills/${pyStr(name)}/`);
-  } else {
-    const expected = `./${skillFolder(module, name as string)}`;
-    if (entry.source !== expected) {
-      errors.push(`${where}: source must be '${expected}', found '${pyStr(entry.source)}'`);
-    }
-  }
+  checkName(entry.name, where, errors);
+  if (!isGroupEntry(entry)) checkSkillSource(entry, where, skills, listed, errors);
   if (!truthy(entry.description)) errors.push(`${where}: description is required`);
   if (Object.hasOwn(entry, 'version')) {
     errors.push(`${where}: remove 'version'; release versions exist only in the generated Pages marketplace`);
   }
 }
 
-function checkMarketplace(market: any, skills: Map<string, string>, errors: string[]): void {
+function checkMarketplace(root: string, market: any, skills: Map<string, string>, errors: string[]): void {
   const entries: MarketEntry[] = market?.plugins ?? [];
   const counts = new Map<unknown, number>();
   const listed = new Set<string>();
@@ -163,6 +183,7 @@ function checkMarketplace(market: any, skills: Map<string, string>, errors: stri
       `${skillFolder(skills.get(name)!, name)}/: not listed in ${MARKET_REL} (add an entry, or create skills with: node scripts/skills.mts new)`,
     );
   }
+  checkGroups(root, market, errors);
 }
 
 /** Validates root, logging warnings, then errors, then the summary; returns 1 on any error. */
@@ -170,7 +191,7 @@ export async function validate(root: string, log: (line: string) => void = conso
   const report: Report = { errors: [], warnings: [] };
   const skills = await collectSkills(root, report);
   const market = await readMarketplace(root, report.errors);
-  checkMarketplace(market, skills, report.errors);
+  checkMarketplace(root, market, skills, report.errors);
   for (const warning of report.warnings) log(`warning: ${warning}`);
   for (const error of report.errors) log(`error: ${error}`);
   log(`${skills.size} skill(s), ${report.errors.length} error(s), ${report.warnings.length} warning(s)`);

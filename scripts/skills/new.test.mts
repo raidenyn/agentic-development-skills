@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
-import { DEFAULT_MODULE, makeRepo, skillRel } from '../../tests/support/skills-repo.mts';
+import { DEFAULT_MODULE, makeRepo, skillRel, writeGroups } from '../../tests/support/skills-repo.mts';
 import { newSkill } from './new.mts';
+import { validate } from './validate.mts';
 
 const root = await mkdtemp(join(tmpdir(), 'new-'));
 
@@ -27,7 +28,7 @@ async function run(
   repo: string,
   name: string,
   description: string,
-  category = 'development',
+  category?: string,
   module = DEFAULT_MODULE,
 ): Promise<{ code: number; lines: string[] }> {
   const lines: string[] = [];
@@ -184,4 +185,69 @@ test('a description with $ sequences is written as given', async () => {
     const body = await readFile(skillPath(repo, name), 'utf8');
     assert.ok(body.startsWith(`---\nname: ${name}\ndescription: "${description}"\n---\n`), body);
   }
+});
+
+// -- the module's group -------------------------------------------------------------------------
+
+const dependenciesOf = async (repo: string, group: string): Promise<string[]> =>
+  JSON.parse(await readFile(join(repo, 'groups', group, '.claude-plugin', 'plugin.json'), 'utf8')).dependencies;
+
+const categoryOf = async (repo: string, name: string): Promise<string> =>
+  JSON.parse(await readFile(marketplacePath(repo), 'utf8')).plugins.find((entry: any) => entry.name === name).category;
+
+test("a new skill joins the group its module's skills share", async () => {
+  // validate() is run below, so beta's description follows the convention.
+  const repo = await make({ beta: { 'SKILL.md': '---\nname: beta\ndescription: Use when testing.\n---\n' } });
+  await writeGroups(repo, { g: ['beta'] });
+  assert.equal((await run(repo, 'alpha', 'Use when testing.')).code, 0);
+  assert.equal(await categoryOf(repo, 'alpha'), 'g');
+  assert.deepEqual(await dependenciesOf(repo, 'g'), ['alpha', 'beta']);
+  const lines: string[] = [];
+  assert.equal(await validate(repo, (line) => lines.push(line)), 0, lines.join('\n'));
+});
+
+test('a module without skills gives its own name', async () => {
+  const repo = await make({});
+  assert.equal((await run(repo, 'alpha', 'Use when testing.')).code, 0);
+  assert.equal(await categoryOf(repo, 'alpha'), 'demo');
+});
+
+test('a module whose skills differ gives its own name', async () => {
+  const repo = await make({ beta: skill('beta'), gamma: skill('gamma') });
+  await writeGroups(repo, { x: ['beta'], y: ['gamma'] });
+  assert.equal((await run(repo, 'alpha', 'Use when testing.')).code, 0);
+  assert.equal(await categoryOf(repo, 'alpha'), 'demo');
+});
+
+test('an explicit category wins and joins its group', async () => {
+  const repo = await make({ 'other/beta': skill('beta') });
+  await writeGroups(repo, { g: ['beta'] });
+  assert.equal((await run(repo, 'alpha', 'Use when testing.', 'g')).code, 0);
+  assert.deepEqual(await dependenciesOf(repo, 'g'), ['alpha', 'beta']);
+});
+
+test('a refused skill changes no manifest', async () => {
+  const repo = await make({ beta: skill('beta') });
+  await writeGroups(repo, { g: ['beta'] });
+  const market = await readFile(marketplacePath(repo), 'utf8');
+  const manifest = await readFile(join(repo, 'groups', 'g', '.claude-plugin', 'plugin.json'), 'utf8');
+  assert.equal((await run(repo, 'Bad_Name', 'Use when testing.', 'g')).code, 1);
+  assert.equal(await readFile(marketplacePath(repo), 'utf8'), market);
+  assert.equal(await readFile(join(repo, 'groups', 'g', '.claude-plugin', 'plugin.json'), 'utf8'), manifest);
+});
+
+test('a name that is reserved or taken by a plugin is refused', async () => {
+  const repo = await make({ beta: skill('beta') });
+  await writeGroups(repo, { g: ['beta'] });
+  const before = await readFile(marketplacePath(repo), 'utf8');
+  assert.deepEqual(await run(repo, 'groups', 'Use when testing.'), {
+    code: 1,
+    lines: ["error: skill name 'groups' is reserved: the OpenCode group catalogs use opencode/groups/"],
+  });
+  assert.deepEqual(await run(repo, 'g', 'Use when testing.'), {
+    code: 1,
+    lines: ["error: a plugin named 'g' is already in .claude-plugin/marketplace.json"],
+  });
+  assert.equal(await readFile(marketplacePath(repo), 'utf8'), before);
+  assert.ok(!existsSync(join(repo, skillRel('groups'))));
 });
