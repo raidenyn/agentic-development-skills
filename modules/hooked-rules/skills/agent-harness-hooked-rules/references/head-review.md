@@ -44,11 +44,12 @@ Head review: 2 rounds, reviewer opus, clean, head 1a2b3c4
 
 ## The agent gate
 
-Save this as `.agents/hooked-rules/repo-head-review-ready.md` in the target repository. It gates `gh pr ready` and `gh pr merge` (with `-R`/`--repo` before or after
+Enable the shipped rule `head-review-ready` ([Shipped rules](shipped-rules.md)); do not also keep a copy under
+another name, or both rules gate the command. It gates `gh pr ready` and `gh pr merge` (with `-R`/`--repo` before or after
 `pr`), exempts `gh pr ready --undo` and `gh pr merge --disable-auto`, and has `requires: ["head-review"]`.
 The handler resolves `head-review` itself, with the gated command in hand, so it checks the PR the
 command names (number, URL or branch), else the current branch's PR. Then regenerate the pointer block
-(`pointers`).
+(`pointers`). The rule is:
 
 ```markdown
 ---

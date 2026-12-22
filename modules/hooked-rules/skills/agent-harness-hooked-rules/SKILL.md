@@ -177,7 +177,7 @@ its config has not changed since. An unknown name fails as `proof <name> is not 
 
 ## Head review gate
 
-The built-in proof `head-review` stops `gh pr ready` and `gh pr merge` while the PR body's `Head review:` line does not cover the PR head. Copy the rule, the CLI call and the workflow from [references/head-review.md](references/head-review.md); it also lists the owner settings and the open paths (`gh api`, the web UI, a self-attested record, an option value that spells `--undo` or `--disable-auto`).
+The built-in proof `head-review` stops `gh pr ready` and `gh pr merge` while the PR body's `Head review:` line does not cover the PR head. Enable the shipped rule `head-review-ready`, and copy the CLI call and the workflow from [references/head-review.md](references/head-review.md); it also lists the owner settings and the open paths (`gh api`, the web UI, a self-attested record, an option value that spells `--undo` or `--disable-auto`).
 
 ## Once per context and re-delivery
 
