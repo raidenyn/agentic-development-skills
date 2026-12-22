@@ -1,88 +1,108 @@
-// The `task-run` refresh command of `run-mark.md`: it changes only the mark's review cell, and only in plan.
+// The commands of `run-mark.md` that write the run mark and its hand-offs, run in a temp folder with `git init`.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { fenceStartingWith, runFence } from '../support/doc-fence.mts';
 
-const REFERENCE = path.join(
-  fileURLToPath(new URL('../../../..', import.meta.url)),
-  'modules',
-  'execution',
-  'skills',
-  'task-run',
-  'references',
-  'run-mark.md',
-);
+const REFERENCE = path.join(import.meta.dirname, '..', '..', 'skills', 'task-run', 'references', 'run-mark.md');
+const mark = () => readFile(REFERENCE, 'utf8');
+/** The values the stop hook takes for a phase that was handed off, and the only ones `task-run` writes. */
+const HANDOFFS = ['plan-reported', 'waiting', 'pr-armed', 'item-closed'];
 
-/** A mark in phase `plan`, as `task-run` writes it before a review refresh changes it. */
-const MARK = {
-  issue: 'https://github.com/o/r/issues/7',
-  launchKey: 'o/r#7 attempt 1',
-  attempt: 1,
-  run: '8a0d',
-  phase: 'plan',
-  reviewModel: 'a/b#high',
-  reviewRounds: 5,
-  handoff: null,
-  question: null,
-};
+const MARK_FILE = ['.git', 'agent-harness', 'conductor-run.json'];
 
-/** Make the temp folder a git repository and write the fixture mark where the fence reads it. */
-async function prepareRepo(dir: string, mark: Record<string, unknown>): Promise<void> {
+async function prepareRepo(dir: string, existing?: Record<string, unknown>): Promise<void> {
   execFileSync('git', ['init', '-q'], { cwd: dir });
-  const file = path.join(dir, '.git', 'agent-harness', 'conductor-run.json');
+  if (existing === undefined) return;
+  const file = path.join(dir, ...MARK_FILE);
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(mark));
+  await writeFile(file, JSON.stringify(existing));
 }
 
-/** Run the documented refresh command on `mark` with the review cell `model`; return its bytes after. */
-async function refreshMark(
-  model: string,
-  mark: Record<string, unknown> = MARK,
-): Promise<{ code: number; mark: string }> {
+const START_FILL = {
+  '<Issue>': 'https://github.com/o/r/issues/7',
+  '<Launch key>': 'o/r#7 attempt 1',
+  '<Run>': '8a0d',
+  '<Review model>': 'a/b#high',
+  '<Review rounds>': '5',
+};
+
+/** Run a fence of run-mark.md and return the mark it leaves, parsed. */
+async function runMark(first: string, fill: Record<string, string>, existing?: Record<string, unknown>) {
   const run = await runFence(
-    fenceStartingWith(await readFile(REFERENCE, 'utf8'), 'refreshed='),
-    { '<Review model>': model },
+    fenceStartingWith(await mark(), first),
+    fill,
     {},
-    { prepare: (dir) => prepareRepo(dir, mark) },
+    { prepare: (d) => prepareRepo(d, existing) },
   );
   try {
-    const file = path.join(run.dir, '.git', 'agent-harness', 'conductor-run.json');
-    return { code: run.code, mark: await readFile(file, 'utf8') };
+    assert.equal(run.code, 0);
+    return JSON.parse(await readFile(path.join(run.dir, ...MARK_FILE), 'utf8')) as Record<string, unknown>;
   } finally {
     await rm(run.dir, { recursive: true, force: true });
   }
 }
 
-test('the refresh command changes only reviewModel', async () => {
-  const run = await refreshMark('c/d#low');
-  assert.equal(run.code, 0);
-  assert.deepEqual(JSON.parse(run.mark), { ...MARK, reviewModel: 'c/d#low' });
+for (const phase of ['plan', 'implement']) {
+  test(`the run= command writes a ${phase} mark with run`, async () => {
+    const written = await runMark("run='<Run>';", { ...START_FILL, '<plan|implement>': phase });
+    assert.deepEqual(written, {
+      issue: 'https://github.com/o/r/issues/7',
+      launchKey: 'o/r#7 attempt 1',
+      attempt: 1,
+      run: '8a0d',
+      phase,
+      reviewModel: 'a/b#high',
+      reviewRounds: 5,
+      handoff: null,
+      question: null,
+    });
+  });
+}
+
+const MARKED = { run: '8a0d', phase: 'plan', handoff: null, question: null };
+
+test('Plain-text question recorded: the mark waits with the question, with a quote written as the text says', async () => {
+  const written = await runMark("asked='<Question>';", { '<Question>': "Which one isn'\\''t done?" }, MARKED);
+  assert.equal(written.handoff, 'waiting');
+  assert.equal(written.question, "Which one isn't done?");
+  assert.equal(written.run, '8a0d');
 });
 
-test('the refresh command writes null for none', async () => {
-  const run = await refreshMark('none');
-  assert.equal(run.code, 0);
-  assert.deepEqual(JSON.parse(run.mark), { ...MARK, reviewModel: null });
+test('the reset command sets handoff and question to null', async () => {
+  const written = await runMark('reset=null;', {}, { ...MARKED, handoff: 'waiting', question: 'Which?' });
+  assert.deepEqual(written, MARKED);
 });
 
-test('the refresh command keeps a waiting run waiting', async () => {
-  const waiting = { ...MARK, handoff: 'step-question', question: 'Which?' };
-  const run = await refreshMark('c/d#low', waiting);
-  assert.equal(run.code, 0);
-  assert.deepEqual(JSON.parse(run.mark), { ...waiting, reviewModel: 'c/d#low' });
-});
-
-test('the refresh command keeps the mark of an implement phase and of a finished plan', async () => {
-  for (const stopped of [
-    { ...MARK, phase: 'implement' },
-    { ...MARK, handoff: 'step-done' },
-  ]) {
-    const run = await refreshMark('c/d#low', stopped);
+test('a launch key without an attempt keeps the old mark', async () => {
+  const run = await runFence(
+    fenceStartingWith(await mark(), "run='<Run>';"),
+    { ...START_FILL, '<Launch key>': 'o/r#7', '<plan|implement>': 'plan' },
+    {},
+    { prepare: (d) => prepareRepo(d, MARKED) },
+  );
+  try {
     assert.notEqual(run.code, 0);
-    assert.equal(run.mark, JSON.stringify(stopped));
+    assert.deepEqual(JSON.parse(await readFile(path.join(run.dir, ...MARK_FILE), 'utf8')), MARKED);
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
   }
+});
+
+for (const handoff of HANDOFFS) {
+  test(`the hand-off ${handoff} is recorded and clears an answered question`, async () => {
+    const written = await runMark(
+      'handoff=<',
+      { [`<${HANDOFFS.join('|')}>`]: handoff },
+      { ...MARKED, handoff: 'waiting', question: 'Which?' },
+    );
+    assert.deepEqual(written, { ...MARKED, handoff });
+  });
+}
+
+test('the reference lists the four hand-offs and no other', async () => {
+  const rows = [...(await mark()).matchAll(/^\| `([a-z-]+)` +\|/gm)].map((m) => m[1]);
+  assert.deepEqual(rows, HANDOFFS);
 });

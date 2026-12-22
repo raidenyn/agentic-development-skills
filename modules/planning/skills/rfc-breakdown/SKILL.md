@@ -214,7 +214,7 @@ Continue covers this one case. Stop and ask the person, with what you found, whe
 
 ## In a conductor run
 
-Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. These win over owner waits written in a planning item's Steps.
+Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. Every question named here is asked in the run's own T3 thread, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
 
 ### Approval
 

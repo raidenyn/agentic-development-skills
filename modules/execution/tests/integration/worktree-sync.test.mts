@@ -1,4 +1,4 @@
-// The worktree commands of `## Care turns` in `workflow-run.md`, run on a real repository.
+// The worktree commands of `## A care turn` in `care-github.md`, run on a real repository.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -9,23 +9,23 @@ import test from 'node:test';
 import { type FenceRun, runFence } from '../support/doc-fence.mts';
 
 const REFS = path.join(import.meta.dirname, '..', '..', 'skills', 'task-run', 'references');
-const workflow = () => readFile(path.join(REFS, 'workflow-run.md'), 'utf8');
+const care = () => readFile(path.join(REFS, 'care-github.md'), 'utf8');
 const STATUS_WORDS = ['up to date', 'fast-forward', 'rebased', 'conflict'];
 
-/** The text of the `## Care turns` section of workflow-run.md. */
+/** The text of the `## A care turn` section of care-github.md. */
 async function careSection(): Promise<string> {
-  const doc = await workflow();
-  const start = doc.indexOf('\n## Care turns\n');
-  assert.ok(start >= 0, 'no section ## Care turns');
+  const doc = await care();
+  const start = doc.indexOf('\n## A care turn\n');
+  assert.ok(start >= 0, 'no section ## A care turn');
   const next = doc.indexOf('\n## ', start + 1);
   return doc.slice(start, next < 0 ? undefined : next);
 }
 
-/** The one `sh` fence of the `## Care turns` section. */
+/** The one `sh` fence of the `## A care turn` section. */
 async function careFence(): Promise<string> {
   const section = await careSection();
   const fences = [...section.matchAll(/```sh\n([\s\S]*?)\n```/g)];
-  assert.equal(fences.length, 1, 'expected one sh fence under ## Care turns');
+  assert.equal(fences.length, 1, 'expected one sh fence under ## A care turn');
   return fences[0]![1]!;
 }
 
@@ -140,7 +140,7 @@ async function cleanup(run: CareRun, fixture: OriginFixture): Promise<void> {
   await fixture.cleanup();
 }
 
-test('the Care turns fence takes only branch and prints the four status words', async () => {
+test("the care turn's fence takes only branch and prints the four status words", async () => {
   const fence = await careFence();
   assert.match(fence, /^branch='<branch>'$/m);
   const placeholders = fence.match(/<[A-Za-z][A-Za-z0-9 _-]*>/g) ?? [];

@@ -57,8 +57,6 @@ const SPECS: Record<Transition, (f: ClaimFacts, value?: string) => Omit<Transiti
   phase: () => ({ field: 'runPhase', before: null, target: 'plan' }),
   branch: (f) => ({ field: 'branches', before: sortedSet(f.before.branches), target: [f.branch] }),
   'run-thread': (_f, value) => ({ field: 'runThread', before: null, target: value ?? null }),
-  'phase-implement': () => ({ field: 'runPhase', before: 'plan', target: 'implement' }),
-  'phase-care': () => ({ field: 'runPhase', before: 'implement', target: 'care' }),
 };
 
 /** The D6 table row of `t`; `value` is the thread id of `run-thread`. */
@@ -77,9 +75,4 @@ export function expectedSnapshot(facts: ClaimFacts, done: readonly Done[]): Clai
     (snap, d) => applyTarget(snap, transitionSpec(d.t, facts, d.value)),
     structuredClone(facts.before),
   );
-}
-
-/** The done list a restart's guards compare: every transition its proof found on the board counts as done. */
-export function withEstablished(done: readonly Done[], established: readonly Transition[]): Done[] {
-  return [...established.map((t) => ({ t })), ...done];
 }

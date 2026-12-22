@@ -90,14 +90,6 @@ export interface FakeBoard {
   items: FakeItem[];
 }
 
-/** One label event of an issue, as the fake keeps it. */
-export interface FakeLabelEvent {
-  actor: string;
-  label: string;
-  action: 'labeled' | 'unlabeled';
-  createdAt: string;
-}
-
 /** One repository hook as GitHub reports it; the secret is never read back. */
 export interface FakeHook {
   id: number;
@@ -147,6 +139,8 @@ export interface FakeBoardState {
   >;
   /** Which `ref:path` entries the tree holds, for `gh api repos/<repo>/contents/<path>?ref=<ref>`. */
   contents: Record<string, boolean>;
+  /** The text of a file by its path, at any ref. */
+  fileText: Record<string, string>;
   prs: FakePr[];
   checks: Record<number, Record<string, unknown>[]>;
   /** A failing answer of `gh pr checks <n>`, such as the "no required checks reported" diagnostic. */
@@ -157,6 +151,8 @@ export interface FakeBoardState {
   prComments: Record<number, unknown[]>;
   /** Reviews by pull request number, as `repos/<repo>/pulls/<n>/reviews` prints them. */
   reviews: Record<number, unknown[]>;
+  /** Review threads by pull request number, as the GraphQL `reviewThreads` nodes; none when absent. */
+  reviewThreads?: Record<number, unknown[]>;
   /** Classic branch protection required check contexts by branch name, for `repos/<repo>/branches/<base>`. */
   branchProtection: Record<string, string[]>;
   /** Rules by branch name, as `repos/<repo>/rules/branches/<base>` prints them. */
@@ -165,10 +161,6 @@ export interface FakeBoardState {
   restPageSize?: number;
   /** The issue's own comments, by `issueKey(repo, issue)`, in the order they were made. */
   issueComments: Record<string, FakeIssueComment[]>;
-  /** Label events by `issueKey(repo, issue)`, oldest first. */
-  labelEvents: Record<string, FakeLabelEvent[]>;
-  /** The `issueKey(repo, issue)` values whose label event list answers 500, as an unreadable list would. */
-  labelEventsBroken: string[];
   /** Repository milestones by `nameWithOwner`, each with its REST number and `state`; the fake pages them. */
   milestones: Record<string, { number: number; title: string; state: string }[]>;
   /** Repository hooks by `nameWithOwner`. */
@@ -185,8 +177,6 @@ export interface FakeBoardState {
   reachable: { nameWithOwner: string; owner: string; ownerKind: 'User' | 'Organization' }[];
   /** The URLs of boards whose readme read answers 500, as a failed read does. */
   readmeBroken: string[];
-  /** Repository labels by `nameWithOwner`; `gh label create` adds to it. */
-  labels: Record<string, string[]>;
   permissions: Record<string, string>;
   /** Logins whose collaborator permission read answers 500. */
   permissionBroken: string[];
@@ -357,6 +347,7 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     heads: { main: 'sha-main' },
     compare: {},
     contents: {},
+    fileText: {},
     prs: [],
     checks: {},
     comments: {},
@@ -366,8 +357,6 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     branchRules: {},
     restPageSize: 100,
     issueComments: {},
-    labelEvents: {},
-    labelEventsBroken: [],
     milestones: {},
     repoHooks: {},
     hookAccess: {},
@@ -376,7 +365,6 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     orgErrors: {},
     reachable: [],
     readmeBroken: [],
-    labels: {},
     permissions: {},
     permissionBroken: [],
   };
@@ -673,30 +661,6 @@ function rereadIssue(s: FakeBoardState, a: string[]): object {
 }
 
 /** The items of one page of the board query: `items(first: …)` cut at the page the query asks for, after `cursor`. */
-/** The guard's full label read: every label of the issue, paged as the query asks. */
-function issueLabels(s: FakeBoardState, a: string[]): Answer {
-  const repo = `${fieldArg(a, 'owner')}/${fieldArg(a, 'name')}`;
-  const item = itemOf(s, repo, Number(fieldArg(a, 'n')));
-  if (item === undefined) return { data: { repository: { issue: null } } };
-  const size = Number(/labels\(first: (\d+)/.exec(fieldArg(a, 'query') ?? '')?.[1] ?? 100);
-  const from = Number((fieldArg(a, 'cursor') ?? '').replace('cursor-', '')) || 0;
-  const page = item.issue.labels.slice(from, from + size);
-  const end = from + page.length;
-  return {
-    data: {
-      repository: {
-        issue: {
-          labels: {
-            totalCount: item.issue.labels.length,
-            pageInfo: { hasNextPage: end < item.issue.labels.length, endCursor: `cursor-${end}` },
-            nodes: page.map((name) => ({ name })),
-          },
-        },
-      },
-    },
-  };
-}
-
 function boardItems(s: FakeBoardState, a: string[]): Answer {
   const board = boardOf(s, fieldArg(a, 'login') ?? s.repo.owner, Number(fieldArg(a, 'number') ?? 1));
   const size = Number(/items\(first: (\d+)/.exec(fieldArg(a, 'query') ?? '')?.[1] ?? 100);
@@ -716,18 +680,6 @@ function repoMilestones(s: FakeBoardState, a: string[], m: RegExpExecArray): Ans
   const page = Number(query.get('page') ?? 1);
   const size = Number(query.get('per_page') ?? 100);
   return (s.milestones[m[1]!] ?? []).slice((page - 1) * size, page * size);
-}
-
-/** The label events of one issue; only `labeled` and `unlabeled` are returned, as the timeline holds them. */
-function labelEvents(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const key = issueKey(m[1]!, Number(m[2]));
-  if (s.labelEventsBroken.includes(key)) return new Exit(1, 'gh: Server Error (HTTP 500)');
-  return (s.labelEvents[key] ?? []).map((e) => ({
-    event: e.action,
-    actor: { login: e.actor },
-    label: { name: e.label },
-    created_at: e.createdAt,
-  }));
 }
 
 /** A repository's hooks; a repository the agent is no admin of answers 404, as GitHub does. */
@@ -830,10 +782,29 @@ function branchRules(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer
   return pagedAnswer(s, a, s.branchRules[m[2]!] ?? []);
 }
 
-/** `gh api repos/<repo>/contents/<path>?ref=<ref>`: the entry when the tree at `ref` holds it, 404 otherwise. */
+/** The paths the tree at `ref` holds: those of `contents`, and the compared files of the branch whose head it is. */
+function pathsAt(s: FakeBoardState, ref: string): string[] {
+  const listed = Object.keys(s.contents)
+    .filter((key) => s.contents[key] === true && key.startsWith(`${ref}:`))
+    .map((key) => key.slice(ref.length + 1));
+  const branches = Object.keys(s.compare).filter((branch) => s.heads[branch] === ref);
+  return [...listed, ...branches.flatMap((branch) => s.compare[branch]!.files.map((file) => file.filename))];
+}
+
+/** `gh api repos/<repo>/contents/<path>?ref=<ref>`: a folder's entries, a file with its text, 404 otherwise. */
 function contentsInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const held = s.contents[`${m[3]}:${m[2]}`] === true;
-  return held ? [{ name: m[2]!.split('/').at(-1) ?? '', type: 'dir' }] : NOT_FOUND();
+  const path = m[2]!;
+  const paths = pathsAt(s, m[3]!);
+  const text = s.fileText[path];
+  if (paths.includes(path) && /\.\w+$/.test(path)) {
+    return { type: 'file', encoding: 'base64', content: Buffer.from(text ?? '').toString('base64') };
+  }
+  const below = paths.filter((held) => held.startsWith(`${path}/`)).map((held) => held.slice(path.length + 1));
+  if (below.length === 0) return NOT_FOUND();
+  return [...new Set(below.map((rest) => rest.split('/')[0]!))].map((name) => ({
+    name,
+    type: /\.\w+$/.test(name) ? 'file' : 'dir',
+  }));
 }
 
 // ---- pull requests, checks, comments, permission, issue view ----
@@ -940,6 +911,12 @@ const prIssueComments = (s: FakeBoardState, a: string[], m: RegExpExecArray): An
 const prReviews = (s: FakeBoardState, a: string[], m: RegExpExecArray): Answer =>
   pagedAnswer(s, a, s.reviews[Number(m[2])] ?? []);
 
+function reviewThreads(s: FakeBoardState, a: string[]): object {
+  const nodes = s.reviewThreads?.[Number(fieldArg(a, 'number'))] ?? [];
+  const pullRequest = { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } };
+  return { data: { repository: { pullRequest } } };
+}
+
 const permission = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => {
   const login = m[1]!;
   if (s.permissionBroken.some((l) => l.toLowerCase() === login.toLowerCase())) {
@@ -1013,6 +990,16 @@ function prMergeOff(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer
   return { message: 'Auto-merge disabled' };
 }
 
+/** `gh pr edit <url> --body-file -`: GitHub links the issue a closing line names when the base is the default branch. */
+function prEditBody(s: FakeBoardState, _a: string[], m: RegExpExecArray, input?: string): Answer {
+  const pr = s.prs.find((p) => p.url === m[1]);
+  if (pr === undefined) return NOT_FOUND();
+  pr.body = String(input ?? '');
+  const line = new RegExp(`^Closes #${s.item.issue.number}\\r?$`, 'm');
+  if (line.test(pr.body) && (pr.baseRefName ?? s.repo.defaultBranch) === s.repo.defaultBranch) pr.closes = true;
+  return pr.url;
+}
+
 /** `gh pr edit <n> --repo <repo> --add-reviewer <login>`: the author cannot be requested as reviewer. */
 function prEditReviewer(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   if (!sameRepo(s, m[2]!)) return NOT_FOUND();
@@ -1032,37 +1019,11 @@ function issueEdit(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
   const item = itemOf(s, m[2]!, Number(m[1]));
   if (item === undefined) return new Exit(1, `no issue ${m[2]}#${m[1]}`);
   const { issue } = item;
-  const value = m[5]!;
-  if (m[4] === 'assignee') {
-    issue.assignees =
-      m[3] === 'add' ? [...new Set([...issue.assignees, value])] : issue.assignees.filter((l) => l !== value);
-  } else {
-    issue.labels = m[3] === 'add' ? [...new Set([...issue.labels, value])] : issue.labels.filter((l) => l !== value);
-  }
+  const value = m[4]!;
+  issue.assignees =
+    m[3] === 'add' ? [...new Set([...issue.assignees, value])] : issue.assignees.filter((l) => l !== value);
   return `https://github.com/${m[2]}/issues/${issue.number}`;
 }
-
-/** `gh api repos/<repo>/labels/<label>`: the label when the repository holds it, 404 otherwise. */
-function labelRead(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const [repo, label] = [m[1]!, m[2]!];
-  return (s.labels[repo] ?? []).includes(label) || knownLabels(s, repo).includes(label) ? { name: label } : NOT_FOUND();
-}
-
-/** `gh label create`: a label the repository already holds is an error, as on GitHub. */
-function labelCreate(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const [label, repo] = [m[1]!, m[2]!];
-  const held = new Set([...(s.labels[repo] ?? []), ...knownLabels(s, repo)]);
-  if (held.has(label)) return new Exit(1, `label ${label} already exists`);
-  s.labels[repo] = [...(s.labels[repo] ?? []), label];
-  return label;
-}
-
-/** Every label the issues of `repo` carry, so a creation of a label in use is refused. */
-const knownLabels = (s: FakeBoardState, repo: string): string[] =>
-  s.boards
-    .flatMap((b) => b.items)
-    .filter((item) => (item.issue.repository ?? s.repo.nameWithOwner) === repo)
-    .flatMap((item) => item.issue.labels);
 
 /** `gh api -X POST|PATCH repos/<repo>/hooks[/<id>] --input -`: a hook is created with a fresh id, or updated. */
 function hookWrite(s: FakeBoardState, _a: string[], m: RegExpExecArray, body?: string): Answer {
@@ -1199,12 +1160,8 @@ const TABLE: Entry[] = [
     answer: linkedBranch,
   },
   { name: 'board-items', match: /^api graphql -f query=[\s\S]*items\(first:[\s\S]*pageInfo/, answer: boardItems },
+  { name: 'review-threads', match: /^api graphql -f query=[\s\S]*reviewThreads\(/, answer: reviewThreads },
   { name: 'reread', match: /^api graphql -f query=[\s\S]*projectItems/, answer: rereadIssue },
-  {
-    name: 'issue-labels',
-    match: /^api graphql -f query=[\s\S]*labels\(first:[\s\S]*pageInfo/,
-    answer: issueLabels,
-  },
   {
     name: 'readme-node',
     match: /^api graphql -f query=[\s\S]*node\(id: \$project\)[\s\S]*readme/,
@@ -1221,20 +1178,9 @@ const TABLE: Entry[] = [
   { name: 'user', match: /^api user( --jq \S+)?$/, answer: userInfo },
   {
     name: 'issue-edit',
-    match: /^issue edit (\d+) --repo (\S+) --(add|remove)-(assignee|label) (\S+)$/,
+    match: /^issue edit (\d+) --repo (\S+) --(add|remove)-assignee (\S+)$/,
     writes: true,
     answer: issueEdit,
-  },
-  {
-    name: 'label-read',
-    match: /^api repos\/(\S+\/\S+)\/labels\/([^/\s]+)$/,
-    answer: labelRead,
-  },
-  {
-    name: 'label-create',
-    match: /^label create (\S+) --repo (\S+)( --color \S+)?( --description [\s\S]+)?$/,
-    writes: true,
-    answer: labelCreate,
   },
   { name: 'item-edit', match: /^project item-edit /, writes: true, answer: itemEdit },
   { name: 'ref', match: /^api repos\/(\S+?)\/git\/ref\/heads\/(\S+?)( --jq \S+)?$/, answer: refInfo },
@@ -1291,7 +1237,6 @@ const TABLE: Entry[] = [
     match: /^api repos\/(\S+\/\S+)\/issues\/(\d+)\/comments(\?\S*)?$/,
     answer: issueComments,
   },
-  { name: 'label-events', match: /^api repos\/(\S+\/\S+)\/issues\/(\d+)\/events(\?\S*)?$/, answer: labelEvents },
   { name: 'milestones', match: /^api repos\/(\S+\/\S+)\/milestones\?\S*$/, answer: repoMilestones },
   { name: 'hooks', match: /^api repos\/(\S+\/\S+)\/hooks\?\S*$/, answer: repositoryHooks },
   {
@@ -1324,6 +1269,7 @@ const TABLE: Entry[] = [
     writes: true,
     answer: prMergeOff,
   },
+  { name: 'pr-edit-body', match: /^pr edit (\S+) --body-file -$/, writes: true, answer: prEditBody },
   {
     name: 'pr-edit-reviewer',
     match: /^pr edit (\d+) --repo (\S+) --add-reviewer (\S+)$/,

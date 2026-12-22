@@ -1,6 +1,6 @@
 import { CommandError, fail } from './github.mts';
 import { render } from './messages.mts';
-import { resolveCell } from './models.mts';
+import { resolveHelper } from './models.mts';
 import { agent, attempt, isFailure } from './ops.mts';
 import { threadShow } from './server.mts';
 import type {
@@ -41,8 +41,6 @@ export function callText(call: KeeperCall): string {
       return 'Call `t3_project_list`, following every page of it, and return every project it names.';
     case 't3_thread_organize':
       return `Call \`t3_thread_organize\` with \`threadId\` "${call.threadId}" and \`action\` "${call.action}".`;
-    case 't3_thread_interrupt':
-      return `Call \`t3_thread_interrupt\` with \`threadId\` "${call.threadId}".`;
   }
 }
 
@@ -52,7 +50,7 @@ export function keeperBrief(call: KeeperCall): string {
 }
 
 /**
- * One keeper turn on `model.switch` in the keeper folder, workspace `root`, with the keeper template: the turn makes
+ * One keeper turn on the helper model in the keeper folder, workspace `root`, with the keeper template: the turn makes
  * exactly one call, and its answer is never trusted, since code reads every folder and flag again.
  */
 export function* keeper(
@@ -117,47 +115,35 @@ export function* keeperFolder(
 }
 
 /**
- * The keepers' model: `model.switch` of the board, resolved by the conductor's resolver, or the gap. A resolver call
- * that throws is a failure of the tick; an unresolved cell is the board's configuration and so the gap.
+ * The helper turns' model, by `resolveHelper`, or the gap. A resolver call that throws is a failure of the tick; cells
+ * that do not resolve are the board's configuration and so the gap.
  */
-export function* keeperModel(
+export function* helperModel(
   ctx: TickCtx,
   subject: string,
-): Generator<Op, Resolved | { gap: 'no switch model' } | StoreFailure, unknown> {
-  const outcome = yield* attempt(`${subject} switch-model`, () =>
-    resolveCell('switch', ctx.settings.model.switch, ctx.deps.readFile, ctx.deps.t3Home),
-  );
-  if (isFailure(outcome)) return outcome;
-  if (!outcome.ok) return { gap: 'no switch model' };
-  return outcome.value;
-}
-
-/** The flag one organize action sets, as `t3 thread show --json` reports it. */
-function flagSet(thread: { archived: boolean; settled: boolean }, action: 'settle' | 'archive'): boolean {
-  return action === 'archive' ? thread.archived : thread.settled;
+): Generator<Op, Resolved | { gap: 'no helper model' } | StoreFailure, unknown> {
+  const helper = yield* attempt(`${subject} helper-model`, () => resolveHelper(ctx.deps, ctx.settings));
+  if (isFailure(helper)) return helper;
+  return helper.model ?? { gap: 'no helper model' };
 }
 
 /**
- * Settles or archives one thread with a keeper turn and reads `t3 thread show --json` back: `done` only when the
- * flag is set, so a helper turn that reports success without effect changes nothing.
+ * Settles one thread with a keeper turn and reads `t3 thread show --json` back: `done` only when it shows the thread
+ * settled, so a helper turn that reports success without effect changes nothing.
  */
-export function* organize(
-  ctx: TickCtx,
-  threadId: string,
-  action: 'settle' | 'archive',
-): Generator<Op, 'done' | 'undone' | StoreFailure, unknown> {
-  const subject = `organize ${action} ${threadId}`;
+export function* organize(ctx: TickCtx, threadId: string): Generator<Op, 'done' | 'undone' | StoreFailure, unknown> {
+  const subject = `organize settle ${threadId}`;
   const folder = yield* keeperFolder(ctx, subject);
   if (isFailure(folder) || 'gap' in folder) return isFailure(folder) ? folder : 'undone';
-  const model = yield* keeperModel(ctx, subject);
+  const model = yield* helperModel(ctx, subject);
   if (isFailure(model) || 'gap' in model) return isFailure(model) ? model : 'undone';
   const outcome = yield* keeper(`${subject} turn`, {
     project: folder.folder,
     model: model.engine,
-    call: { tool: 't3_thread_organize', threadId, action },
+    call: { tool: 't3_thread_organize', threadId, action: 'settle' },
   });
   if (outcome.outcome !== 'done') return 'undone';
   // A read-back that cannot be made, or a flag that is not set, leaves the step undone: code never trusts the turn.
   const shown = yield* attempt(`${subject} read-back`, () => threadShow(ctx.deps.t3, threadId));
-  return isFailure(shown) || !flagSet(shown, action) ? 'undone' : 'done';
+  return isFailure(shown) || !shown.settled ? 'undone' : 'done';
 }

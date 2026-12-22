@@ -27,7 +27,6 @@ tested; the lifecycle action needs it) and continue.
 - **WHEN** `openspec --version` prints 2.3.0
 - **THEN** onboard continues with no version warning
 
-
 ### Requirement: OpenSpec workflows check
 When a workflow the schema uses (`new`, `continue`, `ff`, `apply`, `verify`, `sync`, `archive`) is missing from
 the machine's OpenSpec profile, onboard SHALL stop before `openspec init`, give the user the command to add it,
@@ -37,7 +36,6 @@ and SHALL NOT change the global OpenSpec config itself.
 - **WHEN** `openspec config list` shows no `sync` workflow
 - **THEN** onboard prints the `openspec config set workflows ...` command, stops before `openspec init`, and
   leaves the global config unchanged
-
 
 ### Requirement: OpenSpec initialization
 Onboard SHALL run `openspec init --tools <list> --profile custom --scope <scope> --no-animation`, with
@@ -54,7 +52,6 @@ then `global`. Skills that land in a machine-wide skill folder SHALL NOT stop on
 - **WHEN** the user asks for machine-wide skills
 - **THEN** onboard runs `openspec init` with `--scope global`, reports where the skills are and goes on
 
-
 ### Requirement: Schema install from the fork with an install stamp
 When `openspec/schemas/superspec/` does not exist, onboard SHALL copy the folder `openspec/schemas/superspec/`
 unchanged from the default branch of `https://github.com/raidenyn/superspec` and SHALL add the install stamp
@@ -65,7 +62,6 @@ upstream Superspec README.
 #### Scenario: Fresh install
 - **WHEN** onboard runs in a repository with no `openspec/schemas/superspec/`
 - **THEN** the folder equals the fork's `main` plus `.superspec-source.yaml`, whose `commit` is that `main` SHA
-
 
 ### Requirement: Existing schema kept
 When `openspec/schemas/superspec/` exists, onboard SHALL keep it unchanged and SHALL say that it kept it, with the
@@ -80,7 +76,6 @@ stamp's commit or "no stamp". It SHALL point a stamped copy to update and an uns
 - **WHEN** onboard runs in a repository whose schema copy has no stamp
 - **THEN** the folder is unchanged and onboard points to migrate
 
-
 ### Requirement: Default schema in config
 Onboard SHALL make `openspec/config.yaml` say `schema: superspec`, replacing an existing `schema:` line or adding
 one, and SHALL keep every other key of the file.
@@ -88,7 +83,6 @@ one, and SHALL keep every other key of the file.
 #### Scenario: Config written by openspec init
 - **WHEN** `openspec/config.yaml` has a `schema:` line and commented keys
 - **THEN** the `schema:` line says `superspec` and the rest of the file is unchanged
-
 
 ### Requirement: Schema and Superpowers checks
 Onboard SHALL run `openspec schema validate superspec` and SHALL check that every `superpowers:<name>` named in
@@ -106,7 +100,6 @@ far (not files that were already uncommitted before onboard started), left uncom
 - **WHEN** `openspec schema validate superspec` exits non-zero
 - **THEN** onboard stops and shows the validator's output
 
-
 ### Requirement: Decision policy file from the template
 
 When `openspec/decision-policy.md` does not exist, onboard SHALL create it as a copy of the skill's
@@ -118,7 +111,6 @@ SHALL NOT restate a step the schema holds. An existing policy file SHALL be kept
 - **WHEN** onboard passes its checks in a repository with no policy file
 - **THEN** `openspec/decision-policy.md` equals the skill's template
 
-
 ### Requirement: Decision policy file from the template: duplicate dependencies
 
 The template SHALL say that a specific row wins over "An open design choice", and SHALL make a dependency that does
@@ -128,7 +120,6 @@ it.
 #### Scenario: A dependency that duplicates one in use
 - **WHEN** a change needs a color library while `picocolors` is already in `package.json`
 - **THEN** the policy says to ask before adding it, even though the change's own design names the library
-
 
 ### Requirement: Decision policy file from the template: unavailable reviewer row
 
@@ -162,7 +153,6 @@ first row starting "In a conductor run".
 - **WHEN** the template's table is read top to bottom
 - **THEN** the unavailable-reviewer row comes right after the procedural-question row and before every "In a conductor run" row
 
-
 ### Requirement: Decision policy file from the template: unavailable reviewer row scope
 
 The unavailable-reviewer row SHALL name as not covered a round or fix whose reviewer is already on the session's own
@@ -175,10 +165,9 @@ fallback model or listing format.
 - **WHEN** a policy reader looks up a failed round whose reviewer is already on the session's own model
 - **THEN** the unavailable-reviewer row says it does not cover that case, points to the schema's rule, and makes the schema's stop there an Ask, so in a conductor run the "a row's action is Ask" row applies
 
-
 ### Requirement: Decision policy file from the template: conductor run rows
 
-The template SHALL also hold rows that apply only in a conductor run (a worktree with the run mark): no size stop, an Ask goes to the task's T3 thread with `blocked` and a freed slot, the task's Start section or a gate in the plan asks in the task's T3 thread, a criterion that needs a real device or account parks the task after trying the home devices, no timeout counts as consent, and a required check that still fails after 5 fix attempts for the same root cause, counted across pushes for the run, is an Ask (bounded fixing). Three more rows cover a breakdown run (an item run): an owner point that a breakdown skill's conductor-run section names is acted on as that section says; an unasked publish whose dry run shows anything other than creations, the replacement's own changes and, in a restarted attempt, the earlier attempts' own work is an Ask; and a breakdown that needs the owner (a blocking question, the overrun choice, a finding for a follow-up RFC, a repository that does not say how a task is started, neither a tasks folder nor a tracker, an independent review that cannot run or ends with a finding open, or an untrusted restored item) is an Ask whose question and answer go to the issue and the milestone's plan, since an item run has no brainstorm file. No row moves from Ask to Decide. This repository's `openspec/decision-policy.md` SHALL hold the same rows.
+The template SHALL also hold rows that apply only in a conductor run (a worktree with the run mark): no size stop, an Ask goes to the task's T3 thread, where the owner answers, and is recorded in the change's brainstorm file, with no copy on the issue and no label, the task's Start section or a gate in the plan asks in the task's T3 thread, a criterion that needs a real device or account is asked about after trying the home devices, no timeout counts as consent, and a required check that still fails after 5 fix attempts for the same root cause, counted across pushes for the run, is an Ask (bounded fixing). Three more rows cover a breakdown run (an item run): an owner point that a breakdown skill's conductor-run section names is acted on as that section says; an unasked publish whose dry run shows anything other than creations, the replacement's own changes and, in a restarted attempt, the earlier attempts' own work is an Ask; and a breakdown that needs the owner (a blocking question, the overrun choice, a finding for a follow-up RFC, a repository that does not say how a task is started, neither a tasks folder nor a tracker, an independent review that cannot run or ends with a finding open, or an untrusted restored item) is an Ask whose question and answer go to `conductor-questions.md` beside the milestone's plan, since an item run has no brainstorm file. No row moves from Ask to Decide. This repository's `openspec/decision-policy.md` SHALL hold the same rows.
 
 #### Scenario: Conductor rows
 - **WHEN** onboard writes the policy into an empty repository
@@ -187,7 +176,6 @@ The template SHALL also hold rows that apply only in a conductor run (a worktree
 #### Scenario: Repository copy matches the template
 - **WHEN** the template's table and `openspec/decision-policy.md`'s table are compared
 - **THEN** they hold the same rows in the same order
-
 
 ### Requirement: Reminder content
 
@@ -199,7 +187,6 @@ reminder SHALL be kept.
 - **WHEN** the reminder is read
 - **THEN** it names those three places, says to read the policy file in full, and restates no schema or policy rule (no description of what a step does)
 
-
 ### Requirement: Reminder content: policy read in full
 
 It SHALL say to read `openspec/decision-policy.md` in full before acting, and SHALL be delivered after each
@@ -209,7 +196,6 @@ file leaves the policy unread.
 #### Scenario: The policy is read before an artifact is written
 - **WHEN** the reminder is delivered after `openspec instructions brainstorm`
 - **THEN** the agent has been told to read `openspec/decision-policy.md` in full before it acts
-
 
 ### Requirement: Superspec reminder
 With the hooked-rules handler installed (`.agents/harness/hooked-rules/cli.mjs` exists), onboard SHALL copy the
@@ -222,7 +208,6 @@ skill's `references/superspec-reminder.md` to `.agents/hooked-rules/superspec-re
 - **THEN** `.agents/hooked-rules/superspec-reminder.md` exists, `node .agents/harness/hooked-rules/cli.mjs check`
   and `pointers --check` exit 0, and the `AGENTS.md` block lists the rule
 
-
 ### Requirement: Reminder line without the harness
 Without the hooked-rules handler, onboard SHALL add one reminder line to `AGENTS.md`, creating the file if
 missing, unless the line is already there. The line SHALL name, for after archive,
@@ -232,7 +217,6 @@ missing, unless the line is already there. The line SHALL name, for after archiv
 - **WHEN** onboard runs where `.agents/harness/hooked-rules/cli.mjs` does not exist
 - **THEN** `AGENTS.md` gains exactly one reminder line and no `.agents/harness.json`, `.agents/harness/` or
   `.agents/hooked-rules/` is written
-
 
 ### Requirement: Finish and commit guidance
 Onboard SHALL end by running `openspec schemas` and `openspec validate --all`, showing the changed files, and
@@ -269,7 +253,6 @@ appended; a file with one is edited by the agent. A missing `openspec/config.yam
 #### Scenario: Older schema copy
 - **WHEN** the kept schema copy has no `entrypoints/apply-completed.md`
 - **THEN** onboard writes no lifecycle block and says why
-
 
 ### Requirement: Lifecycle action: verification
 After the config holds the action, the agent SHALL check it: on OpenSpec 2.3.0 or newer

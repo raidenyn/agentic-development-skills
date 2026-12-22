@@ -263,7 +263,7 @@ A provisional contract may change, but only in the way the RFC says it may. Reco
 
 ## In a conductor run
 
-Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. These win over owner waits written in a planning item's Steps.
+Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. Every question named here is asked in the run's own T3 thread, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
 
 ### Independent review model
 
@@ -287,7 +287,7 @@ Step 9's "ask where they keep tasks" is the tracker the planning item is on, thr
 
 ### Milestone close
 
-Close step 5's "Tell the person the result. When they agree" is the close run's question in its thread and the owner's yes there, recorded on the plan item and in `00-plan.md`. A "not checked" entry of step 1, a carry-forward of RFC-required work without an approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the thread's last message. Only the session that owns the run checks and asks; a child returns its findings. In a workflow run the owner's yes is the answer message that holds `Answered on the Workflows page: yes`; a yes from another route closes nothing and asks again. A session without the run mark keeps the owner's agreement as before.
+Close step 5's "Tell the person the result. When they agree" is the close run's question in its thread and the owner's yes there, recorded in `conductor-questions.md`. A "not checked" entry of step 1, a carry-forward of RFC-required work without an approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the thread's last message. Only the session that owns the run checks and asks; a child returns its findings. A yes counts only when the owner gives it in that thread after the closing entry was shown there; a yes reported from anywhere else closes nothing. A session without the run mark keeps the owner's agreement as before.
 
 ## Output
 

@@ -6,23 +6,10 @@ import {
   type FakeBoardState,
   type FakePr,
   fakeGitHub,
-  issueKey,
 } from '../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
-import { careWrite } from './care-writes.mts';
-import { recordKey } from './run-record.mts';
-import type {
-  CallResult,
-  CareRead,
-  CareWrite,
-  ClaimFacts,
-  Deps,
-  Done,
-  FieldIds,
-  Io,
-  RunRecord,
-  Transition,
-} from './conductor.types.mts';
+import { fakeCaller, fakeClock } from '../../../tests/support/conductor/fakes.mts';
+import { makeWrite } from './care-writes.mts';
+import type { CallResult, CareRead, CareWrite, ClaimFacts, Deps, FieldIds } from './conductor.types.mts';
 
 const READY = '2026-12-13T04:19:46Z';
 const CLOCK = '2026-12-13T07:00:00.000Z';
@@ -33,7 +20,6 @@ const HEAD = 'a'.repeat(40);
 const OTHER_HEAD = 'b'.repeat(40);
 const BASE_TIP = 'c'.repeat(40);
 const PR_URL = `https://github.com/${REPO}/pull/9`;
-const RUN_ID = 'run-1';
 const BODY = '<!-- task: o/rfc/7 -->\nGoal: greet.';
 const README = [
   '<!-- project-conductor -->',
@@ -46,18 +32,14 @@ const README = [
   '```',
 ].join('\n');
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
-
-const done = (...ts: Transition[]): Done[] => ts.map((t) => (t === 'run-thread' ? { t, value: 'thread-1' } : { t }));
-const CARING = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread', 'phase-implement', 'phase-care');
-const CARE_RESTART = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread', 'phase-care');
-
-const WRITES: CareWrite[] = ['update', 'arm', 'auto-off', 'reviewer'];
 const LINES: Record<CareWrite, string> = {
   update: `api -X PUT repos/${REPO}/pulls/9/update-branch -f expected_head_sha=${HEAD}`,
   arm: `pr merge 9 --repo ${REPO} --auto --squash --match-head-commit ${HEAD}`,
   'auto-off': `pr merge 9 --repo ${REPO} --disable-auto`,
   reviewer: `pr edit 9 --repo ${REPO} --add-reviewer o`,
 };
+
+const WRITES: CareWrite[] = ['update', 'arm', 'auto-off', 'reviewer'];
 
 function pr(over: Partial<FakePr> = {}): FakePr {
   return {
@@ -144,17 +126,6 @@ function read(over: Partial<CareRead> = {}): CareRead {
   };
 }
 
-const BASE_RECORD: RunRecord = {
-  board: 'https://github.com/orgs/o/projects/1',
-  repo: REPO,
-  issue: 7,
-  attempt: 1,
-  launchKey: 'o/r#7 attempt 1',
-  acquired: [],
-  isRestart: false,
-  claim: 'complete',
-};
-
 function depsOn(s: FakeBoardState): Deps {
   return {
     gh: fakeGitHub(s),
@@ -173,12 +144,6 @@ function depsOn(s: FakeBoardState): Deps {
     t3Home: '/t3',
     templatesDir: 'modules/execution/skills/project-conductor/templates',
   };
-}
-
-async function ioWith(record?: Partial<RunRecord>): Promise<Io> {
-  const store = fakeKeyStore();
-  if (record !== undefined) await store.put(recordKey(RUN_ID), { ...BASE_RECORD, ...record });
-  return { store, runs: async () => [] };
 }
 
 /** The read and state each write's condition needs. */
@@ -202,14 +167,12 @@ function setUp(s: FakeBoardState, write: CareWrite): CareRead {
 async function runWrite(
   write: CareWrite,
   input: {
-    record?: Partial<RunRecord>;
     change?: (s: FakeBoardState) => void;
     read?: Partial<CareRead>;
-    done?: Done[];
     gh?: (state: FakeBoardState, base: Deps['gh']) => Deps['gh'];
   } = {},
 ): Promise<{
-  outcome: Awaited<ReturnType<typeof careWrite>>;
+  outcome: Awaited<ReturnType<typeof makeWrite>>;
   gh: ReturnType<typeof fakeGitHub>;
   state: FakeBoardState;
 }> {
@@ -219,15 +182,7 @@ async function runWrite(
   const base = depsOn(s);
   const gh = input.gh === undefined ? base.gh : input.gh(s, base.gh);
   const deps: Deps = { ...base, gh };
-  const io = await ioWith(input.record);
-  const outcome = await careWrite(deps, io, {
-    write,
-    facts: factsOf(s),
-    done: input.done ?? CARING,
-    runId: RUN_ID,
-    seen: null,
-    read: { ...needed, ...input.read },
-  });
+  const outcome = await makeWrite(deps, factsOf(s), write, { ...needed, ...input.read });
   return { outcome, gh: gh as ReturnType<typeof fakeGitHub>, state: s };
 }
 
@@ -250,50 +205,7 @@ for (const write of WRITES) {
     assert.deepEqual(outcome, { kind: 'changed' });
     assert.deepEqual(gh.writes(), []);
   });
-
-  test(`${write}: an unassigned agent gives fail and no write`, async () => {
-    const { outcome, gh } = await runWrite(write, { change: (s) => (s.item.issue.assignees = []) });
-    assert.deepEqual(outcome, { kind: 'fail', reason: `assignees is [], expected ["${AGENT}"]` });
-    assert.deepEqual(gh.writes(), []);
-  });
-
-  test(`${write}: blocked gives hold and no write`, async () => {
-    const { outcome, gh } = await runWrite(write, { change: (s) => (s.item.issue.labels = ['blocked']) });
-    assert.deepEqual(outcome, { kind: 'hold' });
-    assert.deepEqual(gh.writes(), []);
-  });
-
-  test(`${write}: a takeover gives taken-over and no write`, async () => {
-    const { outcome, gh } = await runWrite(write, { record: { takeover: true } });
-    assert.deepEqual(outcome, { kind: 'taken-over' });
-    assert.deepEqual(gh.writes(), []);
-  });
-
-  test(`${write}: a renamed board gives fail and no write`, async () => {
-    const { outcome, gh } = await runWrite(write, {
-      change: (s) => (s.readme = README.replace('server:env-1', 'server:env-2')),
-    });
-    assert.deepEqual(outcome, { kind: 'fail', reason: 'the board names another conductor: server:env-2' });
-    assert.deepEqual(gh.writes(), []);
-  });
 }
-
-test('a takeover comment stops a care write with taken-over and no write', async () => {
-  const { outcome, gh } = await runWrite('update', {
-    change: (s) => {
-      s.issueComments[issueKey(REPO, 7)] = [
-        {
-          id: 501,
-          author: AGENT,
-          body: `Taken over by the owner.\nAttempt: 1.\nRun: ${RUN_ID}.`,
-          createdAt: CLOCK,
-        },
-      ];
-    },
-  });
-  assert.deepEqual(outcome, { kind: 'taken-over' });
-  assert.deepEqual(gh.writes(), []);
-});
 
 test('an update whose fresh read changes the review decision or merge state is changed with no write', async () => {
   for (const change of [
@@ -432,33 +344,6 @@ test('the merge method falls back from squash to merge to rebase by what the rep
     assert.deepEqual(outcome, { kind: 'done' });
     assert.deepEqual(gh.writes(), [`pr merge 9 --repo ${REPO} --auto --${method} --match-head-commit ${HEAD}`]);
   }
-});
-
-test('a care write whose guard finds the pull request merged takes the merged route', async () => {
-  const { outcome, gh } = await runWrite('update', {
-    change: (s) => {
-      s.item.issue.state = 'CLOSED';
-      s.item.issue.closedAt = CLOCK;
-      s.prs[0]!.state = 'MERGED';
-      s.prs[0]!.mergedAt = CLOCK;
-    },
-  });
-  assert.deepEqual(outcome, { kind: 'merged', url: PR_URL, number: 9 });
-  assert.deepEqual(gh.writes(), []);
-});
-
-test('a care write of a run restarted in care whose pull request merged and closed the issue gives merged', async () => {
-  const { outcome, gh } = await runWrite('update', {
-    done: CARE_RESTART,
-    change: (s) => {
-      s.item.issue.state = 'CLOSED';
-      s.item.issue.closedAt = CLOCK;
-      s.prs[0]!.state = 'MERGED';
-      s.prs[0]!.mergedAt = CLOCK;
-    },
-  });
-  assert.deepEqual(outcome, { kind: 'merged', url: PR_URL, number: 9 });
-  assert.deepEqual(gh.writes(), []);
 });
 
 test('a reviewer write whose fresh read shows the reviewer already asked is changed with no write', async () => {

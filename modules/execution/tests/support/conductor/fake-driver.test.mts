@@ -5,7 +5,6 @@ import { within } from '../../../src/conductor/lib/ops.mts';
 import { threadsTitled, threadShow } from '../../../src/conductor/lib/server.mts';
 import { readSecret } from '../../../src/conductor/lib/webhook.mts';
 import { boardWorld, driveBoard, driveOps, fakeThread } from './fake-driver.mts';
-import { fakeStore } from './fakes.mts';
 
 function* twice(name: string): Generator<Op, RunEnd, unknown> {
   yield { op: 'step', name, run: async () => 1 };
@@ -14,7 +13,7 @@ function* twice(name: string): Generator<Op, RunEnd, unknown> {
 }
 
 test('the fake driver throws on an op name used twice in one drive', async () => {
-  await assert.rejects(driveOps(twice('look'), fakeStore(), { agent: {} }), /op name look used twice/);
+  await assert.rejects(driveOps(twice('look')), /op name look used twice/);
 });
 
 test('the fake driver replays a journaled name once and runs distinct names', async () => {
@@ -23,7 +22,7 @@ test('the fake driver replays a journaled name once and runs distinct names', as
     const b = yield { op: 'step', name: 'b', run: async () => 2 };
     return { outcome: 'stopped', reason: `${a}${b}` };
   }
-  const d = await driveOps(distinct(), fakeStore(), { agent: {} }, new Map([['a', 7]]));
+  const d = await driveOps(distinct(), { agent: {} }, new Map([['a', 7]]));
   assert.deepEqual(d.names, ['a', 'b']);
   assert.deepEqual(d.end, { outcome: 'stopped', reason: '72' });
 });

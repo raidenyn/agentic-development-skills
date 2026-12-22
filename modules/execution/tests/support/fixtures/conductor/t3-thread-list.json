@@ -6,7 +6,37 @@
     "status": "completed",
     "providerInstanceId": "claudeAgent",
     "model": "claude-haiku-5-5",
-    "pendingBackgroundTasks": []
+    "interactionMode": "default",
+    "runtimeMode": "full-access",
+    "parentThreadId": null,
+    "relationshipToParent": null,
+    "createdBy": "user",
+    "creationSource": "mcp",
+    "createdAt": "2026-12-22T08:40:00.000Z",
+    "updatedAt": "2026-12-22T08:41:00.000Z",
+    "itemCount": 4,
+    "latestRunId": "run-1",
+    "linkedPullRequest": null,
+    "settled": false,
+    "settledAt": null,
+    "snoozed": false,
+    "snoozedUntil": null,
+    "pinned": false,
+    "waitingForInput": false,
+    "pullRequests": [
+      {
+        "host": "github.com",
+        "repository": "o/r",
+        "number": 12,
+        "url": "https://github.com/o/r/pull/12",
+        "source": "agent",
+        "state": "open",
+        "watching": true,
+        "watchStartedAt": "2026-12-22T08:40:00.000Z"
+      }
+    ],
+    "pullRequestCount": 2,
+    "openPullRequestCount": 1
   },
   {
     "threadId": "thread-2",
@@ -15,6 +45,28 @@
     "status": "completed",
     "providerInstanceId": "claudeAgent",
     "model": "claude-haiku-5-5",
-    "pendingBackgroundTasks": []
+    "interactionMode": "default",
+    "runtimeMode": "full-access",
+    "parentThreadId": null,
+    "relationshipToParent": null,
+    "createdBy": "user",
+    "creationSource": "mcp",
+    "createdAt": "2026-12-22T08:40:00.000Z",
+    "updatedAt": "2026-12-22T08:41:00.000Z",
+    "itemCount": 4,
+    "latestRunId": "run-1",
+    "linkedPullRequest": null,
+    "settled": false,
+    "settledAt": null,
+    "snoozed": false,
+    "snoozedUntil": null,
+    "pinned": false,
+    "waitingForInput": false,
+    "pendingBackgroundTasks": [
+      {
+        "id": "task-1",
+        "title": "checks"
+      }
+    ]
   }
 ]

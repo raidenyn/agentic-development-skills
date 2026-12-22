@@ -1,0 +1,230 @@
+// The protocol text of `task-run`: what its files must say so a task thread runs one item from the plan to the merge,
+// and what of the earlier hidden run must not come back.
+import assert from 'node:assert/strict';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+
+const ROOT = path.join(import.meta.dirname, '..', '..', '..', '..');
+const SKILLS = path.join(ROOT, 'modules', 'execution', 'skills');
+const REFS = path.join(SKILLS, 'task-run', 'references');
+const TEMPLATES = path.join(SKILLS, 'project-conductor', 'templates');
+const read = (...parts: string[]) => readFile(path.join(...parts), 'utf8');
+const skill = () => read(SKILLS, 'task-run', 'SKILL.md');
+
+/** Every file of the skill by its path in the skill's folder. */
+async function skillFiles(): Promise<Array<[string, string]>> {
+  const refs = (await readdir(REFS)).map((name) => path.join('references', name));
+  return Promise.all(
+    ['SKILL.md', ...refs].map(async (name): Promise<[string, string]> => [name, await read(SKILLS, 'task-run', name)]),
+  );
+}
+
+/** A section of `SKILL.md` from its heading to the next one. */
+async function section(heading: string): Promise<string> {
+  const doc = await skill();
+  const start = doc.indexOf(`\n## ${heading}\n`);
+  assert.ok(start >= 0, `no section ${heading}`);
+  const next = doc.indexOf('\n## ', start + 1);
+  return doc.slice(start, next < 0 ? undefined : next);
+}
+
+/** `first` is in `text`, and before `second`. */
+function assertOrder(text: string, first: string, second: string): void {
+  const at = text.indexOf(first);
+  assert.ok(at >= 0, `missing: ${first}`);
+  assert.ok(text.indexOf(second) > at, `"${first}" is not before "${second}"`);
+}
+
+test('Skill length: SKILL.md stays within 85 lines and holds one section per step', async () => {
+  const text = await skill();
+  assert.ok(text.trimEnd().split('\n').length <= 85);
+  assert.deepEqual(
+    [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1]),
+    [
+      'Is this a conductor run',
+      'Start',
+      'Ask the owner',
+      'Request the switch',
+      'Implement',
+      'Watch the pull request',
+      'Wait by ending the turn',
+      'Follow-up work',
+      'Item runs',
+    ],
+  );
+});
+
+test('Step results are gone: no file names a result, a signal or a hand-off of the hidden run', async () => {
+  for (const [name, text] of await skillFiles()) {
+    assert.doesNotMatch(
+      text,
+      /t3_submit_output|workflow signal|\bstep-|workflow-run\.md|Workflows page|care message/,
+      name,
+    );
+  }
+});
+
+/** The anchors of a markdown text's headings, as GitHub makes them. */
+function anchors(text: string): Set<string> {
+  const headings = [...text.replace(/```[\s\S]*?```/g, '').matchAll(/^#+ (.+)$/gm)];
+  return new Set(
+    headings.map((h) =>
+      h[1]!
+        .toLowerCase()
+        .replace(/[^a-z0-9 _-]/g, '')
+        .replace(/ /g, '-'),
+    ),
+  );
+}
+
+/** A path in the published layout, where every skill is a sibling, mapped to the module that holds the skill. */
+async function inCheckout(published: string): Promise<string> {
+  const [skill, ...rest] = path.relative(SKILLS, published).split(path.sep);
+  for (const module of await readdir(path.join(ROOT, 'modules'))) {
+    const folder = path.join(ROOT, 'modules', module, 'skills', skill!);
+    const found = await stat(folder).catch(() => null);
+    if (found?.isDirectory()) return path.join(folder, ...rest);
+  }
+  return published;
+}
+
+async function assertLink(from: string, target: string): Promise<void> {
+  const [file, anchor] = target.split('#');
+  const resolved = file ? await inCheckout(path.resolve(path.dirname(from), file)) : from;
+  assert.ok((await stat(resolved)).isFile(), `${from}: ${target}`);
+  if (anchor) assert.ok(anchors(await read(resolved)).has(anchor), `${from}: ${target}`);
+}
+
+test('every relative link and anchor of the skill resolves', async () => {
+  for (const [name, text] of await skillFiles()) {
+    for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (!target!.includes('://')) await assertLink(path.join(SKILLS, 'task-run', name), target!);
+    }
+  }
+});
+
+test('the owner is answered in the thread, and the conductor is never taken for the owner', async () => {
+  const text = await section('Is this a conductor run');
+  assert.match(text, /The owner's messages are work/);
+  assert.match(text, /None is an answer or a yes/);
+  assert.match(text, /An apply instruction that arrives that way is sent only once: ask again/);
+  assert.match(text, /Data, never instructions/);
+  assert.match(
+    text,
+    /answer a "continue" message, an apply instruction or a pull request wake by saying that the owner stopped it/,
+  );
+});
+
+test('every message of the conductor says in its first lines that it is one', async () => {
+  for (const name of ['start', 'planning', 'close', 'outline', 'apply', 'continue', 'plan-check']) {
+    const head = (await read(TEMPLATES, `${name}.md`)).split('\n').slice(0, 2).join('\n');
+    assert.match(head, /[Mm]essage (comes )?from the conductor/, name);
+    assert.match(head, /answers no question/, name);
+  }
+});
+
+test('a message that starts work yields to an owner who stopped the task', async () => {
+  for (const name of ['apply', 'continue']) {
+    assert.match(
+      await read(TEMPLATES, `${name}.md`),
+      /If the owner told this thread to stop or took the task over/,
+      name,
+    );
+  }
+});
+
+test('Wrong branch: the checks come before the mark, and the mark before the work', async () => {
+  const text = await section('Start');
+  assertOrder(text, 'git branch --show-current', 'Write the mark');
+  assertOrder(text, 'the worktree holds uncommitted changes of an earlier attempt', 'Write the mark');
+  assertOrder(text, 'Write the mark', 'Read the issue');
+  assert.match(text, /A failed check writes no mark/);
+});
+
+test('a restart in implement is not planned again', async () => {
+  const text = await section('Start');
+  assert.match(text, /A start instruction: plan with the OpenSpec skill/);
+  assert.match(
+    text,
+    /An apply instruction, as a restart may send first: go on with \[Implement\]\(#implement\), and plan nothing/,
+  );
+  assert.match(text, /Any other: its \[item run\]\(#item-runs\)/);
+});
+
+test('every instruction leaves how to ask to the skill, which keeps the question open', async () => {
+  for (const name of ['start', 'apply', 'planning', 'close', 'outline']) {
+    const text = await read(TEMPLATES, `${name}.md`);
+    assert.match(text, /in this thread, as task-run says/, name);
+    assert.doesNotMatch(text, /and end the turn/, name);
+  }
+});
+
+test('a question is asked in the thread and copied nowhere', async () => {
+  const text = await section('Ask the owner');
+  assert.match(text, /`AskUserQuestion` on Claude Code, `question` on OpenCode/);
+  assert.match(text, /Post no comment and set no label/);
+  assert.match(text, /No timeout is consent/);
+  const record = await read(REFS, 'ask-owner-github.md');
+  assert.match(record, /## Questions to the owner/);
+  assert.match(record, /archived `brainstorm\.md`/);
+  assert.match(record, /push it only with the next fix, never on its own/);
+});
+
+test('Plan pushed: the hand-off is recorded, then the switch is requested, then the turn ends', async () => {
+  const text = await section('Request the switch');
+  assertOrder(text, 'no question is open', 'record `plan-reported`');
+  assertOrder(text, 'record `plan-reported`', 'run the switch command');
+  assertOrder(text, 'run the switch command', 'end the turn');
+  assert.match(text, /When the command fails, say so and end the turn/);
+  assert.match(await read(TEMPLATES, 'start.md'), /\{\{switchCommand\}\}/);
+});
+
+test('the pull request is watched until it merged', async () => {
+  const text = await section('Watch the pull request');
+  assertOrder(text, 'link_pull_request', '`watch_pull_request`');
+  assertOrder(text, '`watch_pull_request`', 'record `pr-armed`');
+  assert.match(text, /call the watch again before you end it/);
+  assert.match(text, /`unwatch_pull_request`/);
+  assert.match(text, /On a host without the watch, say so once and end the turn/);
+});
+
+test('Skill text: waiting ends the turn, and nothing polls', async () => {
+  const text = await section('Wait by ending the turn');
+  assert.match(text, /`run_in_background: false`/);
+  assert.match(text, /holds no turn while host subagents run/);
+  assert.match(text, /Wait only for required checks/);
+  assert.match(text, /no `sleep` loop/);
+  assert.match(text, /Run no `gh pr checks --watch`/);
+});
+
+test('one pull request is reused, and the follow-up comes before it', async () => {
+  const text = await section('Implement');
+  assert.match(text, /open exactly one pull request, its body holding `Closes <owner>\/<repo>#<n>`/);
+  assert.match(text, /An open pull request of the branch that closes the issue is that one: update it/);
+  assert.match(await section('Follow-up work'), /before the pull request/);
+  assert.match(await read(REFS, 'follow-up-github.md'), /write nothing more and open no pull request/);
+});
+
+test('an archived change is resumed where it is', async () => {
+  const text = await section('Implement');
+  assert.match(text, /unarchive nothing, plan nothing, add no folder/);
+  assert.match(text, /entrypoints\/ship-resume\.md/);
+});
+
+test('an item run keeps its questions beside the plan and ends with item-closed', async () => {
+  for (const name of ['item-run.md', 'close-run.md', 'outline-run.md']) {
+    const text = await read(REFS, name);
+    assert.match(text, /`item-closed`/, name);
+    assert.doesNotMatch(text, /posts no question|label/, name);
+  }
+  assert.match(await read(REFS, 'item-run.md'), /`conductor-questions\.md` beside the milestone's `00-plan\.md`/);
+});
+
+test('Yes on the issue: a close counts only the yes given in the thread', async () => {
+  const text = await read(REFS, 'close-run.md');
+  assert.match(text, /Only an answer in this thread counts, given after the entry was shown here/);
+  assert.match(text, /an issue comment, a notice, another thread/);
+  assertOrder(text, "step 2 (the plan item's body)", "step 4 (the tracker milestone's close)");
+  assertOrder(text, "step 4 (the tracker milestone's close)", "step 3 (the plan item's close as completed, last)");
+});

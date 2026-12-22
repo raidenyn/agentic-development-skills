@@ -6,7 +6,7 @@ Each section gives the read command first, then the condition for writing, then 
 
 Onboarding no longer sets the repository variable `PROJECT_URL`, writes `.agents/harness.json` or `.agents/hooked-rules/repo-run-models.md`, or opens a `chore/project-conductor-onboarding` pull request. What an earlier onboarding left there is not read and not changed; the owner closes an open onboarding pull request by hand. `repo-review-models.md` is left alone for sessions started by hand.
 
-`cli.mjs <command>` stands for `node <skill>/assets/conductor/cli.mjs <command>`, where `<skill>` is this skill's folder as installed from a release (the plugin's folder), or `dist/skills/project-conductor` in a checkout of this repository after `pnpm run build`. Onboarding runs only `cli.mjs check`, `install`, `smoke` and `status`. The commands that touch the secret or a hook URL belong to the owner's terminal: see [Webhook secret](#webhook-secret) and [Hooks](#hooks).
+`cli.mjs <command>` stands for `node <skill>/assets/conductor/cli.mjs <command>`, where `<skill>` is this skill's folder as installed from a release (the plugin's folder), or `dist/skills/project-conductor` in a checkout of this repository after `pnpm run build`. Onboarding runs only `cli.mjs check`, `install`, `smoke` and `status`; a [move from an earlier version](#moving-from-hidden-runs) ends with the owner's `restart`. The commands that touch the secret or a hook URL belong to the owner's terminal: see [Webhook secret](#webhook-secret) and [Hooks](#hooks).
 
 Placeholders:
 
@@ -453,7 +453,7 @@ grep -qxi '<board owner>' <work>/discovery-owners.txt && jq -e '.closed == false
 
 ## Workflow files
 
-The server's three workflows (`project-conductor-task`, `project-conductor-tick` and `project-conductor-smoke`) and the keeper folder, the T3 project in which the helper turns run. (Spec: Workflow files and keeper folder.) Anchor: `#workflow-files`.
+The server's workflows (`project-conductor-task`, which opens a task's thread, `project-conductor-switch`, `project-conductor-tick` and `project-conductor-smoke`) and the keeper folder, the T3 project in which the helper turns run. (Spec: Workflow files and keeper folder.) Anchor: `#workflow-files`.
 
 ```bash
 node <skill>/assets/conductor/cli.mjs check; echo "exit $?"     # no output and exit 0: every installed file is current
@@ -472,9 +472,21 @@ t3 thread list --project '<keeper folder>' --json > /dev/null && echo verified  
 node <skill>/assets/conductor/cli.mjs install --project '<keeper folder>'   # "installed <n> files", "keeper project: <folder>"
 ```
 
-- **Refused** (`refused: unfinished runs: …` or a claim or cancel entry): nothing was written. Report the runs and entries it names and wait there: no later step is made. Never cancel a run or delete an entry; the owner answers or cancels a waiting run.
-- **Installed after `check` reported a difference:** the server picks up a changed definition only after a restart, which interrupts running threads, so it is the owner's step: "Restart the T3 server, then tell this thread to go on." End the turn. Go on only when `cli.mjs check` reports no difference and the owner sees the three workflows on the Workflows page of T3. No smoke run starts before that.
+- **Refused** (`refused: unfinished runs: …`): nothing was written. Report the runs it names and wait there: no later step is made. Never cancel a run or delete a store entry. A tick, a start or a switch ends by itself within minutes; a waiting or paused run of an earlier version is ended as [Moving from hidden runs](#moving-from-hidden-runs) says.
+- **Installed after `check` reported a difference:** the server picks up a changed definition only after a restart, which interrupts running threads, so it is the owner's step: "Restart the T3 server, then tell this thread to go on." End the turn. Go on only when `cli.mjs check` reports no difference and the owner sees the four workflows on the Workflows page of T3. No smoke run starts before that.
 - **A keeper folder that is not a T3 project** is refused before anything is said of it: the plan names another folder.
+
+## Moving from hidden runs
+
+An earlier version ran a task in a hidden thread, driven by one workflow run that lasted as long as the task. That run blocks the install, and its thread cannot go on in the new way. The owner moves a server over once, in this order; nothing here is done without their word. Anchor: `#moving-from-hidden-runs`.
+
+1. **Push local work.** For each "In progress" item, look in its worktree for commits that are not on the remote branch (`git status`, `git log origin/<branch>..HEAD`) and push them. The restart refuses a worktree with work that is only local.
+2. **End the unfinished runs.** `t3 workflow list` names them, waiting and paused ones included; the install names those that block it. The owner ends each with `t3 workflow cancel <run id>`. The item stays claimed: the board's fields, the branch and the pull request are untouched.
+3. **Install** by [Workflow files](#workflow-files), and restart the T3 server. The boards need no edit: `maxAttempts` may stay, `model.switch` may stay or go. Store entries of the earlier version are ignored.
+4. **Update the skills** `project-conductor` and `task-run`, and the planning skills where they are used, at account level: a thread loads the installed copy.
+5. **Restart each claimed item** from the board thread: `cli.mjs restart --board <board URL> <repo>#<issue> attempt <n>`, with `<n>` one above the item's "Attempt". Its hidden thread is replaced by a visible one, which goes on from the pushed plan or the open pull request. Remove a label `blocked` the earlier version left by hand; nothing reads it.
+
+To go back, move the claimed items to Backlog by hand and install the earlier release.
 
 ## Settings block
 
@@ -488,16 +500,17 @@ boardThread: <the board thread's id>
 maxParallel: 2
 reviewRounds: 5
 reconcileMinutes: 30
-maxAttempts: 2
 model.plan: claudeAgent/claude-opus-5-5#medium
 model.review: opencode/openai/gpt-6.2-sol#medium
 model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
-model.switch: claudeAgent/claude-sonnet-5-5#low
 ```
 ````
 
 - `conductor` is `held` while no conductor may act on the board, and `server:<env id>` once the board is active.
 - `boardThread` is one thread id without spaces: the thread that gets the board's notices and takes the owner's commands, as [board-thread.md](board-thread.md) says.
+- `maxParallel` is how many open items may be "In progress" at the same time. A task that waits for the owner's answer counts, and so does an item the owner moved there.
+- `model.switch` is optional: the model of the conductor's short helper turns, which run on `model.implement` without it.
+- `maxAttempts`, a key of an earlier version, is kept when it is there and ignored: nothing reads it.
 - `reconcileMinutes` (from 1 to 1440) is the gap between the board's full passes on timer ticks: a timer tick skips the board, with no read beyond its readme and no write, until that many minutes have passed since the board's last full pass, which the store keeps in `project-conductor/pass/<canonical board URL>`. Webhook ticks and `cli.mjs tick` or `start` always conduct the board, and their full pass counts too. The timer fires every 10 minutes, so the gap is rounded up to a multiple of 10 (1 to 10 act like 10, 11 to 20 like 20), and a board is conducted at the first timer tick after its gap ends. A pass due within 5 minutes counts as due, so the varying time a tick takes to reach the board does not move it by a period unless two ticks differ by more than 5 minutes in that time.
 - `model.<role>` is `<providerInstanceId>/<model id>#<effort>`, resolved as [Model resolution](#model-resolution) says.
 
@@ -576,15 +589,15 @@ jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line i
 Build two objects of `<key>: <value>`:
 
 - **`set`**, the lines onboarding writes over what is there: `conductor` = `held` on a board nobody conducts or whose block names a thread of an earlier version (on an active board `conductor` is not in `set`); `boardThread` when the owner names another thread than the block's; and each `model.<role>` for which the owner gave, in the plan, a cell other than the block's.
-- **`add`**, the values of keys the block lacks: `boardThread` = `<this thread>` or the thread the owner names, `maxParallel` 2, `reviewRounds` 5, `reconcileMinutes` 30, `maxAttempts` 2, and the confirmed cell of each role, `<providerInstanceId>/<model id>#<effort>`. Leave out `model.implement` and `model.switch` when their model is not confirmed: neither given by the owner nor in the block.
+- **`add`**, the values of keys the block lacks: `boardThread` = `<this thread>` or the thread the owner names, `maxParallel` 2, `reviewRounds` 5, `reconcileMinutes` 30, and the confirmed cell of each role, `<providerInstanceId>/<model id>#<effort>`. Leave out `model.implement` when its model is not confirmed: neither given by the owner nor in the block. Add `model.switch` only when the owner names one.
 
-Every line of the block that `set` does not name is kept as written, in its place, with its value: `reconcileMinutes: 2` stays 2, and a `boardThread` already there stays. A model line in the block counts as confirmed and stays unless the owner gives another cell in the plan. Missing keys are added after the existing lines, in the order `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`, `model.switch`. Text before the marker and after the block is kept byte for byte.
+Every line of the block that `set` does not name is kept as written, in its place, with its value: `reconcileMinutes: 2` stays 2, and a `boardThread` already there stays. A model line in the block counts as confirmed and stays unless the owner gives another cell in the plan. Missing keys are added after the existing lines, in the order `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `model.plan`, `model.review`, `model.implement`, `model.switch`. Text before the marker and after the block is kept byte for byte.
 
 ````bash
 cat > <work>/readme-new.jq <<'EOF'
 def strip: gsub("^\\s+|\\s+$"; "");
 def keyof: (rtrimstr("\r") | strip + " ") as $l | ($l | index(": ")) as $i | if $i == null then ($l | strip) else ($l[:$i] | strip) end;
-def order: ["conductor", "boardThread", "maxParallel", "reviewRounds", "reconcileMinutes", "maxAttempts", "model.plan", "model.review", "model.implement", "model.switch"];
+def order: ["conductor", "boardThread", "maxParallel", "reviewRounds", "reconcileMinutes", "model.plan", "model.review", "model.implement", "model.switch"];
 def missing($have): [order[] | select(IN($have[]) | not) | . as $k | ($set[0][$k] // $add[0][$k]) | select(. != null) | "\($k): \(.)"];
 (.readme // "") as $r | ($r | split("\n")) as $lines
 | [range(0; $lines | length) | select($lines[.] | rtrimstr("\r") | strip == "<!-- project-conductor -->")] as $marks
@@ -603,7 +616,7 @@ def missing($have): [order[] | select(IN($have[]) | not) | . as $k | ($set[0][$k
   end
 EOF
 jq -n '{conductor: "held"} + <the owner'"'"'s other lines, such as {"boardThread": "…", "model.plan": "…"}>' > <work>/set.json
-jq -n --arg thread '<this thread>' '{boardThread: $thread, maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30, maxAttempts: 2,
+jq -n --arg thread '<this thread>' '{boardThread: $thread, maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30,
         "model.plan": "<plan cell>", "model.review": "<review cell>"}
         + <{"model.implement": "<implement cell>", "model.switch": "<switch cell>"}, each only when confirmed>' > <work>/add.json
 jq -j --slurpfile set <work>/set.json --slurpfile add <work>/add.json -f <work>/readme-new.jq <work>/readme.json > <work>/readme.new
@@ -612,7 +625,7 @@ cmp -s <work>/readme.survey <work>/readme.new && echo reuse || diff <work>/readm
 
 On an active board, `set.json` starts from `{}` instead of `{conductor: "held"}`. Run this only when the gaps allow a rewrite (the table above). Show the diff, or for a create the whole block, in the plan. Then check the planned block with the parser: wrap `readme.new` as `jq -Rs '{readme: .}' <work>/readme.new > <work>/planned.json`, run `settings.jq` on `planned.json` into a separate `planned-parsed.json`, and expect no gap and `conductor` equal to `held`, or to `server:<env id>` on an active board; any gap means the plan is wrong, so do not write.
 
-**Models.** Resolve each model line of the planned block as [Model resolution](#model-resolution) says: `model.plan`, `model.implement` and `model.switch`, and `model.review` unless it is absent or `none`. A line that does not resolve is still written as planned when the owner chose it, and the report names it with its owner step. While `model.plan`, `model.implement` or `model.switch` is missing or does not resolve, a held board stays held; on an active board the gap is only reported and `conductor` stays. A `model.review` that does not resolve is reported and prevents nothing.
+**Models.** Resolve each model line of the planned block as [Model resolution](#model-resolution) says: `model.plan` and `model.implement`, `model.switch` when it is set, and `model.review` unless it is absent or `none`. A line that does not resolve is still written as planned when the owner chose it, and the report names it with its owner step. While `model.plan` or `model.implement` is missing or does not resolve, a held board stays held; on an active board the gap is only reported and `conductor` stays. A `model.review` or a `model.switch` that does not resolve is reported and prevents nothing.
 
 ### Write the block
 
@@ -679,7 +692,7 @@ for role in plan implement switch review; do
 done
 ```
 
-Run it on the planned block (`planned-parsed.json`, made above). A `review missing`, or a `review bare` for the cell `none`, is no gap: the board has no review model.
+Run it on the planned block (`planned-parsed.json`, made above). A `review missing`, or a `review bare` for the cell `none`, is no gap: the board has no review model. A `switch missing` is no gap either: the helper turns run on the implement model.
 
 | Line                          | Report line, owner step                                                                                                                                                                                                |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -720,7 +733,7 @@ When the owner says it is done, run the `stat` again. The agent never runs `cli.
 
 ## Smoke run
 
-The smoke run proves on this server what a task run needs before the board is active: the settings and the board's run fields, the workflow store, an agent turn with a checked result and a second turn in the same thread. It writes nothing on GitHub, and runs on a held board. (Spec: Smoke run before the activation.) Anchor: `#smoke-run`.
+The smoke run proves on this server what the conductor needs before the board is active: the settings and the board's run fields, the workflow store, an agent turn with a checked result and a second turn in the same thread. It writes nothing on GitHub, and runs on a held board. (Spec: Smoke run before the activation.) Anchor: `#smoke-run`.
 
 ```bash
 node <skill>/assets/conductor/cli.mjs smoke --board <board URL>; echo "exit $?"
@@ -733,7 +746,7 @@ It prints one line per check, in this order, stopping at the first that fails: `
 - **The wait ran out:** it prints the run id and that the smoke run has not finished, and cancels nothing. The board stays held; the report names the run id, which `t3 workflow show <run id>` reads.
 - **Not installed:** it starts nothing and names the install: go back to [Workflow files](#workflow-files).
 
-The report says what the smoke run does not prove: a question to the owner, the pull request wait, the timer and the webhook. On an active board the smoke run is not repeated unless the owner asks.
+The report says what the smoke run does not prove: opening a task thread, the model switch, the pull request watch, the timer and the webhook. On an active board the smoke run is not repeated unless the owner asks.
 
 ## Hooks
 
@@ -774,7 +787,7 @@ A repeat run whose secret file is right and whose read-only check finds every re
 
 The last write on a held board: `conductor: held` becomes `conductor: server:<env id>`, and nothing else in the readme changes. (Spec: Activation.) Anchor: `#activation`.
 
-Make it only when every one of these holds in this run: the run fields exist, with the Status options `Ready` and `In progress`, which the smoke run's `settings` check proves; the block has no gap; the discovery lists the board; `model.plan`, `model.implement` and `model.switch` resolve; the smoke run passed with the files now installed; and the hooks step is done.
+Make it only when every one of these holds in this run: the run fields exist, with the Status options `Ready` and `In progress`, which the smoke run's `settings` check proves; the block has no gap; the discovery lists the board; `model.plan` and `model.implement` resolve; the smoke run passed with the files now installed; and the hooks step is done.
 
 ```bash
 set -o pipefail
@@ -819,7 +832,7 @@ Board thread: <the boardThread id>
 
 ### Smoke run
 - <settings: ok>, <store: ok>, <turn: ok>, <same thread: ok>, or the failed line and the command to repeat, or "not run: <why>"
-- Not proved: a question to the owner, the pull request wait, the timer and the webhook.
+- Not proved: opening a task thread, the model switch, the pull request watch, the timer and the webhook.
 
 ### Hooks
 - Triggers of the tick: <right | <the finding and its remedy>>
@@ -836,6 +849,6 @@ Board thread: <the boardThread id>
 
 - Every list is printed, with "none" when it is empty.
 - Under Created, Changed and Reused, name each item: each field and the options added, each key with its issue, the installed workflow files and the keeper folder, the settings block (the keys added and the lines changed), the secret file and the activation.
-- Pending and Could not do are listed on every run, also when nothing changed: a repository without a T3 project or with several, a repository without push, a case-only field collision, a field of the wrong type, a settings block with a gap, an implement or switch model not confirmed, a model line that does not resolve, a refused readme write with the block to paste, the approval rule of each repository when it is not "yes", the secret file, each repository whose hook is an owner step with its command, a restart of the T3 server, every plan item the person dropped, and every open issue without a key with its reason (malformed, untrusted, no marked milestone, RFC slugs differ, changed during the run, key taken meanwhile).
+- Pending and Could not do are listed on every run, also when nothing changed: a repository without a T3 project or with several, a repository without push, a case-only field collision, a field of the wrong type, a settings block with a gap, an implement model not confirmed, a model line that does not resolve, a refused readme write with the block to paste, the approval rule of each repository when it is not "yes", the secret file, each repository whose hook is an owner step with its command, a restart of the T3 server, every plan item the person dropped, and every open issue without a key with its reason (malformed, untrusted, no marked milestone, RFC slugs differ, changed during the run, key taken meanwhile).
 - In a dry run, the plan's creates and changes are listed under Pending as "would create" and "would change", and every owner step with its exact command.
 - End with the line `Nothing changed.` exactly when the run made no successful write. A dry run always ends with it. A run that wrote anything never does.

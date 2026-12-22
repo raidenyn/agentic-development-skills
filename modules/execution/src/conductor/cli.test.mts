@@ -3,12 +3,11 @@ import * as nodeFs from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { README } from '../../tests/support/conductor/fake-driver.mts';
-import { boardState, fakeGitHub, issueKey } from '../../tests/support/conductor/fake-github.mts';
+import { boardState, fakeGitHub } from '../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { tempDir } from '../../../../tests/support/temp.mts';
 import { main } from './cli.mts';
 import type { InstallSource } from './lib/conductor.types.mts';
-import { CLOSE_TITLE } from './lib/owner.mts';
 
 async function setup(t: TestContext) {
   const tmp = await tempDir({
@@ -156,27 +155,6 @@ function finishedTick(results: unknown): ReturnType<typeof fakeCaller> {
   return fakeCaller([
     [/^workflow start project-conductor-tick /, { stdout: STARTED }],
     [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'completed', result }, steps: [] }) }],
-    [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ run: { status: 'completed' }, steps: [] }) }],
-  ]);
-}
-
-/** A finished tick whose replacement run `run-2` answers `replies` on its successive reads. */
-function replacingTick(
-  replies: (Record<string, unknown> | string)[],
-  results: unknown = reportedRestart(),
-): ReturnType<typeof fakeCaller> {
-  let polled = 0;
-  const result = { outcome: 'completed', results };
-  return fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
-    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result }) }],
-    [
-      /^workflow show run-2 --json$/,
-      () => {
-        const reply = replies[Math.min(polled++, replies.length - 1)];
-        return { stdout: JSON.stringify(typeof reply === 'string' ? { status: reply } : reply) };
-      },
-    ],
   ]);
 }
 
@@ -185,15 +163,14 @@ function reportedRestart(over: Record<string, unknown> = {}) {
   return [
     {
       board: 'https://github.com/users/u/projects/6',
-      phases: ['stuck'],
+      phases: ['restart'],
       gaps: [],
       notes: [],
       restart: {
         issue: 'o/r#7',
         attempt: 2,
         outcome: 'restarted',
-        runId: 'run-2',
-        command: 'cli.mjs restart --board https://github.com/users/u/projects/6 o/r#7 attempt 2',
+        thread: 'mcp:9',
         ...over,
       },
     },
@@ -218,15 +195,12 @@ test('restart starts a tick for the board under a fresh hand key', async (t) => 
   assert.notEqual(keyOf(starts[0]!), keyOf(starts[1]!));
 });
 
-test('restart prints the final report of the tick, naming the restart run', async (t) => {
+test('restart prints the report of the tick, with the new thread', async (t) => {
   const s = await setup(t);
   const board = 'https://github.com/users/u/projects/6';
-  s.deps.t3 = replacingTick(['completed']);
+  s.deps.t3 = finishedTick(reportedRestart());
   assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  const text = s.outs.join('\n');
-  assert.match(text, /restart o\/r#7 attempt 2: restarted/);
-  assert.match(text, /run run-2/);
-  assert.match(text, /cli\.mjs restart --board https:\/\/github\.com\/users\/u\/projects\/6 o\/r#7 attempt 2/);
+  assert.deepEqual(s.outs, ['restart o/r#7 attempt 2: restarted (thread mcp:9)']);
 });
 
 test('restart prints a pending report naming the tick run when ten minutes pass', async (t) => {
@@ -242,56 +216,6 @@ test('restart prints a pending report naming the tick run when ten minutes pass'
   assert.match(text, /run-1/);
   assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-1 --json').length, 11);
 });
-
-test('restart waits for the replacement run and then prints the final report', async (t) => {
-  const s = await setup(t);
-  const board = 'https://github.com/users/u/projects/6';
-  s.deps.t3 = replacingTick(['running', 'completed']);
-  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  const text = s.outs.join('\n');
-  assert.match(text, /restart o\/r#7 attempt 2: restarted/);
-  assert.match(text, /run run-2/);
-  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 2);
-});
-
-test('restart prints a pending report when the replacement run asks', async (t) => {
-  const s = await setup(t);
-  const board = 'https://github.com/users/u/projects/6';
-  s.deps.t3 = replacingTick([
-    {
-      run: { status: 'waiting', detail: null },
-      steps: [{ name: 'ask-1', kind: 'ask', status: 'waiting', endedAt: null }],
-    },
-    'completed',
-  ]);
-  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  const text = s.outs.join('\n');
-  assert.match(text, /pending/);
-  assert.match(text, /run-2/);
-  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 1);
-});
-
-for (const kind of ['checks', 'merge']) {
-  test(`restart keeps waiting while the replacement waits for ${kind}`, async (t) => {
-    const s = await setup(t);
-    const board = 'https://github.com/users/u/projects/6';
-    s.deps.t3 = replacingTick([
-      {
-        status: 'waiting',
-        detail: `pull request ${kind}`,
-        steps: [
-          { name: 'ask-1', kind: 'ask', status: 'completed', endedAt: '2026-12-13T06:00:00Z' },
-          { name: `pr-${kind}`, kind: 'pr-wait', status: 'waiting', endedAt: null },
-        ],
-      },
-      'completed',
-    ]);
-
-    assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-    assert.match(s.outs.join('\n'), /restart o\/r#7 attempt 2: restarted/);
-    assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 2);
-  });
-}
 
 for (const outcome of ['stopped', 'skipped'] as const) {
   test(`an ended tick whose run is ${outcome} reports its end, never pending`, async (t) => {
@@ -373,129 +297,11 @@ test('a transient show failure is retried on the next poll, not treated as the e
         return { stdout: JSON.stringify({ run: { status: 'completed', result }, steps: [] }) };
       },
     ],
-    [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ run: { status: 'completed' }, steps: [] }) }],
   ]);
   assert.equal(await main(['tick', '--board', board], s.deps), 0);
   assert.equal(reads, 2);
   assert.deepEqual(s.errs, []);
   assert.match(s.outs.join('\n'), /board https:\/\/github\.com\/users\/u\/projects\/6/);
-});
-
-test('restart retries a transient show failure and still reports the started replacement', async (t) => {
-  const s = await setup(t);
-  const board = 'https://github.com/users/u/projects/6';
-  let reads = 0;
-  const result = { outcome: 'completed', results: reportedRestart() };
-  s.deps.t3 = fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
-    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'completed', result }, steps: [] }) }],
-    [
-      /^workflow show run-2 --json$/,
-      () => {
-        reads += 1;
-        if (reads === 1) return { code: 1, stderr: 'transient failure' };
-        return { stdout: JSON.stringify({ run: { status: 'completed' }, steps: [] }) };
-      },
-    ],
-  ]);
-  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  const text = s.outs.join('\n');
-  assert.match(text, /restart o\/r#7 attempt 2: restarted/);
-  assert.match(text, /run run-2/);
-  assert.equal(reads, 2);
-  assert.deepEqual(s.errs, []);
-});
-
-test('restart reports an error only after the replacement run keeps failing to read', async (t) => {
-  const s = await setup(t);
-  const board = 'https://github.com/users/u/projects/6';
-  let reads = 0;
-  let sleeps = 0;
-  s.deps.sleep = async () => {
-    sleeps += 1;
-  };
-  const result = { outcome: 'completed', results: reportedRestart() };
-  s.deps.t3 = fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
-    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'completed', result }, steps: [] }) }],
-    [
-      /^workflow show run-2 --json$/,
-      () => {
-        reads += 1;
-        return { code: 1, stderr: 'no such run' };
-      },
-    ],
-  ]);
-  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 1);
-  assert.match(s.errs.join('\n'), /run run-2 cannot be read/);
-  assert.equal(reads, 3);
-  assert.equal(sleeps, 2);
-});
-
-test('restart keeps waiting for a newly started run that waits without a detail', async (t) => {
-  const s = await setup(t);
-  const board = 'https://github.com/users/u/projects/6';
-  // A run that has just started waits for its pool and carries no detail: it is not asking the owner.
-  s.deps.t3 = replacingTick(['waiting', 'completed']);
-  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  const text = s.outs.join('\n');
-  assert.match(text, /restart o\/r#7 attempt 2: restarted/);
-  assert.equal(text.includes('pending'), false, text);
-  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 2);
-});
-
-test('restart waits for a pending replacement and prints the final report', async (t) => {
-  const s = await setup(t);
-  const board = 'https://github.com/users/u/projects/6';
-  s.deps.t3 = replacingTick(['running', 'completed'], reportedRestart({ outcome: 'pending' }));
-  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  const text = s.outs.join('\n');
-  assert.equal(text.includes('pending'), false, text);
-  assert.match(text, /run-2/);
-  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 2);
-});
-
-test('restart stops waiting once the replacement records step 14, even without a comment id in the report', async (t) => {
-  const s = await setup(t);
-  const board = 'https://github.com/users/u/projects/6';
-  let reads = 0;
-  s.deps.t3 = fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
-    [
-      /^workflow show run-1 --json$/,
-      { stdout: JSON.stringify({ status: 'completed', result: { outcome: 'completed', results: reportedRestart() } }) },
-    ],
-    [/^workflow show run-2 --json$/, () => ({ stdout: JSON.stringify({ status: 'running' }) })],
-    [
-      /^workflow store list project-conductor\/run\/run-2 --json$/,
-      () => {
-        reads += 1;
-        return {
-          stdout: JSON.stringify([
-            {
-              key: 'project-conductor/run/run-2',
-              value: {
-                board,
-                repo: 'o/r',
-                issue: 7,
-                attempt: 2,
-                isRestart: true,
-                launchKey: 'o/r#7 attempt 2',
-                acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
-                claim: 'complete',
-                ...(reads >= 2 ? { labelDecision: 'removed' } : {}),
-              },
-            },
-          ]),
-        };
-      },
-    ],
-  ]);
-  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  const text = s.outs.join('\n');
-  assert.equal(text.includes('pending'), false, text);
-  assert.match(text, /restart o\/r#7 attempt 2: restarted/);
-  assert.equal(reads, 2);
 });
 
 test('restart says so when the tick ended without a report for the item', async (t) => {
@@ -506,12 +312,12 @@ test('restart says so when the tick ended without a report for the item', async 
   assert.match(s.outs.join('\n'), /the tick reports nothing for this item/);
 });
 
-test('restart prints a failed restart’s report and its command', async (t) => {
+test('restart prints why nothing was done', async (t) => {
   const s = await setup(t);
   const board = 'https://github.com/users/u/projects/6';
-  s.deps.t3 = finishedTick(reportedRestart({ outcome: 'stopped', runId: undefined, reason: 'no keeper project' }));
-  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  assert.match(s.outs.join('\n'), /stopped: no keeper project/);
+  s.deps.t3 = finishedTick(reportedRestart({ outcome: 'refused', thread: undefined, reason: 'the issue is closed' }));
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 1);
+  assert.deepEqual(s.outs, ['restart o/r#7 attempt 2: refused: the issue is closed']);
 });
 
 test('restart refuses an issue that is not written owner/name#n and an attempt below 2', async (t) => {
@@ -650,16 +456,6 @@ test('importing cli.mts runs nothing: no output and no call on the fakes', async
 /** The board of the CLI world: one board named after the repository's owner. */
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
 const REPO = 'o/r';
-const PARKED_QUESTION = [
-  'Question from the task thread.',
-  'Resume in phase: implement.',
-  '',
-  'Parked: no iPhone is reachable.',
-  'Which screen?',
-  '',
-].join('\n');
-const TAKEOVER = 'Taken over by the owner.\nAttempt: 1.\nRun: run-1.\n';
-
 /** The store rows a `workflow store list <prefix>` call answers, in key order. */
 function rowsOf(store: Map<string, unknown>, prefix: string): { key: string; value: unknown }[] {
   return [...store.entries()]
@@ -669,8 +465,8 @@ function rowsOf(store: Map<string, unknown>, prefix: string): { key: string; val
 }
 
 /**
- * The CLI world a status or control command runs in: the board names this server, the T3 home holds its environment
- * id and models snapshot, and the fake T3 answers the run list, the store, the questions and the controls.
+ * The CLI world a status command runs in: the board names this server, the T3 home holds its environment
+ * id and models snapshot, and the fake T3 answers the run list, the store and the threads.
  */
 async function conductorWorld(t: TestContext) {
   const s = await setup(t);
@@ -688,10 +484,9 @@ async function conductorWorld(t: TestContext) {
   s.state.item.fields.attempt = { number: 1 };
   s.state.item.fields.runPhase = { name: 'implement' };
   const store = new Map<string, unknown>();
-  const questions: unknown[] = [];
   const runs: Record<string, unknown>[] = [];
   const shown: Record<string, unknown> = {};
-  const world = { ...s, store, questions, runs, shown, failList: false, failShow: false };
+  const world = { ...s, store, runs, shown, failList: false, failShow: false };
   world.deps.t3 = fakeCaller([
     [
       /^workflow list /,
@@ -711,44 +506,19 @@ async function conductorWorld(t: TestContext) {
         return row === undefined ? { code: 1, stderr: 'no such run' } : { stdout: JSON.stringify(row) };
       },
     ],
-    [/^workflow questions --json$/, () => ({ stdout: JSON.stringify(questions) })],
-    [/^workflow signal /, {}],
-    [/^workflow cancel /, {}],
-    [/^workflow resume /, {}],
+    [
+      /^thread show mcp:1 --json/,
+      () => ({
+        stdout: JSON.stringify({
+          thread: { threadId: 'mcp:1', title: 't', archived: false, activeRunId: 'turn', pendingRequestCount: 1 },
+          messages: [],
+        }),
+      }),
+    ],
     [/^workflow start project-conductor-tick /, { stdout: STARTED }],
   ]);
   return world;
 }
-
-/** The run record a control reads its board from. */
-function recordOf(board = BOARD): Record<string, unknown> {
-  return {
-    board,
-    repo: REPO,
-    issue: 7,
-    attempt: 1,
-    launchKey: `${REPO}#7 attempt 1`,
-    acquired: [],
-    isRestart: false,
-    claim: 'complete',
-  };
-}
-
-/** The `workflow show` answer of a run in `status`, asking the owner when `asking`; T3 reports an open ask as running. */
-function showOf(status: string, asking = false, askStatus = 'running'): Record<string, unknown> {
-  return {
-    run: { status },
-    steps: asking ? [{ kind: 'ask', status: askStatus }] : [],
-  };
-}
-
-/** The calls that wrote a cancel entry in the store. */
-const cancelWrites = (w: Awaited<ReturnType<typeof conductorWorld>>): string[] =>
-  w.deps.t3.calls.filter((call) => call.startsWith('workflow store set project-conductor/cancel/'));
-
-/** The calls that signalled a run's question. */
-const signals = (w: Awaited<ReturnType<typeof conductorWorld>>): string[] =>
-  w.deps.t3.calls.filter((call) => call.startsWith('workflow signal'));
 
 test('tick starts a tick for the board under a fresh hand key and prints its result', async (t) => {
   const w = await conductorWorld(t);
@@ -902,188 +672,6 @@ test('smoke without --board prints the usage and exits 2', async (t) => {
   assert.match(s.errs.join('\n'), /smoke --board <url>/);
 });
 
-test('answer --take-over signals the choice and writes no cancel entry', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true);
-  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
-  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 0);
-  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-1 {"choice":"take over"}']);
-  assert.deepEqual(cancelWrites(w), []);
-  assert.equal(
-    w.deps.t3.calls.some((call) => call.startsWith('workflow cancel')),
-    false,
-  );
-});
-
-test('answer --choice "go on waiting" sends the choice a timed-out wait offers', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true);
-  w.questions.push({ runId: 'run-1', name: 'ask-2', request: { choices: ['go on waiting', 'stop'] } });
-  assert.equal(await main(['answer', 'run-1', '--choice', 'go on waiting'], w.deps), 0);
-  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-2 {"choice":"go on waiting"}']);
-});
-
-test('answer refuses a choice the open question does not offer, and signals nothing', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true);
-  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
-  assert.equal(await main(['answer', 'run-1', '--choice', 'stop'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /does not offer/);
-  assert.deepEqual(signals(w), []);
-});
-
-test('answer names the answer on standard input for a plain answer', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true);
-  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
-  w.stdin.text = 'Use the phone.\n';
-  assert.equal(await main(['answer', 'run-1'], w.deps), 0);
-  assert.deepEqual(signals(w), [
-    'workflow signal --run run-1 --wait ask-1 {"choice":"answer","reason":"Use the phone."}',
-  ]);
-});
-
-test('Answer to a close question exits 1, signals nothing and names the Workflows page', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true);
-  w.questions.push({
-    runId: 'run-1',
-    name: 'ask-1',
-    request: {
-      title: `Question from o/r#7 attempt 1: ${CLOSE_TITLE}`,
-      choices: ['answer', 'take over'],
-    },
-  });
-  w.stdin.text = 'Yes, close it.\n';
-  assert.equal(await main(['answer', 'run-1'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /Workflows page/);
-  assert.deepEqual(signals(w), []);
-  assert.deepEqual(cancelWrites(w), []);
-  w.errs.length = 0;
-  assert.equal(await main(['answer', 'run-1', '--choice', 'stop'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /does not offer/);
-  assert.deepEqual(signals(w), []);
-});
-
-test('Answer to a close question allows --take-over and signals it', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true);
-  w.questions.push({
-    runId: 'run-1',
-    name: 'ask-1',
-    request: {
-      title: `Question from o/r#7 attempt 1: ${CLOSE_TITLE}`,
-      choices: ['answer', 'take over'],
-    },
-  });
-  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 0);
-  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-1 {"choice":"take over"}']);
-});
-
-test('answer accepts an ask step that T3 reports running while questions lists the question', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true, 'running');
-  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
-  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 0);
-  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-1 {"choice":"take over"}']);
-});
-
-test('answer keeps accepting an ask step reported waiting', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true, 'waiting');
-  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
-  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 0);
-  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-1 {"choice":"take over"}']);
-});
-
-test('answer refuses when the ask step is finished, though questions lists one', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true, 'completed');
-  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
-  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /asks nothing/);
-  assert.deepEqual(signals(w), []);
-});
-
-test('answer fails with a message when the run asks nothing, though questions lists one', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting');
-  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
-  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /asks nothing/);
-  assert.deepEqual(signals(w), []);
-});
-
-test('answer fails with a message when the run has no open question', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('waiting', true);
-  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /no open question/);
-  assert.deepEqual(signals(w), []);
-});
-
-test('cancel cancels the run with no purpose and writes no cancel entry', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('running');
-  assert.equal(await main(['cancel', 'run-1'], w.deps), 0);
-  assert.deepEqual(
-    w.deps.t3.calls.filter((call) => call.startsWith('workflow cancel')),
-    ['workflow cancel run-1'],
-  );
-  assert.deepEqual(cancelWrites(w), []);
-});
-
-test('resume resumes a paused run', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('paused');
-  assert.equal(await main(['resume', 'run-1'], w.deps), 0);
-  assert.deepEqual(
-    w.deps.t3.calls.filter((call) => call.startsWith('workflow resume')),
-    ['workflow resume run-1'],
-  );
-});
-
-test('Control on a board that moved: the control refuses and the run is untouched', async (t) => {
-  const w = await conductorWorld(t);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('running');
-  w.state.readme = README.replace('server:env-1', 'server:env-2');
-  assert.equal(await main(['cancel', 'run-1'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /does not name this server/);
-  assert.equal(
-    w.deps.t3.calls.some((call) => call.startsWith('workflow cancel')),
-    false,
-  );
-});
-
-test('a control refuses a run of the tick and a run that has finished', async (t) => {
-  const w = await conductorWorld(t);
-  w.shown['run-2'] = showOf('running');
-  assert.equal(await main(['cancel', 'run-2'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /not a project-conductor-task run/);
-  w.store.set('project-conductor/run/run-1', recordOf());
-  w.shown['run-1'] = showOf('completed');
-  assert.equal(await main(['resume', 'run-1'], w.deps), 1);
-  assert.match(w.errs.join('\n'), /has finished/);
-  assert.equal(
-    w.deps.t3.calls.some((call) => call.startsWith('workflow resume')),
-    false,
-  );
-});
-
 test('Important 6: status names the missing boardThread and T3 project gaps without writing', async (t) => {
   const w = await conductorWorld(t);
   w.state.readme = '<!-- project-conductor -->\n```text\nconductor: server:env-1\n```';
@@ -1110,54 +698,61 @@ test('status of a held board says this server: no (held), and of a thread id boa
   assert.match(other.outs.join('\n'), /this server: no$/m);
 });
 
-test('status prints the open runs, the parked tasks and whether the board names this server', async (t) => {
+/** An item in progress whose thread `mcp:1` asked its owner something. */
+async function waitingWorld(t: TestContext) {
   const w = await conductorWorld(t);
-  w.state.item.issue.labels = ['blocked'];
-  w.state.issueComments[issueKey(REPO, 7)] = [
-    { id: 1, author: 'agent-bot', body: PARKED_QUESTION, createdAt: '2026-12-13T06:59:00Z' },
-  ];
-  w.runs.push({
-    runId: 'run-1',
-    workflow: 'project-conductor-task',
-    status: 'running',
-    key: `${REPO}#7 attempt 1 ready 2026-12-13T04:19:46Z`,
-    title: `${REPO}#7 attempt 1`,
-    tags: [BOARD],
-    startedAt: '2026-12-13T05:00:00Z',
+  w.state.item.fields.status = { name: 'In progress', updatedAt: '2026-12-13T04:19:46Z' };
+  w.state.item.fields.runThread = { text: 'mcp:1' };
+  w.state.item.issue.repository = REPO;
+  return w;
+}
+const WAITS = /in progress:\n- o\/r#7 attempt 1 implement: waits for you \(thread mcp:1\)/;
+
+test('Thread waits for the owner: status names the thread, the open runs and whether the board is ours', async (t) => {
+  const w = await waitingWorld(t);
+  const run = (runId: string, workflow: string, title: string, tags: string[]) => ({
+    ...{ runId, workflow, title, tags, status: 'running', key: 'k', startedAt: '2026-12-13T05:00:00Z' },
   });
+  w.runs.push(
+    run('run-1', 'project-conductor-task', 'o/r#7 attempt 1', [BOARD]),
+    run('run-2', 'project-conductor-switch', 'o/r#7 attempt 1 switch', [BOARD]),
+    run('run-3', 'project-conductor-tick', '', []),
+    run('run-4', 'someone-elses', 'x', [BOARD]),
+  );
   assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
   const text = w.outs.join('\n');
   assert.match(text, /this server: yes/);
-  assert.match(text, /- run-1 running o\/r#7 attempt 1/);
-  assert.match(text, /parked:/);
-  assert.match(text, /- o\/r#7 attempt 1: no iPhone is reachable; resumes in implement/);
+  assert.match(text, WAITS);
+  assert.match(
+    text,
+    /open runs:\n- run-1 running o\/r#7 attempt 1\n- run-2 running o\/r#7 attempt 1 switch\n- run-3 running k\n/,
+  );
+  assert.doesNotMatch(text, /run-4|parked|taken over/);
 });
 
-test('Workflows switched off: the status says the server gave no run list and still lists the parked tasks', async (t) => {
-  const w = await conductorWorld(t);
-  w.state.item.issue.labels = ['blocked'];
-  w.state.issueComments[issueKey(REPO, 7)] = [
-    { id: 1, author: 'agent-bot', body: PARKED_QUESTION, createdAt: '2026-12-13T06:59:00Z' },
-  ];
+test('Workflows switched off: status says the server gave no run list and still lists the items', async (t) => {
+  const w = await waitingWorld(t);
   w.failList = true;
   assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
   const text = w.outs.join('\n');
   assert.match(text, /the server gave no run list/);
-  assert.match(text, /- o\/r#7 attempt 1: no iPhone is reachable; resumes in implement/);
+  assert.match(text, WAITS);
 });
 
-test('Parked run cancelled by the owner: the status lists the task as taken over, not as parked', async (t) => {
+test('Removed command: answer, cancel and resume fail as an unknown command and call nothing', async (t) => {
   const w = await conductorWorld(t);
-  w.state.item.issue.labels = ['blocked'];
-  w.state.issueComments[issueKey(REPO, 7)] = [
-    { id: 1, author: 'agent-bot', body: PARKED_QUESTION, createdAt: '2026-12-13T06:59:00Z' },
-    { id: 2, author: 'agent-bot', body: TAKEOVER, createdAt: '2026-12-13T07:01:00Z' },
-  ];
-  assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
-  const text = w.outs.join('\n');
-  const parkedPart = text.slice(text.indexOf('parked:'), text.indexOf('taken over:'));
-  assert.doesNotMatch(parkedPart, /o\/r#7/);
-  assert.match(text.slice(text.indexOf('taken over:')), /- o\/r#7 attempt 1/);
+  for (const args of [
+    ['answer', 'run-1'],
+    ['answer', 'run-1', '--take-over'],
+    ['cancel', 'run-1'],
+    ['resume', 'run-1'],
+  ]) {
+    assert.equal(await main(args, w.deps), 2, args.join(' '));
+    assert.match(w.errs.at(-1)!, /^usage:/);
+    assert.doesNotMatch(w.errs.at(-1)!, / (?:answer|cancel|resume) /);
+  }
+  assert.deepEqual(w.deps.t3.calls, []);
+  assert.deepEqual(w.deps.gh.writes(), []);
 });
 
 test('a hook URL in an output is redacted, except for the command that registers it', async (t) => {
@@ -1292,8 +887,7 @@ test('Keeper folder set while a run is unfinished: only the keeper entry is repl
   s.outs.length = 0;
   s.deps.t3 = fakeCaller([
     [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
-    [/^workflow list /, { stdout: '[]' }],
-    [/^workflow store list /, { stdout: JSON.stringify([{ key: 'project-conductor/claim/r1' }]) }],
+    [/^workflow list /, { stdout: JSON.stringify([{ workflow: 'project-conductor-task', runId: 'run-9' }]) }],
     [/^workflow store set /, { stdout: '' }],
   ]);
   assert.equal(await main(['install', '--dir', s.target, '--project', '/keeper'], s.deps), 0);
@@ -1314,19 +908,18 @@ test('a busy install with a differing file refuses and leaves the keeper as it w
   s.errs.length = 0;
   s.deps.t3 = fakeCaller([
     [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
-    [/^workflow list /, { stdout: '[]' }],
-    [/^workflow store list /, { stdout: JSON.stringify([{ key: 'project-conductor/claim/r1' }]) }],
+    [/^workflow list /, { stdout: JSON.stringify([{ workflow: 'project-conductor-task', runId: 'run-9' }]) }],
     [/^workflow store set /, { stdout: '' }],
   ]);
   assert.equal(await main(['install', '--dir', s.target, '--project', '/keeper'], s.deps), 1);
-  assert.match(s.errs.join('\n'), /project-conductor\/claim\/r1/);
+  assert.match(s.errs.join('\n'), /unfinished runs: run-9/);
   assert.equal(
     s.deps.t3.calls.some((call) => call.startsWith('workflow store set')),
     false,
   );
 });
 
-test('remove says the hooks and the secret file were kept, and the run and restart records too', async (t) => {
+test('remove says the hooks and the secret file were kept, and names no kept record', async (t) => {
   const s = await setup(t);
   await main(['install', '--dir', s.target], s.deps);
   s.outs.length = 0;
@@ -1334,7 +927,7 @@ test('remove says the hooks and the secret file were kept, and the run and resta
   const out = s.outs.join('\n');
   assert.match(out, /hooks/);
   assert.match(out, /secret/);
-  assert.match(out, /kept the run\/ and restart\/ records/);
+  assert.doesNotMatch(out, /run\/|restart\//);
 });
 
 test('register-hook creates this server hook, prints no secret, and records the origin', async (t) => {

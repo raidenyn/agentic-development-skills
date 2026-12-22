@@ -1,5 +1,5 @@
 import { originMatches } from './claim.mts';
-import { folderIsProject, keeper, keeperFolder, keeperModel } from './keeper.mts';
+import { folderIsProject, helperModel, keeper, keeperFolder } from './keeper.mts';
 import { attempt, isFailure } from './ops.mts';
 import type {
   AgentOutcome,
@@ -21,8 +21,8 @@ const RELIST = 'To list the projects again at once, run `cli.mjs tick --board <u
 /** The remedy of the listing turn's two missing prerequisites. */
 const KEEPER_REMEDY =
   'Run `cli.mjs install --project <folder>` with the T3 project of this repository, or open that folder in T3 Code and run it again.';
-const SWITCH_REMEDY =
-  'Set `model.switch` in the board readme block to a model of a provider instance the host lists, so the conductor can list the T3 projects of this repository.';
+const MODEL_REMEDY =
+  'Set `model.implement`, or `model.switch` for a cheaper one, in the board readme block to a model of a provider instance the host lists.';
 
 /** The distinct repositories the board's items name, in board order. */
 export function repositoriesOf(items: BoardItem[]): string[] {
@@ -48,8 +48,8 @@ export function projectGapMessage(repo: string, outcome: { gap: ProjectGap; name
       return `The repository ${repo} has ${outcome.named?.length ?? 2} T3 projects whose origin names it: ${(outcome.named ?? []).join(', ')}. Keep one of them, or add the others' folders to another repository. ${RELIST}`;
     case 'no keeper project':
       return `No keeper project is recorded, so the conductor cannot list the T3 projects of ${repo}. ${KEEPER_REMEDY}`;
-    case 'no switch model':
-      return `This board has no resolved \`model.switch\`, so the conductor cannot list the T3 projects of ${repo}. ${SWITCH_REMEDY}`;
+    case 'no helper model':
+      return `This board has no helper model, so the conductor cannot list the T3 projects of ${repo}. ${MODEL_REMEDY}`;
   }
 }
 
@@ -159,7 +159,7 @@ function* listProject(
   const keeperEntry = yield* keeperFolder(ctx, subject);
   if (isFailure(keeperEntry)) return keeperEntry;
   if ('gap' in keeperEntry) return { gap: keeperEntry.gap };
-  const model = yield* keeperModel(ctx, subject);
+  const model = yield* helperModel(ctx, subject);
   if (isFailure(model)) return model;
   if ('gap' in model) return { gap: model.gap };
   const listed = yield* keeper(`${subject} list`, {

@@ -22,7 +22,7 @@ Everything below holds for every target. The reference has the commands.
 ## Input
 
 - The RFC file, at its path in the design archive and on the repository's default branch. That path is final, so the links published to the tracker stay valid. If the file is not on the default branch at that path, stop before the first write: every link would be dead. Tell the person what has to be merged first. The same holds for every follow-up RFC that an item in the set links to.
-- A tasks folder with one folder per milestone: `00-plan.md` and one file per task, outline or planning item. Files in a `retired/` folder are outlines and planning items that were replaced: they are never published, and their keys stay taken.
+- A tasks folder with one folder per milestone: `00-plan.md` and one file per task, outline or planning item. Files in a `retired/` folder are outlines and planning items that were replaced: they are never published, and their keys stay taken. A `conductor-questions.md` beside a plan is a conductor run's own record of its questions: it is no task file and is never published.
 - Every task and outline starts with its key: `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`. The key is how a published item is recognized later. It does not change when the task is renamed or reordered.
 
 If a task has no key, or two tasks share one, stop and say which. The breakdown skills assign keys. Do not make them up here.
@@ -50,7 +50,7 @@ Pick the one the request calls for.
 
 ## In a conductor run
 
-Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. These win over owner waits written in a planning item's Steps.
+Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. Every question named here is asked in the run's own T3 thread, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
 
 ### Approval and the dry run
 
@@ -70,7 +70,7 @@ The Ready check of Status moves no Status of an existing item in a conductor run
 
 ### Milestone close
 
-"the person agreed" in "Close a milestone" is the owner's yes in the close run's thread, and that yes to the entry shown in full is also the agreement Rules › "Dry run first" asks for, with no second wait; the body comparison of `close-run.md` step 5 stands in for showing a body diff. The order is steps 1, 2, 4, then 3, so the plan item's close comes last; an open child of the plan item, or one closed for another reason than completed, is a question, never a close; and step 5 moves no Status, reporting only which planning items became ready and which still wait. "Board automation" is read from the plan item's repository. In a workflow run the owner's yes is the answer message that holds `Answered on the Workflows page: yes`; a yes from another route closes nothing and asks again. Only the session that owns the run checks and asks; a child returns its findings. A session without the run mark keeps the hand-started order (the plan item's close before the tracker milestone) and the owner's agreement as before.
+"the person agreed" in "Close a milestone" is the owner's yes in the close run's thread, and that yes to the entry shown in full is also the agreement Rules › "Dry run first" asks for, with no second wait; the body comparison of `close-run.md` step 5 stands in for showing a body diff. The order is steps 1, 2, 4, then 3, so the plan item's close comes last; an open child of the plan item, or one closed for another reason than completed, is a question, never a close; and step 5 moves no Status, reporting only which planning items became ready and which still wait. "Board automation" is read from the plan item's repository. A yes reported from anywhere else, such as a comment on the plan item, closes nothing. Only the session that owns the run checks and asks; a child returns its findings. A session without the run mark keeps the hand-started order (the plan item's close before the tracker milestone) and the owner's agreement as before.
 
 ## What is published
 
@@ -177,7 +177,7 @@ Use this when the tasks folder is gone and the tasks were published.
 2. Write each plan item's body to `<milestone-slug>/00-plan.md`.
 3. Write each open task, outline and planning item, and each task closed as completed, back into the task file's format: undo the grouping, and keep the key as the first line. Name the file from the order in the plan and the item's title.
 4. Write each outline that was closed as "not planned" and each planning item that was closed as completed to `<milestone-slug>/retired/`. They are history, and their keys stay taken. Any other closed item, such as a task closed as "not planned" or a planning item closed as a duplicate, is not written anywhere: report it with its key, which stays taken, and let the person say what it is.
-5. Report what was restored and what was not. Tasks that were never published are not in the tracker. Text that someone changed in the tracker comes back as it is now: say that the restored files show the tracker's current text.
+5. Report what was restored and what was not. Tasks that were never published are not in the tracker. Text that someone changed in the tracker comes back as it is now: say that the restored files show the tracker's current text. A `conductor-questions.md` was never in the tracker and cannot be restored.
 
 ## Output
 

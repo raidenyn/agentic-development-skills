@@ -142,3 +142,10 @@ export function namesServer(s: Settings, environmentId: string): boolean {
 export function isHeld(s: Settings): boolean {
   return s.conductor === 'held';
 }
+
+/** How many items may be "In progress" at the same time when the settings block does not say. */
+const DEFAULT_MAX_PARALLEL = 2;
+
+export function maxParallelOf(settings: Settings): number {
+  return settings.maxParallel ?? DEFAULT_MAX_PARALLEL;
+}

@@ -11,7 +11,7 @@ import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './board.mts';
 import type { TickCtx } from './conductor.types.mts';
 import { parseSettings } from './settings.mts';
-import { checkFolder, projectKey, projectOf } from './projects.mts';
+import { checkFolder, projectGapMessage, projectKey, projectOf } from './projects.mts';
 
 const REPO = 'raidenyn-shadow/conductor-workflow-scratch';
 const KEEPER_KEY = 'project-conductor/keeper';
@@ -37,11 +37,13 @@ async function ctxOf(w: BoardWorld): Promise<TickCtx> {
     boardGaps: [],
     gapped: [],
     repoGaps: [],
-    items: [],
-    gate: () => (function* () {})(),
-    stuck: () => 'unknown',
+    agent: 'agent-bot',
+    claimed: [],
+    settled: new Set(),
   };
 }
+
+const LISTED_NOTHING = anyAgent(() => ({ outcome: 'done', value: { done: true, projects: [] } }));
 
 /** A git that answers `origin` by folder: the repository's own for `/keeper` and the named ones, a stranger's otherwise. */
 function gitByFolder(w: BoardWorld, origins: Record<string, string>): void {
@@ -111,19 +113,33 @@ test('No keeper folder: no helper turn runs and the gap names the command that s
   );
 });
 
-test('Switch model unresolved, no project entry: no helper turn runs and the gap says so', async () => {
+/** The outcome of `projectOf` on a board whose readme had `lines` replaced, and the models its helper turns ran on. */
+async function withModels(...lines: [string, string][]) {
   const w = world();
-  w.state.readme = README.replace(
-    'model.switch: claudeAgent/claude-haiku-5-5#low',
-    'model.switch: claudeAgent/no-such-model#low',
-  );
+  w.state.readme = lines.reduce((text, [from, to]) => text.replace(from, to), README);
   const ctx = { ...(await ctxOf(w)), settings: parseSettings(w.state.readme).settings };
-  const done = await driveScript(w, projectOf(ctx, REPO));
-  assert.deepEqual(done.value, { gap: 'no switch model' });
-  assert.deepEqual(
-    done.ops.filter((op) => op.op === 'agent'),
-    [],
-  );
+  const done = await driveScript(w, projectOf(ctx, REPO), { agent: LISTED_NOTHING });
+  const turns = done.ops.flatMap((op) => (op.op === 'agent' ? [op.model?.model] : []));
+  return { value: done.value, turns };
+}
+
+const NO_SWITCH: [string, string] = [
+  'model.switch: claudeAgent/claude-haiku-5-5#low',
+  'model.switch: claudeAgent/nope#low',
+];
+const NO_IMPLEMENT: [string, string] = [
+  'model.implement: claudeAgent/claude-opus-5-5#high',
+  'model.implement: claudeAgent/nope#high',
+];
+
+test('Switch model unresolved, no project entry: one helper turn runs on the implement model', async () => {
+  assert.deepEqual(await withModels(NO_SWITCH), { value: { gap: 'no project' }, turns: ['claude-opus-5-5'] });
+});
+
+test('No helper model, no project entry: no helper turn runs and the gap names both lines', async () => {
+  assert.deepEqual(await withModels(NO_SWITCH, NO_IMPLEMENT), { value: { gap: 'no helper model' }, turns: [] });
+  const text = projectGapMessage(REPO, { gap: 'no helper model' });
+  assert.match(text, /no helper model.*`model\.implement`.*`model\.switch`/);
 });
 
 test('Repository with two projects: both are named and nothing is started for it', async () => {
@@ -233,8 +249,6 @@ test('checkFolder: the origin must name the repository and t3 must list the fold
   w.deps.t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 'No T3 Code project matches' }]]);
   assert.equal(await checkFolder(w.deps, REPO, '/mine'), false);
 });
-
-const LISTED_NOTHING = anyAgent(() => ({ outcome: 'done', value: { done: true, projects: [] } }));
 
 /** A tick of `trigger` after one listing that found no project, `hours` later: its outcome and its helper turns. */
 async function afterMiss(hours: number, input: TickCtx['input'] = { trigger: 'timer' }) {
