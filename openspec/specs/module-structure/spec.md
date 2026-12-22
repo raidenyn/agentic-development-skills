@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the repository is split into modules: each a folder under `modules/` with a `module.json` manifest that declares its layer, uses, offers, specs, tools and misplaced parts, an `AGENTS.md` with a generated block, the repo group that stays at the top level, the assignment of what exists to modules, and the generated module map and the feature inventory grouped by module.
+How the repository is split into modules: each a folder under `modules/` with a `module.json` manifest that declares its layer, uses, offers, specs, tools and misplaced parts, an `AGENTS.md` with a generated block, the repo group that stays at the top level, and the assignment of what exists to modules.
 
 ## Requirements
 

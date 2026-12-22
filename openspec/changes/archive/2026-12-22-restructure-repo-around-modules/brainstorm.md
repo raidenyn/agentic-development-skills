@@ -106,6 +106,7 @@ Batched review: 5 rounds, owner cleared
 - Apply, low review findings fixed rather than deferred where they protect a stated guarantee: the built tag holds every built file and writes no local tag (task 3.2); `--check` skips dotfiles as the tools' own file list does (task 4.2); the tool's frontmatter reader treats an empty block as the repository reader does (task 5.1); a failed copy in the pin reports the path and the recovery command (whole-branch review).
 - Apply, whole-branch review: 2 rounds, reviewer opus at medium effort, clean at round 2 (round 1: 0 critical, 0 high, 5 low, all fixed).
 - Apply, deferred low findings, none blocking: the tolerant build still throws on an output collision (the planner catches it); two release tags on one commit print "nothing to publish"; the pin leaves empty folders after a deleted path.
+- Head review of the open pull request, first round: reviewer claude-opus-5-6 at medium effort, 0 critical, 0 high, 2 low, both fixed: the ref check did nothing when it was started through a symlinked folder, and three spec purposes described the state before this change.
 - Tests are not moved: the tests left under `tests/` are cross-module by the existing rule in `node-test-suites`.
 - `scripts/harness-contract.mts` and `scripts/project-ready.mts` stay in `scripts/`: both are repository checks owned by the repo group.
 - The onboarding and day-to-day skill split, marketplace grouping, the Superspec guards' code and the known crossings are left to a later change.

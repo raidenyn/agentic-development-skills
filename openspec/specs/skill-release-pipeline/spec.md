@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How a release is cut: by hand from `main`, with semantic-release deriving the version and notes from Conventional Commits, tagging only after the skills validate and the catalogs build, and publishing nothing but the tag and the GitHub release.
+How a release is cut: by hand from `main`, with semantic-release deriving the version and notes from Conventional Commits, tagging only after the skills validate and the catalogs build, and publishing the release tag, the GitHub release and the built tag `dist-v<version>` with its commit, and nothing else.
 
 ## Requirements
 

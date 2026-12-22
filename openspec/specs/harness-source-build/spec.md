@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the TypeScript source of the shipped agent-harness tools, in each module's `src/`, becomes the plain, dependency-free `.mjs` files committed under each skill's `assets/`: the output mapping, the `api/` files each module manifest copies into a tool, what the emitted files may import, their generated header and layout, and the build check that reports drift.
+How the TypeScript source of the shipped agent-harness tools, in each module's `src/`, becomes the plain, dependency-free `.mjs` files built into `dist/skills/<skill>/assets/`, which git does not track: the output mapping, the `api/` files each module manifest copies into a tool, what the emitted files may import, and their generated header and layout.
 
 ## Requirements
 
