@@ -12,7 +12,7 @@ Do these in order; each install step is in the named reference, not repeated her
 1. **Install the hook runtime** by [hook-runtime](hook-runtime.md). It copies the runtime, wires both hosts
    and creates `~/.config/agent-harness/telemetry.json` holding `{}`.
 2. **Optionally install the verify gate** by [verify-gate](verify-gate.md), when agents should be blocked
-   while the verify command fails, and **hooked rules** by [hooked-rules](hooked-rules.md) when the
+   while the verify command fails, and the **rule engine** by [rule-engine](rule-engine.md) when the
    repository should deliver rules.
 3. **Optionally install the commits checker and the instruction-file check** by [commits](commits.md) and
    [instruction-files](instruction-files.md). Neither sends a harness event of its own.

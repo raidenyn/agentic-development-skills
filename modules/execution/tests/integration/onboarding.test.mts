@@ -7,7 +7,7 @@ import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fenceStartingWith, runFence } from '../support/doc-fence.mts';
+import { fenceStartingWith, runFence } from '../../../../tests/support/doc-fence.mts';
 
 const ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
 const SKILL = path.join(ROOT, 'modules', 'execution', 'skills', 'project-conductor', 'SKILL.md');

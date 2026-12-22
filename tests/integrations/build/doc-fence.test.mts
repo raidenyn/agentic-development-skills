@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { rm, stat } from 'node:fs/promises';
 import test from 'node:test';
-import { runFence } from '../support/doc-fence.mts';
+import { runFence } from '../../support/doc-fence.mts';
 
 test('runFence inserts a fill value literally', async () => {
   const run = await runFence("printf %s '<value>'", { '<value>': '$&' }, {});

@@ -10,7 +10,16 @@ import test from 'node:test';
 const SKILL_DIR = join(import.meta.dirname, '..', '..', 'skills', 'harness-setup');
 const TEXT = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8');
 const FRONTMATTER = /^---\n([\s\S]*?)\n---\n/.exec(TEXT)?.[1] ?? '';
-const TOOLS = ['hook-runtime', 'verify-gate', 'hooked-rules', 'commits', 'instruction-files'];
+const TOOLS = [
+  'hook-runtime',
+  'verify-gate',
+  'rule-engine',
+  'hooked-rules',
+  'conductor-guards',
+  'superspec-guards',
+  'commits',
+  'instruction-files',
+];
 
 const read = (name: string): string => readFileSync(join(SKILL_DIR, 'references', `${name}.md`), 'utf8');
 
@@ -30,21 +39,22 @@ function linkTargets(text: string): string[] {
   return [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]!);
 }
 
-test('the description starts with Use when and names the six modules', () => {
+test('the description starts with Use when and names every module', () => {
   assert.match(FRONTMATTER, /^description: "?Use when /m, 'the description does not start with "Use when"');
-  for (const name of ['hook runtime', 'verify gate', 'hooked rules', 'commits', 'instruction-file', 'telemetry']) {
+  const names = ['hook runtime', 'verify gate', 'rule engine', 'hooked rules', 'conductor guards', 'Superspec guards'];
+  for (const name of [...names, 'commits', 'instruction-file', 'telemetry']) {
     assert.ok(FRONTMATTER.includes(name), `the description does not name ${name}`);
   }
 });
 
-test('SKILL.md links the six references', () => {
+test('SKILL.md links the nine references and the migration', () => {
   const targets = linkTargets(TEXT);
-  for (const name of [...TOOLS, 'telemetry']) {
+  for (const name of [...TOOLS, 'telemetry', 'migrate-hooked-rules']) {
     assert.ok(targets.includes(`references/${name}.md`), `SKILL.md does not link references/${name}.md`);
   }
 });
 
-test('the five tool references have Onboard, Update and Remove', () => {
+test('the eight tool references have Onboard, Update and Remove', () => {
   for (const name of TOOLS) {
     const text = read(name);
     for (const title of ['Onboard', 'Update', 'Remove']) {
@@ -90,7 +100,10 @@ test('SKILL.md gives the order and the exceptions', () => {
     return at;
   };
   assert.ok(index('hook-runtime') < index('verify-gate'));
-  assert.ok(index('hook-runtime') < index('hooked-rules'));
+  assert.ok(index('hook-runtime') < index('rule-engine'));
+  for (const plugin of ['hooked-rules', 'conductor-guards', 'superspec-guards']) {
+    assert.ok(index('rule-engine') < index(plugin), `rule-engine is not before ${plugin}`);
+  }
   assert.ok(index('hook-runtime') < index('telemetry'));
   assert.ok(order.includes('`commits` and `instruction-files` need no other tool.'));
 });
@@ -98,10 +111,14 @@ test('SKILL.md gives the order and the exceptions', () => {
 test('the install order makes the hook runtime conditional on a picked tool that needs it', () => {
   const order = section(TEXT, 'Install order');
   assert.ok(
-    order.includes('when any of `verify-gate`, `hooked-rules` or telemetry is wanted'),
+    order.includes('when any of `verify-gate`, `rule-engine` or telemetry is wanted'),
     'the install order does not make the hook runtime conditional',
   );
   assert.ok(order.includes('skips the hook runtime'), 'the install order does not say what skips the runtime');
+});
+
+test('hooked-rules.md links the migration', () => {
+  assert.ok(linkTargets(read('hooked-rules')).includes('migrate-hooked-rules.md'));
 });
 
 test('the hook runtime reference installs only the handlers the user picked', () => {

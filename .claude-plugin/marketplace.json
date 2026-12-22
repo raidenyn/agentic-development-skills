@@ -110,7 +110,7 @@
     {
       "name": "harness-setup",
       "source": "./modules/onboarding/skills/harness-setup",
-      "description": "Use when onboarding, updating or removing the agent harness in a repository: the hook runtime, the verify gate, hooked rules, the commits checker, the instruction-file check or harness telemetry; when harness-audit hands over the modules a user picked; or when a harness tool says that the hook runtime is missing or too old.",
+      "description": "Use when onboarding, updating or removing the agent harness in a repository: the hook runtime, the verify gate, the rule engine, hooked rules, the conductor guards, the Superspec guards, the commits checker, the instruction-file check or harness telemetry; when harness-audit hands over the modules a user picked; or when a harness tool says that the hook runtime is missing or too old.",
       "category": "harness-onboarding"
     },
     {

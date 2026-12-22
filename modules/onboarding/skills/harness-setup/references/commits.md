@@ -3,7 +3,9 @@
 Installs, updates and removes the `commits` tool: the dependency-free Node checker that judges a commit
 message file, a PR title or a commit range against Conventional Commits, copied into
 `.agents/harness/commits/` with settings per repository. It is a checker, not a hook handler: it writes no
-git or host hook config, needs no other harness tool, and `lint` writes no file. The settings table, the
+git or host hook config, needs no other harness tool, and `lint` writes no file. It also ships the rule
+`commit-types`, whose delivery needs the [rule engine](rule-engine.md) and the rule's name in `rules` of
+the `rule-engine` settings. The settings table, the
 rules, the lint output and the `check` command are in the `agent-harness-commits` skill, section Config.
 
 ## Onboard

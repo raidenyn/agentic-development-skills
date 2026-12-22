@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { type FenceRun, runFence } from '../support/doc-fence.mts';
+import { type FenceRun, runFence } from '../../../../tests/support/doc-fence.mts';
 
 const REFS = path.join(import.meta.dirname, '..', '..', 'skills', 'task-run', 'references');
 const care = () => readFile(path.join(REFS, 'care-github.md'), 'utf8');

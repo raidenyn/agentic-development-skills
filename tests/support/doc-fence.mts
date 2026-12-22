@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import { chmod, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { tempDir } from '../../../../tests/support/temp.mts';
+import { tempDir } from './temp.mts';
 
 /** The body of the fenced block in `lang` that starts with the given line, unchanged. */
 export function fenceStartingWith(doc: string, first: string, lang = 'bash'): string {
