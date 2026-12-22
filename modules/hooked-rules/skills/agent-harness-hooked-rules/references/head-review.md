@@ -142,7 +142,7 @@ jobs:
             echo "::notice::This pull request brings the head-review check; skipping."
             exit 0
           fi
-          echo "::error::This repository has the rule engine without the head-review check. Install conductor-guards with the harness-setup skill."
+          echo "::error::This repository has the rule engine without the head-review check. Install the conductor-guards tool."
           exit 1
         env:
           GH_TOKEN: ${{ github.token }}

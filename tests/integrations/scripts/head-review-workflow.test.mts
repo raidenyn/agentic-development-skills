@@ -65,7 +65,8 @@ async function job(base: Record<string, string>, head: Record<string, string> = 
 }
 
 test('a base with neither the engine nor the check passes with a notice', async () => {
-  for (const base of [{}, { [LOCK]: lockOf('hook-runtime', 'verify-gate') }]) {
+  const bases: Record<string, string>[] = [{}, { [LOCK]: lockOf('hook-runtime', 'verify-gate') }];
+  for (const base of bases) {
     const res = await job(base);
     assert.equal(res.code, 0, res.output);
     assert.match(res.output, /::notice::The base commit has no head-review check yet/);
