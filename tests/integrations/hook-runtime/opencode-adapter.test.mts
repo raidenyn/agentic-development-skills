@@ -255,7 +255,7 @@ test('a handler that throws on execute.after with status error: the notice goes 
   assert.deepEqual(systemTexts(again), [], 'delivered once');
 });
 
-test('patch files come from metadata, edit and write files from input.path or input.filePath', async () => {
+test('patch files come from the patch text before the call and from metadata after it, edit and write files from input', async () => {
   const { handler, seen } = recorder(['tool.after', 'tool.before']);
   const p = await plugin({ handlers: [handler] });
   await p.hooks['execute.after'](fx('execute.after-patch-completed', p.dir));
@@ -264,7 +264,7 @@ test('patch files come from metadata, edit and write files from input.path or in
   await p.hooks['execute.after'](fx('execute.after-patch-tick', p.dir));
   assert.deepEqual(seen[1].e.files, ['openspec/changes/x/tasks.md']);
   await p.hooks['execute.before'](fx('execute.before-patch', p.dir));
-  assert.deepEqual(seen[2].e.files, []);
+  assert.deepEqual(seen[2].e.files, ['README.md']);
   const base = {
     codemode: false,
     sessionID: ROOT,

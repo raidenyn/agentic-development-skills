@@ -52,13 +52,13 @@ Source: criteria
 - Downstream cost: holds — the owner settled the approach, and no later step rests on an open intermediate decision.
 - Reversible: holds — only added and modified requirements, no migration, and a repository opts in by name.
 - No staged review required: holds — the new key is an additive extension, which the policy lets the agent decide, and the owner asked for no staged review.
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 1 rounds, clean
 
 ## Decided without you
 
 - Mode: batch (criteria).
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The rule file format gains an optional key, `protects` (additive extension of a contract). A tool older than this change reports a rule that uses it as invalid.
