@@ -21,6 +21,13 @@ test('the skill has no Onboard, Update or Remove section', () => {
   }
 });
 
+test('the skill says that setup and updates come from the onboarding module', () => {
+  assert.ok(
+    TEXT.includes('Setting up, updating or removing the tool belongs to the onboarding module'),
+    'the skill does not point a reader at the onboarding module for setup and updates',
+  );
+});
+
 test('the skill names no setup skill', () => {
   assert.ok(!TEXT.includes('harness-setup'), 'a day-to-day skill must not name harness-setup');
 });

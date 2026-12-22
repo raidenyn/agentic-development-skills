@@ -14,6 +14,9 @@ hand-off. It keeps a per-agent-context ledger,
 so a rule arrives once per moment and again after an edit or a compaction; the stop reminder's phases are
 kept separately, and neither an edit nor a compaction resets them.
 
+Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
+once it is installed.
+
 Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`,
 `.agents/harness.json` and `.agents/harness/`, its `.agents/hooked-rules/`, and the scripts the
 `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, and rule

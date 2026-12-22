@@ -12,6 +12,9 @@ unchanged; everything else is a setting, and the twelve config-conventional rule
 turned on one by one. It is a checker, not a hook handler: it writes no git or host hook config, needs no
 other harness tool, and `lint` writes no file.
 
+Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
+once it is installed.
+
 Before starting an agent in an untrusted clone, read its `.agents/harness.json` and the
 `.agents/harness/commits/` copy: the git hook, the PR-title workflow and CI run the copy that lives in
 the checkout, `lint` trusts the section for the rules it applies, so a checkout can weaken them, and a

@@ -12,6 +12,9 @@ the `CLAUDE.md` mode, the scoped rules under `.agents/rules/`, the always-on and
 copy. It is a checker, not a hook handler: it writes no host config, needs no other harness tool, and never
 edits a file.
 
+Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
+once it is installed.
+
 The groups are a port of veles-android's `docs/checks/check_agent_files.py`, driven by settings instead
 of that repository's constants. The veles-only groups (component overrides, the verify table,
 `opencode.json`, CODEOWNERS, hook wiring) stay in veles.

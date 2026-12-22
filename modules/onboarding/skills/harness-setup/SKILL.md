@@ -27,10 +27,12 @@ context.
 
 ## Install order
 
-Install `hook-runtime` first: `verify-gate` and `hooked-rules` are handlers of it, and the telemetry
-settings file it creates is read by every tool. Then install `verify-gate`, `hooked-rules`, `commits` and
-`instruction-files` in the order the user picked; `commits` and `instruction-files` need no other tool.
-Telemetry comes after `hook-runtime` and is per machine, not per repository.
+Install `hook-runtime` first when any of `verify-gate`, `hooked-rules` or telemetry is wanted:
+`verify-gate` and `hooked-rules` are handlers of it, and the telemetry settings file it creates is read by
+every tool. A setup of only `commits`, only `instruction-files`, or both skips the hook runtime entirely:
+`commits` and `instruction-files` need no other tool. Then install `verify-gate`, `hooked-rules`,
+`commits` and `instruction-files` in the order the user picked. Telemetry comes after `hook-runtime`, since
+it is per machine, not per repository.
 
 For every tool, `<skill>` is this skill's installed folder and `<repo>` is the repository to set up;
 without `--repo`, a command uses the git checkout around the current directory.

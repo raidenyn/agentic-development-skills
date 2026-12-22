@@ -14,7 +14,7 @@
     {
       "name": "agent-harness-hook-runtime",
       "source": "./modules/hook-runtime/skills/agent-harness-hook-runtime",
-      "description": "Use when wiring agent hooks for Claude Code and OpenCode into a repo, writing a hook handler for it (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice.",
+      "description": "Use when writing a hook handler for the harness runtime (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice.",
       "category": "development"
     },
     {
@@ -32,7 +32,7 @@
     {
       "name": "agent-harness-telemetry",
       "source": "./modules/telemetry/skills/agent-harness-telemetry",
-      "description": "Use when setting up or checking harness telemetry in a repository or on a machine: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions or harness.verify_run record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn or blocked turn ends means and where agent-stats shows it.",
+      "description": "Use when wiring a machine for harness telemetry or checking it: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions or harness.verify_run record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn or blocked turn ends means and where agent-stats shows it.",
       "category": "development"
     },
     {

@@ -7,6 +7,9 @@ description: "Use when a repo's verify command should run automatically on agent
 
 A handler for the agent harness hook runtime (skill `agent-harness-hook-runtime`). It runs one command, the repo's verify command, when an agent edits a file, when it ticks a task, and at every turn end. A failing turn end blocks the agent until the command passes, at most three times for the same failure. When nothing changed since the last full pass, nothing runs.
 
+Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
+once it is installed.
+
 Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit in scope and at every turn end.
 
 ## When to use

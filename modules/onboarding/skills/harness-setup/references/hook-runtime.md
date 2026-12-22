@@ -19,8 +19,8 @@ the settings and the notices an installed runtime prints; read it when you write
    `timeouts` needs more than 5 s. The `agent-harness-hook-runtime` skill has the two keys.
 3. **CI.** Add `node .agents/harness/hook-runtime/cli.mjs check` to CI, next to the other harness checks.
 4. **Commit** `.agents/`, `.claude/settings.json` and `opencode.json`.
-5. **Install the handlers.** Continue with [verify-gate](verify-gate.md) and [hooked-rules](hooked-rules.md),
-   which run on this runtime.
+5. **Install the handlers.** Continue with the handlers the user picked among [verify-gate](verify-gate.md)
+   and [hooked-rules](hooked-rules.md); both run on this runtime.
 6. **Verify live.** Start a new session on each host the repo uses, then:
    - make one edit and let one turn end;
    - run `node .agents/harness/hook-runtime/cli.mjs capabilities` and confirm the host's adapter meets

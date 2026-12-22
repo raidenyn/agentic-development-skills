@@ -95,6 +95,22 @@ test('SKILL.md gives the order and the exceptions', () => {
   assert.ok(order.includes('`commits` and `instruction-files` need no other tool.'));
 });
 
+test('the install order makes the hook runtime conditional on a picked tool that needs it', () => {
+  const order = section(TEXT, 'Install order');
+  assert.ok(
+    order.includes('when any of `verify-gate`, `hooked-rules` or telemetry is wanted'),
+    'the install order does not make the hook runtime conditional',
+  );
+  assert.ok(order.includes('skips the hook runtime'), 'the install order does not say what skips the runtime');
+});
+
+test('the hook runtime reference installs only the handlers the user picked', () => {
+  assert.ok(
+    read('hook-runtime').includes('the handlers the user picked'),
+    'the hook runtime reference installs handlers the user did not pick',
+  );
+});
+
 test('the skill warns about an untrusted checkout', () => {
   const warning = TEXT.split(/\n\s*\n/).find((paragraph) => paragraph.includes('Before starting an agent in'));
   assert.ok(warning, 'no paragraph warns before starting an agent in a clone you do not trust');

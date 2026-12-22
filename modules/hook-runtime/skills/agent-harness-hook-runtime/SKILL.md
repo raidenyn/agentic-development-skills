@@ -1,11 +1,14 @@
 ---
 name: agent-harness-hook-runtime
-description: "Use when wiring agent hooks for Claude Code and OpenCode into a repo, writing a hook handler for it (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice."
+description: "Use when writing a hook handler for the harness runtime (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice."
 ---
 
 # Agent harness hook runtime
 
 A small Node runtime that is copied into a repo, under `.agents/harness/hook-runtime/`, and wired to the hooks of an agent host through a host adapter. It turns the host's hook calls into six host-neutral events and runs the installed handlers on them. The handlers never see a host API. The first handler is the verify gate.
+
+Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
+once it is installed.
 
 ## Environment requirements
 
