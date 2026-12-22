@@ -257,8 +257,8 @@ describe('the messages into a running thread', () => {
 describe('the issue and notice templates', () => {
   test('the restart comments keep the form the restart rules read', () => {
     assert.equal(
-      render(templates['restart-comment'], { attempt: '2', previousThread: 'thread-1', reason: 'stuck' }),
-      'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\nReason: stuck\n',
+      render(templates['restart-comment'], { attempt: '2', previousThread: 'thread-1' }),
+      'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\n',
     );
     assert.equal(
       render(templates['restart-done'], { attempt: '2', threadId: 'thread-2' }),

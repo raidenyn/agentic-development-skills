@@ -3,7 +3,7 @@ import { openThread } from './lib/launch.mts';
 import { itemBrief, loadTemplates, startBrief } from './lib/messages.mts';
 import { LEFT_BRANCH_NEED, notifyItem } from './lib/notices.mts';
 import { attempt, isFailure, named, skip, stop, within } from './lib/ops.mts';
-import { boardPool, launchKey, runNaming } from './lib/run-key.mts';
+import { boardPool, runNaming } from './lib/run-key.mts';
 import type {
   BriefBase,
   ClaimResult,
@@ -12,7 +12,6 @@ import type {
   Op,
   OrdinaryInput,
   RunEnd,
-  RunInput,
   StoreFailure,
 } from './lib/conductor.types.mts';
 
@@ -101,10 +100,8 @@ function* openAndRecord(
  * The start run: claims one Ready item, opens its visible thread and records it, all inside the board's lock. The
  * thread does the work; the run waits for nothing, and every failure ends it stopped with the reason.
  */
-export function* startItem(input: RunInput, runId: string, deps: Deps): Generator<Op, RunEnd, unknown> {
+export function* startItem(input: OrdinaryInput, runId: string, deps: Deps): Generator<Op, RunEnd, unknown> {
   yield* named(runNaming(input));
-  // The old restart still starts a run of this workflow; only a first attempt is started here.
-  if ('resume' in input) return yield* stop(`${launchKey(input.repo, input.issue, input.attempt)} is no first attempt`);
   return yield* within(boardPool(input.board), function* () {
     const claimed = yield* attempt('claim', () => claimItem(deps, input));
     if (isFailure(claimed)) return yield* stop(claimed.failed);

@@ -13,7 +13,6 @@ import { hookReportText, registerHook } from './lib/hooks.mts';
 import { CLOSE_TITLE } from './lib/owner.mts';
 import { runView, SMOKE_WORKFLOW, TICK_WORKFLOW, t3Home } from './lib/server.mts';
 import { canonicalBoard } from './lib/run-key.mts';
-import { recordKey } from './lib/run-record.mts';
 import { commandStore } from './lib/store.mts';
 import {
   controlCheck,
@@ -223,51 +222,6 @@ function finalLine(
   return `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the tick reports nothing for this item; ${commandOf(board, request)}`;
 }
 
-/** The line of a run that ended or finished after a pending report: the run and what became of it. */
-function endedLine(
-  board: string,
-  request: { repo: string; issue: number; attempt: number },
-  runId: string,
-  state: string,
-): string {
-  return `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the restart run ${runId} ${state}; ${commandOf(board, request)}`;
-}
-
-/** Whether the replacement run has recorded its own step-14 label decision. */
-async function decisionRecorded(deps: CliDeps, runId: string): Promise<boolean> {
-  const key = recordKey(runId);
-  try {
-    const body = decodeJson('t3 workflow store list', await deps.t3(['workflow', 'store', 'list', key, '--json']));
-    if (!Array.isArray(body)) return false;
-    const decision: unknown = body.find((entry) => entry?.key === key)?.value?.labelDecision;
-    return decision === 'removed' || decision === 'kept';
-  } catch {
-    return false;
-  }
-}
-
-/** What waiting for a replacement run came to: it ended, it asked, step 14's decision is recorded, or the time ran out. */
-type RestartWait = { end: 'ended' | 'asked' | 'decided' | 'timeout' | 'error'; status?: string; reason?: string };
-
-/** Waits for a replacement run up to ten minutes: its end, step 14's decision, an asking run, or the deadline. */
-async function waitRestart(deps: CliDeps, runId: string): Promise<RestartWait> {
-  let failures = 0;
-  for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
-    if (await decisionRecorded(deps, runId)) return { end: 'decided' };
-    const wait = await runWait(deps, runId);
-    if (wait.kind === 'ended') return { end: 'ended', status: wait.status };
-    if (wait.kind === 'asked') return { end: 'asked' };
-    if (wait.kind === 'error') {
-      failures += 1;
-      if (failures >= READ_FAILURES) return { end: 'error', reason: wait.reason };
-    } else {
-      failures = 0;
-    }
-    if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
-  }
-  return { end: 'timeout' };
-}
-
 /**
  * Waits for one started run up to the restart deadline: its final results, or null when it asked, ended without a
  * readable result, or the ten minutes passed. A failed read is retried on the next poll; reads that keep failing
@@ -291,8 +245,8 @@ async function waitRun(deps: CliDeps, runId: string, minutes = RESTART_WAIT_MINU
 
 /**
  * `restart`: a tick for the board with the owner's restart request as its hint, under a fresh hand key. The tick makes
- * the restart's writes inside the board's lock; this command waits, outside any lock, up to ten minutes for the tick's
- * final restart report and prints it, or a report marked pending that names the run.
+ * the whole restart inside the board's lock; this command waits, outside any lock, up to ten minutes for the tick's
+ * report and prints it, or a report marked pending that names the tick's run.
  */
 async function runRestart(values: Values, positionals: string[], deps: CliDeps): Promise<number> {
   const board = values.board;
@@ -332,19 +286,11 @@ async function runRestart(values: Values, positionals: string[], deps: CliDeps):
     deps.err(`the tick run ${runId} cannot be read: ${tick.reason}`);
     return 1;
   }
-  if (tick.kind === 'asked') {
-    deps.out(pendingLine(board, request, runId));
-    return 0;
-  }
   if (tick.kind !== 'ended' || tick.results === null) {
-    if (tick.kind === 'ended') {
-      deps.out(endedTickLine(board, request, runId, tick));
-      return 0;
-    }
-    deps.out(pendingLine(board, request, runId));
+    deps.out(tick.kind === 'ended' ? endedTickLine(board, request, runId, tick) : pendingLine(board, request, runId));
     return 0;
   }
-  deps.out(await restartReport(deps, board, request, reportOfResults(tick.results, request)));
+  deps.out(finalLine(board, request, reportOfResults(tick.results, request)));
   return 0;
 }
 
@@ -363,27 +309,6 @@ function endedTickLine(
 
 function isTickOutcome(value: unknown): value is { outcome: unknown; reason?: unknown } {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && 'outcome' in value;
-}
-
-/** The line `restart` prints for the tick's report: the report itself, the run's end, or the pending state. */
-async function restartReport(
-  deps: CliDeps,
-  board: string,
-  request: { repo: string; issue: number; attempt: number },
-  report: RestartReport | null,
-): Promise<string> {
-  if (report === null) return finalLine(board, request, null);
-  // Only a restart whose run finishes it waits further: a finish or a stop is already the final report.
-  const target = report.outcome === 'restarted' || report.outcome === 'pending' ? report.runId : undefined;
-  if (target === undefined) return restartLine(report);
-  // The wait ends at the run's end or step 14's decision; anything else is pending, naming the run.
-  const waited = await waitRestart(deps, target);
-  if (waited.end === 'error') throw new Error(`the run ${target} cannot be read: ${waited.reason ?? 'unknown error'}`);
-  if (waited.end === 'ended' || waited.end === 'decided') {
-    if (report.outcome === 'restarted') return restartLine(report);
-    return endedLine(board, request, target, waited.end === 'decided' ? 'finished' : (waited.status ?? 'ended'));
-  }
-  return pendingLine(board, request, target);
 }
 
 /** The `code` of a file-system error, or null when the failure is not one. */

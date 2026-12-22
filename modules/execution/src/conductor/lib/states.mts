@@ -30,9 +30,7 @@ export function sameOrNew(prev: unknown, state: string, now: Date): StateEntry {
 
 /** Whether a once-only write was tried already. A store failure throws. */
 export async function wasTried(store: Store, key: string, what: string): Promise<boolean> {
-  const stored = await store.get(key);
-  if (isFailure(stored)) throw new CommandError(stored.failed);
-  return decode(stored)?.tried.includes(what) ?? false;
+  return (await readTried(store, key)).includes(what);
 }
 
 /** Records a once-only write before it is made; false when it was tried already. A store failure throws. */
@@ -45,6 +43,24 @@ export async function markTried(store: Store, key: string, what: string): Promis
   });
   if (isFailure(stored)) throw new CommandError(stored.failed);
   return first;
+}
+
+/** Every once-only write the entry says was tried, oldest first. A store failure throws. */
+export async function readTried(store: Store, key: string): Promise<string[]> {
+  const stored = await store.get(key);
+  if (isFailure(stored)) throw new CommandError(stored.failed);
+  return decode(stored)?.tried ?? [];
+}
+
+/** Forgets the state and its actions, so the next tick judges the item anew; what was tried stays. A store failure throws. */
+export async function resetState(store: Store, key: string): Promise<void> {
+  const stored = await store.update(key, (prev) => ({
+    state: '',
+    since: '',
+    done: {},
+    tried: decode(prev)?.tried ?? [],
+  }));
+  if (isFailure(stored)) throw new CommandError(stored.failed);
 }
 
 /** Records an action of `state` before it is made; false when it was made already or the item moved on. A store failure throws. */

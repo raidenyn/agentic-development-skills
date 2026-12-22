@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { ctx, drive, endRun, host } from './engine.mts';
-import type { Deps, EngineEnd, RunInput, SwitchInput } from './lib/conductor.types.mts';
+import type { Deps, EngineEnd, OrdinaryInput, SwitchInput } from './lib/conductor.types.mts';
 import { ghCaller, gitCaller, t3Caller } from './lib/github.mts';
 import { workflowsDir } from './lib/install.mts';
 import { payloadSchema } from './lib/result.mts';
@@ -41,7 +41,7 @@ export const taskDefinition = {
   name: 'project-conductor-task',
   options: () => ({ version: 4, payload: payloadSchema(host().Schema) }),
   body: () =>
-    host().Effect.fn(function* (payload: RunInput, run: { id: string }) {
+    host().Effect.fn(function* (payload: OrdinaryInput, run: { id: string }) {
       return yield* drive(startItem(payload, run.id, realDeps()), ctx(run.id));
     }),
 };

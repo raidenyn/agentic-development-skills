@@ -1,4 +1,4 @@
-import type { RestartInput, RunInput, SchemaApi } from './conductor.types.mts';
+import type { SchemaApi } from './conductor.types.mts';
 
 const DETAIL_LIMIT = 500;
 
@@ -17,34 +17,17 @@ export function smokeResultSchema(S: SchemaApi): unknown {
   return S.Struct({ word: S.String });
 }
 
-/** The run's payload: the union of the two variants, `project` in both, `admittedBy` optional in both. */
+/** The start run's payload: a first attempt, with the Ready stamp it claims. */
 export function payloadSchema(S: SchemaApi): unknown {
-  const text = S.optional(S.String);
-  const base = { board: S.String, repo: S.String, issue: S.Number };
-  const ordinary = S.Struct({
-    ...base,
+  return S.Struct({
+    board: S.String,
+    repo: S.String,
+    issue: S.Number,
     attempt: S.Literals([1]),
     ready: S.String,
     project: S.String,
-    admittedBy: text,
+    admittedBy: S.optional(S.String),
   });
-  const restart = S.Struct({
-    ...base,
-    attempt: S.Number,
-    project: S.String,
-    resume: S.Literals(['plan', 'implement', 'care']),
-    restart: S.Number,
-    branch: S.String,
-    worktree: text,
-    takeoversSeen: S.optional(S.Array(S.Number)),
-    admittedBy: text,
-  });
-  return S.Union([ordinary, restart]);
-}
-
-/** Whether the payload is a restart's; its `resume` field is the one the ordinary variant does not have. */
-export function isRestart(input: RunInput): input is RestartInput {
-  return 'resume' in input;
 }
 
 /** Agent text cut to 500 characters, as it goes into a stop reason, a question or the journal. */

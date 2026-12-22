@@ -21,6 +21,7 @@ import { attempt, isFailure, skip, step, within } from './lib/ops.mts';
 import { recordPass, timerPace } from './lib/pace.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { repair } from './lib/repair.mts';
+import { restart } from './lib/restart.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
 import { start } from './lib/ready.mts';
 import { settle } from './lib/settle.mts';
@@ -301,6 +302,10 @@ function* phases(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure 
   const ended = endOfBoard(ctx.board, ctx.agent);
   result.phases.push('end-of-board');
   if (!ended) {
+    if (ctx.input.trigger === 'hand' && ctx.input.restart !== undefined) {
+      yield* restart(ctx);
+      result.phases.push('restart');
+    }
     yield* threads(ctx);
     result.phases.push('threads');
     const started = yield* startPhase(ctx, result);
@@ -403,7 +408,7 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
     notes: [],
   };
   const end = yield* phases(ctx, result);
-  reportRestarts(ctx, input, result);
+  reportRestart(ctx, result);
   if (isFailure(end)) return failed(result, end);
   // A board whose part stopped early is swept by the next tick, not this one.
   if (end === 'stopped') return result;
@@ -413,31 +418,20 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
   return result;
 }
 
-/** One restart report as the result prints it: the item, its attempt, what it came to and the owner's command. */
+/** One restart report as the result prints it: the item, the attempt, what it came to, why and the thread. */
 export function restartLine(report: RestartReport): string {
   const said = report.reason === undefined ? report.outcome : `${report.outcome}: ${report.reason}`;
-  const named =
-    report.runId !== undefined
-      ? ` (run ${report.runId})`
-      : report.thread !== undefined
-        ? ` (thread ${report.thread})`
-        : '';
-  return `restart ${report.issue} attempt ${report.attempt}: ${said}${named}; ${report.command}`;
+  const named = report.thread === undefined ? '' : ` (thread ${report.thread})`;
+  return `restart ${report.issue} attempt ${report.attempt}: ${said}${named}`;
 }
 
-/** The restarts Stuck and the gate made, in the result; a hand tick's restart hint takes its own report. */
-function reportRestarts(ctx: TickCtx, input: TickInput, result: BoardResult): void {
+/** The notes of the phases and the owner's restart, in the result. */
+function reportRestart(ctx: TickCtx, result: BoardResult): void {
   if (ctx.notes !== undefined) result.notes.push(...ctx.notes);
-  const reports = ctx.reports ?? [];
-  if (reports.length === 0) return;
-  result.restarts = reports;
-  result.notes.push(...reports.map(restartLine));
-  if (input.trigger !== 'hand' || input.restart === undefined) return;
-  const hint = input.restart;
-  result.restart = reports.find(
-    (report) =>
-      report.issue.toLowerCase() === `${hint.repo}#${hint.issue}`.toLowerCase() && report.attempt === hint.attempt,
-  );
+  const report = ctx.reports?.[0];
+  if (report === undefined) return;
+  result.restart = report;
+  result.notes.push(restartLine(report));
 }
 
 /** The automatic trigger check of a timer tick that found a missed event; its findings join the result's notes. */

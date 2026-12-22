@@ -361,6 +361,10 @@ export interface BoardWorld {
   sent: { thread: string; text: string }[];
   /** The local branches of the project folder, each with the worktree that has it checked out, or null. */
   localBranches: Map<string, string | null>;
+  /** The worktrees that hold uncommitted changes. */
+  dirty: Set<string>;
+  /** The remote refs that do not hold every commit of the local branch, such as `origin/main`. */
+  unpushed: Set<string>;
 }
 
 export interface BoardDriven {
@@ -552,24 +556,62 @@ function boardT3(world: ThreadWorld) {
   ]);
 }
 
+/** The state of a project folder as its `git` caller answers from it. */
+type GitWorld = Pick<BoardWorld, 'localBranches' | 'dirty' | 'unpushed' | 'state'>;
+
+/** The branch whose worktree is `path`; undefined when no worktree is there. */
+const branchAt = (world: GitWorld, path: string): string | undefined =>
+  [...world.localBranches].find(([, at]) => at === path)?.[0];
+
+/** `git worktree remove` and `git checkout --detach`: the branch stays, with no worktree. */
+function leaveWorktree(world: GitWorld, path: string, dirtyRefuses: boolean) {
+  const branch = branchAt(world, path);
+  if (branch === undefined) return { code: 128, stderr: `fatal: '${path}' is not a working tree` };
+  if (dirtyRefuses && world.dirty.has(path)) return { code: 128, stderr: 'fatal: contains modified files' };
+  world.localBranches.set(branch, null);
+  return {};
+}
+
+/** `git branch -D`: a branch that a worktree has checked out stays. */
+function deleteLocal(world: GitWorld, branch: string) {
+  const at = world.localBranches.get(branch);
+  if (at === undefined) return { code: 1, stderr: `error: branch '${branch}' not found` };
+  if (at !== null) return { code: 1, stderr: `error: cannot delete branch '${branch}' used by worktree at '${at}'` };
+  world.localBranches.delete(branch);
+  return {};
+}
+
+function worktreeList(localBranches: Map<string, string | null>): string {
+  return [['main', '/work/r'] as const, ...localBranches]
+    .filter(([, path]) => path !== null)
+    .map(([branch, path]) => `worktree ${path}\nHEAD ${HEAD}\nbranch refs/heads/${branch}\n`)
+    .join('\n');
+}
+
+/** `git fetch origin <branch>`: a branch the remote does not have fails, the default branch never does. */
+function fetchBranch({ state }: GitWorld, branch: string) {
+  if (branch === state.repo.defaultBranch || state.heads[branch] !== undefined) return {};
+  return { code: 128, stderr: `fatal: couldn't find remote ref ${branch}` };
+}
+
 /** The `git` caller of a project folder: its origin, its local branches and their worktrees. */
-function projectGit(repo: string, localBranches: Map<string, string | null>) {
+function projectGit(world: GitWorld) {
+  const { localBranches, dirty, unpushed, state } = world;
   return fakeCaller([
     [/rev-parse --show-toplevel/, { stdout: '/work/r\n' }],
-    [/remote get-url origin/, { stdout: `https://github.com/${repo}.git\n` }],
+    [/rev-parse --verify refs\/heads\//, { stdout: `${HEAD}\n` }],
+    [/remote get-url origin/, { stdout: `https://github.com/${state.repo.nameWithOwner}.git\n` }],
     [
       /show-ref --verify --quiet/,
       (args) => ({ code: localBranches.has(args.at(-1)!.slice('refs/heads/'.length)) ? 0 : 1 }),
     ],
-    [
-      /worktree list --porcelain/,
-      () => ({
-        stdout: [...localBranches]
-          .filter(([, path]) => path !== null)
-          .map(([branch, path]) => `worktree ${path}\nHEAD ${HEAD}\nbranch refs/heads/${branch}\n`)
-          .join('\n'),
-      }),
-    ],
+    [/worktree list --porcelain/, () => ({ stdout: worktreeList(localBranches) })],
+    [/status --porcelain$/, (args) => ({ stdout: dirty.has(args[1]!) ? ' M a.ts\n' : '' })],
+    [/merge-base --is-ancestor/, (args) => ({ code: unpushed.has(args.at(-1)!) ? 1 : 0 })],
+    [/fetch origin \S+$/, (args) => fetchBranch(world, args.at(-1)!)],
+    [/worktree remove \S+$/, (args) => leaveWorktree(world, args.at(-1)!, true)],
+    [/checkout --detach$/, (args) => leaveWorktree(world, args[1]!, false)],
+    [/branch -D \S+$/, (args) => deleteLocal(world, args.at(-1)!)],
   ]);
 }
 
@@ -586,7 +628,9 @@ export function boardWorld(state: FakeBoardState = boardState()): BoardWorld {
   ];
   const sent: { thread: string; text: string }[] = [];
   const gh = fakeGitHub(state);
-  const git = projectGit(state.repo.nameWithOwner, localBranches);
+  const dirty = new Set<string>();
+  const unpushed = new Set<string>();
+  const git = projectGit({ localBranches, dirty, unpushed, state });
   const t3 = boardT3({ threads, runs, hookPaths, sent, localBranches });
   let nonce = 0;
   const deps: Deps = {
@@ -620,6 +664,8 @@ export function boardWorld(state: FakeBoardState = boardState()): BoardWorld {
     hookPaths,
     sent,
     localBranches,
+    dirty,
+    unpushed,
     lateEnds: new Map(),
     onEndRuns: new Set(),
     ending: [],

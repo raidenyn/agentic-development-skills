@@ -233,31 +233,21 @@ describe('definition', () => {
     );
   });
 
-  it('options gives version 4, the payload union and no onEnd', (t) => {
+  it('options gives version 4, the payload of a first attempt and no onEnd', (t) => {
     const { g } = fakeHost();
     withGlobals(t, g);
     const o = taskOf().options() as { version: number; payload: any };
     assert.equal(o.version, 4);
     assert.equal('onEnd' in o, false);
-    assert.deepEqual(
-      o.payload.union.map((variant: any) => Object.keys(variant.struct)),
-      [
-        ['board', 'repo', 'issue', 'attempt', 'ready', 'project', 'admittedBy'],
-        [
-          'board',
-          'repo',
-          'issue',
-          'attempt',
-          'project',
-          'resume',
-          'restart',
-          'branch',
-          'worktree',
-          'takeoversSeen',
-          'admittedBy',
-        ],
-      ],
-    );
+    assert.deepEqual(Object.keys(o.payload.struct), [
+      'board',
+      'repo',
+      'issue',
+      'attempt',
+      'ready',
+      'project',
+      'admittedBy',
+    ]);
   });
 
   it('the smoke definition is version 1 with a board payload and neither triggers nor onEnd', (t) => {

@@ -17,7 +17,7 @@ import type {
   Intent,
   Ledger,
   ReleaseEntry,
-  RunInput,
+  OrdinaryInput,
   RunRecord,
   Transition,
 } from './conductor.types.mts';
@@ -128,7 +128,7 @@ function world(...clock: string[]): World {
 }
 
 /** The run's input, as the run created its record. */
-function inputOf(w: World): RunInput {
+function inputOf(w: World): OrdinaryInput {
   return {
     board: `https://github.com/users/${w.state.repo.owner}/projects/1`,
     repo: w.facts.repo,

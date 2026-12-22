@@ -1,15 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import {
-  boardPool,
-  branchName,
-  canonicalBoard,
-  launchKey,
-  restartKey,
-  runKey,
-  runNaming,
-  switchKey,
-} from './run-key.mts';
+import { boardPool, branchName, canonicalBoard, launchKey, runKey, runNaming, switchKey } from './run-key.mts';
 
 const input = { repo: 'o/r', issue: 7, attempt: 1, ready: '2026-12-01T10:00:00Z' };
 
@@ -44,11 +35,6 @@ describe('run key', () => {
   test('a try after the first adds its number to the key', () => {
     assert.equal(runKey(input, 1), runKey(input));
     assert.equal(runKey(input, 2), 'o/r#7 attempt 1 ready 2026-12-01T10:00:00Z try 2');
-  });
-
-  test('restart started again by the owner', () => {
-    assert.equal(restartKey('o/r', 7, 2, 123, 2), 'o/r#7 attempt 2 restart 123 try 2');
-    assert.equal(restartKey('o/r', 7, 2, 123, 1), 'o/r#7 attempt 2 restart 123 try 1');
   });
 });
 

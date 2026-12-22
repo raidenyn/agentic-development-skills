@@ -94,3 +94,14 @@ export const notices = (w: RunWorld): string[] => w.sent.filter((s) => s.thread 
 export const settledOnes = (w: RunWorld): string[] =>
   [...w.threads.values()].filter((thread) => thread.settled).map((thread) => thread.id);
 export const actionsOf = (results: SettleResult[]): string[] => results.map((r) => `${r.action}: ${r.detail ?? ''}`);
+
+/** The phase up to and with its first step whose name starts with `last`, as a tick that dies right after it. */
+export function* dieAfter(gen: Generator<Op, unknown, unknown>, last: string): Generator<Op, void, unknown> {
+  let next = gen.next();
+  while (!next.done) {
+    const op = next.value;
+    const value = yield op;
+    if ('name' in op && op.name.startsWith(last)) return;
+    next = gen.next(value);
+  }
+}

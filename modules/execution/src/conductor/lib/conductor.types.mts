@@ -1,4 +1,5 @@
 import type { readRepo } from './board.mts';
+import type { FreeInput } from './free-branch.mts';
 import type { TEMPLATE_NAMES } from './messages.mts';
 
 /** An ordinary start's payload (D3): the ready stamp the run claims. `repo` is the canonical nameWithOwner. */
@@ -6,7 +7,7 @@ export interface OrdinaryInput {
   board: string;
   repo: string;
   issue: number;
-  /** Exactly 1: later attempts come with a restart. */
+  /** Exactly 1: the owner's restart opens later attempts itself. */
   attempt: number;
   ready: string;
   project: string;
@@ -14,36 +15,10 @@ export interface OrdinaryInput {
   admittedBy?: string;
 }
 
-/** A restart's payload (D3): the resume phase and the restart comment in place of the ready stamp. */
-export interface RestartInput {
-  board: string;
-  repo: string;
-  issue: number;
-  /** At least 2. */
-  attempt: number;
-  project: string;
-  /** The phase the restarted item is in. */
-  resume: BoardPhase;
-  /** The restart comment id. */
-  restart: number;
-  /** The claimed branch. */
-  branch: string;
-  /** The worktree the restart found, when it found one. */
-  worktree?: string;
-  /** The takeover comment ids the owner's restart passed. */
-  takeoversSeen?: number[];
-  /** The tick's run id, for the journal only. */
-  admittedBy?: string;
-}
-
-/** The run's payload: one of the two validated variants. */
-export type RunInput = OrdinaryInput | RestartInput;
-
 /** What a look check reads of a payload: the repository, the issue and the Ready stamp. */
 export interface LookInput {
   repo: string;
   issue: number;
-  /** The Ready stamp of an ordinary start; a restart has none. */
   ready?: string;
 }
 
@@ -439,7 +414,7 @@ export type TickInput =
       /** The issue the command named as a hint; it changes only what the result reports first. */
       issue?: string;
       /** The owner's restart request. */
-      restart?: { repo: string; issue: number; attempt: number };
+      restart?: RestartHint;
     };
 
 /** What one board's part of a tick came to, for the run's result and the status. */
@@ -458,10 +433,8 @@ export interface BoardResult {
   skipped?: string;
   /** Start's report, the hand tick's hint first; absent when Start was skipped. */
   start?: StartReport;
-  /** The restart the hand tick's hint named, when it named one; absent otherwise. */
+  /** What the owner's restart came to, when the hand tick was asked for one. */
   restart?: RestartReport;
-  /** Every restart report of the board's part, in the order they were made. */
-  restarts?: RestartReport[];
   /** The board's parked and taken-over tasks, as Parked's phase found them. */
   parked?: ParkedEntry[];
 }
@@ -529,31 +502,57 @@ export interface StatusRead {
   refused: StatusRefusal[];
 }
 
-/** What one restart came to, for the status, the board thread's notice and the command line. */
+/** The attempt of an item the owner's restart command asks for. */
+export interface RestartHint {
+  repo: string;
+  issue: number;
+  attempt: number;
+}
+
+/** What the owner's restart comes to, decided before anything is written. */
+export type RestartPlan =
+  | {
+      /** The item's own thread is there and goes on. */
+      do: 'continue';
+      item: BoardItem;
+      thread: string;
+      /** What the thread does that no message may interrupt; null when it is idle. */
+      busy: string | null;
+    }
+  | {
+      /** The thread is gone and a new one is opened as the attempt of `facts`. */
+      do: 'replace';
+      itemId: string;
+      issueId: string;
+      kind: ItemKind | null;
+      facts: PullFacts;
+      /** What "Run thread" holds; null when it is empty. */
+      old: string | null;
+      /** Whether an earlier try already wrote "Attempt". */
+      attemptSet: boolean;
+      model: Resolved;
+      /** The change to implement, past the plan. */
+      target: { head: string; change: string; folder: string } | null;
+      free: FreeInput;
+      /** Whether the branch has to be created and linked first. */
+      createBranch: boolean;
+      /** The worktree an earlier attempt of an item run left. */
+      oldWorktree: string | null;
+    }
+  | { do: 'refuse'; reason: string };
+
+/** What the owner's restart came to, for the tick's result and the command line. */
 export interface RestartReport {
   /** The item, `<repo>#<n>`. */
   issue: string;
-  /** The attempt the restart makes. */
+  /** The attempt the owner asked for. */
   attempt: number;
-  /**
-   * What it came to: `restarted` a restart run was started, `finished` the tick made the last steps itself,
-   * `already` the attempt was already restarted, `stopped` a stop was written or a read refused, `reported` the
-   * item was only reported with its owner step, `no-slot` the board was full, and `pending` a run of the attempt
-   * finishes it.
-   */
-  outcome: 'restarted' | 'finished' | 'already' | 'stopped' | 'reported' | 'no-slot' | 'pending';
-  /** Why the restart stopped, or what it found; absent when it went on. */
+  /** The live thread went on, a new one was opened, or nothing further was written. */
+  outcome: 'continued' | 'restarted' | 'refused';
+  /** Why it was refused, or why a continued thread got no message. */
   reason?: string;
-  /** The old thread the restart stopped. */
-  previousThread?: string;
-  /** The replacement thread it reused. */
+  /** The thread that goes on or was opened. */
   thread?: string;
-  /** The restart run it started, or the run that finishes it. */
-  runId?: string;
-  /** The restart comment's id, whose step-14 decision the command line waits for. */
-  comment?: number;
-  /** The owner's command that resumes this attempt. */
-  command: string;
 }
 
 /** What Start did for one board: the runs it started and one line per item it reports. */
@@ -663,7 +662,7 @@ export interface TickCtx {
   claimed: ClaimedItem[];
   /** The item ids Settle handled in this tick; the thread table leaves them alone. */
   settled: Set<string>;
-  /** The restart reports of this board's part, filled by the gate and the restart phase. */
+  /** The report of the owner's restart, when the hand tick made one. */
   reports?: RestartReport[];
   /** The lines this board's part reports besides the phases, such as an item Stuck skipped. */
   notes?: string[];

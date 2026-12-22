@@ -11,7 +11,7 @@ import {
   type RunWorld,
 } from '../../tests/support/conductor/fake-driver.mts';
 import { competing, fakeItem } from '../../tests/support/conductor/fake-github.mts';
-import type { Op, RunEnd, RunInput } from './lib/conductor.types.mts';
+import type { Op, RunEnd } from './lib/conductor.types.mts';
 import { noticeKey } from './lib/notices.mts';
 import { within } from './lib/ops.mts';
 import { boardPool } from './lib/run-key.mts';
@@ -118,23 +118,6 @@ for (const [i, call] of (['issue-edit', 'item-edit', 'item-edit', 'item-edit', '
     assert.deepEqual(starts(w), []);
   });
 }
-
-test('a restart payload is stopped before any read', async () => {
-  const w = runWorld();
-  const input: RunInput = {
-    board: w.input.board,
-    repo: 'o/r',
-    issue: 7,
-    attempt: 2,
-    project: '/work/r',
-    resume: 'plan',
-    restart: 1,
-    branch: BRANCH,
-  };
-  const d = await driveWorld({ ...w, input: input as never });
-  assert.equal(reasonOf(d.end), 'o/r#7 attempt 2 is no first attempt');
-  assert.deepEqual(w.gh.calls, []);
-});
 
 // ---- Open a task thread ----
 

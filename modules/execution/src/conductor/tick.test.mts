@@ -1008,7 +1008,7 @@ test('an ended board runs Repair and Settle but no Start, no restart and no trig
   assert.ok(results[0]?.phases.includes('repair'));
   assert.ok(results[0]?.phases.includes('settle'));
   assert.equal(results[0]?.start, undefined);
-  assert.deepEqual(results[0]?.restarts, undefined);
+  assert.equal(results[0]?.restart, undefined);
   assert.equal(w.runs.size, 0);
 });
 
@@ -1043,10 +1043,7 @@ test('a whole-board gap gives no Start and no restart', async () => {
   assert.ok((results[0]?.gaps.join('\n') ?? '').includes('Run thread'));
   // Start runs but starts nothing: the whole-board gap stops it and every restart.
   assert.deepEqual(results[0]?.start?.started, []);
-  assert.deepEqual(
-    (results[0]?.restarts ?? []).filter((report) => report.outcome === 'restarted'),
-    [],
-  );
+  assert.equal(results[0]?.restart, undefined);
   assert.equal(item.fields.attempt?.number, 1);
   assert.equal(w.runs.size, 1);
   assert.deepEqual(w.gh.writes(), []);
@@ -1180,5 +1177,5 @@ test('Important 2: phases after Settle see the items read again, not the claim R
   assert.deepEqual(w.state.item.issue.labels, []);
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(w.runs.size, 1);
-  assert.equal(results[0]?.restarts, undefined);
+  assert.equal(results[0]?.restart, undefined);
 });
