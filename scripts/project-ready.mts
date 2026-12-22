@@ -13,7 +13,6 @@
 // Only boards owned by a user account are supported: the query reads `user.projectV2`. Organization boards are not supported yet.
 
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 
 const MANAGED = new Set(['backlog', 'ready']);
 
@@ -204,4 +203,4 @@ function main() {
   if (failed) process.exit(1);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
+if (import.meta.main) main();

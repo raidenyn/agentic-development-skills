@@ -383,7 +383,7 @@ function toolSources(root: string, plan: ToolPlan, tolerant = false): Map<string
     try {
       if (buildable(rel, source)) add(rel, source);
     } catch (err) {
-      if (!tolerant || !(err instanceof BuildError) || sources.has(outName(rel))) throw err;
+      if (!tolerant || !(err instanceof BuildError)) throw err;
     }
   };
   for (const rel of listFiles(join(root, plan.sourceDir))) take(rel, posix.join(plan.sourceDir, rel));
@@ -489,14 +489,15 @@ function addRule(
 /**
  * Every file the build writes under dist/skills/, mapped to the root-relative source it comes from. It
  * reads the manifests and the tree only: no Biome call, no write. Throws BuildError on a collision, an
- * invalid manifest or tool, or a symlink in a skill; `tolerant` skips what it cannot resolve instead.
+ * invalid manifest or tool, or a symlink in a skill; `tolerant` skips what it cannot resolve and keeps
+ * the first source of a collision instead.
  */
 export function outputSources(root: string, opts: SourceOptions = {}): Map<string, string> {
   const tolerant = opts.tolerant === true;
   const map = new Map<string, string>();
   const put = (out: string, source: string) => {
-    if (map.has(out)) throw new BuildError(`${out} would be written from both ${map.get(out)} and ${source}`);
-    map.set(out, source);
+    if (!map.has(out)) map.set(out, source);
+    else if (!tolerant) throw new BuildError(`${out} would be written from both ${map.get(out)} and ${source}`);
   };
   for (const plan of readTools(root, tolerant)) {
     for (const [rel, source] of toolSources(root, plan, tolerant)) put(posix.join(plan.assetsDir, rel), source);
@@ -507,6 +508,7 @@ export function outputSources(root: string, opts: SourceOptions = {}): Map<strin
     for (const rel of skillFileList(root, dir)) {
       const out = posix.join(DIST, skill, rel);
       if (built.some((prefix) => out.startsWith(prefix))) {
+        if (tolerant) continue;
         throw new BuildError(`${posix.join(dir, rel)} sits where the build writes a tool: ${out}`);
       }
       put(out, posix.join(dir, rel));

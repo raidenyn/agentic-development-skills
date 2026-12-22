@@ -278,6 +278,23 @@ test('a newer release replaces the installed tools and writes the record', async
   assertCleanedUp(root, pinned);
 });
 
+test('a folder the release no longer has is removed, not left empty', async (t) => {
+  const root = await fixture();
+  const dir = extract(root, 'dist-v0.2.0');
+  const tool = join(dir, 'skills', TOOLS['verify-gate'], 'assets', 'verify-gate');
+  mkdirSync(join(tool, 'old', 'deep'), { recursive: true });
+  writeFileSync(join(tool, 'old', 'deep', 'gone.mjs'), 'export {};\n');
+  const updated = node(root, join(tool, 'cli.mjs'), 'update');
+  assert.equal(updated.code, 0, updated.out);
+  commitAll(root, 'chore: install a tool with one more folder');
+  const old = join(root, '.agents', 'harness', 'verify-gate', 'old');
+  assert.ok(existsSync(join(old, 'deep', 'gone.mjs')));
+  const pinned = runPin(t, root, '0.2.0');
+  assert.equal(pinned.code, 0, pinned.out);
+  assert.equal(existsSync(old), false, 'the emptied folders are gone');
+  assertPinned(root);
+});
+
 test('an edited copy is refused with its check message until it is restored', async (t) => {
   const root = await fixture();
   const before = git(root, 'rev-parse', 'HEAD');
