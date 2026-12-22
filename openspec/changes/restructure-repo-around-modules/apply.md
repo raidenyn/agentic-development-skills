@@ -6,7 +6,7 @@
 > Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `restructure-repo-around-modules`
-**Iteration**: `1`
+**Iteration**: `2`
 **Executor**: `subagent-driven-development`
 
 ---
@@ -22,14 +22,14 @@
 
 ## Commits
 
-- **Range**: `79e3073b..93a3a7fe`
-- **Count**: `42`
+- **Range**: `79e3073b..57a2aca5`
+- **Count**: `56`
 
 ---
 
 ## Tasks
 
-- **Completed**: `21 of 21` checkboxes in tasks.md flipped to `- [x]`
+- **Completed**: `25 of 25` checkboxes in tasks.md flipped to `- [x]`
 - **Remaining**: none
 
 ---
