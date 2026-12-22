@@ -50,8 +50,13 @@ test('install refuses without hook-runtime', async () => {
   const r = await repo();
   const out = await vg(r, 'install');
   assert.equal(out.code, 1);
-  assert.match(out.stderr, /hook-runtime/);
-  assert.equal(existsSync(join(r.dir, '.agents/harness/verify-gate')), false);
+  assert.ok(
+    out.stderr.includes(
+      'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install hook-runtime first, with the harness-setup skill.',
+    ),
+    out.stderr,
+  );
+  assert.equal(existsSync(join(r.dir, '.agents')), false);
 });
 
 test('install adds the command stub and check fails with "set verify-gate.command"', async () => {

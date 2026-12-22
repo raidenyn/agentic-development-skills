@@ -38,7 +38,7 @@ function defaultRepo(): string {
 
 const hasRuntime = (repoRoot: string) => Boolean(readLock(repoRoot).tools['hook-runtime']);
 const NO_RUNTIME =
-  'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install agent-harness-hook-runtime first.';
+  'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install hook-runtime first, with the harness-setup skill.';
 
 function install(repoRoot: string, mode: InstallMode, io: Io): number {
   const node = requireNode24();
