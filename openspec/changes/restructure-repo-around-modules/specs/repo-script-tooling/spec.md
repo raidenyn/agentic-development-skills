@@ -27,10 +27,6 @@
 - **WHEN** a `SKILL.md` does not start with a `---` line, or its block is not closed
 - **THEN** `validate` prints `error: modules/<module>/skills/<dir>/SKILL.md: frontmatter is missing or not delimited by '---'` and exits 1
 
-#### Scenario: Validate without node_modules
-- **WHEN** `node scripts/skills.mts validate` runs in a clone with no `node_modules`
-- **THEN** it validates the skills and does not ask for `yaml`
-
 #### Scenario: Non-ASCII description
 - **WHEN** `new` scaffolds a skill whose description contains `—`
 - **THEN** SKILL.md holds `—` inside the quoted description, as Python's `json.dumps` wrote it
@@ -96,7 +92,7 @@
 - **THEN** `modules/planning/skills/demo/SKILL.md` has the content the `skill-authoring` tool's `new` writes for the same name and description, and `.claude-plugin/marketplace.json` has a `demo` entry
 
 ### Requirement: Commit tooling runs without dependencies
-`check-commit-msg` and `install-hooks` SHALL run when `node_modules` is absent. `check-commit-msg` SHALL load the copied validator `.agents/harness/commits/cli.mjs`, found from its own location in `scripts/skills/` with no git call, only when that subcommand runs, and pass the validator's exit code through: a path becomes `lint --file <path>` and `--text <title>` becomes `lint --title <title>`. Its own check for exactly one of PATH and `--text` SHALL print `error: pass exactly one of PATH or --text` and exit 1. When the copy is missing it SHALL print `error: .agents/harness/commits/cli.mjs is missing; restore .agents/harness from a commit that has it` and exit 1. No other subcommand SHALL load the copy. `check-commit-msg` and `install-hooks` SHALL load no file outside `scripts/` other than that copy, so they run in a copy of `scripts/` and `.agents/harness/commits/` alone; the code of `validate`, `new` and `build-pages`, which imports the `skill-authoring` module's `api/`, SHALL be loaded only when one of those subcommands runs. Only the subcommands that read frontmatter SHALL load `yaml`. When `yaml` cannot be loaded, those subcommands MUST exit 1 with `yaml is required: pnpm install --frozen-lockfile`.
+`check-commit-msg` and `install-hooks` SHALL run when `node_modules` is absent. `check-commit-msg` SHALL load the copied validator `.agents/harness/commits/cli.mjs`, found from its own location in `scripts/skills/` with no git call, only when that subcommand runs, and pass the validator's exit code through: a path becomes `lint --file <path>` and `--text <title>` becomes `lint --title <title>`. Its own check for exactly one of PATH and `--text` SHALL print `error: pass exactly one of PATH or --text` and exit 1. When the copy is missing it SHALL print `error: .agents/harness/commits/cli.mjs is missing; restore .agents/harness from a commit that has it` and exit 1. No other subcommand SHALL load the copy. `check-commit-msg` and `install-hooks` SHALL load no file outside `scripts/` other than that copy, so they run in a copy of `scripts/` and `.agents/harness/commits/` alone; the code of `validate`, `new` and `build-pages`, which imports the `skill-authoring` module's `api/`, SHALL be loaded only when one of those subcommands runs. Only `build-pages` SHALL load `yaml`; `validate` and `new` SHALL run when `node_modules` is absent. When `yaml` cannot be loaded, `build-pages` MUST exit 1 with `yaml is required: pnpm install --frozen-lockfile`.
 
 #### Scenario: Fresh clone
 - **WHEN** `node scripts/skills.mts check-commit-msg --text "feat: x"` runs in a copy of `scripts/` and `.agents/harness/commits/` with no `node_modules`
@@ -104,7 +100,11 @@
 
 #### Scenario: Validate without dependencies
 - **WHEN** `node scripts/skills.mts validate` runs in a copy with no `node_modules` that has one skill and a `.claude-plugin/marketplace.json`
-- **THEN** it exits 1 and prints the install hint
+- **THEN** it validates the skill, prints its summary line and exits 0
+
+#### Scenario: Build-pages without dependencies
+- **WHEN** `node scripts/skills.mts build-pages` runs where `yaml` cannot be loaded
+- **THEN** it exits 1 and prints `yaml is required: pnpm install --frozen-lockfile`
 
 #### Scenario: Copy missing
 - **WHEN** `node scripts/skills.mts check-commit-msg --text "feat: x"` runs in a copy of `scripts/` without `.agents/harness/commits/`

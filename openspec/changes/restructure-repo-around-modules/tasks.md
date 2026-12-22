@@ -42,8 +42,8 @@
 
 ## 8. One reader and formatted Markdown
 
-- [ ] 8.1 Move the frontmatter reader and its messages to `modules/skill-authoring/api/lib/`, use it in the tool, in `validate` and in the stamp read-back, move the `yaml` loader to `scripts/skills/yaml.mts`, and delete `scripts/skills/frontmatter.mts` with its test and the agreement test. Outcome: both callers report the same message for the same file, `validate` runs without `node_modules`, and every skill of this repository passes.
-- [ ] 8.2 Turn on Markdown formatting in `biome.json`, extend `lint`, `format` and the verify planner to the same files, and make the policy template test compare cells. Outcome: planner tests prove which Markdown files run Biome, and a test proves that frontmatter and fenced code survive formatting.
+- [ ] 8.1 Move the frontmatter reader and its messages to `modules/skill-authoring/api/lib/`, use it in the tool, in `validate` and in the stamp read-back, move the `yaml` loader to `scripts/skills/yaml.mts`, and delete `scripts/skills/frontmatter.mts` with its test and the agreement test. Outcome: both callers report the same message for the same file, `validate` runs without `node_modules`, `build-pages` still refuses what it refused, and every skill of this repository passes.
+- [ ] 8.2 Turn on Markdown formatting in `biome.json`, extend `lint`, `format`, the verify planner and the verify command's full lint to the same files, and make the policy template test compare cells. Outcome: planner tests prove which Markdown files run Biome, a recorded turn end fails on a badly formatted `README.md`, and a test proves that frontmatter and fenced code survive formatting.
 - [ ] 8.3 Run `pnpm run format` and commit the result alone. Outcome: `pnpm run lint` passes, no frontmatter changed, and the pointer, instruction-file, contract and shipped-rules checks pass.
 - [ ] 8.4 Run the final checks of 7.2 again on the finished tree. Outcome: all pass.
 

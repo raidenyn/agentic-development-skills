@@ -91,6 +91,7 @@ Batched review: 5 rounds, owner cleared
 - Review mode: batch, from the owner's input ("Review with Astra after creating all openspec artifacts").
 - Revision: proposal.md, design.md, specs, tasks.md, plan.md after Batched review (owner request of 2026-12-22: format all Markdown with Biome; one frontmatter reader), receipt iteration 1
 - Review mode after the revision: per-artifact
+- Catch-up review, round 1 (openai/gpt-6.3-astra): 1 critical, 3 high, 2 low, all accepted and fixed: the verify command's own list of lint paths (`plan.md`, `design.md`, `tasks.md`); `validate` without `node_modules` and the README turn end stated two ways (`specs/repo-script-tooling`, `specs/code-quality-checks`); the promise about fenced code limited to what Biome keeps (`specs/code-quality-checks`, `design.md`); the Pages tests and the help text (`plan.md`).
 - Reviewer: openai/gpt-6.3-astra for all reviews (owner instruction: "Review with Astra after creating all openspec artifacts.")
 - Reviewer: opus (claude-opus-5-5, effort medium) for apply reviews (owner instruction: "use Opus medium for review")
 - Apply workspace: the session's own T3 worktree on `refactor/split-onboarding-skills`; no second worktree.

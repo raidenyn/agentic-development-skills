@@ -20,7 +20,7 @@
 - **THEN** no file under `dist/skills/*/assets/` or `.agents/harness/` is part of the check
 
 ### Requirement: Lint and format with one tool
-`pnpm run lint` SHALL run Biome's lint and format check over `modules/`, `scripts/`, `tests/`, `contracts/`, `.agents/hooked-rules/`, `README.md` and `CLAUDE.md`, Markdown included, and exit non-zero on any finding. `pnpm run format` SHALL apply the fixes over the same paths. Neither SHALL read or write files under `dist/`, `.agents/harness/`, `openspec/`, `tests/**/fixtures/` or `modules/*/tests/**/fixtures/`, nor the root `AGENTS.md`, `contracts/harness-events/contract.json`, `modules/*/skills/*/templates/`. Formatting a Markdown file SHALL leave its frontmatter and its fenced code blocks as written.
+`pnpm run lint` SHALL run Biome's lint and format check over `modules/`, `scripts/`, `tests/`, `contracts/`, `.agents/hooked-rules/`, `README.md` and `CLAUDE.md`, Markdown included, and exit non-zero on any finding. `pnpm run format` SHALL apply the fixes over the same paths. Neither SHALL read or write files under `dist/`, `.agents/harness/`, `openspec/`, `tests/**/fixtures/` or `modules/*/tests/**/fixtures/`, nor the root `AGENTS.md`, `contracts/harness-events/contract.json`, `modules/*/skills/*/templates/`. Formatting a Markdown file with LF line endings SHALL leave its frontmatter and the text inside its fenced code blocks as written; the fence markers themselves are Markdown and MAY be normalized.
 
 #### Scenario: A badly formatted file
 - **WHEN** a file under `modules/` uses double quotes and four-space indentation
@@ -35,8 +35,8 @@
 - **THEN** `pnpm run lint` exits non-zero, and after `pnpm run format` it exits 0
 
 #### Scenario: Frontmatter and code blocks survive formatting
-- **WHEN** `pnpm run format` runs on a Markdown file whose frontmatter holds a regular expression with `*` and whose body has a fenced example that starts with `---`
-- **THEN** the frontmatter and the fenced example are byte for byte what they were
+- **WHEN** `pnpm run format` runs on a Markdown file with LF line endings whose frontmatter holds a regular expression with `*` and whose body has a fenced example that starts with `---`
+- **THEN** the frontmatter and the lines between the fence markers are byte for byte what they were
 
 #### Scenario: Files whose layout a program reads
 - **WHEN** `pnpm run format` runs
@@ -60,6 +60,21 @@
 #### Scenario: A failing boundary check
 - **WHEN** the build passes and `node scripts/modules.mts check` exits non-zero
 - **THEN** `pnpm run check` fails at the boundary check, before the type check
+
+### Requirement: The verify gate runs the checks
+`scripts/verify.mts` SHALL read `VERIFY_CHANGED_FILES` for `task` and `turn-end` and `VERIFY_FILE` for `edit`, and run only the checks those paths select (Requirement: The verify gate runs related tests). `pnpm run check` SHALL remain the full local check.
+
+#### Scenario: Docs-only turn end
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains only an `openspec/` document that is no instruction file and lies outside `openspec/specs/` and outside the `specs/` folder of an active change
+- **THEN** it runs no check and exits 0
+
+#### Scenario: Turn end with a source change
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains `modules/verify-gate/src/verify-gate/lib/tree.mts`
+- **THEN** it runs the related unit tests, no integration test, and does not run `pnpm run check`
+
+#### Scenario: README-only turn end
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains only `README.md`, whose table is not aligned
+- **THEN** it runs Biome and no other check, and exits 1, with or without a pass record
 
 ### Requirement: The verify gate runs the checks: edit trigger
 On an edit trigger it SHALL run Biome on an edited `.mts`, `.mjs` or `.md` file that `pnpm run lint` covers, SHALL run the build when the edited file is under `modules/*/src/` or `modules/*/api/` or is a `module.json`, SHALL run the build, and for a file under `dist/` no other check and no test, when it is a file under `dist/` or `scripts/build.mts`, SHALL run the boundary check when the edited file is under `modules/` (Requirement: The verify gate runs the boundary check), and SHALL run only the related unit tests. On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing.
@@ -204,7 +219,7 @@ A recorded unit SHALL run only when the paths that differ between its snapshot a
 
 #### Scenario: A docs change
 - **WHEN** only `README.md` changes after every check passed
-- **THEN** the next turn end runs no check
+- **THEN** the next turn end runs the lint and no other check, and a further turn end on the same content runs no check
 
 ### Requirement: The verify command reports its phases: phase names
 The phases SHALL be: `node scripts/skills.mts validate`, the install checks, the pointer check, the instruction-file check (`node .agents/harness/instruction-files/cli.mjs lint`), the boundary check (`node scripts/modules.mts check`) and the `pnpm run check` fallback → `other`; Biome → `lint`; the type check → `typecheck`; the build → `build`; unit and integration test runs → `test`.
