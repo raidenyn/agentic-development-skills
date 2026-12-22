@@ -114,7 +114,7 @@ levels and the exit status; otherwise name `node .agents/harness/verify-gate/cli
    ticks and turn ends, and `./verify task-end` before every pull request. Give the shell call for
    `task-end` a timeout of at least 200 seconds with the default limit, or 20 seconds above your own.
 6. **Measure.** Time each level cold, after a one-file change and unchanged, and a broad run: switch to a
-   new branch, which leaves `VERIFY_PENDING_FILES` unset. A limit that passes is a failure, not a pass.
+   new branch, which leaves `VERIFY_PENDING_FILES` unset. A run that reaches its limit has failed.
    Move a check that is too slow for a broad fast run to `task-end`, and one too slow for `task-end` to
    CI. When a broad fast run still times out, `./verify task-end` recovers: its passes count for
    `turn-end` too.
