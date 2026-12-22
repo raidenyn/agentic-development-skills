@@ -3,12 +3,12 @@
 // A release has both the release tag v<version> and the built tag dist-v<version> locally. The pin
 // needs a clean working tree and notes the commit it is on. It then works in a temporary detached
 // checkout of that commit: it extracts the built tag's skills/ to a temporary folder, runs every
-// installed tool's check, runs each built tool's own update there (hook-runtime first, the rest in
-// lock order) and writes .agents/harness/release.json. Only when all of that passed does it copy the
-// paths git status reports in the temporary checkout into the working tree, after checking that the
-// working tree is still on the starting commit and that each of those paths still equals that
-// commit's. It never restores, resets or cleans the working tree, and removes the temporary checkout
-// and folder in every case.
+// installed tool's check, runs each built tool's own update there (hook-runtime first, rule-engine
+// second, the rest in lock order) and writes .agents/harness/release.json. Only when all of that
+// passed does it copy the paths git status reports in the temporary checkout into the working tree,
+// after checking that the working tree is still on the starting commit and that each of those paths
+// still equals that commit's. It never restores, resets or cleans the working tree, and removes the
+// temporary checkout and folder in every case.
 //
 // --check compares every tool folder the lock lists with the same tool in the recorded release's built
 // tag and fails on each file that differs, is missing or is extra, on a recorded tag that is absent or
@@ -90,10 +90,10 @@ export function readRecord(root: string): PinRecord | null {
   return { release: value.release, commit: value.commit };
 }
 
-/** The order the tools are updated in: hook-runtime first, the rest as given. */
+/** The order the tools are updated in: hook-runtime, then the rule engine its plug-ins need, then the rest as given. */
 export function toolOrder(lockTools: readonly string[]): string[] {
-  const rest = lockTools.filter((tool) => tool !== 'hook-runtime');
-  return lockTools.includes('hook-runtime') ? ['hook-runtime', ...rest] : rest;
+  const first = ['hook-runtime', 'rule-engine'].filter((tool) => lockTools.includes(tool));
+  return [...first, ...lockTools.filter((tool) => !first.includes(tool))];
 }
 
 /** The name a built tool.json gives; a file that is not JSON is a PinError naming tag and tool. */

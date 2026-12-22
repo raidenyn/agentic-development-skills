@@ -24,6 +24,7 @@ import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { installTool } from '../../../modules/hook-runtime/api/lib/install.mts';
 import { writeBuild } from '../../../scripts/build.mts';
 import { checkPin, pin, RECORD, readRecord, status as pinStatus } from '../../../scripts/harness-pin.mts';
 import { publishBuilt } from '../../../scripts/publish-built.mts';
@@ -32,12 +33,32 @@ import type { Run } from '../../../scripts/skills/git.types.mts';
 import { stubOnboarding } from '../../support/stub-onboarding.mts';
 
 const REPO = fileURLToPath(new URL('../../..', import.meta.url));
-const MODULES = ['hook-runtime', 'telemetry', 'verify-gate'];
-// Both tools ship from the one setup skill, which holds the runtime and the gate together.
-const TOOLS: Record<string, string> = {
-  'hook-runtime': 'harness-setup',
-  'verify-gate': 'harness-setup',
-};
+const MODULES = [
+  'hook-runtime',
+  'telemetry',
+  'verify-gate',
+  'rule-engine',
+  'instruction-files',
+  'hooked-rules',
+  'commits',
+  'superspec-guards',
+  'execution',
+];
+// Every tool with a tool.json, in install order: the engine before the plug-ins it delivers. All ship
+// from the one setup skill.
+const TOOLS: Record<string, string> = Object.fromEntries(
+  [
+    'hook-runtime',
+    'verify-gate',
+    'rule-engine',
+    'instruction-files',
+    'hooked-rules',
+    'commits',
+    'superspec-guards',
+    'conductor-guards',
+  ].map((tool) => [tool, 'harness-setup']),
+);
+const MODULE_OF: Record<string, string> = { 'conductor-guards': 'execution' };
 const HARNESS_CONFIG = '{"verify-gate": {"command": ["node", "--version"]}}\n';
 
 const dirs: string[] = [];
@@ -75,7 +96,7 @@ const ghRun: Run = (cmd, args, opts) => {
 /** Copies the real modules the two tools need, tests left out. */
 function copyModules(root: string): void {
   for (const module of MODULES) {
-    for (const part of ['module.json', 'api', 'src', 'skills']) {
+    for (const part of ['module.json', 'api', 'src', 'skills', 'rules']) {
       const from = join(REPO, 'modules', module, part);
       if (!existsSync(from)) continue;
       cpSync(from, join(root, 'modules', module, part), {
@@ -104,7 +125,7 @@ function installOlderTools(root: string): void {
 /** Gives every tool a newer version in its source and commits it. */
 function bumpTools(root: string): void {
   for (const tool of Object.keys(TOOLS)) {
-    const file = join(root, 'modules', tool, 'src', tool, 'tool.json');
+    const file = join(root, 'modules', MODULE_OF[tool] ?? tool, 'src', tool, 'tool.json');
     const meta = JSON.parse(readFileSync(file, 'utf8'));
     meta.version = '9.0.0';
     writeFileSync(file, `${JSON.stringify(meta)}\n`);
@@ -319,6 +340,29 @@ test('an edited copy is refused with its check message until it is restored', as
   const pinned = runPin(t, root, '0.2.0');
   assert.equal(pinned.code, 0, pinned.out);
   assertPinned(root);
+  assertCleanedUp(root, pinned);
+});
+
+test('a release that needs the rule engine is refused where only the old hooked-rules is installed', async (t) => {
+  const root = await fixture();
+  rmSync(join(root, '.agents'), { recursive: true });
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, '.agents', 'harness.json'), HARNESS_CONFIG);
+  const built = join(root, 'dist', 'skills', 'harness-setup', 'assets');
+  const runtime = node(root, join(built, 'hook-runtime', 'cli.mjs'), 'install');
+  assert.equal(runtime.code, 0, runtime.out);
+  // A stand-in for hooked-rules 0.17, which needed no engine: its own check passes.
+  const old = tempFolder('harness-pin-old-');
+  writeFileSync(join(old, 'tool.json'), '{"name": "hooked-rules", "version": "0.17.0"}\n');
+  writeFileSync(join(old, 'cli.mjs'), 'process.exit(0);\n');
+  const installed = installTool({ sourceDir: old, repoRoot: root, mode: 'install' });
+  assert.equal(installed.code, 0, installed.messages.join('\n'));
+  commitAll(root, 'chore: install hooked-rules 0.17');
+
+  const pinned = runPin(t, root, '0.2.0');
+  assert.equal(pinned.code, 1, pinned.out);
+  assert.match(pinned.out, /hooked-rules needs rule-engine .*harness-setup/);
+  assert.equal(status(root), '');
   assertCleanedUp(root, pinned);
 });
 
