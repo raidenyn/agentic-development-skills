@@ -1,5 +1,6 @@
 // Pure OpenCode adapter helpers: the identifier/event constants, the deadline rule, and the tool
 // input to normalized tool event mapping. Everything here is a plain function of its arguments.
+import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { skillFromPath } from './skill-path.mts';
 import { CLEANUP_MS, DEFAULT_DEADLINE_MS } from './runtime.mts';
@@ -62,19 +63,48 @@ function repoRelative(path: unknown, repoRoot: string): string | null {
   return rel.split(sep).join('/');
 }
 
-// A native edit's relative path is relative to the session folder; patch metadata and absolute
-// paths keep resolving against the repo root. An empty path is not a path, and a known folder
-// outside the checkout (a worktree-only instance) makes the resolved path outside it, never
-// repo-local.
-function inFolder(name: string, p: unknown, subPrefix: string, base: string, repoRoot: string): unknown {
-  if (name === 'patch' || !isId(p) || isAbsolute(p)) return p;
-  if (subPrefix) return join(subPrefix, p);
-  return base === repoRoot ? p : resolve(base, p);
+// The paths the file headers of a `patch` call's text name, in patch order. Inside an update section
+// an indented line is file content, so only there leading spaces stop a line from being a header.
+const PATCH_HEADER = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/;
+
+function patchPaths(patchText: unknown): string[] {
+  if (typeof patchText !== 'string') return [];
+  const paths: string[] = [];
+  let updating = false;
+  for (const line of patchText.split(/\r?\n/)) {
+    const match = PATCH_HEADER.exec(updating ? line.trimEnd() : line.trim());
+    if (!match) continue;
+    updating = match[1] === 'Update File' || match[1] === 'Move to';
+    paths.push(match[2]!.trim());
+  }
+  return paths;
 }
 
-// `patch` files come from the result's metadata, `edit` and `write` files from input.path
-// (OpenCode 2.4.1's native tools, relative to the session directory) or input.filePath.
+// OpenCode's file tools read a leading `~` as the home folder.
+const fromHome = (p: string): string => (p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p);
+
+// A native relative path, including a path from a patch's text, is relative to the session folder;
+// patch metadata (`fromMetadata`) and absolute paths keep resolving against the repo root. An empty
+// path is not a path, and a known folder outside the checkout (a worktree-only instance) makes the
+// resolved path outside it, never repo-local.
+function inFolder(fromMetadata: boolean, p: unknown, subPrefix: string, base: string, repoRoot: string): unknown {
+  if (fromMetadata || !isId(p)) return p;
+  const path = fromHome(p);
+  if (isAbsolute(path)) return path;
+  if (subPrefix) return join(subPrefix, path);
+  return base === repoRoot ? path : resolve(base, path);
+}
+
+const metadataPaths = (input: HostObject): unknown[] => {
+  const files = input?.result?.metadata?.files;
+  return Array.isArray(files) ? files.map((f: HostObject) => f?.file) : [];
+};
+
+// `patch` files come from the patch text before the call and from the result's metadata after it,
+// `edit` and `write` files from input.path (OpenCode 2.4.1's native tools, relative to the session
+// directory) or input.filePath.
 function editPaths(
+  type: HarnessEvent,
   name: string,
   input: HostObject,
   toolInput: Record<string, any>,
@@ -82,16 +112,17 @@ function editPaths(
   subPrefix: string,
   base: string,
 ): string[] {
-  const meta = input?.result?.metadata;
-  const paths: unknown[] =
-    name === 'patch'
-      ? Array.isArray(meta?.files)
-        ? meta.files.map((f: HostObject) => f?.file)
-        : []
+  const fromMetadata = name === 'patch' && type !== 'tool.before';
+  const paths: unknown[] = fromMetadata
+    ? metadataPaths(input)
+    : name === 'patch'
+      ? patchPaths(toolInput.patchText)
       : [toolInput.path ?? toolInput.filePath];
   return [
     ...new Set(
-      paths.map((p) => repoRelative(inFolder(name, p, subPrefix, base, repoRoot), repoRoot)).filter((p) => p !== null),
+      paths
+        .map((p) => repoRelative(inFolder(fromMetadata, p, subPrefix, base, repoRoot), repoRoot))
+        .filter((p) => p !== null),
     ),
   ] as string[];
 }
@@ -128,7 +159,7 @@ export function toToolEvent(
   const kind: ToolKind = Object.hasOwn(KINDS, name) ? (KINDS[name] as ToolKind) : 'other';
   const event: EventPayload = { type, host: HOST, tool: { name, kind, input: toolInput, callId: input?.id } };
   if (kind === 'shell' && typeof toolInput.command === 'string') event.command = toolInput.command;
-  if (kind === 'edit') event.files = editPaths(name, input, toolInput, repoRoot, subPrefix, base);
+  if (kind === 'edit') event.files = editPaths(type, name, input, toolInput, repoRoot, subPrefix, base);
   if (kind === 'skill' || name === 'read') addSkill(event, toolInput, name, base);
   // A shell call also needs a zero exit code; any other tool's status is the whole answer.
   if (type === 'tool.after')

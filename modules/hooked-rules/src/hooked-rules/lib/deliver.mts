@@ -171,6 +171,33 @@ export function requiresDenial(rules: Rule[], proofs: ReadonlyMap<string, string
   return cutToCap(parts.map(([, text]) => text).join(RULE_SEPARATOR));
 }
 
+const NAMED_FILES = 5; // the most protected files one rule's denial line names
+
+const covers = (path: string, file: string): boolean => file === path || file.startsWith(`${path}/`);
+
+// The line that names what the denied edit touched: at most NAMED_FILES files, then the others' count.
+function touchedLine(files: string[]): string {
+  const named = files
+    .slice(0, NAMED_FILES)
+    .map((file) => `\`${file}\``)
+    .join(', ');
+  const rest = files.length > NAMED_FILES ? ` and ${files.length - NAMED_FILES} more` : '';
+  const what = files.length === 1 ? 'path' : 'paths';
+  return `hooked-rules: the edit was not made; it touches the protected ${what} ${named}${rest}.`;
+}
+
+/**
+ * The capped denial of an edit that touches a protected path, or null when it touches none: for each
+ * rule that protects one, in rule-name order, its text and the files it protects from this edit.
+ */
+export function protectedDenial(rules: Rule[], files: readonly string[]): string | null {
+  const parts = [...rules].sort(byName).flatMap((rule) => {
+    const hit = files.filter((file) => rule.protects.some((path) => covers(path, file)));
+    return hit.length === 0 ? [] : [`${ruleText(rule.body)}${RULE_SEPARATOR}${touchedLine(hit)}`];
+  });
+  return parts.length === 0 ? null : cutToCap(parts.join(RULE_SEPARATOR));
+}
+
 // The gate patterns a requires rule matched, per segment, as the ledger records them.
 function gatePatterns(rule: Rule, command: string): string[] {
   const parts = segments(maskCommand(command));

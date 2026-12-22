@@ -1,5 +1,6 @@
 // The hooked-rules handler (design D2–D5): delivers rule texts at a skill, a `/<skill>` prompt or
-// a successful command, denies a gated command once, and keeps one ledger per agent context. It also
+// a successful command, denies a gated command once, denies every edit of a protected path without
+// state, and keeps one ledger per agent context. It also
 // keeps the session file, shared by the session's agent contexts, that records the apply flag and the
 // change names the turn end reads. Outside an applying `requires` gate any failure passes the host's
 // call with the manual text (design D6); a gate arms fail-closed, resolves its proofs in parallel
@@ -8,6 +9,7 @@ import {
   blockText,
   CONDUCTOR_LINE,
   decide,
+  protectedDenial,
   requiredRules,
   requiresDenial,
   stopText,
@@ -522,10 +524,19 @@ function withNotice(result: HandlerResult | null, notice: HandlerResult | null):
   return { ...result, context: `${result.context}\n\n${notice.context}` };
 }
 
+// An edit call that touches a protected path is denied, every time and without state: no ledger or
+// session file is read or written, so no lock can make the denial fail.
+function protectedEdit(env: Env, event: EventPayload, ctx: Ctx, options: RuleOptions): HandlerResult | null {
+  const files = event.files ?? [];
+  if (files.length === 0) return null;
+  const denial = protectedDenial(loadChecked(env.load, ctx, options).rules, files);
+  return denial === null ? null : { deny: denial };
+}
+
 // `tool.before`: the foreground check for a conductor run's background subagent call first, whose deny
 // is returned after the writable-child guard's best-effort `finishedIds`/`waitingIds` update and before
-// any start is recorded; then the writable-child guard, whose deny is returned as is; then the gates of
-// a shell command. A start the guard recorded and a gate then denied is removed again (spec "Undo after
+// any start is recorded; then the writable-child guard, whose deny is returned as is; then the
+// protected paths of an edit call, or the gates of a shell command. A start the guard recorded and a gate then denied is removed again (spec "Undo after
 // a gate deny"); only a shell call with a child segment can have been recorded on this path.
 async function toolBefore(
   env: Env,
@@ -541,7 +552,8 @@ async function toolBefore(
   }
   const guard = await childBefore(env, event, ctx);
   if (guard !== null) return guard;
-  // A gate is checked on a shell command only; an edit or read call never denies.
+  if (event.tool?.kind === 'edit') return protectedEdit(env, event, ctx, options);
+  // A gate is checked on a shell command only; a read call never denies.
   if (event.tool?.kind !== 'shell') return null;
   const result = await gatedCommand(env, stateDir, event, ctx, options);
   const callId = event.tool.callId;
