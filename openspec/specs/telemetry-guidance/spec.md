@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Guide an agent from one place: wire a machine's hosts and the harness to one receiver, onboard a repository in the right order, keep the event reference in step with `contracts/harness-events/contract.json` by a unit test, describe the Verify phase report, and define each harness metric with the `agent-stats` section that shows it.
+Guide an agent from one place: wire a machine's hosts and the harness to one receiver, name `harness-setup` for a repository's onboarding order, keep the event reference in step with `contracts/harness-events/contract.json` by a unit test, describe the Verify phase report, and define each harness metric with the `agent-stats` section that shows it.
 
 ## Requirements
 

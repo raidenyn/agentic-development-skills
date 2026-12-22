@@ -26,7 +26,7 @@ const TARGETS = [
 interface Row {
   target: string;
   skill: string;
-  items: string[];
+  items: string;
 }
 
 /** The rows of the map's table, by its column names, or a failed assertion. */

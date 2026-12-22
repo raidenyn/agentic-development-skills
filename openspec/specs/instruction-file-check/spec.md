@@ -4,8 +4,8 @@
 
 Check a repository's agent instruction files against that repository's own settings: the `lint` command
 of the shipped `instruction-files` tool, its `instruction-files` config section in
-`.agents/harness.json`, the finding format and exit codes it prints, the scoped-rule grammar, and the
-skill's onboarding, update and remove guidance.
+`.agents/harness.json`, the finding format and exit codes it prints, the scoped-rule grammar, and how `harness-setup`
+onboards, updates and removes it.
 
 ## Requirements
 

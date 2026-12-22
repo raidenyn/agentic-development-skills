@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the agent-harness tools are published, copied into a repository and kept current: the vendored layout under `.agents/harness/`, the `install`, `update` and `check` commands with their lock, host-config merging, the skills' onboarding text, and this repository's own onboarding.
+How the agent-harness tools are published, copied into a repository and kept current: the vendored layout under `.agents/harness/`, the `install`, `update` and `check` commands with their lock, host-config merging, the setup skill's onboarding text, and this repository's own onboarding.
 
 ## Requirements
 

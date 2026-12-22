@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Why every commit and PR title in this repository follows Conventional Commits: the release takes its version bump and notes from them. Covers the header rule, the local commit-msg hook and the PR-title check, all backed by the copied agent-harness-commits checker.
+Why every commit and PR title in this repository follows Conventional Commits: the release takes its version bump and notes from them. Covers the header rule, the local commit-msg hook and the PR-title check, all backed by the copied `commits` checker.
 
 ## Requirements
 

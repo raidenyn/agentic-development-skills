@@ -6,7 +6,7 @@ Each release publishes versioned catalogs to [GitHub Pages](https://raidenyn.git
 
 ## Skills
 
-The skills cover three jobs: keeping a coding agent inside a repository's rules (the `agent-harness-*` tools and `harness-audit`), planning large work so agents can take it in reviewable pieces (`feature-rfc` to `task-publishing`), and running that work unattended from a project board (`project-conductor`, `task-run`).
+The skills cover three jobs: keeping a coding agent inside a repository's rules (the `agent-harness-*` tools, `harness-audit` and `harness-setup`), planning large work so agents can take it in reviewable pieces (`feature-rfc` to `task-publishing`), and running that work unattended from a project board (`project-conductor`, `task-run`).
 
 | Skill                                                                                                          | What it is for                                                                                                                                                                    |
 | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -30,6 +30,9 @@ The skills cover three jobs: keeping a coding agent inside a repository's rules 
 What each skill does step by step is in its `SKILL.md`.
 
 ## Install
+
+Setting up, updating or removing a harness tool needs the `harness-setup` skill; the `agent-harness-*`
+skills explain the tools once they are installed.
 
 ### Claude Code (updates automatically)
 
