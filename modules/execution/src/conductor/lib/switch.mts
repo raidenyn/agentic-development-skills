@@ -1,5 +1,6 @@
 import { readReadmeById } from './board.mts';
 import { guarded, takenOverFor } from './claim.mts';
+import { isIdle } from './thread-table.mts';
 import type {
   AgentOutcome,
   ClaimFacts,
@@ -17,6 +18,8 @@ import type {
   TakeoverCheck,
   ThreadShow,
 } from './conductor.types.mts';
+
+export { isIdle };
 import { freshSessionMessage, loadTemplates, switcherBrief } from './messages.mts';
 import { parseSettings } from './settings.mts';
 import { resolveCell } from './models.mts';
@@ -35,10 +38,6 @@ export function afterSwitcher(r: AgentOutcome<SwitchResult>): 'confirm' | 'idle-
   const valid = validateSwitchResult(r.value);
   if (!valid.ok || !valid.value.configured || !valid.value.sent) return 'retry';
   return valid.value.ended ? 'confirm' : 'idle-check';
-}
-
-export function isIdle(show: ThreadShow): boolean {
-  return show.activeRunId === null && show.pendingBackgroundTasks === 0 && show.pendingRequestCount === 0;
 }
 
 const REFRESH_LOOKS = 30;

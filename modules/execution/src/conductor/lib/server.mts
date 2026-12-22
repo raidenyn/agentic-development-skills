@@ -10,6 +10,7 @@ export const SMOKE_WORKFLOW = 'project-conductor-smoke';
 /** The workflows this server installs, and the ones an install must find no unfinished run of. */
 export const WORKFLOWS: readonly string[] = [TASK_WORKFLOW, TICK_WORKFLOW, SMOKE_WORKFLOW];
 const CLAIM_PREFIX = 'project-conductor/claim/';
+const STOPPED = new Set(['cancelled', 'interrupted', 'stopped']);
 const UNFINISHED = ['running', 'waiting', 'paused'];
 const ENDED_STEP = new Set(['completed', 'failed', 'cancelled', 'skipped', 'stopped']);
 
@@ -38,13 +39,13 @@ export async function environmentId(readFile: (path: string) => Promise<string>,
   return id;
 }
 
-/** The thread's own pull request list, each entry's number and URL when it has them; anything else names none. */
+/** The thread's own pull request list, each entry's number, URL and state when it has them. */
 function toThreadPullRequests(raw: unknown): ThreadPullRequest[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((entry: any) => {
     const number = typeof entry?.number === 'number' && Number.isInteger(entry.number) ? entry.number : null;
     const url = typeof entry?.url === 'string' && entry.url !== '' ? entry.url : null;
-    return number === null && url === null ? [] : [{ number, url }];
+    return number === null && url === null ? [] : [{ number, url, state: String(entry.state ?? '') }];
   });
 }
 
@@ -58,50 +59,11 @@ function timeOf(value: unknown): string | null {
   return typeof value === 'string' && value !== '' && Number.isFinite(Date.parse(value)) ? value : null;
 }
 
-/** The newest of some values' timestamps, or null when none is a time. */
-function newestOf(values: unknown[]): string | null {
-  let newest: string | null = null;
-  for (const value of values) {
-    const at = timeOf(value);
-    if (at !== null && (newest === null || at > newest)) newest = at;
-  }
-  return newest;
-}
-
-/** A list the answer holds, or an empty one; the evidenced shape is the answer's own `items` and `recentRuns`. */
-function listOf(...candidates: unknown[]): any[] {
-  for (const candidate of candidates) if (Array.isArray(candidate)) return candidate;
-  return [];
-}
-
-/** The newest run of the answer's `recentRuns`: by its `requestedAt`, and the last one when no time orders them. */
-function newestRun(runs: any[]): any | null {
-  let newest: any = null;
-  for (const run of runs) {
-    if (newest === null || (timeOf(run?.requestedAt) ?? '') >= (timeOf(newest?.requestedAt) ?? '')) newest = run;
-  }
-  return newest;
-}
-
-/**
- * The thread's newest activity and its newest turn, as the `t3_thread_read` answer reports them: the thread's own
- * `createdAt`, every activity item's `updatedAt`, and every recent run's `requestedAt`, `startedAt` and `completedAt`;
- * the newest turn is the run whose `requestedAt` is newest. The thread's own `updatedAt` is never read.
- */
-export function activityOf(body: any): { lastActivityAt: string | null; newestTurn: ThreadShow['newestTurn'] } {
-  const thread = body?.thread;
-  const activity = listOf(body?.items, thread?.activity, thread?.activityItems);
-  const runs = listOf(body?.recentRuns, thread?.turns, thread?.runs);
-  const times: unknown[] = [thread?.createdAt];
-  for (const item of activity) times.push(item?.updatedAt, item?.createdAt, item?.at);
-  for (const run of runs) times.push(run?.requestedAt, run?.startedAt, run?.completedAt, run?.endedAt, run?.finishedAt);
-  return { lastActivityAt: newestOf(times), newestTurn: turnState(newestRun(runs)?.status) };
-}
-
-/** The state of the newest turn: failed, running, stopped as T3 reports them; every other state is a finished turn. */
+/** The state of the newest turn, which T3 reports as the thread's status; every other status is a finished turn. */
 function turnState(status: unknown): ThreadShow['newestTurn'] {
-  if (status === 'failed' || status === 'running' || status === 'stopped') return status;
-  return status === undefined || status === null ? null : 'done';
+  if (typeof status !== 'string') return null;
+  if (status === 'failed' || status === 'running') return status;
+  return STOPPED.has(status) ? 'stopped' : 'done';
 }
 
 /** Decodes `t3 thread show --json`; throws when the call fails, the id or messages are missing, or `archived` is not a boolean. */
@@ -112,7 +74,6 @@ export async function threadShow(t3: Caller, id: string, messages = 4): Promise<
   if (typeof t?.threadId !== 'string' || typeof t.archived !== 'boolean' || !Array.isArray(body.messages)) {
     throw new CommandError(`${name}: unexpected answer`);
   }
-  const activity = activityOf(body);
   return {
     id: t.threadId,
     title: String(t.title),
@@ -125,8 +86,8 @@ export async function threadShow(t3: Caller, id: string, messages = 4): Promise<
     providerInstanceId: String(t.providerInstanceId),
     model: String(t.model),
     activeRunId: typeof t.activeRunId === 'string' ? t.activeRunId : null,
-    lastActivityAt: activity.lastActivityAt,
-    newestTurn: activity.newestTurn,
+    lastActivityAt: timeOf(t.updatedAt),
+    newestTurn: turnState(t.status),
     pendingBackgroundTasks: Array.isArray(t.pendingBackgroundTasks) ? t.pendingBackgroundTasks.length : 0,
     pendingRequestCount: Number(t.pendingRequestCount ?? 0),
     pullRequests: toThreadPullRequests(t.pullRequests),

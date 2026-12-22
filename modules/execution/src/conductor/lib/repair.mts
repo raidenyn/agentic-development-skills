@@ -28,8 +28,8 @@ import type {
   Op,
   RepairResult,
   StoreFailure,
-  ThreadShow,
   TickCtx,
+  ThreadRead,
 } from './conductor.types.mts';
 
 /** The whole first line of a task key. */
@@ -112,12 +112,6 @@ function runThreadOf(item: BoardItem): string {
 function assignedTo(item: BoardItem, agent: string): boolean {
   return item.content.assignees.nodes.some((node) => node.login === agent);
 }
-
-/** What one thread read answered. */
-export type ThreadRead =
-  | { kind: 'live' | 'archived'; thread: ThreadShow }
-  | { kind: 'missing' }
-  | { kind: 'unknown'; detail: string };
 
 /**
  * `t3 thread show` for one id: a live or archived thread, `missing` only for T3's own "not found" of this whole id,

@@ -1466,6 +1466,8 @@ export interface ThreadPullRequest {
   number: number | null;
   /** The pull request's URL, or null when the thread's list names only its number. */
   url: string | null;
+  /** T3's word for its state: `open`, `merged` or `closed`; empty when the list names none. */
+  state: string;
 }
 
 /** What `t3 thread show --json` tells, reduced to the fields the tool reads. */
@@ -1488,11 +1490,7 @@ export interface ThreadShow {
   model: string;
   /** The running turn's id, or null when idle. */
   activeRunId: string | null;
-  /**
-   * The thread's newest activity: the newest of its activity items and its turns' start and end times, as
-   * `t3 thread show --json` reports them. The thread's own `updatedAt` is never read, and a thread that reports no
-   * activity at all has none.
-   */
+  /** The thread's `updatedAt`: never earlier than its newest turn, and sometimes later. */
   lastActivityAt: string | null;
   /** The state of the thread's newest turn, when T3 reports one; `null` when it reports no turn. */
   newestTurn: 'failed' | 'running' | 'stopped' | 'done' | null;
@@ -2046,3 +2044,62 @@ export type ChangeRead = { ok: true; change: string; folder: string } | { ok: fa
 export type PlanVerdict =
   | { ok: true; head: string; change: string; folder: string }
   | { ok: false; head: string | null; reason: string };
+
+/** One comment or review text on a pull request; `login` is null for a deleted account, `at` is in milliseconds. */
+export interface Said {
+  key: string;
+  url: string;
+  login: string | null;
+  at: number;
+}
+
+/** What one thread read answered. */
+export type ThreadRead =
+  | { kind: 'live' | 'archived'; thread: ThreadShow }
+  | { kind: 'missing' }
+  | { kind: 'unknown'; detail: string };
+
+/** The rows of the thread table, in the order they are judged. */
+export type ThreadRow = 'gone' | 'unknown' | 'foreign' | 'busy' | 'switch' | 'needs' | 'failed' | 'waits' | 'quiet';
+
+export interface ThreadFacts {
+  /** Null for a task. */
+  item: ItemKind | null;
+  runPhase: string | null;
+  /** The id "Run thread" holds. */
+  id: string;
+  thread: ThreadRead;
+  /** The open pull request of the claimed branch; undefined for an item run. */
+  pull?: CareRead | 'none' | 'unknown';
+  /** Read only where the switch may be due. */
+  plan?: PlanVerdict | 'unknown';
+  /** Whether the thread's messages hold the apply instruction of this launch key. */
+  applySent: boolean;
+  /** Why the live thread is not the item's own; null when it is. */
+  foreign: string | null;
+}
+
+/** What a pull request needs of its agent; `key` tells one need from another, `text` says it to the thread. */
+export interface Need {
+  key: string;
+  text: string;
+}
+
+export interface ThreadVerdict {
+  row: ThreadRow;
+  need?: Need;
+  detail?: string;
+}
+
+export interface StateEntry {
+  /** `<attempt>/<remote head>/<row>[:<need>]`. */
+  state: string;
+  /** When a tick first found this state. */
+  since: string;
+  /** When each action of this state was made. */
+  done: { continue?: string; notice?: string };
+  /** The once-only writes already tried, which outlive the state. */
+  tried: string[];
+}
+
+export type DueAction = 'continue' | 'notice' | 'switch';

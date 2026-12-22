@@ -543,12 +543,12 @@ export interface FakeThread {
   pendingRequestCount?: number;
   /** How many background tasks the thread holds; none unless a test says so. */
   pendingBackgroundTasks?: number;
-  /** The times of the thread's activity items, as `t3 thread show --json` reports them; none unless a test says so. */
+  /** The times the thread did something; the newest of them and of its turns is its `updatedAt`. */
   activity?: string[];
-  /** The thread's turns, oldest first, as the newest activity and the newest turn's state read them. */
+  /** The thread's turns, oldest first; the newest one that failed, runs or stopped is the status of an idle thread. */
   turns?: { status: 'done' | 'failed' | 'running' | 'stopped'; startedAt?: string; endedAt?: string }[];
   /** The pull requests the thread watches, as `t3 thread show --json` lists them; none unless a test says so. */
-  pullRequests?: { number: number; url?: string }[];
+  pullRequests?: { number: number; url?: string; state?: string }[];
   /** Messages sent while the thread is busy, which `t3 thread show` does not show until its turn ends. */
   queued?: { role: 'user' | 'assistant' | 'system'; text: string }[];
   messages: { role: 'user' | 'assistant' | 'system'; text: string }[];
@@ -636,27 +636,41 @@ interface StepCtx {
 
 const STAMP = '2026-12-13T07:00:00.000Z';
 
-/** The JSON `t3 thread show` prints for one thread of the world. */
+/** The thread's `updatedAt`: the newest time it did something, or undefined when it did nothing. */
+function updatedAtOf(t: FakeThread): string | undefined {
+  const turns = (t.turns ?? []).flatMap((turn) => [turn.startedAt, turn.endedAt]);
+  return [...(t.activity ?? []), ...turns]
+    .filter((at) => at !== undefined)
+    .sort()
+    .at(-1);
+}
+
+/** The JSON `t3 thread show` prints for one thread of the world; lists that hold nothing are left out, as T3 does. */
 function threadShowJson(t: FakeThread): string {
   const {
     messages,
     queued: _queued,
     unreadable: _unreadable,
     id,
+    status,
     pendingRequestCount = 0,
     pendingBackgroundTasks = 0,
-    activity = [],
+    pullRequests = [],
+    activity: _activity,
     turns = [],
     ...rest
   } = t;
+  const newest = turns.at(-1)?.status;
+  const tasks = Array.from({ length: pendingBackgroundTasks }, (_, i) => ({ id: `task-${i}` }));
   return JSON.stringify({
     thread: {
       ...rest,
       threadId: id,
+      status: status !== 'idle' || newest === undefined || newest === 'done' ? status : newest,
+      updatedAt: updatedAtOf(t),
       pendingRequestCount,
-      pendingBackgroundTasks: Array.from({ length: pendingBackgroundTasks }, (_, i) => `task-${i}`),
-      activity: activity.map((createdAt) => ({ createdAt })),
-      turns,
+      ...(tasks.length === 0 ? {} : { pendingBackgroundTasks: tasks }),
+      ...(pullRequests.length === 0 ? {} : { pullRequests }),
     },
     messages,
   });

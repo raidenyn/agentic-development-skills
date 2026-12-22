@@ -1,0 +1,71 @@
+import { CommandError } from './github.mts';
+import { isFailure } from './ops.mts';
+import type { DueAction, StateEntry, Store, ThreadRow } from './conductor.types.mts';
+
+/** How long a thread and its state must be unchanged before a row that waits acts. */
+export const WAIT_MS = 60 * 60 * 1000;
+
+export const stateKey = (repo: string, issue: number): string => `project-conductor/state/${repo}#${issue}`;
+
+export function stateOf(attempt: number, head: string | null, row: ThreadRow, need?: string): string {
+  return `${attempt}/${head ?? 'none'}/${row}${need === undefined ? '' : `:${need}`}`;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** The stored entry, or null when it is missing or not one. */
+function decode(value: unknown): StateEntry | null {
+  if (!isObject(value) || typeof value.state !== 'string' || typeof value.since !== 'string') return null;
+  if (value.state !== '' && Number.isNaN(Date.parse(value.since))) return null;
+  if (!isObject(value.done) || !Array.isArray(value.tried)) return null;
+  return value.tried.every((what) => typeof what === 'string') ? (value as unknown as StateEntry) : null;
+}
+
+/** The entry of `state`: the stored one while the state holds, else a new one that keeps what was tried. */
+export function sameOrNew(prev: unknown, state: string, now: Date): StateEntry {
+  const entry = decode(prev);
+  if (entry?.state === state) return entry;
+  return { state, since: now.toISOString(), done: {}, tried: entry?.tried ?? [] };
+}
+
+/** Records a once-only write before it is made; false when it was tried already. A store failure throws. */
+export async function markTried(store: Store, key: string, what: string): Promise<boolean> {
+  let first = false;
+  const stored = await store.update(key, (prev) => {
+    const entry = decode(prev) ?? { state: '', since: '', done: {}, tried: [] };
+    first = !entry.tried.includes(what);
+    return first ? { ...entry, tried: [...entry.tried, what] } : entry;
+  });
+  if (isFailure(stored)) throw new CommandError(stored.failed);
+  return first;
+}
+
+/** Whether WAIT_MS passed since the latest of the times; one that is missing does not count. */
+function waited(now: Date, ...times: (string | null | undefined)[]): boolean {
+  const known = times.map((time) => Date.parse(time ?? '')).filter((time) => !Number.isNaN(time));
+  return now.getTime() - Math.max(...known) >= WAIT_MS;
+}
+
+function needsAction(entry: StateEntry, last: string | null, now: Date): DueAction | null {
+  if (entry.done.continue === undefined) return waited(now, entry.since, last) ? 'continue' : null;
+  return waited(now, entry.done.continue, last) ? 'notice' : null;
+}
+
+/** The action of a row that is due now: each once per state, and the switch on every tick that finds its row. */
+export function dueAction(row: ThreadRow, entry: StateEntry, last: string | null, now: Date): DueAction | null {
+  if (row === 'switch') return 'switch';
+  if (entry.done.notice !== undefined) return null;
+  switch (row) {
+    case 'gone':
+    case 'foreign':
+      return 'notice';
+    case 'needs':
+      return needsAction(entry, last, now);
+    case 'failed':
+      return entry.done.continue === undefined ? 'continue' : 'notice';
+    case 'quiet':
+      return waited(now, entry.since, last) ? 'notice' : null;
+    default:
+      return null;
+  }
+}

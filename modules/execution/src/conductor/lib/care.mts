@@ -88,6 +88,11 @@ function failedChecks(read: CareRead, s: CareState): CareCheck[] {
   return countedChecks(read).filter((check) => resultStatus(check, read, s) === 'failed');
 }
 
+/** The first required check that failed or was cancelled, or null. */
+export function failedCheck(read: CareRead): CareCheck | null {
+  return failedChecks(read, newCareState())[0] ?? null;
+}
+
 const oneLine = (...parts: (string | null)[]): string =>
   parts.filter((part): part is string => part !== null && part.length > 0).join(' ');
 

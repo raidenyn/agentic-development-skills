@@ -1,10 +1,11 @@
 import { covered } from './coverage.mts';
-import { CommandError, decodeJson, fail, isNotFound } from './github.mts';
+import { CommandError, decodeJson, fail } from './github.mts';
+import { careRemarks, readRawRemarks, remarkLogin, unansweredRemarks } from './remarks.mts';
+import { readRestList } from './rest.mts';
 import type {
   CallResult,
   Caller,
   CareCheck,
-  CareRemark,
   CareRound,
   ChecksClass,
   ClaimFacts,
@@ -75,7 +76,6 @@ export async function findPullRequest(
 
 const BUCKETS = new Set(['pass', 'fail', 'pending', 'skipping', 'cancel']);
 const HEAD_REVIEW = /^(?:- )?Head review: .*, head ([0-9a-f]{7,40})\s*$/i;
-const WRITE_ACCESS = new Set(['admin', 'write', 'maintain']);
 
 const isBucket = (c: any): c is { bucket: string } =>
   c !== null && typeof c === 'object' && typeof c.bucket === 'string' && BUCKETS.has(c.bucket);
@@ -102,26 +102,10 @@ export function reviewedHeads(body: string): string[] {
     });
 }
 
-async function hasWriteAccess(gh: Caller, repo: string, login: string): Promise<boolean> {
-  const r = await gh(['api', `repos/${repo}/collaborators/${login}/permission`]);
-  if (isNotFound(r)) return false;
-  return WRITE_ACCESS.has((decodeJson('gh api permission', r) as any)?.permission);
-}
-
 // ---- the care read ----
 
 const CARE_READ_FIELDS =
   'number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,autoMergeRequest,body,reviewRequests';
-
-type RemarkKind = 'comment' | 'review' | 'inline';
-type RawRemarks = { comments: any[]; reviews: any[]; inline: any[] };
-type RemarkEntry = { kind: RemarkKind; raw: any; login: string };
-
-function parseCutoff(cutoff: string): number {
-  const after = Date.parse(cutoff);
-  if (Number.isNaN(after)) throw new CommandError(`the care cut-off is not a time: ${cutoff.slice(0, 40)}`);
-  return after;
-}
 
 async function readCarePull(gh: Caller, url: string): Promise<any> {
   const r = await gh(['pr', 'view', url, '--json', CARE_READ_FIELDS]);
@@ -188,123 +172,6 @@ async function readCareChecks(gh: Caller, url: string): Promise<CareCheck[]> {
   return checks as CareCheck[];
 }
 
-function advanceJsonScan(ch: string, scan: { depth: number; quoted: boolean; escaped: boolean }): boolean {
-  if (scan.quoted) {
-    if (scan.escaped) scan.escaped = false;
-    else if (ch === '\\') scan.escaped = true;
-    else if (ch === '"') scan.quoted = false;
-    return false;
-  }
-  if (ch === '"') scan.quoted = true;
-  else if (ch === '[' || ch === '{') scan.depth += 1;
-  else if (ch === ']' || ch === '}') {
-    scan.depth -= 1;
-    return scan.depth === 0;
-  }
-  return false;
-}
-
-// The end offset of the first complete JSON object or array in `text`, or -1 when it is not closed.
-function endOfJsonValue(text: string): number {
-  const scan = { depth: 0, quoted: false, escaped: false };
-  for (let i = 0; i < text.length; i++) {
-    if (advanceJsonScan(text[i]!, scan)) return i + 1;
-  }
-  return -1;
-}
-
-// `gh api --paginate` prints one JSON array per page; any number of them is one list.
-function decodeJsonPages(name: string, r: CallResult): unknown[] {
-  if (r.code !== 0) fail(name, r);
-  let rest = r.stdout.trim();
-  const all: unknown[] = [];
-  while (rest.length > 0) {
-    const end = endOfJsonValue(rest);
-    if (end < 0) throw new CommandError(`${name}: exit 0: output is not JSON`);
-    let value: unknown;
-    try {
-      value = JSON.parse(rest.slice(0, end));
-    } catch {
-      throw new CommandError(`${name}: exit 0: output is not JSON`);
-    }
-    if (!Array.isArray(value)) throw new CommandError(`${name}: exit 0: unexpected answer`);
-    all.push(...value);
-    rest = rest.slice(end).trimStart();
-  }
-  return all;
-}
-
-async function readRestList(gh: Caller, path: string, name: string): Promise<any[]> {
-  return decodeJsonPages(name, await gh(['api', '--paginate', path]));
-}
-
-async function readRawRemarks(gh: Caller, repo: string, number: number): Promise<RawRemarks> {
-  const comments = await readRestList(gh, `repos/${repo}/issues/${number}/comments`, 'gh api comments');
-  const reviews = await readRestList(gh, `repos/${repo}/pulls/${number}/reviews`, 'gh api reviews');
-  const inline = await readRestList(gh, `repos/${repo}/pulls/${number}/comments`, 'gh api inline comments');
-  return { comments, reviews, inline };
-}
-
-function remarkLogin(raw: any): string | null {
-  return typeof raw?.user?.login === 'string' ? raw.user.login : null;
-}
-
-function remarkAt(raw: any): string | null {
-  if (typeof raw?.created_at === 'string') return raw.created_at;
-  return typeof raw?.submitted_at === 'string' ? raw.submitted_at : null;
-}
-
-function isEmptyApproval(raw: any): boolean {
-  return raw?.state === 'APPROVED' && String(raw?.body ?? '').trim() === '';
-}
-
-function remarkCandidate(kind: RemarkKind, raw: any, after: number, self: string): RemarkEntry | null {
-  if (kind === 'review' && isEmptyApproval(raw)) return null;
-  const login = remarkLogin(raw);
-  if (login === null || login.toLowerCase() === self) return null;
-  const at = remarkAt(raw);
-  const time = at === null ? NaN : Date.parse(at);
-  return time > after ? { kind, raw, login } : null;
-}
-
-function remarkEntries(lists: RawRemarks, after: number, agent: string): RemarkEntry[] {
-  const self = agent.toLowerCase();
-  const sources: [RemarkKind, any[]][] = [
-    ['comment', lists.comments],
-    ['review', lists.reviews],
-    ['inline', lists.inline],
-  ];
-  return sources.flatMap(([kind, list]) =>
-    list.flatMap((raw) => {
-      const entry = remarkCandidate(kind, raw, after, self);
-      return entry === null ? [] : [entry];
-    }),
-  );
-}
-
-async function careRemarks(
-  gh: Caller,
-  repo: string,
-  lists: RawRemarks,
-  cutoff: string,
-  agent: string,
-): Promise<CareRemark[]> {
-  const after = parseCutoff(cutoff);
-  const entries = remarkEntries(lists, after, agent);
-  const writers = new Set<string>();
-  for (const login of new Set(entries.map((e) => e.login))) {
-    if (await hasWriteAccess(gh, repo, login)) writers.add(login.toLowerCase());
-  }
-  const remarks: CareRemark[] = [];
-  for (const { kind, raw, login } of entries) {
-    if (!writers.has(login.toLowerCase())) continue;
-    const id = raw?.id;
-    if (typeof id !== 'number' && typeof id !== 'string') continue;
-    remarks.push({ key: `${kind}/${id}`, url: String(raw?.html_url ?? '') });
-  }
-  return remarks;
-}
-
 function reviewerAsked(view: any, reviews: readonly any[], agent: string): boolean {
   const requests = Array.isArray(view.reviewRequests) ? view.reviewRequests : [];
   if (requests.length > 0) return true;
@@ -329,10 +196,13 @@ async function readCompare(
   return { behindBy: body.ahead_by, tip: typeof last?.sha === 'string' ? last.sha : null };
 }
 
-/** One care round's full read: merged and closed first; an open pull request with every field care decides on. */
+/**
+ * The full read of a pull request: merged and closed first; an open one with every field a decision needs. Its remarks
+ * are the unanswered ones, or, with a `cutoff`, those that came after it.
+ */
 export async function readCare(
   deps: Deps,
-  v: { facts: ClaimFacts; url: string; cutoff: string; runId: string },
+  v: { facts: Pick<ClaimFacts, 'repo' | 'project' | 'agent'>; url: string; cutoff?: string; runId: string },
 ): Promise<CareRound> {
   const { facts, url } = v;
   const view = await readCarePull(deps.gh, url);
@@ -346,8 +216,11 @@ export async function readCare(
   const rules = await readRules(deps.gh, facts.repo, base);
   const required = [...new Set([...branchRead.contexts, ...rules])];
   const checks = await readCareChecks(deps.gh, url);
-  const lists = await readRawRemarks(deps.gh, facts.repo, view.number);
-  const remarks = await careRemarks(deps.gh, facts.repo, lists, v.cutoff, facts.agent);
+  const lists = await readRawRemarks(deps.gh, facts.repo, view.number, v.cutoff !== undefined);
+  const remarks =
+    v.cutoff === undefined
+      ? await unansweredRemarks(deps.gh, facts.repo, view.number, lists.comments, lists.reviews, facts.agent)
+      : await careRemarks(deps.gh, facts.repo, lists, v.cutoff, facts.agent);
   const compared = await readCompare(deps.gh, facts.repo, head, base);
   const baseTip = compared.tip ?? branchRead.tip;
   if (baseTip === null) throw new CommandError('gh api branch: exit 0: no base commit sha');

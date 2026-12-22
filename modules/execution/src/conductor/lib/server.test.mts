@@ -178,40 +178,6 @@ test('claimEntries lists the keys', async () => {
   assert.deepEqual(await claimEntries(fakeCaller([[/./, { stdout: '[]' }]])), []);
 });
 
-test('threadShow reads the thread’s newest activity and its newest turn, never its own updatedAt', async () => {
-  const shown = {
-    thread: {
-      threadId: 'thread-1',
-      title: 'o/r#1 attempt 1',
-      archived: false,
-      status: 'idle',
-      updatedAt: '2026-12-13T07:00:00Z',
-      activity: [{ createdAt: '2026-12-13T05:00:00Z' }, { createdAt: '2026-12-13T06:30:00Z' }],
-      turns: [
-        { status: 'done', startedAt: '2026-12-13T04:00:00Z', endedAt: '2026-12-13T04:10:00Z' },
-        { status: 'failed', startedAt: '2026-12-13T06:40:00Z', endedAt: '2026-12-13T06:45:00Z' },
-      ],
-    },
-    messages: [],
-  };
-  const show = await threadShow(
-    fakeCaller([[/^thread show thread-1 --json --messages 4$/, { stdout: JSON.stringify(shown) }]]),
-    'thread-1',
-  );
-  assert.equal(show.lastActivityAt, '2026-12-13T06:45:00Z');
-  assert.equal(show.newestTurn, 'failed');
-});
-
-test('threadShow reads a turn list without times and reports no activity for it', async () => {
-  const shown = {
-    thread: { threadId: 'thread-1', title: 't', archived: false, turns: [{ status: 'running' }] },
-    messages: [],
-  };
-  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(shown) }]]), 'thread-1');
-  assert.equal(show.lastActivityAt, null);
-  assert.equal(show.newestTurn, 'running');
-});
-
 test('runView reads a run’s status and its recorded result', async () => {
   const t3 = fakeCaller([
     [
@@ -233,43 +199,37 @@ test('runView treats an unfinished ask step as asking, running or waiting, and a
   assert.equal((await runView(show([{ kind: 'pr-wait', status: 'running' }]), 'run-1')).asking, false);
 });
 
-test('threadShow reads the evidenced activity items and recent runs, newest by requestedAt', async () => {
-  const body = {
-    thread: {
-      threadId: 'thread-1',
-      title: 'o/r#1 attempt 1',
-      archived: false,
-      status: 'idle',
-      createdAt: '2026-12-13T04:00:00Z',
-      updatedAt: '2026-12-13T07:00:00Z',
-    },
-    items: [{ updatedAt: '2026-12-13T06:00:00Z' }],
-    recentRuns: [
-      {
-        requestedAt: '2026-12-13T06:30:00Z',
-        startedAt: '2026-12-13T06:31:00Z',
-        completedAt: '2026-12-13T06:40:00Z',
-        status: 'failed',
-      },
-      {
-        requestedAt: '2026-12-13T05:00:00Z',
-        startedAt: '2026-12-13T05:01:00Z',
-        completedAt: '2026-12-13T05:10:00Z',
-        status: 'completed',
-      },
-    ],
-    messages: [],
+test('threadShow takes the last activity from updatedAt and the newest turn from the status', async () => {
+  const show = async (over: object) => {
+    const body = JSON.parse(fixture('t3-thread-show.json'));
+    Object.assign(body.thread, over);
+    return threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
   };
-  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
-  assert.equal(show.lastActivityAt, '2026-12-13T06:40:00Z');
-  assert.equal(show.newestTurn, 'failed');
+  assert.equal((await show({ updatedAt: '2026-12-22T08:41:09.556Z' })).lastActivityAt, '2026-12-22T08:41:09.556Z');
+  assert.equal((await show({ updatedAt: 'soon' })).lastActivityAt, null);
+  for (const [status, turn] of [
+    ['completed', 'done'],
+    ['failed', 'failed'],
+    ['running', 'running'],
+    ['interrupted', 'stopped'],
+    ['cancelled', 'stopped'],
+    [undefined, null],
+  ] as const) {
+    assert.equal((await show({ status })).newestTurn, turn, String(status));
+  }
 });
 
-test('threadShow reports no activity when the answer holds no activity at all', async () => {
-  const body = { thread: { threadId: 'thread-1', title: 't', archived: false, status: 'idle' }, messages: [] };
-  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
-  assert.equal(show.lastActivityAt, null);
-  assert.equal(show.newestTurn, null);
+test('threadShow keeps every pull request with its state, and counts a missing list as none', async () => {
+  const body = JSON.parse(fixture('t3-thread-show.json'));
+  const read = () => threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
+  assert.deepEqual((await read()).pullRequests, [
+    { number: 11, url: 'https://github.com/o/r/pull/11', state: 'merged' },
+    { number: 12, url: 'https://github.com/o/r/pull/12', state: 'open' },
+  ]);
+  delete body.thread.pullRequests;
+  delete body.thread.pendingBackgroundTasks;
+  const bare = await read();
+  assert.deepEqual([bare.pullRequests, bare.pendingBackgroundTasks], [[], 0]);
 });
 
 test('WORKFLOWS holds the task, tick and smoke workflows', () => {
