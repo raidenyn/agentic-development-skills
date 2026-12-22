@@ -30,6 +30,7 @@ import { readInUse } from './ready.mts';
 import { clip } from './result.mts';
 import { patchRecord, recordOf } from './run-record.mts';
 import { launchKey } from './run-key.mts';
+import { parseWorktrees, samePath } from './worktrees.mts';
 import type {
   ClaimFacts,
   Deps,
@@ -49,6 +50,7 @@ import type {
   RunInfo,
   Store,
   Transition,
+  Worktree,
 } from './conductor.types.mts';
 
 const TASK_WORKFLOW = 'project-conductor-task';
@@ -225,29 +227,6 @@ async function takenReason(
 }
 
 // ---- the launch-only checks ----
-
-/** One worktree of the project, as `git worktree list --porcelain` reports it. */
-interface Worktree {
-  path: string;
-  head: string;
-  branch: string | null;
-}
-
-/** The worktrees of `git worktree list --porcelain`; a detached worktree has no branch. */
-export function parseWorktrees(text: string): Worktree[] {
-  const list: Worktree[] = [];
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
-    const current = list[list.length - 1];
-    if (line.startsWith('worktree ')) list.push({ path: line.slice(9), head: '', branch: null });
-    else if (current !== undefined && line.startsWith('HEAD ')) current.head = line.slice(5);
-    else if (current !== undefined && line.startsWith('branch '))
-      current.branch = line.slice(7).replace(/^refs\/heads\//, '');
-  }
-  return list;
-}
-
-export const samePath = (a: string, b: string): boolean => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
 /** The named worktree as the project lists it, or why it is not a worktree of the project on the claimed branch. */
 async function namedWorktree(

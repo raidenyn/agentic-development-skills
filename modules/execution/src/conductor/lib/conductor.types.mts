@@ -2011,3 +2011,30 @@ export interface SmokeStage<T> {
   check: SmokeCheck;
   carry: T | null;
 }
+
+export interface Worktree {
+  path: string;
+  head: string;
+  /** The branch without `refs/heads/`, or null for a detached worktree. */
+  branch: string | null;
+}
+
+export interface LocalBranch {
+  exists: boolean;
+  /** The worktree that has the branch checked out, or null. */
+  worktree: string | null;
+}
+
+export interface ThreadLaunch {
+  /** The project folder. */
+  project: string;
+  /** The claimed branch, which exists on the remote. */
+  branch: string;
+  /** The thread's title. */
+  launchKey: string;
+  model: Resolved;
+  /** The rendered instruction, the thread's first message. */
+  message: string;
+}
+
+export type LaunchResult = { ok: true; thread: string; opened: boolean } | { ok: false; reason: string };

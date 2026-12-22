@@ -53,18 +53,12 @@ import { readProjectEntry } from './projects.mts';
 import { readInUse } from './ready.mts';
 import { attemptOf, issueName, readThreadState } from './repair.mts';
 import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mts';
-import {
-  otherAccountChanged,
-  parseWorktrees,
-  readChange,
-  readPulls,
-  restartLabelDecision,
-  samePath,
-} from './restart-run.mts';
+import { otherAccountChanged, readChange, readPulls, restartLabelDecision } from './restart-run.mts';
 import { boardKey, branchName, canonicalBoard, launchKey, restartKey } from './run-key.mts';
 import { TASK_WORKFLOW, threadShow } from './server.mts';
 import { exhaustedReason, stopExhausted, writeStop } from './stop.mts';
 import { judgeStuck, restartLabelOwned, threadBusy } from './stuck.mts';
+import { parseWorktrees, samePath } from './worktrees.mts';
 
 export { itemResume };
 
