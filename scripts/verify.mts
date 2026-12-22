@@ -22,6 +22,7 @@ import {
   INSTALL_CHECKS,
   isIntegrationPath,
   LINT,
+  LINT_PATHS,
   MODULES_CHECK,
   POINTERS,
   selectsModulesCheck,
@@ -177,7 +178,7 @@ export function fullUnits(planner: Planner): string[][] {
   return [
     VALIDATE,
     MODULES_CHECK,
-    [BIOME, 'check', '--error-on-warnings', 'modules', 'scripts', 'tests'],
+    [BIOME, 'check', '--error-on-warnings', ...LINT_PATHS],
     TYPECHECK,
     BUILD,
     ...INSTALL_CHECKS,

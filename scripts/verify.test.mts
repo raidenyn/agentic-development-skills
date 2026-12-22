@@ -11,6 +11,7 @@ import {
   CONTRACT_CHECK,
   createPlanner,
   LINT,
+  LINT_PATHS,
   MODULES_CHECK,
   planChecks,
   TYPECHECK,
@@ -46,9 +47,13 @@ const INTEGRATION = (files: string[]) => [
 
 test('editChecks maps a file to its argv list', () => {
   assert.deepEqual(editChecks('scripts/x.py'), []);
-  assert.deepEqual(editChecks('modules/planning/skills/feature-rfc/SKILL.md'), [VALIDATE, MODULES_CHECK]);
+  assert.deepEqual(editChecks('modules/planning/skills/feature-rfc/SKILL.md'), [
+    VALIDATE,
+    [BIOME, 'check', 'modules/planning/skills/feature-rfc/SKILL.md'],
+    MODULES_CHECK,
+  ]);
   assert.deepEqual(editChecks('.claude-plugin/marketplace.json'), [VALIDATE]);
-  assert.deepEqual(editChecks('README.md'), []);
+  assert.deepEqual(editChecks('README.md'), [[BIOME, 'check', 'README.md']]);
 });
 
 test('edit of a source file lints it, checks the boundaries, builds, and runs the tests that reach it', () => {
@@ -180,17 +185,26 @@ test('FULL_CHECKS is the full list: the full check without the integration tests
 });
 
 test('edit of a rule file or AGENTS.md runs the pointer check', () => {
-  assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [POINTER_CHECK]);
+  assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [
+    [BIOME, 'check', '.agents/hooked-rules/repo-commit-types.md'],
+    POINTER_CHECK,
+  ]);
   assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK, INSTRUCTION_LINT]);
 });
 
-test('fullUnits lints the code roots and runs the boundary check before the build', () => {
+test('fullUnits lints LINT_PATHS and runs the boundary check before the build', () => {
   const planner = { plan: () => null, unitTests: () => [], integrationTests: () => [] };
   const units = fullUnits(planner).map((argv) => argv.join(' '));
-  assert.ok(units.includes([BIOME, 'check', '--error-on-warnings', 'modules', 'scripts', 'tests'].join(' ')));
+  assert.ok(units.includes([BIOME, 'check', '--error-on-warnings', ...LINT_PATHS].join(' ')));
   const modules = units.indexOf(MODULES_CHECK.join(' '));
   assert.ok(modules >= 0);
   assert.ok(modules < units.indexOf(BUILD.join(' ')));
+});
+
+test('the lint and format scripts of package.json run over LINT_PATHS', () => {
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(scripts.lint, ['biome', 'check', '--error-on-warnings', ...LINT_PATHS].join(' '));
+  assert.equal(scripts.format, ['biome', 'check', '--write', ...LINT_PATHS].join(' '));
 });
 
 test('fullUnits runs the instruction-file lint right after the pointer check', () => {
@@ -266,8 +280,8 @@ function turnEndAfterPass(changed: string, name: string): string[][] {
   });
 }
 
-test('a turn end after a pass with only README.md changed plans no check', () => {
-  assert.deepEqual(turnEndAfterPass('README.md', 'readme'), []);
+test('a turn end after a pass with only README.md changed plans the lint alone', () => {
+  assert.deepEqual(turnEndAfterPass('README.md', 'readme'), [[BIOME, 'check', '--error-on-warnings', ...LINT_PATHS]]);
 });
 
 test('a turn end after a pass with one build source changed plans the build', () => {

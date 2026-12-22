@@ -13,6 +13,7 @@ import {
   editChecks,
   INSTALL_CHECKS,
   LINT,
+  LINT_PATHS,
   MODULES_CHECK,
   POINTERS,
   planChecks,
@@ -179,10 +180,14 @@ const hasCheck = (plan: string[][] | null, argv: string[]): boolean =>
 const hasTest = (plan: string[][] | null): boolean =>
   (plan ?? []).some((argv) => argv.includes('--test') || argv[1] === 'scripts/unit-tests.mts');
 
-test('docs select no checks, and skill docs or AGENTS.md select the doc checks', () => {
-  assert.deepEqual(planChecks(['README.md'], 'full', root), []);
+test('README.md selects the lint alone, and skill docs or AGENTS.md select the doc checks', () => {
+  assert.deepEqual(planChecks(['README.md'], 'full', root), [[BIOME, 'check', 'README.md']]);
   assert.deepEqual(planChecks(['openspec/specs/x/spec.md'], 'full', root), [MODULES_CHECK]);
-  assert.deepEqual(planChecks(['modules/m/skills/s/SKILL.md'], 'full', root), [VALIDATE, MODULES_CHECK]);
+  assert.deepEqual(planChecks(['modules/m/skills/s/SKILL.md'], 'full', root), [
+    VALIDATE,
+    [BIOME, 'check', 'modules/m/skills/s/SKILL.md'],
+    MODULES_CHECK,
+  ]);
   assert.deepEqual(planChecks(['AGENTS.md'], 'full', root), [POINTERS, LINT]);
 });
 
@@ -541,7 +546,7 @@ test('an edited built file whose source has unit tests plans only the build, unl
   assert.deepEqual(editChecks('dist/skills/s/assets/tool/lib/deep.mjs', root), [BUILD]);
 });
 
-test('a script under a module skill is linted like other code, and its Markdown is not', () => {
+test('a script under a module skill is linted like other code', () => {
   assert.ok(
     hasCheck(planChecks(['modules/m/skills/s/scripts/x.mjs'], 'full', root), [
       BIOME,
@@ -549,7 +554,72 @@ test('a script under a module skill is linted like other code, and its Markdown 
       'modules/m/skills/s/scripts/x.mjs',
     ]),
   );
-  assert.ok(!planChecks(['modules/m/skills/s/SKILL.md'], 'full', root)?.some((argv) => argv[0] === BIOME));
+});
+
+// markdownRepo writes every file of these lists, so a path is skipped for its place, not for being gone.
+const LINTED_MARKDOWN = [
+  'README.md',
+  'CLAUDE.md',
+  'modules/planning/skills/feature-rfc/SKILL.md',
+  'modules/commits/AGENTS.md',
+  'modules/commits/rules/commit-types.md',
+  '.agents/hooked-rules/repo-commit-types.md',
+];
+const CONTRACT_README = 'contracts/harness-events/README.md';
+const UNLINTED = [
+  'AGENTS.md',
+  'docs/CLAUDE.md',
+  'README.md.bak/x.md',
+  'modules/execution/skills/project-conductor/templates/restart-start.md',
+  'openspec/changes/some-change/design.md',
+  'openspec/specs/x/spec.md',
+  '.agents/harness/hooked-rules/README.md',
+  'dist/skills/s/SKILL.md',
+  'tests/support/fixtures/x.md',
+  'modules/m/tests/support/fixtures/x.md',
+];
+
+async function markdownRepo(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'affected-md-'));
+  for (const file of [...LINTED_MARKDOWN, CONTRACT_README, ...UNLINTED]) await putIn(dir, file, '# x\n');
+  return dir;
+}
+
+const lints = (plan: string[][] | null): string[][] => (plan ?? []).filter((argv) => argv[0] === BIOME);
+
+test('Biome runs on the Markdown the lint covers, on an edit and on a full run', async () => {
+  const dir = await markdownRepo();
+  try {
+    for (const file of LINTED_MARKDOWN)
+      for (const mode of ['edit', 'full'] as const)
+        assert.deepEqual(lints(planChecks([file], mode, dir)), [[BIOME, 'check', file]], `${file} ${mode}`);
+    assert.deepEqual(lints(planChecks([CONTRACT_README], 'edit', dir)), [[BIOME, 'check', CONTRACT_README]]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Biome does not run on Markdown the lint skips or on a deleted file', async () => {
+  const dir = await markdownRepo();
+  try {
+    for (const file of [...UNLINTED, 'modules/commits/skills/x/gone.md'])
+      for (const mode of ['edit', 'full'] as const)
+        assert.deepEqual(lints(planChecks([file], mode, dir)), [], `${file} ${mode}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('LINT_PATHS holds the folders and files the lint covers', () => {
+  assert.deepEqual(LINT_PATHS, [
+    'modules',
+    'scripts',
+    'tests',
+    'contracts',
+    '.agents/hooked-rules',
+    'README.md',
+    'CLAUDE.md',
+  ]);
 });
 
 test('an edit selects lint, the boundary check, the build and only the related unit tests', () => {
@@ -559,7 +629,7 @@ test('an edit selects lint, the boundary check, the build and only the related u
     BUILD,
     UNIT(['modules/m/src/tool/b.test.mts']),
   ]);
-  assert.deepEqual(editChecks('README.md', root), []);
+  assert.deepEqual(editChecks('README.md', root), [[BIOME, 'check', 'README.md']]);
 });
 
 test('an edited module integration test is linted and boundary-checked, and only itself is planned', () => {
@@ -603,7 +673,11 @@ test('a skill file selects its content test in its module', () => {
 });
 
 test('a skill without a content test selects none', () => {
-  assert.deepEqual(planChecks(['modules/m/skills/s/SKILL.md'], 'full', root), [VALIDATE, MODULES_CHECK]);
+  assert.deepEqual(planChecks(['modules/m/skills/s/SKILL.md'], 'full', root), [
+    VALIDATE,
+    [BIOME, 'check', 'modules/m/skills/s/SKILL.md'],
+    MODULES_CHECK,
+  ]);
 });
 
 test('a .py path runs the full checks', () => {

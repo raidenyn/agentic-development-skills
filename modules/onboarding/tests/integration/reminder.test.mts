@@ -169,6 +169,19 @@ test('reminder only points', () => {
   }
 });
 
+// The cells of each table row, trimmed, without the separator row: one policy is formatted by Biome and
+// the other, under openspec/, is not, so only the padding and the separator's dashes may differ.
+const rowCells = (rows: readonly string[]): string[][] =>
+  rows
+    .map((row) =>
+      row
+        .trim()
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim()),
+    )
+    .filter((cells) => !cells.every((cell) => /^:?-+:?$/.test(cell)));
+
 test('policy template has the required rows', () => {
   const text = readFileSync(POLICY, 'utf8');
   for (const phrase of [
@@ -219,7 +232,7 @@ test('policy template has the required rows', () => {
   const repoRows = readFileSync(REPO_POLICY, 'utf8')
     .split('\n')
     .filter((line) => line.startsWith('|'));
-  assert.deepEqual(rows, repoRows, "the template's rows are this repository's policy rows");
+  assert.deepEqual(rowCells(rows), rowCells(repoRows), "the template's rows are this repository's policy rows");
   for (const [name, table] of [
     ['template', rows],
     ['repository copy', repoRows],

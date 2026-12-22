@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { BIOME, TYPECHECK } from '../../../scripts/affected.mts';
+import { BIOME, LINT_PATHS, TYPECHECK } from '../../../scripts/affected.mts';
 import { PassStore, takeSnapshot } from '../../../scripts/verify-cache.mts';
 import { FULL_CHECKS } from '../../../scripts/verify.mts';
 import { runNode } from '../../support/process.mts';
@@ -28,6 +28,9 @@ const M_MANIFEST = `${JSON.stringify({
   tools: { tool: { skill: 's', copy: [] } },
   misplaced: [],
 })}\n`;
+// The recorded run's lint, spelled out: the command line is what these tests pin.
+const FULL_LINT =
+  'biome check --error-on-warnings modules scripts tests contracts .agents/hooked-rules README.md CLAUDE.md';
 const M_TOOL: Record<string, string> = {
   'modules/m/module.json': M_MANIFEST,
   'modules/m/skills/s/SKILL.md': '---\nname: s\n---\n',
@@ -59,7 +62,7 @@ test('a docs-only turn end runs no check', async () => {
     await writeFile(join(dir, 'bin', 'pnpm'), '#!/bin/sh\nexit 1\n');
     await chmod(join(dir, 'bin', 'pnpm'), 0o755);
     const changed = join(dir, 'changed.txt');
-    await writeFile(changed, 'README.md\n');
+    await writeFile(changed, 'openspec/changes/some-change/design.md\n');
     const out = await runNode(script, [], {
       cwd: repoRoot,
       env: {
@@ -358,7 +361,7 @@ test('a turn end skips every check that passed on content that would not select 
   try {
     assert.deepEqual(await r.turnEnd(['modules/m/src/tool/a.mts']), [
       'node scripts/modules.mts check',
-      'biome check --error-on-warnings modules scripts tests',
+      FULL_LINT,
       'pnpm run typecheck',
       'node scripts/build.mts',
       'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts',
@@ -371,7 +374,7 @@ test('a turn end skips every check that passed on content that would not select 
     await r.write('modules/m/src/tool/b.mts', 'export const b = 2;\n');
     assert.deepEqual(await r.turnEnd(['modules/m/src/tool/a.mts', 'modules/m/src/tool/b.mts']), [
       'node scripts/modules.mts check',
-      'biome check --error-on-warnings modules scripts tests',
+      FULL_LINT,
       'pnpm run typecheck',
       'node scripts/build.mts',
       'node scripts/unit-tests.mts modules/m/src/tool/b.test.mts',
@@ -409,15 +412,32 @@ test('a recorded pass is reused only while the paths changed since it would not 
     await r.write('README.md', '# changed\n');
     assert.deepEqual(
       await r.turnEnd(['modules/m/src/tool/a.mts', 'README.md']),
-      [],
-      'a docs change selects nothing and the guard is not selected',
+      [FULL_LINT],
+      'a README change selects the lint and nothing else',
     );
+    assert.deepEqual(await r.turnEnd(['modules/m/src/tool/a.mts', 'README.md']), [], 'the lint passed on this content');
     await r.write('package.json', '{}\n');
     const all = await r.turnEnd(['modules/m/src/tool/a.mts', 'package.json']);
     assert.ok(
       all.includes('node scripts/unit-tests.mts modules/m/src/tool/a.test.mts modules/m/src/tool/b.test.mts'),
       all.join('\n'),
     );
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a lint that fails after a README.md change fails the turn end, with or without a record', async () => {
+  const r = await recordedRepo();
+  try {
+    await r.turnEnd(['modules/m/src/tool/a.mts']);
+    await r.write('README.md', '| a | b |\n|--|--|\n| long | x |\n');
+    await stub(r.dir, 'node_modules/.bin/biome', STUB('biome').replace('exit 0', 'exit 1'));
+    // Twice: a failed lint is not recorded as a pass.
+    for (const round of [1, 2])
+      assert.deepEqual(await r.turnEnd(['README.md'], { code: 1 }), [FULL_LINT], `round ${round}`);
+    assert.deepEqual(await r.turnEnd(['README.md'], { code: 1, cache: join(r.dir, 'cache', 'empty') }), [FULL_LINT]);
+    assert.deepEqual(await r.turnEnd(['README.md'], { code: 1, noCache: true }), ['biome check README.md']);
   } finally {
     await r.cleanup();
   }
@@ -522,7 +542,7 @@ test('a changed list with one file and a fresh record runs only what it selects'
   try {
     assert.deepEqual(await r.turnEnd(['modules/m/src/tool/a.mts']), [
       'node scripts/modules.mts check',
-      'biome check --error-on-warnings modules scripts tests',
+      FULL_LINT,
       'pnpm run typecheck',
       'node scripts/build.mts',
       'node scripts/unit-tests.mts modules/m/src/tool/a.test.mts',
@@ -592,10 +612,7 @@ test('a changed integration test is checked but not run', async () => {
   const r = await recordedRepo();
   try {
     await r.write('tests/integrations/tool/c.test.mts', "join(ASSETS.tool, 'a.mjs');\n");
-    assert.deepEqual(await r.turnEnd(['tests/integrations/tool/c.test.mts']), [
-      'biome check --error-on-warnings modules scripts tests',
-      'pnpm run typecheck',
-    ]);
+    assert.deepEqual(await r.turnEnd(['tests/integrations/tool/c.test.mts']), [FULL_LINT, 'pnpm run typecheck']);
   } finally {
     await r.cleanup();
   }
@@ -605,11 +622,7 @@ test('a changed module integration test is checked but not run, with or without 
   const r = await recordedRepo();
   try {
     await r.write('modules/m/tests/integration/a.test.mts', '// changed\n');
-    const expected = [
-      'node scripts/modules.mts check',
-      'biome check --error-on-warnings modules scripts tests',
-      'pnpm run typecheck',
-    ];
+    const expected = ['node scripts/modules.mts check', FULL_LINT, 'pnpm run typecheck'];
     assert.deepEqual(await r.turnEnd(['modules/m/tests/integration/a.test.mts']), expected);
     const uncached = await r.turnEnd(['modules/m/tests/integration/a.test.mts'], { noCache: true });
     assert.deepEqual(uncached, [
@@ -878,7 +891,7 @@ test('a turn end writes an executed line per check and one cached line per skipp
     assert.ok(snapshot, 'the temp repo is a git work tree');
     new PassStore(join(r.dir, 'cache')).record(
       [
-        `check:${[BIOME, 'check', '--error-on-warnings', 'modules', 'scripts', 'tests'].join(' ')}`,
+        `check:${[BIOME, 'check', '--error-on-warnings', ...LINT_PATHS].join(' ')}`,
         `check:${TYPECHECK.join(' ')}`,
         'test:modules/m/src/tool/a.test.mts',
       ],
@@ -962,8 +975,8 @@ test('a check that runs the verify command again leaves the outer phase file alo
     const lines = await phaseLines(phases);
     assert.deepEqual(
       lines.map((line) => line.phase),
-      ['other', 'other'],
-      'only the outer validate and boundary checks wrote lines; the inner run wrote nothing',
+      ['other', 'other', 'lint'],
+      'only the outer validate, boundary and lint checks wrote lines; the inner run wrote nothing',
     );
     assert.ok(lines.every((line) => line.ok === true && line.cached !== true));
   } finally {

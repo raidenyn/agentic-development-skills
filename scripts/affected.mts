@@ -14,6 +14,17 @@ import type { ModuleSet } from './modules/manifest.types.mts';
 
 export const VALIDATE: string[] = ['node', 'scripts/skills.mts', 'validate'];
 export const BIOME = 'node_modules/.bin/biome';
+// What the lint and format scripts of package.json cover, and the full lint of scripts/verify.mts.
+// biome.json leaves files out below these paths; `linted` follows both.
+export const LINT_PATHS: readonly string[] = [
+  'modules',
+  'scripts',
+  'tests',
+  'contracts',
+  '.agents/hooked-rules',
+  'README.md',
+  'CLAUDE.md',
+];
 export const BUILD: string[] = ['node', 'scripts/build.mts'];
 export const CONTRACT_CHECK: string[] = ['node', 'scripts/harness-contract.mts', 'check'];
 export const TYPECHECK: string[] = ['pnpm', 'run', 'typecheck'];
@@ -595,9 +606,14 @@ const isKnown = (file: string): boolean =>
     file.startsWith('tests/'));
 
 const CODE_ROOT = /^(modules|scripts|tests)\//;
-// Biome skips dist/ (outside the code roots), skill Markdown and fixtures, as biome.json does.
+const isTemplate = (file: string): boolean => /^modules\/[^/]+\/skills\/[^/]+\/templates\//.test(file);
+// The code and Markdown files under LINT_PATHS that biome.json does not leave out. Biome fails when it
+// skips every path it is given, so a file it skips must not become its argument.
 const linted = (file: string): boolean =>
-  /\.m[jt]s$/.test(file) && CODE_ROOT.test(file) && !file.includes('/fixtures/');
+  /\.(m[jt]s|md)$/.test(file) &&
+  LINT_PATHS.some((path) => file === path || file.startsWith(`${path}/`)) &&
+  !isFixture(file) &&
+  !isTemplate(file);
 
 // Every file the instruction-file lint reads with this repo's settings, so a change that can alter
 // its result selects it. A later `legacy` pattern for another name, or a non-default `rules.dir`,
