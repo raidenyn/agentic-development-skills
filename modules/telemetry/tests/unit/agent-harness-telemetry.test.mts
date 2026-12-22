@@ -18,6 +18,23 @@ function readRealFiles(): { contract: unknown; markdown: string } {
   };
 }
 
+const SKILL = readFileSync(join(ROOT, 'modules', 'telemetry', 'skills', 'agent-harness-telemetry', 'SKILL.md'), 'utf8');
+
+test('the skill has no setup section and names no setup skill', () => {
+  for (const line of SKILL.split('\n')) {
+    for (const title of ['Onboard', 'Update', 'Remove']) {
+      assert.ok(!line.startsWith(`## ${title}`), `still has the section "${line}"`);
+    }
+  }
+  assert.ok(!SKILL.includes('harness-setup'), 'a day-to-day skill must not name harness-setup');
+});
+
+test('the skill names neither the runtime nor the gate skill', () => {
+  for (const name of ['agent-harness-hook-runtime', 'agent-harness-verify-gate']) {
+    assert.ok(!SKILL.includes(name), `the skill names ${name}`);
+  }
+});
+
 const CONTRACT = {
   events: {
     'harness.verify_run': {

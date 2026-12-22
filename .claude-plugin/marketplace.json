@@ -8,25 +8,25 @@
     {
       "name": "agent-harness-commits",
       "source": "./modules/commits/skills/agent-harness-commits",
-      "description": "Use when a repository's commit messages and PR titles must be checked against Conventional Commits with the copied commits validator: onboarding, updating or removing agent-harness-commits, configuring its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules), or wiring its git hook, PR-title workflow or CI range check.",
+      "description": "Use when a repository's commit messages and PR titles are checked against Conventional Commits with the copied commits validator: running lint on a message file, a PR title or a commit range, explaining its output, or changing its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules).",
       "category": "development"
     },
     {
       "name": "agent-harness-hook-runtime",
       "source": "./modules/hook-runtime/skills/agent-harness-hook-runtime",
-      "description": "Use when wiring agent hooks into a repo through a host adapter (Claude Code and OpenCode adapters exist), writing a hook handler, or checking which environment requirements an agent host must meet.",
+      "description": "Use when wiring agent hooks for Claude Code and OpenCode into a repo, writing a hook handler for it (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice.",
       "category": "development"
     },
     {
       "name": "agent-harness-hooked-rules",
       "source": "./modules/hooked-rules/skills/agent-harness-hooked-rules",
-      "description": "Use when writing, reviewing or onboarding hook-delivered rules in .agents/hooked-rules/, or when a rule file is invalid and the frontmatter grammar, pointer block or supported keys need explaining.",
+      "description": "Use when a repo wants rules delivered to an agent at a skill, after a successful command, before a gated command or as a block at a turn end; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale.",
       "category": "development"
     },
     {
       "name": "agent-harness-instruction-files",
       "source": "./modules/instruction-files/skills/agent-harness-instruction-files",
-      "description": "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, when onboarding, updating or removing the instruction-file check, or when its lint output needs explaining.",
+      "description": "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, or when its lint output needs explaining.",
       "category": "development"
     },
     {
@@ -38,7 +38,7 @@
     {
       "name": "agent-harness-verify-gate",
       "source": "./modules/verify-gate/skills/agent-harness-verify-gate",
-      "description": "Use when running a repo's verify command on edit, on a ticked task and at turn end, or when onboarding or updating the verify gate in a repo.",
+      "description": "Use when a repo's verify command should run automatically on agent edits, on ticked tasks and at every turn end, blocking the agent while it fails; when choosing or speeding up the verify command (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES); or when a verify block, notice or the verify-pass proof needs explaining.",
       "category": "development"
     },
     {

@@ -5,12 +5,11 @@ description: "Use when setting up or checking harness telemetry in a repository 
 
 # Agent harness telemetry
 
-Each host sends its own OTLP records: Claude Code and OpenCode export session, prompt, tool and API records, and the agent harness adds two events to the same receiver — `harness.versions` at a root session start and `harness.verify_run` after a verify run. `agent-stats` joins its session records to those events by `session.id`, so the harness events say which tool and skill versions ran a session and how often and how long verification ran. This skill wires a machine, onboards a repository, checks that records arrive and names the metrics; the event fields and the metric definitions are in the two references.
+Each host sends its own OTLP records: Claude Code and OpenCode export session, prompt, tool and API records, and the agent harness adds two events to the same receiver — `harness.versions` at a root session start and `harness.verify_run` after a verify run. `agent-stats` joins its session records to those events by `session.id`, so the harness events say which tool and skill versions ran a session and how often and how long verification ran. This skill wires a machine, checks that records arrive and names the metrics; the event fields and the metric definitions are in the two references.
 
 ## When to use
 
 - A machine should send harness telemetry and you need the host keys and the settings file.
-- A repository should be onboarded to the hook runtime and the verify gate, in the right order.
 - A `harness.versions` or `harness.verify_run` record is missing, or records should be confirmed.
 - A verify command should report how long its phases take.
 - You need to know what a harness metric means and where `agent-stats` shows it.
@@ -89,17 +88,6 @@ The endpoint is usable only when that path is a regular file, parses as an objec
 
 OpenCode's plugin runs on Bun, whose `fetch` honours `HTTP_PROXY` and `HTTPS_PROXY`: when OpenCode runs behind a proxy, list the receiver in `NO_PROXY`. Claude Code hooks run on Node, whose `fetch` ignores those variables unless `NODE_USE_ENV_PROXY=1` is set (or `--use-env-proxy` is passed).
 
-## Onboard a repository
-
-Do these in order; each install step is in the named skill, not repeated here.
-
-1. **Install the hook runtime** by the `agent-harness-hook-runtime` skill's Onboard. It copies the runtime, wires both hosts and creates the settings file holding `{}`.
-2. **Optionally install the verify gate** by the `agent-harness-verify-gate` skill's Onboard, when agents should be blocked while the verify command fails.
-3. **Check the settings file's `endpoint` on each machine** that should send, adding it if the file still holds `{}` (Host wiring). This is the step that turns sending on; the file itself was created in step 1.
-4. **Optionally list `hook-runtime.buildFiles`** in `.agents/harness.json`, as the hook runtime skill describes, so `build.config` identifies the build.
-5. **Optionally report verify phases** from the verify command, as the verify gate's Telemetry section and [Harness events](references/events.md) describe, so `harness.verify_run` carries `phases`.
-6. **Start a new session on each host**, then confirm that its versions arrive with `agent-stats check --repo <owner/name>` and `agent-stats report --repo <owner/name> --section versions`; **Check it works** below says what each shows.
-
 ## Check it works
 
 Start a new session on each host: a `harness.versions` record is sent only at a root session start, so a session that was already running before the wiring sent none.
@@ -127,5 +115,3 @@ A record that is still missing after a new session is one of the cases under **W
 
 - [Harness events](references/events.md): both events, every attribute, the values never sent and the Verify phase report. `contracts/harness-events/contract.json` is authoritative.
 - [Harness metrics](references/metrics.md): the seven metrics, the cohorts and run placement, and the `agent-stats` section that shows each.
-- `agent-harness-hook-runtime`: the runtime, its Onboard, and `hook-runtime.buildFiles`.
-- `agent-harness-verify-gate`: the gate, its Onboard, and phase lines.

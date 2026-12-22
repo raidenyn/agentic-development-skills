@@ -1,6 +1,6 @@
 ---
 name: agent-harness-instruction-files
-description: "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, when onboarding, updating or removing the instruction-file check, or when its lint output needs explaining."
+description: "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, or when its lint output needs explaining."
 ---
 
 # agent-harness-instruction-files
@@ -8,9 +8,9 @@ description: "Use when a repository's agent instruction files (AGENTS.md, nested
 `instruction-files` checks a repository's agent instruction files against that repository's own settings:
 the root instruction file and every nested node file for required lines and a line cap, the root node map,
 the `CLAUDE.md` mode, the scoped rules under `.agents/rules/`, the always-on and moved rules, and the
-`.claude/` links. `lint` prints one line per finding and exits 1 on an error; `install` and `update` copy
-the tool and `check` verifies the copy, as in every other harness skill. It is a checker, not a hook
-handler: it writes no host config, needs no other harness tool, and never edits a file.
+`.claude/` links. `lint` prints one line per finding and exits 1 on an error, and `check` verifies the
+copy. It is a checker, not a hook handler: it writes no host config, needs no other harness tool, and never
+edits a file.
 
 The groups are a port of veles-android's `docs/checks/check_agent_files.py`, driven by settings instead
 of that repository's constants. The veles-only groups (component overrides, the verify table,
@@ -29,7 +29,7 @@ text the model follows.
 - Its `CLAUDE.md` files should be one import or symlink per instruction file, or should not exist.
 - The scoped rules under `.agents/rules/` need checking, with the always-on set and moved rules.
 - The `.claude/rules` and `.claude/skills` links need checking.
-- The check is being installed, updated or removed, or its output needs explaining.
+- Its `lint` output needs explaining.
 
 ## What it checks
 
@@ -220,77 +220,13 @@ work-tree check before the config is read:
 - `error <repo>: <repo> is not a git work tree`
 - `error <repo>: git <args> failed in <repo>: <stderr>`, with git's stderr whitespace collapsed.
 
-`check` is the integrity check and does not lint: it prints `instruction-files: ok` or one
-`instruction-files: <issue>` line per problem, for the copied files and the config section, a missing
-section included. CI needs both commands.
+## Check
 
-## Onboard
+`check` is the integrity check and does not lint:
 
-1. **Install.** From the installed skill folder, run
-   `node <skill>/assets/instruction-files/cli.mjs install --repo <repo>`. Without `--repo` it uses the git
-   checkout around the current directory, or the repository three levels above a copied tool folder. It
-   copies the tool to `.agents/harness/instruction-files/`, writes its lock entry and adds
-   `"instruction-files": {}` when the section is absent; a repeated install changes nothing. It refuses
-   outside a git work tree, on Node older than 24, on an unreadable `.agents/harness.json` and on an error
-   inside an existing section, naming `.agents/harness.json`, before writing anything. It writes no host
-   config and needs no other tool. Like every harness tool it creates `~/.config/agent-harness/telemetry.json`
-   holding `{}` when it is missing; see the Telemetry section of the hook runtime skill.
-2. **Choose the settings** in `.agents/harness.json`; `{}` checks that `AGENTS.md` exists and is at most
-   40 lines, and that no `CLAUDE.md` exists. Start with the cap, then switch on what the repository has:
-   - `root.cap` is the line budget of the root file. The defaults leave `root.path` at `AGENTS.md` and
-     `nodes.cap` equal to `root.cap`.
-   - `root.lines` and `nodes.lines` are the notices every root or nested file must carry as whole lines,
-     such as a run-from-root line, or `## Rules` for a node file that lists its scoped rules.
-   - `nodes.paths` is the list of folders that must have their own `<folder>/AGENTS.md`, and each tracked
-     nested `AGENTS.md` is checked whether or not it is listed. Each nested file needs a line in the root
-     node map, ``- `<dir>/` — <description>``.
-   - `claudeMd` is `none` to forbid `CLAUDE.md`, `import` to require a one-line `@AGENTS.md` next to the
-     root file and every node file, or `symlink` to require a symlink to `AGENTS.md` there.
-   - `legacy` names the files that must not exist, with the hint each finding prints; `CLAUDE.local.md` is
-     the common one.
-   - `rules` and `links` are optional: set `rules` before `links.rules`, which needs the `rules` section,
-     and set `rules.alwaysOn` to the exact `repo-*` set.
-3. **Make the files meet the settings**: add the required lines, the node files and their node-map lines,
-   the `CLAUDE.md` imports or links, and a mention of each rule in its scope's file.
-4. **Run `lint`** with `node .agents/harness/instruction-files/cli.mjs lint` and fix what it reports;
-   `lint --repo <repo>` checks another checkout.
-5. **CI.** Add `node .agents/harness/instruction-files/cli.mjs check` and
-   `node .agents/harness/instruction-files/cli.mjs lint` next to the other harness checks. A repository
-   whose verify command selects checks by changed path can run `lint` there for instruction paths
-   instead, so an edited `AGENTS.md` or rule is checked before CI.
-6. **Commit** `.agents/harness.json` and `.agents/harness/`.
+```sh
+node .agents/harness/instruction-files/cli.mjs check [--repo DIR]
+```
 
-## Update
-
-1. **Update.** From the newer skill folder, run
-   `node <skill>/assets/instruction-files/cli.mjs update --repo <repo>`.
-   - It replaces a copy whose files all match its lock, removes files the new version no longer has and
-     rewrites the lock entry.
-   - It refuses on an edited, missing or extra file, naming it. Restore the file with
-     `git checkout -- .agents/harness/instruction-files/<file>`, or delete the tool folder and its lock
-     entry and install again. There is no override flag.
-   - `install` refuses when a different version is installed; use `update` for that.
-   - The settings are untouched. A key the new version does not know is a config error, so reread Config
-     and fix the section before `lint`.
-2. **Review the diff** of `.agents/`. A new version can check a group it did not check before, so review
-   the findings that appear on the same files.
-3. **Check.** Run `node .agents/harness/instruction-files/cli.mjs check` and
-   `node .agents/harness/instruction-files/cli.mjs lint`.
-
-In the skill's own source repo, `assets/instruction-files/` is generated from TypeScript under
-`modules/instruction-files/src/instruction-files/`; edit the source, never the assets. When you change the tool, bump `version` in
-`modules/instruction-files/src/instruction-files/tool.json` by hand once per pull request; `pnpm run build`
-writes the assets, and the tool's own `update` refreshes an installed copy and its lock.
-
-## Remove
-
-1. Delete `.agents/harness/instruction-files/`, the `instruction-files` entry in
-   `.agents/harness/lock.json` and the `instruction-files` key in `.agents/harness.json`.
-2. Delete both `check` and `lint` steps from CI.
-3. Delete local references too: any `instruction-files` `check` or `lint` call in the repository's own
-   verify command or scripts (in the skill's source repo, `scripts/affected.mts` and `scripts/verify.mts`), and any
-   `instruction-files` `update` step in an update script. Left behind, the first calls a deleted CLI
-   and the second reinstalls the tool.
-4. Keep the files it checked: `AGENTS.md`, the node files, the `CLAUDE.md` files, `.agents/rules/` and the
-   `.claude/` links belong to the repository, not to this tool. Removing the check only stops checking
-   them.
+It prints `instruction-files: ok` or one `instruction-files: <issue>` line per problem, for the copied
+files and the config section, a missing section included. CI needs both commands.

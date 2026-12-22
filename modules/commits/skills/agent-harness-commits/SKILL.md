@@ -1,6 +1,6 @@
 ---
 name: agent-harness-commits
-description: "Use when a repository's commit messages and PR titles must be checked against Conventional Commits with the copied commits validator: onboarding, updating or removing agent-harness-commits, configuring its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules), or wiring its git hook, PR-title workflow or CI range check."
+description: "Use when a repository's commit messages and PR titles are checked against Conventional Commits with the copied commits validator: running lint on a message file, a PR title or a commit range, explaining its output, or changing its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules)."
 ---
 
 # agent-harness-commits
@@ -9,8 +9,7 @@ description: "Use when a repository's commit messages and PR titles must be chec
 one dependency-free Node tool copied into `.agents/harness/commits/`, with settings per repository. With
 an empty section it gives the verdict and message of the harness's previous `check-commit-msg` checker,
 unchanged; everything else is a setting, and the twelve config-conventional rules it supports can be
-turned on one by one. `install` and `update` copy the tool and `check` verifies the copy, as in every
-other harness skill. It is a checker, not a hook handler: it writes no git or host hook config, needs no
+turned on one by one. It is a checker, not a hook handler: it writes no git or host hook config, needs no
 other harness tool, and `lint` writes no file.
 
 Before starting an agent in an untrusted clone, read its `.agents/harness.json` and the
@@ -23,8 +22,7 @@ commit message or PR title is text the model reads.
 - A repository's commit messages, PR titles or a commit range should fail CI unless they follow
   Conventional Commits.
 - Its rules should match veles-android's or line-mcp's without keeping those repositories' own checkers.
-- The commit-msg hook, the PR-title workflow or a CI range check is being wired.
-- The check is being installed, updated or removed, or a `lint` output needs explaining.
+- A `lint` output needs explaining.
 
 ## What it checks
 
@@ -40,6 +38,14 @@ commit message or PR title is text the model reads.
 
 ```text
 node .agents/harness/commits/cli.mjs lint (--file PATH | --title TEXT | --range A..B) [--repo DIR]
+```
+
+One run per input:
+
+```text
+node .agents/harness/commits/cli.mjs lint --file msg.txt
+node .agents/harness/commits/cli.mjs lint --title "feat: add the commits checker"
+node .agents/harness/commits/cli.mjs lint --range origin/main..HEAD
 ```
 
 A missing input, two inputs, an unknown argument or a flag without a value prints a usage line to stderr
@@ -150,189 +156,27 @@ Other problems are printed as an `error:` line and exit 1:
 
 `check` is the integrity check and does not lint; see Check.
 
-## Onboard
+## Config
 
-1. **Install.** From the installed skill folder, run
-   `node <skill>/assets/commits/cli.mjs install --repo <repo>`. Without `--repo` it uses the repository
-   three levels above a copied tool folder, else the git checkout around the current directory. It
-   copies the tool to `.agents/harness/commits/`, writes its lock entry and adds `"commits": {}` when
-   the section is absent; a repeated install changes nothing (`commits <version> is up to date.`). It
-   refuses outside a git work tree, on Node older than 24, on an unreadable `.agents/harness.json` and
-   on an error inside an existing section, naming `.agents/harness.json`, before writing anything. It
-   writes no git or host config and needs no other tool. Like every harness tool it creates
-   `~/.config/agent-harness/telemetry.json` holding `{}` when it is missing; see the Telemetry section
-   of the hook runtime skill.
+The section is `commits` in `.agents/harness.json`; every key is optional and filled in with its
+default, so `{}` keeps the default rules above.
 
-2. **Choose the settings** in `.agents/harness.json`. `{}` keeps the default rules above; every key is
-   optional and filled in with its default.
+| Key                 | Type                                                             | Default                                                                                      | Meaning                                                                                                                       |
+| ------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `types`             | non-empty array of `[a-z]+` strings                              | `feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `build`, `refactor`, `test`, `style`, `revert` | types the header accepts                                                                                                      |
+| `scope`             | regular expression source, compiled with `u` only                | `[a-z0-9-]+`                                                                                 | the text inside the parentheses                                                                                               |
+| `headerMax`         | positive integer                                                 | `100`                                                                                        | code-point header limit in `--file` and `--range`                                                                             |
+| `titleMax`          | positive integer                                                 | `92`                                                                                         | code-point header limit in `--title`                                                                                          |
+| `squashSuffix`      | boolean                                                          | `false`                                                                                      | drop one trailing ` (#<digits>)` before the limit and the pattern; the invalid-header message still shows the original header |
+| `breakingNeedsBang` | boolean                                                          | `false`                                                                                      | require `!` in the header when a `BREAKING CHANGE:` line exists                                                               |
+| `blankSecondLine`   | boolean                                                          | `false`                                                                                      | require a blank line between the header and the body                                                                          |
+| `pass`              | array of regular expression sources, each compiled with `u` only | `^Merge `, `^Revert "`, `^Reapply "`, `^fixup! `, `^squash! `, `^amend! `                    | headers that pass with no finding in `--file` and `--range`; setting it replaces the list                                     |
+| `conventional`      | object of rule name to `"error"`, `"warning"` or `"off"`         | `{}`                                                                                         | the twelve rules above                                                                                                        |
 
-   | Key                 | Type                                                             | Default                                                                                      | Meaning                                                                                                                       |
-   | ------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-   | `types`             | non-empty array of `[a-z]+` strings                              | `feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `build`, `refactor`, `test`, `style`, `revert` | types the header accepts                                                                                                      |
-   | `scope`             | regular expression source, compiled with `u` only                | `[a-z0-9-]+`                                                                                 | the text inside the parentheses                                                                                               |
-   | `headerMax`         | positive integer                                                 | `100`                                                                                        | code-point header limit in `--file` and `--range`                                                                             |
-   | `titleMax`          | positive integer                                                 | `92`                                                                                         | code-point header limit in `--title`                                                                                          |
-   | `squashSuffix`      | boolean                                                          | `false`                                                                                      | drop one trailing ` (#<digits>)` before the limit and the pattern; the invalid-header message still shows the original header |
-   | `breakingNeedsBang` | boolean                                                          | `false`                                                                                      | require `!` in the header when a `BREAKING CHANGE:` line exists                                                               |
-   | `blankSecondLine`   | boolean                                                          | `false`                                                                                      | require a blank line between the header and the body                                                                          |
-   | `pass`              | array of regular expression sources, each compiled with `u` only | `^Merge `, `^Revert "`, `^Reapply "`, `^fixup! `, `^squash! `, `^amend! `                    | headers that pass with no finding in `--file` and `--range`; setting it replaces the list                                     |
-   | `conventional`      | object of rule name to `"error"`, `"warning"` or `"off"`         | `{}`                                                                                         | the twelve rules above                                                                                                        |
-
-   An unknown key, a value of the wrong type, an invalid regular expression, an unknown rule name and an
-   unknown severity are each one `commits.<key>: <reason>` error; one error means `lint` checks nothing
-   and `install`/`update` refuse before writing. A missing `.agents/harness.json` or `commits` section
-   means `{}`, and `check` reports the missing section.
-
-   **Starting point for veles-android** (its onboarding decides the final section):
-
-   ```json
-   "commits": {
-     "scope": "[a-z0-9][a-z0-9./-]*",
-     "titleMax": 100,
-     "squashSuffix": true,
-     "breakingNeedsBang": true,
-     "blankSecondLine": true,
-     "pass": ["^Merge ", "^Revert \"", "^fixup! ", "^squash! ", "^amend! "]
-   }
-   ```
-
-   veles checks the PR title and body as one message with a 100-character limit. With this tool that is
-   `--file` on a written file holding the title and body (`headerMax`, also 100), or `--title` with the
-   body as part of its text (`titleMax`, set to 100 here). What differs from veles's `--message` mode:
-   `--file` applies the pass patterns, removes comment lines and everything after the scissors line, and
-   passes an empty message. veles's hook and workflow decide which of the two applies.
-
-   **Starting point for line-mcp** (its onboarding decides the final section):
-
-   ```json
-   "commits": {
-     "types": ["feat", "fix", "refactor", "test", "docs", "chore", "ci", "build", "perf"],
-     "scope": ".*",
-     "titleMax": 100,
-     "pass": ["^Merge (branch|pull request|remote-tracking branch)\\b"],
-     "conventional": {
-       "body-leading-blank": "warning",
-       "body-max-line-length": "error",
-       "footer-leading-blank": "warning",
-       "footer-max-line-length": "error",
-       "header-max-length": "error",
-       "header-trim": "error",
-       "subject-case": "error",
-       "subject-empty": "error",
-       "subject-full-stop": "error",
-       "type-case": "error",
-       "type-empty": "error",
-       "type-enum": "error"
-     }
-   }
-   ```
-
-   commitlint allows any scope and a 100-character header; the two leading-blank rules stay warnings, as
-   commitlint's config has them. This repository's own section is `{}`.
-
-3. **Write the git hook.** Save this as `.githooks/commit-msg` and make it executable:
-
-   ```sh
-   #!/bin/sh
-   exec node "$(git rev-parse --show-toplevel)/.agents/harness/commits/cli.mjs" lint --file "$1"
-   ```
-
-   The tool writes no git config, so a contributor enables the hook with
-   `git config core.hooksPath .githooks`; this repository's `node scripts/skills.mts install-hooks` does
-   that for its checkout. Git runs the hook from the work tree, so the copied validator resolves the
-   repository three levels above itself.
-
-4. **Guard the PR title.** GitHub squashes with the PR title as the subject, so check it in a workflow of
-   its own, with the checker checked out from the base commit so the PR cannot weaken it (`ref:
-   ${{ github.event.pull_request.base.sha }}`, `persist-credentials: false`) and `setup-node` before the
-   step:
-
-   ```yaml
-   - name: Check the PR title against Conventional Commits
-     run: |
-       if [ -f .agents/harness/commits/cli.mjs ]; then
-         node .agents/harness/commits/cli.mjs lint --title "$TITLE"
-       else
-         node scripts/skills.mts check-commit-msg --text="$TITLE"
-       fi
-     env:
-       TITLE: ${{ github.event.pull_request.title }}
-   ```
-
-   The `else` branch is the repository's previous checker, here `scripts/skills.mts check-commit-msg`;
-   replace it with whatever that repository used. The PR that introduces the copy has a base without it,
-   so that one PR takes the fallback and every later PR takes the copied validator. Once the base always
-   holds `.agents/harness/commits/cli.mjs`, delete the branch and keep the `lint --title` line. The title
-   stays data: it is only ever an environment variable expanded inside double quotes, never pasted into
-   the script. To check a title together with its body, write both to a file and use `--file`; `--title`
-   passes its text as one argument, so a very large body can reach the system's argument size limit.
-
-5. **Check a commit range in CI.** To check the commits a change adds, run:
-
-   ```sh
-   node .agents/harness/commits/cli.mjs lint --range "$BASE..$HEAD"
-   ```
-
-   with both ends of the range present in the checkout, for example:
-
-   ```yaml
-   - name: Check the pull request's commits
-     run: node .agents/harness/commits/cli.mjs lint --range "$BASE..$HEAD"
-     env:
-       BASE: ${{ github.event.pull_request.base.sha }}
-       HEAD: ${{ github.event.pull_request.head.sha }}
-   ```
-
-   The range step runs both the CLI and `.agents/harness.json` from the checkout under test, so a PR
-   can weaken the check that judges it; pin the base commit as the PR-title step does, or judge the
-   change accordingly, when the gate must not move. Fetch the base commit first (`fetch-depth: 0`, or
-   `git fetch --no-tags origin "$BASE"`) so both ends exist. `--range` reads every non-merge commit
-   oldest first, names the short sha and header of a bad commit, skips merge commits and passes headers
-   matching the default pass patterns (`Merge `, `Revert "`, `Reapply "`, `fixup! `, `squash! `,
-   `amend! `) unless `pass` replaces them. Add `node .agents/harness/commits/cli.mjs check` to the
-   repository's other harness install checks, so a hand-edited copy fails too.
-
-6. **Commit** `.agents/harness.json` and `.agents/harness/`, the hook and the workflows.
-
-## Update
-
-1. **Update.** From the newer skill folder, run
-   `node <skill>/assets/commits/cli.mjs update --repo <repo>`.
-   - It replaces a copy whose files all match its lock, removes files the new version no longer has and
-     rewrites the lock entry.
-   - It refuses on an edited, missing or extra file, naming it. Restore the file with
-     `git checkout -- .agents/harness/commits/<file>`, or delete the tool folder and its lock entry and
-     install again. There is no override flag.
-   - `install` refuses when a different version is installed; use `update` for that.
-   - The settings are untouched. A key the new version does not know is a config error, so reread the
-     settings table and fix the section before `lint`.
-2. **Review the diff** of `.agents/`. A new version can check a rule or a mode it did not check before,
-   so review the findings that appear on the same commits, titles and ranges.
-3. **Check.** Run `node .agents/harness/commits/cli.mjs check` and a `lint` on a known-good and a
-   known-bad message.
-
-In the skill's own source repo, `assets/commits/` is generated from TypeScript under `modules/commits/src/commits/`;
-edit the source, never the assets. When you change the tool, bump `version` in `modules/commits/src/commits/tool.json`
-by hand once per pull request; `pnpm run build` writes the assets, and the tool's own `update` refreshes an
-installed copy and its lock.
-
-## Remove
-
-1. Delete `.agents/harness/commits/`, the `commits` entry in `.agents/harness/lock.json` and the `commits`
-   key in `.agents/harness.json`.
-2. Delete the hook line. `.githooks/commit-msg` can go entirely when it holds only the
-   `exec ... commits/cli.mjs lint --file "$1"` line, or lose that line when it also runs something else;
-   restore the repository's previous checker if it had one. `core.hooksPath` is the repository's setting,
-   not the tool's.
-3. Delete the PR-title workflow's `lint --title` step, or its `if` branch, and the CI range and `check`
-   steps.
-4. Delete local references too: any `commits` `check`, `lint` or `update` call in the repository's own
-   verify command, scripts or update script. In the skill's source repo that is
-   `scripts/affected.mts` (the install check and the runtime edges) and `scripts/skills/commit-msg.mts` (the
-   `check-commit-msg` wrapper that imports the copy). Left behind, they call a deleted CLI, and an update
-   script reinstalls the tool.
-5. Keep the commit messages, PR titles and workflows themselves: the tool owns none of their content, and
-   removing it only stops checking them.
+An unknown key, a value of the wrong type, an invalid regular expression, an unknown rule name and an
+unknown severity are each one `commits.<key>: <reason>` error; one error means `lint` checks nothing
+and `install`/`update` refuse before writing. A missing `.agents/harness.json` or `commits` section
+means `{}`, and `check` reports the missing section.
 
 ## Check
 

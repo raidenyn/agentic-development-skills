@@ -149,13 +149,6 @@
     },
     {
       "rule": "skill-name",
-      "file": "modules/hook-runtime/skills/agent-harness-hook-runtime/SKILL.md",
-      "target": "agent-harness-verify-gate",
-      "module": "verify-gate",
-      "removedBy": "assembled onboarding skill"
-    },
-    {
-      "rule": "skill-name",
       "file": "modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md",
       "target": "task-run",
       "module": "execution",
@@ -167,20 +160,6 @@
       "target": "task-run",
       "module": "execution",
       "removedBy": "planning and execution contract"
-    },
-    {
-      "rule": "skill-name",
-      "file": "modules/telemetry/skills/agent-harness-telemetry/SKILL.md",
-      "target": "agent-harness-hook-runtime",
-      "module": "hook-runtime",
-      "removedBy": "assembled onboarding skill"
-    },
-    {
-      "rule": "skill-name",
-      "file": "modules/telemetry/skills/agent-harness-telemetry/SKILL.md",
-      "target": "agent-harness-verify-gate",
-      "module": "verify-gate",
-      "removedBy": "assembled onboarding skill"
     },
     {
       "rule": "skill-name",

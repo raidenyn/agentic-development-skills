@@ -13,10 +13,23 @@ function hasHeading(title: string): boolean {
   return TEXT.split('\n').includes(`## ${title}`);
 }
 
-test('the skill has the Onboard, Update, Remove, Config and Lint output sections', () => {
-  for (const title of ['Onboard', 'Update', 'Remove', 'Config', 'Lint output']) {
+test('the skill has no Onboard, Update or Remove section', () => {
+  for (const line of TEXT.split('\n')) {
+    for (const title of ['Onboard', 'Update', 'Remove']) {
+      assert.ok(!line.startsWith(`## ${title}`), `still has the section "${line}"`);
+    }
+  }
+});
+
+test('the skill names no setup skill', () => {
+  assert.ok(!TEXT.includes('harness-setup'), 'a day-to-day skill must not name harness-setup');
+});
+
+test('the skill has the Config, Lint output and Check sections', () => {
+  for (const title of ['Config', 'Lint output', 'Check']) {
     assert.ok(hasHeading(title), `missing the "## ${title}" section`);
   }
+  assert.ok(TEXT.includes('node .agents/harness/instruction-files/cli.mjs check'), 'the Check section has no command');
 });
 
 test('the skill warns to read the harness settings and tools of an untrusted checkout', () => {
