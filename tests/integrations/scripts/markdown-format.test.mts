@@ -27,7 +27,7 @@ async function formatted(text: string): Promise<string> {
   try {
     const before = await biome(t.dir, 'check', '--error-on-warnings', 'x.md');
     assert.equal(before.code, 1, 'the lint reports the layout before formatting');
-    const write = await biome(t.dir, 'format', '--write', 'x.md');
+    const write = await biome(t.dir, 'check', '--write', 'x.md');
     assert.equal(write.code, 0, write.stderr);
     const after = await biome(t.dir, 'check', '--error-on-warnings', 'x.md');
     assert.equal(after.code, 0, after.stdout + after.stderr);

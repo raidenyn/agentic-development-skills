@@ -606,13 +606,15 @@ const isKnown = (file: string): boolean =>
     file.startsWith('tests/'));
 
 const CODE_ROOT = /^(modules|scripts|tests)\//;
+// The fixture folders biome.json leaves out: those under a tests/ folder. isFixture is wider.
+const isTestFixture = (file: string): boolean => /^(modules\/[^/]+\/)?tests\/(.*\/)?fixtures\//.test(file);
 const isTemplate = (file: string): boolean => /^modules\/[^/]+\/skills\/[^/]+\/templates\//.test(file);
 // The code and Markdown files under LINT_PATHS that biome.json does not leave out. Biome fails when it
 // skips every path it is given, so a file it skips must not become its argument.
 const linted = (file: string): boolean =>
   /\.(m[jt]s|md)$/.test(file) &&
   LINT_PATHS.some((path) => file === path || file.startsWith(`${path}/`)) &&
-  !isFixture(file) &&
+  !isTestFixture(file) &&
   !isTemplate(file);
 
 // Every file the instruction-file lint reads with this repo's settings, so a change that can alter
@@ -650,12 +652,17 @@ function addDocChecks(checks: string[][], paths: string[]): void {
   if (paths.some(isInstructionPath)) add(checks, LINT);
 }
 
+// Biome on the changed files it covers; a deleted file is never its argument.
+function addLint(checks: string[][], paths: string[], root: string): void {
+  const lint = paths.filter(linted).filter((file) => existsSync(join(root, file)));
+  if (lint.length > 0) add(checks, [BIOME, 'check', ...sort(lint)]);
+}
+
 // Validation, Biome, the boundary check, then the build, so a failing build still lets the checks
 // that can pass run first.
 function codeChecks(checks: string[][], paths: string[], mode: Mode, root: string): void {
   if (paths.some((file) => isSkillPath(file) || file === '.claude-plugin/marketplace.json')) add(checks, VALIDATE);
-  const lint = paths.filter(linted).filter((file) => existsSync(join(root, file)));
-  if (lint.length > 0) add(checks, [BIOME, 'check', ...sort(lint)]);
+  addLint(checks, paths, root);
   if (paths.some(selectsModulesCheck)) add(checks, MODULES_CHECK);
   if (paths.some(buildInput)) add(checks, BUILD);
   if (mode === 'full' && paths.some((file) => file.endsWith('.mts') && CODE_ROOT.test(file))) add(checks, TYPECHECK);
@@ -693,14 +700,23 @@ export interface Planner {
 const normalize = (files: readonly string[]): string[] =>
   sort(files.map((file) => posix.normalize(file.replaceAll('\\', '/').replace(/^\.\//, ''))).filter(Boolean));
 
+/**
+ * An edit of a global path (a fixture included), which runs every check on a full run: the lint, for
+ * a fixture biome.json does not leave out, and the boundary check, which a module path always selects.
+ */
+function globalEdit(paths: string[], root: string): string[][] {
+  const checks: string[][] = [];
+  addLint(checks, paths, root);
+  if (paths.some(selectsModulesCheck)) add(checks, MODULES_CHECK);
+  return checks;
+}
+
 /** The checks that do not depend on the import graph, or undefined when the graph is needed. */
-function quickPlan(paths: string[], mode: Mode): string[][] | null | undefined {
+function quickPlan(paths: string[], mode: Mode, root: string): string[][] | null | undefined {
   if (paths.length === 0) return mode === 'full' ? null : [];
   // Built files: the build writes them again from their sources, and nothing else reads them here.
   if (paths.every(isDist)) return [BUILD];
-  // A global path (a fixture included) runs every check on a full run; an edit keeps only the
-  // boundary check, which a module path selects whatever else it is.
-  if (paths.some(isGlobal)) return mode === 'full' ? null : paths.some(selectsModulesCheck) ? [MODULES_CHECK] : [];
+  if (paths.some(isGlobal)) return mode === 'full' ? null : globalEdit(paths, root);
   if (mode === 'full' && paths.some((file) => !isKnown(file))) return null;
   return undefined;
 }
@@ -723,7 +739,7 @@ export function createPlanner(root = process.cwd()): Planner {
   return {
     plan(files, mode) {
       const paths = normalize(files);
-      const quick = quickPlan(paths, mode);
+      const quick = quickPlan(paths, mode, root);
       return quick === undefined ? graphPlan(load(), paths, mode, root) : quick;
     },
     unitTests: () => [...load().index.unitTests],

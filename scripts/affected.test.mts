@@ -610,6 +610,22 @@ test('Biome does not run on Markdown the lint skips or on a deleted file', async
   }
 });
 
+test('an edited file in a fixtures folder outside tests/ is linted, and a full run still runs every check', async () => {
+  const files = ['modules/m/skills/s/references/fixtures/x.md', 'scripts/fixtures/x.mts', 'contracts/fixtures/x.md'];
+  const dir = await mkdtemp(join(tmpdir(), 'affected-fixtures-'));
+  try {
+    for (const file of files) {
+      await putIn(dir, file, '\n');
+      assert.deepEqual(lints(planChecks([file], 'edit', dir)), [[BIOME, 'check', file]], file);
+      assert.equal(planChecks([file], 'full', dir), null, file);
+    }
+    assert.ok(hasCheck(planChecks([files[0]!], 'edit', dir), MODULES_CHECK), 'a module path keeps the boundary check');
+    assert.deepEqual(lints(planChecks(['scripts/fixtures/gone.mts'], 'edit', dir)), [], 'a deleted fixture');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('LINT_PATHS holds the folders and files the lint covers', () => {
   assert.deepEqual(LINT_PATHS, [
     'modules',
