@@ -11,7 +11,7 @@ import type { Inputs, Policy } from './tier.types.mts';
 type Git = ReturnType<typeof gitRunner>;
 
 // Every git command gets the time that is left, and none starts after the deadline or an abort.
-function boundedSpawn(spawn: Spawn, signal: AbortSignal, clock: Clock, deadline: number): Spawn {
+export function boundedSpawn(spawn: Spawn, signal: AbortSignal, clock: Clock, deadline: number): Spawn {
   return async (argv, opts) => {
     signal.throwIfAborted();
     const left = deadline - clock.now();

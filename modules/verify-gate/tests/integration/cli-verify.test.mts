@@ -8,7 +8,15 @@ import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../../../tests/support/assets.mts';
 import { runNode } from '../../../../tests/support/process.mts';
 import { tempRepo } from '../../../../tests/support/temp.mts';
-import { fire, markAgentEdited, proofCtx, turnEnd, verifyRepo } from '../../../../tests/support/verify.mts';
+import {
+  fire,
+  installBoth,
+  markAgentEdited,
+  proofCtx,
+  turnEnd,
+  verifyRepo,
+} from '../../../../tests/support/verify.mts';
+import { tieredRepo } from '../../../../tests/support/tiered.mts';
 import { stretchChildTimeouts } from '../../../../tests/support/test-clock.mts';
 
 // This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
@@ -225,4 +233,147 @@ test('four consecutive turn ends with a real, consistently failing node:test fil
   }
   assert.match(texts[0], /duration_ms/);
   assert.match(texts[3], /^verify: still failing after 3 blocks; continuing\./);
+});
+
+// ---- the tiered form ----------------------------------------------------------------------------
+
+async function tiered() {
+  const r = await tieredRepo();
+  cleanups.push(r.cleanup);
+  return r;
+}
+const FAST = 'verify: turn-end passed';
+
+test('tiered: run and run turn-end start the fast commands, task-end adds the rest and reuses them', async () => {
+  const r = await tiered();
+  await r.write('src/a.js', 'b\n');
+  const plain = await vg(r, 'run');
+  assert.equal(plain.code, 0, plain.stderr + plain.stdout);
+  assert.match(plain.stdout, /lint: passed in \d+ ms\nunit: passed in \d+ ms\nverify: turn-end passed in \d+ ms\./);
+  const first = r.ran();
+  assert.deepEqual(
+    first.map((e) => e.id),
+    ['lint', 'unit'],
+  );
+  assert.deepEqual(first[0], {
+    id: 'lint',
+    trigger: 'turn-end',
+    pending: ['src/a.js'],
+    changed: ['src/a.js'],
+    file: '<unset>',
+    phasesFile: '<unset>',
+  });
+  const again = await vg(r, 'run', 'turn-end');
+  assert.equal(again.code, 0);
+  assert.match(again.stdout, /verify: no change since the last turn-end pass\./);
+  assert.deepEqual(r.ids(), []);
+  const slow = await vg(r, 'run', 'task-end');
+  assert.equal(slow.code, 0, slow.stderr + slow.stdout);
+  assert.match(slow.stdout, /lint: no change since its last pass/);
+  assert.deepEqual(r.ids(), ['build', 'integration']);
+  await r.write('src/b.js', 'b\n');
+  await vg(r, 'run');
+  assert.deepEqual(
+    r.ran().map((e) => [e.id, e.pending, e.changed]),
+    [
+      ['lint', ['src/b.js'], ['src/a.js', 'src/b.js']],
+      ['unit', ['src/b.js'], ['src/a.js', 'src/b.js']],
+    ],
+  );
+});
+
+test('tiered: a failure exits 1, reports every command in order and is the only one retried', async () => {
+  const r = await tiered();
+  r.on('build', 'echo "E9 broken build"; exit 3');
+  const out = await vg(r, 'run', 'task-end');
+  assert.equal(out.code, 1);
+  assert.match(
+    out.stdout,
+    /lint: passed .*\nunit: passed .*\nbuild: failed \(exit code 3\) .*\nintegration: not run \(waits for build\)\n/,
+  );
+  assert.match(out.stdout, /E9 broken build/);
+  assert.match(out.stdout, /verify: task-end failed\./);
+  assert.deepEqual(r.ids(), ['build', 'lint', 'unit']);
+  r.on('build', '');
+  assert.equal((await vg(r, 'run', 'task-end')).code, 0);
+  assert.deepEqual(r.ids(), ['build', 'integration']);
+});
+
+test('tiered: a dirty task-end passes with a warning, and a clean rerun starts nothing', async () => {
+  const r = await tiered();
+  await r.write('src/new.js', 'n\n');
+  const dirty = await vg(r, 'run', 'task-end');
+  assert.equal(dirty.code, 0, dirty.stderr);
+  const warning =
+    'PR proof requires a clean checkout. Commit and rerun node .agents/harness/verify-gate/cli.mjs run task-end.';
+  assert.ok(dirty.stdout.includes(warning), dirty.stdout);
+  r.ran();
+  r.git('add', '-A');
+  r.git('commit', '-q', '-m', 'work');
+  const clean = await vg(r, 'run', 'task-end');
+  assert.equal(clean.code, 0);
+  assert.ok(!clean.stdout.includes(warning));
+  assert.deepEqual(r.ids(), []);
+});
+
+test('tiered: an unknown level or argument fails before any command starts', async () => {
+  const r = await tiered();
+  for (const args of [
+    ['run', 'pre-push'],
+    ['run', 'turn-end', 'task-end'],
+    ['check', 'turn-end'],
+  ]) {
+    const out = await vg(r, ...args);
+    assert.equal(out.code, 1, args.join(' '));
+    assert.match(out.stderr, /unknown argument/);
+  }
+  assert.deepEqual(r.ids(), []);
+});
+
+test('tiered: an invalid graph is diagnosed by run and check alike', async () => {
+  const r = await tiered();
+  await installBothTiered(r);
+  r.section.gates['turn-end'].commands[0].dependsOn = ['build'];
+  await r.setSection(r.section);
+  for (const command of ['run', 'check']) {
+    const out = await installedVg(r, command);
+    assert.equal(out.code, 1);
+    assert.match(
+      out.stderr,
+      /\.agents\/harness\.json: turn-end command "lint" cannot depend on task-end command "build"/,
+    );
+  }
+  assert.deepEqual(r.ids(), []);
+});
+
+async function installBothTiered(r: any) {
+  await installBoth(r);
+  await r.setSection(r.section);
+}
+
+test('tiered: the installed copy checks and runs both levels', async () => {
+  const r = await tiered();
+  await installBothTiered(r);
+  const check = await installedVg(r, 'check');
+  assert.equal(check.code, 0, check.stderr);
+  assert.match((await installedVg(r, 'run')).stdout, new RegExp(FAST));
+  assert.equal((await installedVg(r, 'run', 'task-end')).code, 0);
+  assert.deepEqual(r.ids(), ['build', 'integration', 'lint', 'unit']);
+  assert.equal((await vg(r, 'update')).code, 0, 'update accepts the tiered section');
+});
+
+test('the single-command form rejects both levels and never seeds the tiered records', async () => {
+  const r = await tiered();
+  const legacy = { command: ['sh', r.script], base: 'main' };
+  await r.setSection(legacy);
+  assert.equal((await vg(r, 'run')).code, 0);
+  for (const level of ['turn-end', 'task-end']) {
+    const out = await vg(r, 'run', level);
+    assert.equal(out.code, 1);
+    assert.match(out.stderr, new RegExp(`"${level}" needs the tiered form`));
+  }
+  assert.equal(r.log().length, 1);
+  await r.setSection(r.section);
+  assert.equal((await vg(r, 'run')).code, 0);
+  assert.deepEqual(r.ids(), ['lint', 'unit']);
 });

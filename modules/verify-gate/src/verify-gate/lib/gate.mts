@@ -57,7 +57,6 @@ export interface GateResult {
 }
 
 export const CONFIG_KEYS = Object.freeze(['command', 'base', 'taskFiles', 'editFiles', 'timeoutSeconds', 'maxBlocks']);
-export const REQUIRED_KEYS = Object.freeze(['command']);
 export const DEFAULTS: Readonly<{
   base: string;
   taskFiles: readonly string[];

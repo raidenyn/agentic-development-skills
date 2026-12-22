@@ -1,7 +1,7 @@
 // The shapes the tiered runner's parts share: the policy, one run's inputs and its outcomes.
 // Type-only: never emitted.
 import type { Clock } from './clock.types.mts';
-import type { Failure, Spawn } from './gate.mts';
+import type { Failure, Lock, Spawn } from './gate.mts';
 import type { ExitKind, runCommand } from './run.mts';
 
 export type Level = 'turn-end' | 'task-end';
@@ -77,4 +77,31 @@ export type Outcome = {
   phases?: string;
   /** Why a blocked command did not start. */
   reason?: string;
+};
+
+/** Why a run certified nothing. `deadline` is the level's own budget. */
+export type IncompleteCause = 'aborted' | 'contended' | 'deadline' | 'unstable' | InputCause;
+
+/** A run's context: the scheduler's part, the gate lock and what the caller does with a result. */
+export type TierContext = RunContext & {
+  lock: Lock;
+  /** The verify-gate section as it is now; defaults to the one in `.agents/harness.json`. */
+  readSection?: () => unknown;
+  /** Runs under the gate lock after a stable run failed. */
+  onStableFailure?: (outcomes: Outcome[]) => Promise<void>;
+  /** Runs under the gate lock when the budget or the input ended the run; `key` identifies the cause. */
+  onIncomplete?: (key: string) => Promise<void>;
+};
+
+export type TierResult = {
+  level: Level;
+  status: 'passed' | 'skipped' | 'failed' | 'incomplete';
+  outcomes: Outcome[];
+  /** From the first command's start to the last one's end; set only when a command started. */
+  elapsedMs?: number;
+  cause?: IncompleteCause;
+  /** What to tell about an incomplete run. */
+  diagnostic: string;
+  /** A successful task-end that bound no PR proof, because the checkout was not clean. */
+  dirty?: boolean;
 };

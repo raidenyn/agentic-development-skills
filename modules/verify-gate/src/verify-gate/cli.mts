@@ -2,12 +2,15 @@
 //   node <skill>/assets/verify-gate/cli.mjs install [--repo DIR]
 //   node <skill>/assets/verify-gate/cli.mjs update [--repo DIR]
 //   node .agents/harness/verify-gate/cli.mjs check [--repo DIR]
-//   node .agents/harness/verify-gate/cli.mjs run [--repo DIR]     a plain full run
+//   node .agents/harness/verify-gate/cli.mjs run [--repo DIR]     a plain full run, or the turn-end level
+//   node .agents/harness/verify-gate/cli.mjs run turn-end|task-end [--repo DIR]     one level of `gates`
 import { realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readHarnessConfig } from '../../../hook-runtime/api/lib/config.mts';
-import { configErrors, normalizeConfig, runGate } from './lib/gate.mts';
+import { configErrors, localLock, localSpawn, normalizeConfig, runGate } from './lib/gate.mts';
+import { isLevel, isTiered, levelErrors, parseLevels } from './lib/levels.mts';
+import { DIRTY, failureTails, outcomeLines, runTier } from './lib/tiers.mts';
 import {
   checkTool,
   ensureSection,
@@ -17,6 +20,7 @@ import {
 } from '../../../hook-runtime/api/lib/install.mts';
 import { isWorkTree, showToplevel, toolStateDir } from '../../../hook-runtime/api/lib/state.mts';
 import type { InstallMode } from '../../../hook-runtime/api/lib/install.mts';
+import type { Level, TierResult } from './lib/tier.types.mts';
 
 interface Io {
   out: (s: string) => unknown;
@@ -26,7 +30,8 @@ interface Io {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOL = 'verify-gate';
-const USAGE = 'usage: node cli.mjs install|update|check|run [--repo DIR]\n';
+const USAGE = 'usage: node cli.mjs install|update|check|run [turn-end|task-end] [--repo DIR]\n';
+const CLEANUP_MS = 5000;
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function defaultRepo(): string {
@@ -35,6 +40,9 @@ function defaultRepo(): string {
     return resolve(harness, '..', '..');
   return showToplevel(process.cwd()) ?? process.cwd();
 }
+
+const sectionErrors = (section: unknown): string[] =>
+  isTiered(section) ? levelErrors(section) : configErrors(section);
 
 const hasRuntime = (repoRoot: string) => Boolean(readLock(repoRoot).tools['hook-runtime']);
 const NO_RUNTIME =
@@ -53,7 +61,7 @@ function install(repoRoot: string, mode: InstallMode, io: Io): number {
   }
   // Only key and type errors of an existing section refuse; an unset command is check's job.
   if (config[TOOL] !== undefined) {
-    const errors = configErrors(config[TOOL]).filter((e) => !e.startsWith('set verify-gate.command'));
+    const errors = sectionErrors(config[TOOL]).filter((e) => !e.startsWith('set verify-gate.command'));
     if (errors.length) return io.fail(errors.map((e) => `.agents/harness.json: ${e}`));
   }
   const res = installTool({ sourceDir: HERE, repoRoot, mode });
@@ -61,7 +69,7 @@ function install(repoRoot: string, mode: InstallMode, io: Io): number {
   const messages = [...res.messages];
   if (ensureSection(repoRoot, TOOL, { command: [] })) {
     messages.push(
-      `added "${TOOL}": {"command": []} to .agents/harness.json; set verify-gate.command to the repo's verify argv.`,
+      `added "${TOOL}": {"command": []} to .agents/harness.json; set verify-gate.command to the repo's verify argv, or replace the key with verify-gate.gates for two levels.`,
     );
   }
   return io.ok(messages);
@@ -76,7 +84,7 @@ function check(repoRoot: string, io: Io): number {
     issues.push(errText(err));
   }
   try {
-    issues.push(...configErrors(readHarnessConfig(repoRoot)[TOOL]).map((e) => `.agents/harness.json: ${e}`));
+    issues.push(...sectionErrors(readHarnessConfig(repoRoot)[TOOL]).map((e) => `.agents/harness.json: ${e}`));
   } catch (err) {
     issues.push(errText(err));
   }
@@ -84,42 +92,90 @@ function check(repoRoot: string, io: Io): number {
   return io.ok([`${TOOL}: ok`]);
 }
 
-async function run(repoRoot: string, io: Io): Promise<number> {
+async function runLegacy(repoRoot: string, section: unknown, signal: AbortSignal, io: Io): Promise<number> {
+  const start = Date.now();
+  const deadline = start + normalizeConfig(section).timeoutSeconds * 1000 + 10000;
+  const r = await runGate({
+    repoRoot,
+    trigger: 'turn-end',
+    config: section,
+    stateDir: toolStateDir(repoRoot, TOOL),
+    signal,
+    deadline,
+    cleanupDeadline: deadline + CLEANUP_MS,
+  });
+  switch (r.status) {
+    case 'skipped':
+      return io.ok(['verify: no change since the last full pass.']);
+    case 'passed':
+      return io.ok([`verify: passed in ${Date.now() - start} ms.`]);
+    case 'contended':
+      return io.fail([r.text]);
+    default:
+      io.out(`${r.text}\n`);
+      return 1;
+  }
+}
+
+function reportTier(r: TierResult, totalMs: number, io: Io): number {
+  const lines = r.status === 'skipped' ? [] : outcomeLines(r.outcomes);
+  switch (r.status) {
+    case 'incomplete':
+      if (lines.length) io.ok(lines);
+      return io.fail([r.diagnostic]);
+    case 'failed':
+      io.ok([...lines, ...failureTails(r.outcomes).map((t) => `\n${t}`), `verify: ${r.level} failed.`]);
+      return 1;
+    case 'skipped':
+      lines.push(`verify: no change since the last ${r.level} pass.`);
+      break;
+    default:
+      lines.push(`verify: ${r.level} passed in ${totalMs} ms.`);
+  }
+  return io.ok(r.dirty ? [...lines, DIRTY] : lines);
+}
+
+async function runLevel(repoRoot: string, section: unknown, level: Level, signal: AbortSignal, io: Io) {
+  const policy = parseLevels(section);
+  const start = Date.now();
+  const deadline = start + policy.gates[level].timeoutSeconds * 1000;
+  const result = await runTier(policy, level, {
+    repoRoot,
+    stateDir: toolStateDir(repoRoot, TOOL),
+    trigger: 'turn-end',
+    hook: false,
+    spawn: localSpawn,
+    lock: localLock,
+    clock: { now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout },
+    signal,
+    deadline,
+    cleanupDeadline: deadline + CLEANUP_MS,
+  });
+  return reportTier(result, Date.now() - start, io);
+}
+
+async function run(repoRoot: string, level: Level | undefined, io: Io): Promise<number> {
   let section: unknown;
   try {
     section = readHarnessConfig(repoRoot)[TOOL];
   } catch (err) {
     return io.fail([errText(err)]);
   }
-  const errors = configErrors(section);
+  const errors = sectionErrors(section);
   if (errors.length) return io.fail(errors.map((e) => `.agents/harness.json: ${e}`));
+  const tiered = isTiered(section);
+  if (level && !tiered)
+    return io.fail([
+      `"${level}" needs the tiered form (verify-gate.gates in .agents/harness.json); this repository sets verify-gate.command, so use run without a level.`,
+    ]);
   const controller = new AbortController();
   const stop = () => controller.abort(new Error('interrupted'));
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  const start = Date.now();
-  const deadline = start + normalizeConfig(section).timeoutSeconds * 1000 + 10000;
   try {
-    const r = await runGate({
-      repoRoot,
-      trigger: 'turn-end',
-      config: section,
-      stateDir: toolStateDir(repoRoot, TOOL),
-      signal: controller.signal,
-      deadline,
-      cleanupDeadline: deadline + 5000,
-    });
-    switch (r.status) {
-      case 'skipped':
-        return io.ok(['verify: no change since the last full pass.']);
-      case 'passed':
-        return io.ok([`verify: passed in ${Date.now() - start} ms.`]);
-      case 'contended':
-        return io.fail([r.text]);
-      default:
-        io.out(`${r.text}\n`);
-        return 1;
-    }
+    return tiered
+      ? await runLevel(repoRoot, section, level ?? 'turn-end', controller.signal, io)
+      : await runLegacy(repoRoot, section, controller.signal, io);
   } finally {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
@@ -147,9 +203,12 @@ export async function main(
   };
   const [command, ...rest] = argv;
   let repo: string | undefined;
+  let level: Level | undefined;
   for (let i = 0; i < rest.length; i++) {
-    if (rest[i] === '--repo' && rest[i + 1] !== undefined) repo = resolve(rest[++i] as string);
-    else return io.fail([`unknown argument ${rest[i]}`, USAGE.trim()]);
+    const arg = rest[i];
+    if (arg === '--repo' && rest[i + 1] !== undefined) repo = resolve(rest[++i] as string);
+    else if (command === 'run' && !level && isLevel(arg)) level = arg;
+    else return io.fail([`unknown argument ${arg}`, USAGE.trim()]);
   }
   const repoRoot = repo ?? defaultRepo();
   switch (command) {
@@ -159,7 +218,7 @@ export async function main(
     case 'check':
       return check(repoRoot, io);
     case 'run':
-      return run(repoRoot, io);
+      return run(repoRoot, level, io);
     default:
       err(USAGE);
       return 2;

@@ -30,7 +30,7 @@ const unknownKeys = (value: Obj, allowed: readonly string[], where: string): str
 function sectionErrors(section: Obj): string[] {
   const errors: string[] = [];
   for (const key of Object.keys(section)) {
-    if (LEGACY_ONLY.includes(key)) errors.push(`"${key}" cannot be combined with "gates" in "verify-gate"`);
+    if (LEGACY_ONLY.includes(key)) errors.push(`"${key}" cannot be combined with "gates" in "verify-gate"; remove it`);
     else if (!TIERED_KEYS.includes(key))
       errors.push(`unknown key "${key}" in "verify-gate" (allowed with gates: ${TIERED_KEYS.join(', ')})`);
   }

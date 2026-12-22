@@ -21,6 +21,7 @@ import {
   turnEnd,
   verifyRepo,
 } from '../../../../tests/support/verify.mts';
+import { tieredRepo } from '../../../../tests/support/tiered.mts';
 import { stretchChildTimeouts } from '../../../../tests/support/test-clock.mts';
 
 // This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
@@ -1032,8 +1033,10 @@ test('the handler declares its interface', () => {
     'editFiles',
     'timeoutSeconds',
     'maxBlocks',
+    'gates',
   ]);
-  assert.deepEqual(handlerMod.REQUIRED_KEYS, ['command']);
+  assert.deepEqual(handlerMod.REQUIRED_KEYS, [], 'a section has command or gates');
+  assert.equal(typeof h.proofs['verify-task-end-pass'], 'function');
   assert.deepEqual(createVerifyHandler({ timeoutSeconds: 5 }).timeouts, { 'tool.after': 15000, 'turn.end': 15000 });
 });
 
@@ -1296,4 +1299,13 @@ test('a read-only notice adds no block fields to the run record', async () => {
   assert.equal(records[0].fields.trigger, 'turn-end');
   assert.equal(records[0].fields.block_n, undefined);
   assert.equal(records[0].fields.block_limit, undefined);
+});
+
+test('tiered: a turn end points at the manual run', async () => {
+  const r = await tieredRepo();
+  cleanups.push(r.cleanup);
+  const { result } = await fire(h, r, turnEnd());
+  assert.deepEqual(result, { context: 'Run node .agents/harness/verify-gate/cli.mjs run by hand.' });
+  assert.deepEqual(r.ids(), []);
+  assert.match(await h.proofs['verify-pass'](proofCtx(r)), /no fast pass/);
 });

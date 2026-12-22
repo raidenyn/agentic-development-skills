@@ -9,7 +9,7 @@ import { readHarnessConfig } from '../../../hook-runtime/api/lib/config.mts';
 import {
   chargeBlock,
   confirmCharge,
-  CONFIG_KEYS,
+  CONFIG_KEYS as COMMAND_KEYS,
   CONTENDED,
   DEFAULTS,
   failureKey,
@@ -19,7 +19,6 @@ import {
   normalizeConfig,
   readJson,
   refundCharge,
-  REQUIRED_KEYS,
   resolveConfig,
   runGate,
   verifyPass,
@@ -35,6 +34,8 @@ import {
   sessionEdited,
   worktreeFingerprint,
 } from './lib/edits.mts';
+import { isTiered } from './lib/levels.mts';
+import { NEEDS_TIERS, tierProof } from './lib/tiers.mts';
 import { runRecord, withRecords } from './lib/report.mts';
 import type { Charge } from './lib/report.mts';
 import type {
@@ -48,6 +49,7 @@ import type {
 import type { HarnessEventRecord } from '../../../telemetry/api/lib/telemetry.types.mts';
 import type { Clock } from './lib/clock.types.mts';
 import type { Failure, GateResult } from './lib/gate.mts';
+import type { Level, TierContext } from './lib/tier.types.mts';
 import type { Counts } from './lib/triggers.mts';
 
 type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'spawn' | 'lock'>> & { stateDir: string };
@@ -56,7 +58,11 @@ type Trace = (outcome: string) => void;
 type Snapshot = { version: number; files: Record<string, Record<string, any>> };
 type Tick = { path: string; key: string };
 
-export { CONFIG_KEYS, failureKey, REQUIRED_KEYS, runGate };
+/** Every key of either form; `check` says which ones go together. */
+export const CONFIG_KEYS = Object.freeze([...COMMAND_KEYS, 'gates']);
+/** Neither form's own key is required alone: a section has `command` or `gates`. */
+export const REQUIRED_KEYS = Object.freeze([]);
+export { failureKey, runGate };
 export { normalizeTail } from './lib/gate.mts';
 
 const EVENTS: HarnessEvent[] = ['session.start', 'tool.before', 'tool.after', 'turn.end'];
@@ -344,6 +350,24 @@ function gateOptions(ctx: Ctx, deps: Deps) {
   };
 }
 
+const realClock = (): Clock => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+
+function tierContext(ctx: Ctx, clock: Clock | undefined): TierContext {
+  return {
+    repoRoot: ctx.repoRoot,
+    stateDir: toolDirOf(ctx),
+    trigger: 'turn-end',
+    hook: true,
+    clock: clock ?? realClock(),
+    signal: ctx.signal,
+    deadline: ctx.deadline,
+    ...services(ctx),
+  };
+}
+
+const levelProof = (level: Level, ctx: Ctx, clock: Clock | undefined): Promise<string | null> =>
+  tierProof(ctx.config, level, tierContext(ctx, clock));
+
 const body = (r: GateResult) => `${r.detail}.${r.tail ? `\n\n${r.tail}` : ''}`;
 
 // Push the record of a gate run that started the command; skipped and contended runs add none.
@@ -422,8 +446,6 @@ async function afterTool(
 ): Promise<HandlerResult | null> {
   const kind = event.tool?.kind;
   if (kind !== 'shell' && kind !== 'edit') return null;
-  const cfg = resolveConfig(ctx.config);
-  const cmd = cfg.command.join(' ');
   if (kind === 'edit' && event.files?.length) markEdited(ctx.stateDir);
   if (kind === 'shell') await settleShellAfter(event, ctx);
   const found = await detect(event, ctx, ctx.deadline - RUN_MARGIN_MS, deps.clock);
@@ -431,6 +453,9 @@ async function afterTool(
     trace('contended');
     return { context: CONTENDED };
   }
+  if (isTiered(ctx.config)) return found.ticks!.length ? { context: MANUAL } : null;
+  const cfg = resolveConfig(ctx.config);
+  const cmd = cfg.command.join(' ');
   if (found.ticks!.length) return await taskTickResult(found.ticks!, ctx, deps, trace, records, cmd);
   if (kind !== 'edit') return null;
   return await editResult(event, ctx, deps, trace, records, cmd, cfg);
@@ -484,6 +509,7 @@ async function turnEnd(
   trace: Trace,
   records: HarnessEventRecord[],
 ): Promise<HandlerResult | null> {
+  if (isTiered(ctx.config)) return { context: MANUAL };
   const cfg = resolveConfig(ctx.config);
   const cmd = cfg.command.join(' ');
   const root = (ctx.agentId ?? 'main') === 'main';
@@ -542,16 +568,20 @@ export function createVerifyHandler({
     manual: MANUAL,
     proofs: {
       'verify-pass': (ctx: HandlerContext) =>
-        verifyPass({
-          repoRoot: ctx.repoRoot,
-          config: ctx.config,
-          stateDir: toolDirOf(ctx as Ctx),
-          signal: ctx.signal,
-          deadline: ctx.deadline,
-          ...services(ctx as Ctx),
-          ...(deps.contentKey ? { contentKey: deps.contentKey as never } : {}),
-          clock: deps.clock,
-        }),
+        isTiered(ctx.config)
+          ? levelProof('turn-end', ctx as Ctx, clock)
+          : verifyPass({
+              repoRoot: ctx.repoRoot,
+              config: ctx.config,
+              stateDir: toolDirOf(ctx as Ctx),
+              signal: ctx.signal,
+              deadline: ctx.deadline,
+              ...services(ctx as Ctx),
+              ...(deps.contentKey ? { contentKey: deps.contentKey as never } : {}),
+              clock: deps.clock,
+            }),
+      'verify-task-end-pass': (ctx: HandlerContext) =>
+        isTiered(ctx.config) ? levelProof('task-end', ctx as Ctx, clock) : NEEDS_TIERS,
     },
     async handle(event: EventPayload, ctx: Ctx) {
       const trace = (o: string) => ctx.trace?.(o);
