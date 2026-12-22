@@ -131,3 +131,24 @@ test('updating hooked-rules before the engine or before the settings move refuse
   await step(r, 'hooked-rules', 1);
   assert.equal(snapshot(r), before, 'with the old settings');
 });
+
+test('the writable-child guard stays where Superspec is not used', async () => {
+  assert.doesNotMatch(DOC, /Where Superspec is used, install/, 'the guard must not depend on Superspec');
+  const r = await oldRepo(['push-verified']);
+  await migrate(r);
+  const tool = (...parts: string[]) => import(pathToFileURL(join(r.dir, '.agents/harness', ...parts)).href);
+  const { createRuntime } = await tool('hook-runtime', 'lib', 'runtime.mjs');
+  const { default: handler } = await tool('rule-engine', 'handler.mjs');
+  const runtime = createRuntime({ repoRoot: r.dir, host: 'claude-code', handlers: [handler] });
+  const writer = (callId: string) =>
+    runtime.dispatch(
+      {
+        type: 'tool.before',
+        host: 'claude-code',
+        tool: { name: 'Agent', kind: 'other', callId, input: { subagent_type: 'general-purpose', prompt: 'x' } },
+      },
+      { sessionId: 's1', agentId: 'main' },
+    );
+  assert.equal((await writer('c1')).deny, undefined);
+  assert.match((await writer('c2')).deny ?? '', /superspec-guards/);
+});

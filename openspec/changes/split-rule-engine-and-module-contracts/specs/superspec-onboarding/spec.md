@@ -44,7 +44,7 @@ schema's "Review rule". The row SHALL come right after the row for procedural fr
 - **THEN** the unavailable-reviewer row comes right after the procedural-question row
 
 ### Requirement: Superspec reminder
-Onboard SHALL pick the tool that delivers rules: `rule-engine` when `.agents/harness/rule-engine/cli.mjs` exists; else `hooked-rules` when it is installed and its `tool.json` has `"handler": true`, as versions 0.17 and older have; else none. With `rule-engine` and no `.agents/harness/superspec-guards/cli.mjs`, onboard SHALL first install `superspec-guards` by the `harness-setup` skill, and SHALL stop and name that skill when it cannot be loaded or the install fails.
+Onboard SHALL pick the tool that delivers rules: `rule-engine` when `.agents/harness/rule-engine/cli.mjs` exists; else `hooked-rules` when it is installed and its `tool.json` has `"handler": true`, as versions 0.18 and older have; else none. With `rule-engine` and no `.agents/harness/superspec-guards/cli.mjs`, onboard SHALL first install `superspec-guards` by the `harness-setup` skill, and SHALL stop and name that skill when it cannot be loaded or the install fails.
 
 With a tool picked, onboard SHALL copy the skill's `references/superspec-reminder.md` to `.agents/hooked-rules/superspec-reminder.md`, switch the `superspec-finalize-pending` stop on in the section of that tool in `.agents/harness.json` if it is absent (never twice), create an empty `AGENTS.md` if it is missing, and regenerate the `AGENTS.md` pointer block with that tool's CLI; both its `check` and its `pointers --check` SHALL pass. The files the install wrote SHALL be shown with the other changed files.
 

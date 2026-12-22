@@ -1,11 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Migration from the single tool
-`harness-setup` SHALL ship `references/migrate-hooked-rules.md`, linked from `SKILL.md` and from `references/hooked-rules.md`, for a repository with `hooked-rules` 0.17 or older. It SHALL give these steps in this order: update a copied head-review workflow to the documented one and merge that first; update `hook-runtime` when it is older than the engine needs and install `rule-engine`; move `rules` and `stops` to the `rule-engine` section and remove the old section; update `hooked-rules`, install `conductor-guards` where the conductor runs or the head-review rule or workflow is used, install `superspec-guards` where Superspec is used, and install or update `commits` where the rule `commit-types` is enabled; regenerate the pointer block with the engine, change the CI and verify paths and run each tool's `check`; restart OpenCode where it is used, then start a new agent session on each host. It SHALL say that between the steps a rule can be shown twice, and that rolling back is reverting the migration's commit.
+`harness-setup` SHALL ship `references/migrate-hooked-rules.md`, linked from `SKILL.md` and from `references/hooked-rules.md`, for a repository with `hooked-rules` 0.18 or older. It SHALL give these steps in this order: update a copied head-review workflow to the documented one and merge that first; update `hook-runtime` when it is older than the engine needs and install `rule-engine`; move `rules` and `stops` to the `rule-engine` section and remove the old section; update `hooked-rules`, install `conductor-guards` where the conductor runs or the head-review rule or workflow is used, install `superspec-guards` with or without Superspec, because it holds the writable-child guard, and install or update `commits` where the rule `commit-types` is enabled; regenerate the pointer block with the engine, change the CI and verify paths and run each tool's `check`; restart OpenCode where it is used, then start a new agent session on each host. It SHALL say that between the steps a rule can be shown twice, and that rolling back is reverting the migration's commit.
 
 #### Scenario: A repository with every guard
 - **WHEN** the steps are run on a fixture repository with `hooked-rules` 0.17.0, all shipped rules and both stops enabled
 - **THEN** the `check` of every tool and `pointers --check` pass, and every rule and both stops of before are enabled
+
+#### Scenario: A repository without Superspec
+- **WHEN** the steps are run on a fixture repository that uses no Superspec, and two writable children are then started in one session
+- **THEN** `superspec-guards` is installed and the second start is denied
 
 #### Scenario: Commit rule without the commits tool
 - **WHEN** the steps are run on a fixture repository that enables `commit-types` and has no `commits` tool

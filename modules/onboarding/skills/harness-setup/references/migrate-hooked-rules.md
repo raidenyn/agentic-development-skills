@@ -1,6 +1,6 @@
 # Migrate from the single hooked-rules tool
 
-For a repository with `hooked-rules` 0.17 or older. That one tool held the rule engine, every shipped
+For a repository with `hooked-rules` 0.18 or older. That one tool held the rule engine, every shipped
 rule and the guards; they are now the rule engine and its plug-ins. Do the steps in order, in one commit.
 Run each block from anywhere, with `<skill>` this skill's installed folder and `<repo>` the repository.
 
@@ -59,15 +59,16 @@ Where the conductor runs, or the rule `head-review-ready` or the head-review wor
 node "<skill>/assets/conductor-guards/cli.mjs" install --repo "<repo>"
 ```
 
-Where Superspec is used, install `superspec-guards`:
+Install `superspec-guards`, with or without Superspec: it holds the writable-child guard, which the single
+tool always had. Its finalize rule and stop act only where the settings enable them:
 
 ```bash
 # migrate: superspec-guards
 node "<skill>/assets/superspec-guards/cli.mjs" install --repo "<repo>"
 ```
 
-Where the rule `commit-types` is enabled, install `commits`, or update it when it is installed: 0.17
-shipped that rule without the tool.
+Where the rule `commit-types` is enabled, install `commits`, or update it when it is installed: the single
+tool shipped that rule without the tool.
 
 ```bash
 # migrate: commits

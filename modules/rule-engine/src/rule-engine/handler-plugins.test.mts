@@ -214,3 +214,25 @@ test('a lost session lock rejects a changed slot', async () => {
     await held.release();
   }
 });
+
+// A plug-in damaged while a session is open: on Claude Code every event loads the set again, and no
+// session start follows.
+test('a plug-in that cannot be loaded is reported once after a command or a prompt, not only at session start', async () => {
+  const issues = [{ path: 'broken-plugin', message: 'rules/a.md differs from the lock' }];
+  const s = await setup({ plugins: [], issues }, [rule({ gates: [gate('git push')] })]);
+  const after = await s.run(shell('git status', 'tool.after'));
+  assert.match(after?.context ?? '', /broken-plugin:? rules\/a\.md differs/);
+  assert.equal(await s.run(shell('git status', 'tool.after')), null, 'once per context');
+  s.ctx.stateDir = `${s.dir}/.state/other`;
+  const prompted = await s.run({ type: 'prompt', prompt: 'hi' });
+  assert.match(prompted?.context ?? '', /broken-plugin/);
+});
+
+test('a denial and a failed command carry the report of a plug-in that cannot be loaded', async () => {
+  const issues = [{ path: 'gone-plugin', message: 'gone' }];
+  const s = await setup({ plugins: [], issues }, [rule({ gates: [gate('git push')] })]);
+  assert.match((await s.run(shell('git push'))).deny, /gone-plugin/);
+  s.ctx.stateDir = `${s.dir}/.state/other`;
+  const failed = await s.run({ ...shell('git status', 'tool.after'), ok: false });
+  assert.match(failed?.context ?? '', /gone-plugin/);
+});

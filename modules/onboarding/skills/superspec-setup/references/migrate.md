@@ -284,7 +284,7 @@ order:
    `references/decision-policy.md` when the file is missing. Keep an existing policy file, and add the rows the
    answers add to the policy whether it was just copied or already there, keeping its other rows and wording.
 4. Install the reminder as [SKILL.md](../SKILL.md) "Reminder" says: run its block, which picks `rule-engine` or a
-   `hooked-rules` of 0.17 or older, and on `install: superspec-guards` install that tool first. Every file the install
+   `hooked-rules` of 0.18 or older, and on `install: superspec-guards` install that tool first. Every file the install
    wrote under `.agents/harness/` (`git status` lists them: the tool's folder and `.agents/harness/lock.json`) goes
    into `$work/extra`, so the commit holds them and the undo restores them. On `tool: none` it gets the `AGENTS.md`
    line, except where the repository has its own rule runtime (`.agents/hooked-rules/`, no

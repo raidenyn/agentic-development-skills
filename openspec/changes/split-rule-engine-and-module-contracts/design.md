@@ -39,7 +39,7 @@ Constraints are those listed in `brainstorm.md` › Outcome.
 | Module | Layer | Uses | Tool, version | `tool.json` |
 | --- | --- | --- | --- | --- |
 | `rule-engine` | checks | `hook-runtime` | `rule-engine` 0.1.0 | `"handler": true, "tools": ["shell","skill","other"]` |
-| `hooked-rules` | checks | `rule-engine`, `hook-runtime` | `hooked-rules` 0.18.0 | `"plugin": 1` |
+| `hooked-rules` | checks | `rule-engine`, `hook-runtime` | `hooked-rules` 0.19.0 | `"plugin": 1` |
 | `superspec-guards` | workflow | `rule-engine`, `hook-runtime` | `superspec-guards` 0.1.0 | `"plugin": 1` |
 | `execution` | workflow | `superspec-guards`, `rule-engine`, `hook-runtime` | `conductor-guards` 0.1.0, `conductor` | `"plugin": 1` |
 | `commits` | checks | `rule-engine`, `hook-runtime` | `commits` 0.2.0 | `"plugin": 1` |
@@ -84,8 +84,9 @@ export function loadPlugins(harnessDir: string, repoRoot: string): Promise<Plugi
 
 A wrong or missing plug-in opens the gates of the rules it ships and drops its guards and stops, as a damaged
 `hooked-rules` copy does today. A repository rule stays: one that lists the plug-in's stop keeps the rest, and
-one that requires its proof denies the command (D6). The session-start
-report and the CI `check` are what catches it. The guide's list of open paths says so.
+one that requires its proof denies the command (D6). The engine reports
+the plug-in at session start and, for a session that was open when it broke, with the next prompt, call result or
+denial, once per context; that report and the CI `check` are what catches it. The guide's list of open paths says so.
 
 ### D3. The plug-in contract, version 1
 
@@ -430,7 +431,7 @@ reminder step of onboard and migrate):
 | What the repository has | Tool | What the skill does |
 | --- | --- | --- |
 | `.agents/harness/rule-engine/cli.mjs` | `rule-engine` | see below |
-| else `hooked-rules` whose `tool.json` has `"handler": true` | `hooked-rules` | the steps of today, with that section and CLI: 0.17 and older hold the stop themselves |
+| else `hooked-rules` whose `tool.json` has `"handler": true` | `hooked-rules` | the steps of today, with that section and CLI: 0.18 and older hold the stop themselves |
 | neither | none | the reminder line in `AGENTS.md`, as today |
 
 The steps are the same text with the tool's name in a shell variable, for the section and the CLI. With
@@ -462,14 +463,14 @@ repository's `hooked-rules` is never given a section again.
 ## Migration Plan
 
 Documented in `harness-setup` › `references/migrate-hooked-rules.md`, for a repository with `hooked-rules`
-0.17 or older:
+0.18 or older:
 
 1. Update the repository's head-review workflow to the documented one, and merge that first.
 2. Update `hook-runtime` when it is older than 0.8.0. Install `rule-engine`.
 3. Move `rules` and `stops` from the `hooked-rules` section to `rule-engine` and remove the old section.
 4. Update `hooked-rules`; install `conductor-guards` where the conductor runs or the head-review
    rule or workflow is used, `superspec-guards` where
-   Superspec is used, and install or update `commits` where the rule `commit-types` is enabled (0.17 shipped it
+   Superspec is used or not (it holds the writable-child guard), and install or update `commits` where the rule `commit-types` is enabled (the single tool shipped it
    without that tool).
 5. Run `node .agents/harness/rule-engine/cli.mjs pointers`, change CI and verify paths from `hooked-rules` to
    `rule-engine` for `check` and `pointers --check`, and run each tool's `check`.

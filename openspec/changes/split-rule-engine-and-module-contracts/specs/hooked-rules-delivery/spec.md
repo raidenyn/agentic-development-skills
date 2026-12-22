@@ -1,5 +1,16 @@
 ## MODIFIED Requirements
 
+### Requirement: Writes a protected path does not stop
+`protects` SHALL NOT deny a shell call, so a tool's `install` and `update` and a pin script can change a protected path. The `agent-harness-rule-engine` skill SHALL list what the gate does not see: shell writes, tools of kind `other` such as MCP tools, a path that reaches the file through a symlink or in another letter case, a file of another checkout, and an OpenCode `patch` under a hook runtime older than 0.11.0. It SHALL say that the tools' `check` finds a changed copy afterwards.
+
+#### Scenario: Shell write
+- **WHEN** a rule protects `.agents/harness/` and `sed -i s/a/b/ .agents/harness/lock.json` is about to run
+- **THEN** `protects` does not deny it
+
+#### Scenario: Open paths documented
+- **WHEN** a reader opens the skill's `SKILL.md`
+- **THEN** a section on protected paths lists each of these cases
+
 ### Requirement: Rule files
 The handler of the tool `rule-engine` SHALL read every `*.md` entry of `.agents/hooked-rules/` as one rule, and every shipped rule the settings enable (Requirement: Shipped rules), all in file-name order. A rule file SHALL be a regular file (not a symlink) of at most 65,536 bytes of valid UTF-8, optionally with a BOM and CRLF or CR line endings. A missing `.agents/hooked-rules/` folder SHALL mean no repository rules; enabled shipped rules are still read. A rule's identity SHALL be its file name, `.md` included, and the sha256 of its raw bytes, for a shipped rule as for a repository rule.
 

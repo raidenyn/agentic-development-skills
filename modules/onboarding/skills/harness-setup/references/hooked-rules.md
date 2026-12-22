@@ -26,7 +26,7 @@ of its rules, stops or denials meets you.
 1. **Update.** From the newer skill folder, run `node <skill>/assets/hooked-rules/cli.mjs update --repo <repo>`.
    It replaces a copy whose files all match its lock, and refuses on an edited, missing or extra file,
    naming it. `install` refuses when a different version is installed, so use `update` for that.
-   A repository with `hooked-rules` 0.17 or older follows
+   A repository with `hooked-rules` 0.18 or older follows
    [migrate-hooked-rules](migrate-hooked-rules.md) instead.
 2. **Check.** Run `node .agents/harness/hooked-rules/cli.mjs check` and
    `node .agents/harness/rule-engine/cli.mjs check`.

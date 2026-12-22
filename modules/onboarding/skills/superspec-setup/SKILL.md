@@ -300,7 +300,7 @@ The reminder only points: to `openspec instructions <step> --change <name>`, to
 `openspec/decision-policy.md`. Copy the template unchanged; never add a rule to it.
 
 The block below picks the tool that delivers rules and keeps its name in `tool`, for the section of
-`.agents/harness.json` and for the CLI: `rule-engine` when it is installed, else a `hooked-rules` of 0.17 or older
+`.agents/harness.json` and for the CLI: `rule-engine` when it is installed, else a `hooked-rules` of 0.18 or older
 (its `tool.json` has `"handler": true`), else none. With a tool it copies the rule unless it exists, switches
 `superspec-finalize-pending` on in that tool's `stops` (once, keeping every other entry), creates an empty
 `AGENTS.md` if it is missing, because `pointers` cannot run without it, regenerates the pointer block and checks.

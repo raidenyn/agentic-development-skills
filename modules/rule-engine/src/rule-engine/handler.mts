@@ -491,32 +491,42 @@ async function stop(env: Env, event: EventPayload, ctx: Ctx, options: RuleOption
   });
 }
 
-// The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock
-// timeout cannot show the same report at the next session start.
-function report(
-  env: Env,
-  stateDir: string,
-  ctx: Ctx,
-  config: ReturnType<typeof stopsConfig>,
-): Promise<HandlerResult | null> {
+// The issues this context has not been told about, as one context text; null when there are none. It
+// waits until their keys can be recorded, so a lock timeout cannot show the same report twice.
+function tell(env: Env, stateDir: string, ctx: Ctx, collect: () => RuleIssue[]): Promise<HandlerResult | null> {
   return withLedger<DecisionResult>(
     stateDir,
     (ledger, locked) => {
       if (!locked) return null;
       if (expired(env, ctx)) return null;
-      const { errors } = loadChecked(env.load, ctx, ruleOptions(config, offered(env.plugins)));
-      const issues = [
-        ...errors,
-        ...[...config.errors, ...config.unknown].map((message) => ({ path: CONFIG, message })),
-        ...setIssues(env.plugins),
-      ];
-      const fresh = issues.filter((issue) => !ledger.reported.includes(issueKey(issue)));
+      const fresh = collect().filter((issue) => !ledger.reported.includes(issueKey(issue)));
       if (fresh.length === 0) return { ledger, value: null };
       const value: DecisionResult = { context: reportText(fresh) };
       return { ledger: { ...ledger, reported: [...ledger.reported, ...fresh.map(issueKey)] }, value };
     },
     { live: () => !expired(env, ctx), lock: ctx.lock, clock: env.clock },
   ).then(resultOf);
+}
+
+// The startup diagnostic is not a moment.
+function report(
+  env: Env,
+  stateDir: string,
+  ctx: Ctx,
+  config: ReturnType<typeof stopsConfig>,
+): Promise<HandlerResult | null> {
+  return tell(env, stateDir, ctx, () => [
+    ...loadChecked(env.load, ctx, ruleOptions(config, offered(env.plugins))).errors,
+    ...[...config.errors, ...config.unknown].map((message) => ({ path: CONFIG, message })),
+    ...setIssues(env.plugins),
+  ]);
+}
+
+// A plug-in that cannot be loaded opens its gates, and a session that was open when it broke gets no
+// session start: the report also comes with a prompt, a call's result or a denial, once per context.
+function pluginReport(env: Env, stateDir: string, ctx: Ctx): Promise<HandlerResult | null> {
+  const issues = setIssues(env.plugins);
+  return issues.length === 0 ? Promise.resolve(null) : tell(env, stateDir, ctx, () => issues);
 }
 
 // A guard notice merged into a result: context texts joined with one blank line, and a block or a deny
@@ -538,9 +548,23 @@ function protectedEdit(env: Env, event: EventPayload, ctx: Ctx, options: RuleOpt
   return denial === null ? null : { deny: denial };
 }
 
-// `tool.before`: each plug-in's guard in tool order, whose first deny ends the call; then the protected
-// paths of an edit call, or the gates of a shell command. A start a guard recorded and a gate then denied is taken back by its `undo`.
+// `tool.before`: a denial carries the report of a plug-in that cannot be loaded; an allowed call takes
+// no context, so there the report waits for its result.
 async function toolBefore(
+  env: Env,
+  stateDir: string,
+  event: EventPayload,
+  ctx: Ctx,
+  options: RuleOptions,
+): Promise<HandlerResult | null> {
+  const result = await decideBefore(env, stateDir, event, ctx, options);
+  if (result === null || !('deny' in result)) return result;
+  return withNotice(result, await pluginReport(env, stateDir, ctx));
+}
+
+// Before a call: each plug-in's guard in tool order, whose first deny ends the call; then the protected
+// paths of an edit call, or the gates of a shell command. A start a guard recorded and a gate then denied is taken back by its `undo`.
+async function decideBefore(
   env: Env,
   stateDir: string,
   event: EventPayload,
@@ -567,8 +591,8 @@ async function toolAfter(
   options: RuleOptions,
 ): Promise<HandlerResult | null> {
   const notice = await guardAfter(guardCalls(env, ctx, options), event);
-  if (event.ok !== true) return notice;
-  return withNotice(await deliver(env, stateDir, event, ctx, options), notice);
+  const delivered = event.ok === true ? await deliver(env, stateDir, event, ctx, options) : null;
+  return withNotice(withNotice(delivered, notice), await pluginReport(env, stateDir, ctx));
 }
 
 // `session.start`: the guard's close first, then the compaction bump or the main context's report.
@@ -612,7 +636,7 @@ async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<Han
       return toolAfter(env, stateDir, event, ctx, options);
     case 'prompt':
       await guardClose(guardCalls(env, ctx, options), event);
-      return deliver(env, stateDir, event, ctx, options);
+      return withNotice(await deliver(env, stateDir, event, ctx, options), await pluginReport(env, stateDir, ctx));
     case 'turn.end':
       await guardClose(guardCalls(env, ctx, options), event);
       return stop(env, event, ctx, options);

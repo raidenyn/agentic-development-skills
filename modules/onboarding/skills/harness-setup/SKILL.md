@@ -67,7 +67,7 @@ without `--repo`, a command uses the git checkout around the current directory.
 - [hooked-rules](references/hooked-rules.md): the ready-made generic rules.
 - [conductor-guards](references/conductor-guards.md): the conductor stop, the foreground check and the head review.
 - [superspec-guards](references/superspec-guards.md): the finalize reminder and the writable-child guard.
-- [migrate-hooked-rules](references/migrate-hooked-rules.md): the move from `hooked-rules` 0.17 or older.
+- [migrate-hooked-rules](references/migrate-hooked-rules.md): the move from `hooked-rules` 0.18 or older.
 - [commits](references/commits.md): the commits checker, its git hook, its PR-title workflow and its CI range.
 - [instruction-files](references/instruction-files.md): the instruction-file check and its settings.
 - [telemetry](references/telemetry.md): the harness events and the machine that receives them.
