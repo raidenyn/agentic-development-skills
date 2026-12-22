@@ -41,7 +41,7 @@ export const ASSETS = {
     return built('commits', 'commits');
   },
   get conductor(): string {
-    return built('project-conductor', 'conductor');
+    return built('execution', 'conductor');
   },
 };
 
