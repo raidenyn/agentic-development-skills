@@ -80,7 +80,7 @@
     {
       "name": "project-conductor",
       "source": "./modules/execution/skills/project-conductor",
-      "description": "Prepare a GitHub Project board and its repositories for unattended task runs: onboard the board, check its triggers, register a repository's webhook, and, from the board thread, give the board status, tick it, start a task, answer a question, cancel, resume or restart.",
+      "description": "Prepare a GitHub Project board and its repositories for unattended task runs: onboard the board, check its triggers, register a repository's webhook, and, from the board thread, give the board status, tick it, start a task or restart one.",
       "category": "development",
       "tags": [
         "github-projects",
@@ -128,7 +128,7 @@
     {
       "name": "task-run",
       "source": "./modules/execution/skills/task-run",
-      "description": "Use when a message invokes openspec-ff-change, openspec-apply-change, rfc-breakdown or milestone-breakdown within task-run (the project-conductor's start instruction, its apply instruction after the model switch, its planning instruction for a planning item, or its close instruction for a plan item), or an answer, continue, care or review refresh message of the run arrives in a task thread whose worktree has the conductor run mark: the conductor protocol around that OpenSpec skill - run mark, step results, asking the owner, one pull request and follow-up tasks.",
+      "description": "Use when a message invokes openspec-ff-change, openspec-apply-change, rfc-breakdown, milestone-breakdown or task-publishing within task-run (the project-conductor's start instruction, its apply instruction after the model switch, its planning instruction for a planning item, its close instruction for a plan item, or its outline instruction for an outline item), or when any later message or pull request wake arrives in a thread whose worktree has the conductor run mark, also after its context was compacted: the conductor protocol around that OpenSpec skill - run mark, asking the owner in the thread, requesting the model switch, one pull request carried to its merge, and follow-up tasks.",
       "category": "development"
     }
   ]

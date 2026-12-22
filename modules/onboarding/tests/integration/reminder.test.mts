@@ -196,10 +196,9 @@ test('policy template has the required rows', () => {
     'there is no size stop',
     "task's T3 thread",
     'other than Ask in the PR thread',
-    'blocked',
-    'frees its slot',
+    "recorded in the change's brainstorm file",
+    "recorded in `conductor-questions.md` beside the milestone's plan",
     'home devices',
-    'parked',
     "ask as `task-run`'s Park says",
     'no timeout counts as consent',
     "the task's Start section or a gate in the plan",
@@ -212,14 +211,17 @@ test('policy template has the required rows', () => {
   ]) {
     assert.ok(text.includes(phrase), `the policy has ${phrase}`);
   }
+  const conductor = text.split('\n').filter((line) => line.startsWith('| In a conductor run'));
+  for (const old of ['blocked', 'copied to the issue', 'posted to the issue', 'frees its slot']) {
+    assert.ok(!conductor.join('\n').includes(old), `no conductor row says "${old}"`);
+  }
   for (const schemaText of ['change/<change-name>', 'finalize copies']) {
     assert.ok(!text.includes(schemaText), `the policy does not restate ${schemaText}`);
   }
   const rows = text.split('\n').filter((line) => line.startsWith('|'));
   assert.equal(rows.length - 2, 21, 'the twenty-one decision rows, plus a header and separator');
   assert.ok(rows.at(-1)!.includes('No row fits'), 'the last row is "No row fits"');
-  const conductorRows = text.split('\n').filter((line) => line.startsWith('| In a conductor run'));
-  assert.equal(conductorRows.length, 9, 'nine conductor-run rows');
+  assert.equal(conductor.length, 9, 'nine conductor-run rows');
   const at = (prefix: string) => rows.findIndex((row) => row.startsWith(prefix));
   const reviewerRow = rows.findIndex((row) => row.includes('a child that cannot start counts as failing'));
   assert.equal(
