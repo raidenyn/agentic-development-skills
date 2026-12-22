@@ -59,12 +59,14 @@ Source: criteria
 - Reversible: holds — no requirement is removed or renamed and nothing installed is migrated; a group could later be renamed through the marketplace's `renames` map.
 - No staged review required: holds — no Ask or Stop row of the decision policy covers the planned work, and the owner asked for no staged review.
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch` (Source: criteria).
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Reviewer: claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - A skill's `category` decides its group. The group's manifest repeats the members, because Claude Code reads them there, and `validate` fails when the two differ.
