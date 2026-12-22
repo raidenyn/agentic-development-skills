@@ -190,6 +190,11 @@ The owner's words, 2026-12-22: "review all of them with Astra. Max 3 times." The
 - `maxAttempts` is ignored instead of being an error.
 - `model.switch` is optional instead of ignored, found while planning: `t3 thread` has no settle command and `t3 project` no list command, so the helper turns stay and need a model. Without the key they use `model.implement`.
 - An old hidden thread is not archived at a restart: no owner sees it and its run has ended.
+- The agent requests the switch with `t3 workflow start`, not with a command of `cli.mjs`: the installed tool has no fixed path a thread can rely on.
+- The claim keeps no ledger: the whole start run holds the board's lock, and Repair heals a claim that broke off.
+- The tick keeps two writes the brainstorm does not name, because no agent rule replaces them: auto-merge goes off for a head that is not covered, and the owner is asked once as reviewer.
+- A restart still leaves its comment on the issue; the second comment, that it is done, goes.
+- `remove` deletes every store entry of the conductor, since none outlives its use.
 - Reviewer: openai/gpt-6.3-astra for planning reviews (owner instruction: "review all of them with Astra. Max 3 times")
 - Review cap: 3 for planning reviews (owner instruction: "Max 3 times.")
 
