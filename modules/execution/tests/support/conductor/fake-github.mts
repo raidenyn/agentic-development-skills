@@ -147,6 +147,8 @@ export interface FakeBoardState {
   >;
   /** Which `ref:path` entries the tree holds, for `gh api repos/<repo>/contents/<path>?ref=<ref>`. */
   contents: Record<string, boolean>;
+  /** The text of a file by its path, at any ref. */
+  fileText: Record<string, string>;
   prs: FakePr[];
   checks: Record<number, Record<string, unknown>[]>;
   /** A failing answer of `gh pr checks <n>`, such as the "no required checks reported" diagnostic. */
@@ -357,6 +359,7 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     heads: { main: 'sha-main' },
     compare: {},
     contents: {},
+    fileText: {},
     prs: [],
     checks: {},
     comments: {},
@@ -830,10 +833,29 @@ function branchRules(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer
   return pagedAnswer(s, a, s.branchRules[m[2]!] ?? []);
 }
 
-/** `gh api repos/<repo>/contents/<path>?ref=<ref>`: the entry when the tree at `ref` holds it, 404 otherwise. */
+/** The paths the tree at `ref` holds: those of `contents`, and the compared files of the branch whose head it is. */
+function pathsAt(s: FakeBoardState, ref: string): string[] {
+  const listed = Object.keys(s.contents)
+    .filter((key) => s.contents[key] === true && key.startsWith(`${ref}:`))
+    .map((key) => key.slice(ref.length + 1));
+  const branches = Object.keys(s.compare).filter((branch) => s.heads[branch] === ref);
+  return [...listed, ...branches.flatMap((branch) => s.compare[branch]!.files.map((file) => file.filename))];
+}
+
+/** `gh api repos/<repo>/contents/<path>?ref=<ref>`: a folder's entries, a file with its text, 404 otherwise. */
 function contentsInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const held = s.contents[`${m[3]}:${m[2]}`] === true;
-  return held ? [{ name: m[2]!.split('/').at(-1) ?? '', type: 'dir' }] : NOT_FOUND();
+  const path = m[2]!;
+  const paths = pathsAt(s, m[3]!);
+  const text = s.fileText[path];
+  if (paths.includes(path) && /\.\w+$/.test(path)) {
+    return { type: 'file', encoding: 'base64', content: Buffer.from(text ?? '').toString('base64') };
+  }
+  const below = paths.filter((held) => held.startsWith(`${path}/`)).map((held) => held.slice(path.length + 1));
+  if (below.length === 0) return NOT_FOUND();
+  return [...new Set(below.map((rest) => rest.split('/')[0]!))].map((name) => ({
+    name,
+    type: /\.\w+$/.test(name) ? 'file' : 'dir',
+  }));
 }
 
 // ---- pull requests, checks, comments, permission, issue view ----

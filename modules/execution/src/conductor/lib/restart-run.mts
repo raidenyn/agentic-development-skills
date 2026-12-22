@@ -19,7 +19,8 @@ import {
   takenOverFor,
 } from './claim.mts';
 import { itemKind, itemResume } from './admission.mts';
-import { CommandError, decodeJson, fail, isNotFound } from './github.mts';
+import { readChange } from './change-folder.mts';
+import { CommandError, decodeJson, fail } from './github.mts';
 import { decodeLedger, emptyLedger, ledgerKey, readLedger } from './ledger.mts';
 import { loadTemplates, render } from './messages.mts';
 import { resolveCell } from './models.mts';
@@ -59,7 +60,6 @@ const BLOCKED = 'blocked';
 const STOPPED_HEAD = 'Run stopped by the conductor.';
 const QUESTION_HEAD = 'Question from the task thread.';
 const ANSWER_HEAD = 'Answer from the task thread.';
-const COMPARE_FILES = 300;
 const NO_COMMENT = 'the restart comment is not on the issue';
 
 /** The value of the store's failure variant, or null. */
@@ -282,69 +282,6 @@ export async function readPulls(deps: Deps, repo: string, branch: string): Promi
   if (!Array.isArray(list)) throw new CommandError(`${name}: exit 0: the answer is not a list`);
   const mine = list.filter((p) => String(p?.headRepository?.nameWithOwner ?? '') === repo);
   return { total: mine.length, open: mine.filter((p) => p.state === 'OPEN').length };
-}
-
-/** The change a file names: its folder and the name without `archive/` and the date prefix. */
-export function changeOfFile(filename: string): { name: string; folder: string } | null {
-  const parts = filename.split('/');
-  if (parts[0] !== 'openspec' || parts[1] !== 'changes' || parts.length < 4) return null;
-  if (parts[2] === 'archive') {
-    const dir = parts[3];
-    if (dir === undefined || parts.length < 5) return null;
-    return { name: dir.replace(/^\d{4}-\d{2}-\d{2}-/, ''), folder: `openspec/changes/archive/${dir}/` };
-  }
-  const name = parts[2];
-  return name === undefined ? null : { name, folder: `openspec/changes/${name}/` };
-}
-
-/** Whether `folder` is in the tree at `ref`; a 404 is no, any other failure throws. */
-async function folderAt(deps: Deps, repo: string, folder: string, ref: string): Promise<boolean> {
-  const name = 'gh api contents';
-  const path = `repos/${repo}/contents/${folder.replace(/\/+$/, '')}?ref=${ref}`;
-  const r = await deps.gh(['api', path]);
-  if (isNotFound(r)) return false;
-  if (r.code !== 0) fail(name, r);
-  return true;
-}
-
-/** The folders the changed files name, each once, at the head and at the merge base alike. */
-function changedFolders(
-  files: readonly { filename?: unknown; previous_filename?: unknown }[],
-): Map<string, { name: string; folder: string }> {
-  const folders = new Map<string, { name: string; folder: string }>();
-  for (const file of files) {
-    for (const name of [file.filename, file.previous_filename]) {
-      const change = changeOfFile(String(name ?? ''));
-      if (change !== null) folders.set(change.folder, change);
-    }
-  }
-  return folders;
-}
-
-/**
- * The one change the branch adds at `head`: a folder the tree of `head` holds and the tree of its merge base with the
- * default branch does not, or why there is not exactly one.
- */
-export async function readChange(
-  deps: Deps,
-  facts: Pick<ClaimFacts, 'repo' | 'defaultBranch'>,
-  head: string,
-): Promise<{ ok: true; change: string; folder: string } | { ok: false; reason: string }> {
-  const name = 'gh api compare';
-  const r = await deps.gh(['api', `repos/${facts.repo}/compare/${facts.defaultBranch}...${head}?per_page=100`]);
-  const body = decodeJson(name, r) as { files?: unknown; merge_base_commit?: { sha?: unknown } } | null;
-  const files = Array.isArray(body?.files) ? body.files : [];
-  if (files.length >= COMPARE_FILES) return { ok: false, reason: 'the branch changes 300 files or more' };
-  const base = body?.merge_base_commit?.sha;
-  if (typeof base !== 'string' || base === '') throw new CommandError(`${name}: exit 0: no merge base commit`);
-  const added: { name: string; folder: string }[] = [];
-  for (const change of changedFolders(files).values()) {
-    if (!(await folderAt(deps, facts.repo, change.folder, base))) added.push(change);
-  }
-  if (added.length === 0) return { ok: false, reason: 'the branch adds no change folder' };
-  if (added.length > 1) return { ok: false, reason: `the branch adds ${added.length} change folders, not one` };
-  const one = added[0]!;
-  return { ok: true, change: one.name, folder: one.folder };
 }
 
 type LaunchRead = Pick<RestartLaunch, 'head' | 'change' | 'folder'>;

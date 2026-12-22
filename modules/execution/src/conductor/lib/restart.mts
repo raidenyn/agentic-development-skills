@@ -18,6 +18,7 @@ import {
   setOption,
   setText,
 } from './board.mts';
+import { readChange } from './change-folder.mts';
 import { itemKind, itemResume } from './admission.mts';
 import { claimedBranches } from './claim.mts';
 import { cancelWith } from './cancel.mts';
@@ -53,7 +54,7 @@ import { readProjectEntry } from './projects.mts';
 import { readInUse } from './ready.mts';
 import { attemptOf, issueName, readThreadState } from './repair.mts';
 import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mts';
-import { otherAccountChanged, readChange, readPulls, restartLabelDecision } from './restart-run.mts';
+import { otherAccountChanged, readPulls, restartLabelDecision } from './restart-run.mts';
 import { boardKey, branchName, canonicalBoard, launchKey, restartKey } from './run-key.mts';
 import { TASK_WORKFLOW, threadShow } from './server.mts';
 import { exhaustedReason, stopExhausted, writeStop } from './stop.mts';

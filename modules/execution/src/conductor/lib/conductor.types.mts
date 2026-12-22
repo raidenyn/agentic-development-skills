@@ -2038,3 +2038,11 @@ export interface ThreadLaunch {
 }
 
 export type LaunchResult = { ok: true; thread: string; opened: boolean } | { ok: false; reason: string };
+
+/** The one change folder a branch adds, or why there is not exactly one. */
+export type ChangeRead = { ok: true; change: string; folder: string } | { ok: false; reason: string };
+
+/** Whether a pushed plan is complete; `head` is the remote head, null when the branch is not on the remote. */
+export type PlanVerdict =
+  | { ok: true; head: string; change: string; folder: string }
+  | { ok: false; head: string | null; reason: string };
