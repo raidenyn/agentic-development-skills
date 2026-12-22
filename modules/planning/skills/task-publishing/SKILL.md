@@ -22,7 +22,7 @@ Everything below holds for every target. The reference has the commands.
 ## Input
 
 - The RFC file, at its path in the design archive and on the repository's default branch. That path is final, so the links published to the tracker stay valid. If the file is not on the default branch at that path, stop before the first write: every link would be dead. Tell the person what has to be merged first. The same holds for every follow-up RFC that an item in the set links to.
-- A tasks folder with one folder per milestone: `00-plan.md` and one file per task, outline or planning item. Files in a `retired/` folder are outlines and planning items that were replaced: they are never published, and their keys stay taken. A `conductor-questions.md` beside a plan is a conductor run's own record of its questions: it is no task file and is never published.
+- A tasks folder with one folder per milestone: `00-plan.md` and one file per task, outline or planning item. Files in a `retired/` folder are outlines and planning items that were replaced: they are never published, and their keys stay taken. A `conductor-questions.md` beside a plan is an unattended run's own record of its questions: it is no task file and is never published.
 - Every task and outline starts with its key: `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`. The key is how a published item is recognized later. It does not change when the task is renamed or reordered.
 
 If a task has no key, or two tasks share one, stop and say which. The breakdown skills assign keys. Do not make them up here.
@@ -48,17 +48,21 @@ Pick the one the request calls for.
 - **A run can be repeated.** Every step checks what exists before it writes, so a run that stopped half-way is finished by running it again.
 - **English by default.** Write in another language only when the person explicitly asks.
 
-## In a conductor run
+## Unattended mode
 
-Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. Every question named here is asked in the run's own T3 thread, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
+Needs: none
+
+Applies when the instruction that started this skill, or the skill that runs it, says `in unattended mode`; without those words nothing here applies and every owner point above waits for the person. Say `in unattended mode` to every skill this one runs, a child agent included. Only the session the runner started asks and publishes; a subagent or a reviewer returns its questions and findings to it. Every question named here is asked through the runner and waited for, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
+
+An outline run in this mode follows [references/unattended-outline.md](references/unattended-outline.md).
 
 ### Approval and the dry run
 
-Rules "The person approved the tasks before you publish" and "Dry run first" are not waited for in Publish and Replace outlines. The dry run is still prepared, posted as a comment on the planning item (`Dry run of the unasked publish.` then the dry run) before the first write, and repeated in the thread's last message. Anything other than creations, the replacement's own changes (Replace outlines steps 2 to 7) and, in a restarted attempt, the earlier attempts' own work is asked under `openspec/decision-policy.md`.
+Rules "The person approved the tasks before you publish" and "Dry run first" are not waited for in Publish and Replace outlines. The dry run is still prepared, posted as a comment on the planning item (`Dry run of the unasked publish.` then the dry run) before the first write, and repeated in the run's last message. Anything other than creations, the replacement's own changes (Replace outlines steps 2 to 7) and, in a restarted attempt, the earlier attempts' own work is asked. Adding only the run line to an open plan item, planning item or outline is allowed too, and the dry run lists it.
 
 ### The board
 
-The project questions of [references/github-project.md](references/github-project.md) › "Before the first write" — a new or an existing project, and its title — are answered by the instruction's `Board`, which the person named and so confirmed. A project or a milestone found only by its title ("Markers") is a question.
+The project questions of [references/github-project.md](references/github-project.md) › "Before the first write" (a new or an existing project, and its title) are answered by the board the runner names, which the person named and so confirmed. A project or a milestone found only by its title ("Markers") is a question.
 
 ### Board automation
 
@@ -66,11 +70,11 @@ Status's "Ask the person once whether the board has automation" is not asked. It
 
 ### Status moves
 
-The Ready check of Status moves no Status of an existing item in a conductor run: an item that fails either half (an open condition, or a blocker closed for another reason than completed, which the conductor's Ready rule counts as closed) is only reported, in the dry run and the thread's last message. Creations get Status by the rule as always.
+The Ready check of Status moves no Status of an existing item in this mode: an item that fails either half (an open condition, or a blocker closed for another reason than completed, which a board automation or a runner counts as closed) is only reported, in the dry run and the run's last message. Creations get Status by the rule as always.
 
 ### Milestone close
 
-"the person agreed" in "Close a milestone" is the owner's yes in the close run's thread, and that yes to the entry shown in full is also the agreement Rules › "Dry run first" asks for, with no second wait; the body comparison of `close-run.md` step 5 stands in for showing a body diff. The order is steps 1, 2, 4, then 3, so the plan item's close comes last; an open child of the plan item, or one closed for another reason than completed, is a question, never a close; and step 5 moves no Status, reporting only which planning items became ready and which still wait. "Board automation" is read from the plan item's repository. A yes reported from anywhere else, such as a comment on the plan item, closes nothing. Only the session that owns the run checks and asks; a child returns its findings. A session without the run mark keeps the hand-started order (the plan item's close before the tracker milestone) and the owner's agreement as before.
+"the person agreed" in "Close a milestone" is the owner's yes to the close run's question, and that yes to the entry shown in full is also the agreement Rules › "Dry run first" asks for, with no second wait; the close run's body comparison stands in for showing a body diff. The order is steps 1, 2, 4, then 3, so the plan item's close comes last; an open child of the plan item, or one closed for another reason than completed, is a question, never a close; and step 5 moves no Status, reporting only which planning items became ready and which still wait. "Board automation" is read from the plan item's repository. A yes reported from anywhere else, such as a comment on the plan item, closes nothing.
 
 ## What is published
 
@@ -166,7 +170,7 @@ The order matters. At no point may an item look unblocked while its real blocker
 
 If the run stops, start it again. It continues at the first step that is not yet true.
 
-An outline that is still open when it becomes Ready is the conductor's outline run (`task-run` › `references/outline-run.md`): in a conductor run it does steps 2 to 5 for that one outline from the table, and asks the owner when the table does not name its replacing tasks. It publishes nothing else, changes no code and closes no planning item.
+An outline that is still open when it becomes Ready can be run in unattended mode ([references/unattended-outline.md](references/unattended-outline.md)): that run does steps 2 to 5 for the one outline from the table, and asks the owner when the table does not name its replacing tasks. It publishes nothing else, changes no code and closes no planning item.
 
 ## Close a milestone
 

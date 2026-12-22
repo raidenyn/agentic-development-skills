@@ -208,17 +208,21 @@ Continue covers this one case. Stop and ask the person, with what you found, whe
 ## Rules that always hold
 
 - Never invent facts about the code or the RFC. Cite file paths and RFC sections.
-- An outline is never implemented. It is refined into tasks first. When a conductor starts a Ready outline, its outline run only finishes the replacement this breakdown planned (`task-publishing` › Replace outlines) or asks the owner; it never changes code.
+- An outline is never implemented. It is refined into tasks first. When a Ready outline is run in unattended mode, that run only finishes the replacement this breakdown planned (`task-publishing` › Replace outlines) or asks the owner; it never changes code.
 - A milestone is never broken down while a milestone it depends on is still open. No wording of the request and no finished subagent report changes that.
 - A task or outline that is already started is never edited silently. Tell the person.
 
-## In a conductor run
+## Unattended mode
 
-Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. Every question named here is asked in the run's own T3 thread, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
+Needs: milestone-breakdown, task-publishing
+
+Applies when the instruction that started this skill, or the skill that runs it, says `in unattended mode`; without those words nothing here applies and every owner point above waits for the person. Say `in unattended mode` to every skill this one runs, a child agent included. Only the session the runner started asks and publishes; a subagent or a reviewer returns its questions and findings to it. Every question named here is asked through the runner and waited for, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
+
+A planning item run in this mode follows [references/unattended-run.md](references/unattended-run.md): its tasks folder, the restored items, the item's Steps, its tracker writes, when it ends and how a later attempt goes on.
 
 ### Approval
 
-"Nothing is published before the person approves" is not waited for: the planning item's Ready status is the confirmation, the independent review below settles the list, and the tasks publish unasked by `task-publishing` › "In a conductor run".
+"Nothing is published before the person approves" is not waited for: the planning item's Ready status is the confirmation, the independent review below settles the list, and the tasks publish unasked by `task-publishing` › "Unattended mode".
 
 ### Ready is the confirmation
 
@@ -226,11 +230,11 @@ Continue's "the person confirmed every condition" is the planning item's Ready s
 
 ### Continue step 1
 
-Continue step 1's "If there is neither, ask the person" is a question under `openspec/decision-policy.md`.
+Continue step 1's "If there is neither, ask the person" is a question.
 
 ### Step 5's review
 
-Continue step 5's review is the independent review, through the Superspec breakdown review operation (`openspec/schemas/superspec/entrypoints/breakdown-review.md` when present, else the Superspec Review rule in `openspec/schemas/superspec/rules/review.md`) and the procedures it links, with `Review rounds` rounds and findings classed critical, high or low, as `milestone-breakdown` › "In a conductor run" says.
+Continue step 5's review is the independent review, through the Superspec breakdown review operation (`openspec/schemas/superspec/entrypoints/breakdown-review.md` when present, else the Superspec Review rule in `openspec/schemas/superspec/rules/review.md`) and the procedures it links, with the number of rounds the runner gives and findings classed critical, high or low, as `milestone-breakdown` › "Unattended mode" says.
 
 ## Output
 

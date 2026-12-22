@@ -33,7 +33,7 @@ Ask the person:
 - the project's title, when it is new. Default: the RFC's title;
 - whether the board has automation that moves Status (see "Status" in SKILL.md).
 
-In a conductor run, see SKILL.md › In a conductor run instead of asking.
+In unattended mode, see SKILL.md › Unattended mode instead of asking.
 
 ## Markers
 
@@ -108,7 +108,7 @@ RFC: <full URL of the RFC file in the repository>
 ## How to read the board
 
 - **Status.** Ready: nothing blocks the task, it can be started. Backlog: something still blocks it.
-- **Phase.** The kind of work: Spike, Refactor, Foundation, Feature, Migration, Hardening. Outline marks a placeholder for a milestone that is not broken down yet. Planning marks the one item per such milestone that says "break this milestone down". When it is Ready, the milestones before it are closed and the breakdown is due. An outline is never implemented: a conductor's outline run only finishes its part of Replace outlines, or asks the owner.
+- **Phase.** The kind of work: Spike, Refactor, Foundation, Feature, Migration, Hardening. Outline marks a placeholder for a milestone that is not broken down yet. Planning marks the one item per such milestone that says "break this milestone down". When it is Ready, the milestones before it are closed and the breakdown is due. An outline is never implemented: an unattended outline run only finishes its part of Replace outlines, or asks the owner.
 - **Plan issues.** Each milestone has one issue named "Plan: <milestone>". Its sub-issues are the milestone's tasks. It becomes Ready when all of them are closed, which means the milestone is due to be checked and closed. It is closed when that check is done, and only then does the next milestone's planning item become Ready.
 ```
 
@@ -335,7 +335,7 @@ gh api --paginate "repos/<repo>/issues/<plan issue number>/dependencies/blocking
 
 If one of the three writes fails, stop there, report which ones went through, and run the step again later: each can be repeated. An open sub-issue is unfinished work, and one closed for a reason other than "completed" delivered nothing: report it and do not close the plan issue. Retired outlines are not among the sub-issues, because replacing them detached them.
 
-In a conductor run, run the writes in this order, each only if the one before it succeeded: the body edit, the milestone `PATCH`, then `gh issue close <plan issue number> --repo <repo> --reason completed` on its own.
+In unattended mode, run the writes in this order, each only if the one before it succeeded: the body edit, the milestone `PATCH`, then `gh issue close <plan issue number> --repo <repo> --reason completed` on its own.
 
 ## Restore
 

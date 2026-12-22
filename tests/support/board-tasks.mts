@@ -8,6 +8,7 @@ export interface BoardContract {
   status: string[];
   startConditions: { label: string; none: string[] };
   questionRecord: string;
+  unattended: { heading: string; phrase: string; needs: string };
   runs: { close: string; planning: string; outline: string };
 }
 
@@ -18,6 +19,23 @@ const OUTLINE = `${PLANNING}/rfc-breakdown/references/outline-template.md`;
 const TASK_LIST = `${PLANNING}/milestone-breakdown/references/task-list-template.md`;
 const PUBLISHING = `${PLANNING}/task-publishing/SKILL.md`;
 const GITHUB = `${PLANNING}/task-publishing/references/github-project.md`;
+
+// The skills a run of an item starts, with what each runs in the same mode.
+const NEEDS: Readonly<Record<string, string>> = {
+  [`${PLANNING}/rfc-breakdown/SKILL.md`]: 'Needs: milestone-breakdown, task-publishing',
+  [`${PLANNING}/milestone-breakdown/SKILL.md`]: 'Needs: task-publishing',
+  [PUBLISHING]: 'Needs: none',
+};
+
+/** What a skill's Unattended mode section lacks: the heading, its first line and the words that start the mode. */
+function sectionProblems(contract: BoardContract, text: string, needs: string): string[] {
+  const { heading, phrase } = contract.unattended;
+  const [, section] = text.split(`\n${heading}\n`);
+  if (section === undefined) return [heading];
+  const first = section.trim().split('\n')[0]!;
+  const ok = first === needs && new RegExp(contract.unattended.needs).test(first);
+  return [...(ok ? [] : [needs]), ...missing(section, [phrase])];
+}
 
 const runLineOf = (skill: string): string => `<!-- run: ${skill} -->`;
 
@@ -79,7 +97,11 @@ function fileProblems(contract: BoardContract, path: string, text: string): stri
 
 /** What the planning skills write that differs from the contract. */
 export function planningProblems(contract: BoardContract, read: Read): string[] {
-  return [OUTLINE, TASK_LIST, PUBLISHING, GITHUB].flatMap((path) =>
-    fileProblems(contract, path, read(path)).map((value) => `planning: ${path}: ${value}`),
-  );
+  const named = (path: string, values: string[]): string[] => values.map((value) => `planning: ${path}: ${value}`);
+  return [
+    ...[OUTLINE, TASK_LIST, PUBLISHING, GITHUB].flatMap((path) =>
+      named(path, fileProblems(contract, path, read(path))),
+    ),
+    ...Object.entries(NEEDS).flatMap(([path, needs]) => named(path, sectionProblems(contract, read(path), needs))),
+  ];
 }

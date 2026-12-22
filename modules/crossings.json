@@ -149,13 +149,6 @@
     },
     {
       "rule": "skill-name",
-      "file": "modules/planning/skills/task-publishing/SKILL.md",
-      "target": "task-run",
-      "module": "execution",
-      "removedBy": "planning and execution contract"
-    },
-    {
-      "rule": "skill-name",
       "file": "modules/telemetry/skills/agent-harness-telemetry/references/metrics.md",
       "target": "agent-harness-verify-gate",
       "module": "verify-gate",

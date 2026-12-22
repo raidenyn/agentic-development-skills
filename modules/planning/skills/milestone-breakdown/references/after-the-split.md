@@ -77,4 +77,4 @@ Do this when the last task has merged.
 
 If an entry on the coverage list is not delivered, the milestone is not done until the entry is delivered or an accepted follow-up RFC moves or removes it.
 
-In a conductor run, see SKILL.md › In a conductor run › Milestone close.
+In unattended mode, see SKILL.md › Unattended mode › Milestone close.

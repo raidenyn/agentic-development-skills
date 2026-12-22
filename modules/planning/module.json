@@ -9,26 +9,7 @@
     "contracts": ["contracts/board-tasks/"],
     "extensionPoints": []
   },
-  "specs": ["milestone-task-sizing"],
+  "specs": ["milestone-task-sizing", "unattended-breakdown-runs"],
   "tools": {},
-  "misplaced": [
-    {
-      "path": "modules/planning/skills/rfc-breakdown/SKILL.md",
-      "target": "execution",
-      "reason": "Tells the skill how to run under the conductor, which execution owns.",
-      "marker": "## In a conductor run"
-    },
-    {
-      "path": "modules/planning/skills/milestone-breakdown/SKILL.md",
-      "target": "execution",
-      "reason": "Tells the skill how to run under the conductor, which execution owns.",
-      "marker": "## In a conductor run"
-    },
-    {
-      "path": "modules/planning/skills/task-publishing/SKILL.md",
-      "target": "execution",
-      "reason": "Tells the skill how to run under the conductor, which execution owns.",
-      "marker": "## In a conductor run"
-    }
-  ]
+  "misplaced": []
 }
