@@ -9,19 +9,19 @@ A task thread runs one task of a GitHub Project board, driven turn by turn by th
 
 The instructions name the fields below, one per line, as `<Field>: <value>`; the planning, close and outline instructions have the Start fields:
 
-| Field | Start | Apply | Meaning |
-|---|---|---|---|
-| `Issue` | yes | yes | The task's issue URL. |
-| `Launch key` | yes | yes | `<repo>#<issue> attempt <n>`, the thread's title. |
-| `Attempt` | yes | | The attempt of this run, from 1. |
-| `Phase` | | yes | `implement`. |
-| `Branch` | yes | yes | The task's branch, checked out in this worktree. |
-| `Board` | yes | yes | The board's URL, for the follow-up task. |
-| `Head` | | yes | The commit of the pushed plan; in a restarted attempt, the branch's remote head. |
-| `Run` | yes | yes | `Run: <run id>`, the run's id: the step results and the messages of the run are in [workflow-run.md](references/workflow-run.md). |
-| `Review model` | yes | yes | The review cell as written, or `none`; the run mark records it. The first line's reviewer sentence carries the same cell. |
-| `Review rounds` | yes | yes | The number of review rounds. |
-| `Change folder` | | yes | `openspec/changes/<name>/`, the plan this branch adds at `Head`, or its archived folder in a restarted attempt. |
+| Field           | Start | Apply | Meaning                                                                                                                           |
+| --------------- | ----- | ----- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `Issue`         | yes   | yes   | The task's issue URL.                                                                                                             |
+| `Launch key`    | yes   | yes   | `<repo>#<issue> attempt <n>`, the thread's title.                                                                                 |
+| `Attempt`       | yes   |       | The attempt of this run, from 1.                                                                                                  |
+| `Phase`         |       | yes   | `implement`.                                                                                                                      |
+| `Branch`        | yes   | yes   | The task's branch, checked out in this worktree.                                                                                  |
+| `Board`         | yes   | yes   | The board's URL, for the follow-up task.                                                                                          |
+| `Head`          |       | yes   | The commit of the pushed plan; in a restarted attempt, the branch's remote head.                                                  |
+| `Run`           | yes   | yes   | `Run: <run id>`, the run's id: the step results and the messages of the run are in [workflow-run.md](references/workflow-run.md). |
+| `Review model`  | yes   | yes   | The review cell as written, or `none`; the run mark records it. The first line's reviewer sentence carries the same cell.         |
+| `Review rounds` | yes   | yes   | The number of review rounds.                                                                                                      |
+| `Change folder` |       | yes   | `openspec/changes/<name>/`, the plan this branch adds at `Head`, or its archived folder in a restarted attempt.                   |
 
 An instruction without a `Run:` line starts no task work and writes no mark: say that the line is missing and end the turn. A mark without `run` is a leftover of an earlier version. In a worktree with such a mark, a message that is not an instruction of a run starts no task work: say that the owner controls the task from the board thread or the Workflows page. An instruction of a later attempt with a `Run:` line replaces such a mark ([Restarted attempt](references/workflow-run.md#restarted-attempt)).
 
@@ -43,6 +43,7 @@ An instruction without a `Run:` line starts no task work and writes no mark: say
 After the worktree check of each instruction, this skill writes the mark `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree; only this skill writes it, and a hand-started session writes none. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. Its `handoff` is `null` for a new phase and when a message of the run starts task work, and `step-done`, `step-question`, `step-waiting` or `step-stopped` just before the step result of that kind. The fields and the commands are in [run-mark.md](references/run-mark.md).
 
 ## Review refresh
+
 When the board's review model changes while a run is in planning, the run sends a **refresh message**: it names this section, with `Use <cell> for review.` when the board has a review cell, and holds `Launch key:`, `Phase: plan`, `Run:` and `Review model:`. It is neither an instruction to start nor the owner's answer, and it is accepted by its form, whatever role the host shows. Act on it only when its `Run:` equals the mark's `run`, its `Launch key` equals the mark's `launchKey`, the mark's `phase` is `plan` and the plan is not finished (`handoff` is not `step-done`); otherwise change nothing and end the turn. A message that arrives before this run's mark is written is handled right after the mark is written. While a reviewer or fixer you started still runs, let it finish first; when this turn cannot wait for it, apply the message at the run's next turn, before its other work. Then set `reviewModel` with the refresh command of [run-mark.md](references/run-mark.md), in its own foreground shell call, and read the first line's sentence as a newer conductor sentence for the `planning reviews` (Rules › Reviewer): list it under "Decided without you" of the change's `brainstorm.md` (once that file exists) as a new `Reviewer:` line, and for `Review model: none` list `Reviewer: default for planning reviews (owner instruction: "Review model: none")`; a reviewer the owner named in the thread still wins, so list nothing for the reviews it covers. Go on with the work the message interrupted: the next review round runs on the new reviewer, also in a review that has begun or runs on its fallback, and completed rounds still count. Do not restart planning. A `step-question` mark keeps `handoff` and `question`. An item run follows [item-run.md](references/item-run.md) step 11. As a turn of its own it does no other work, returns no result and ends the turn ([workflow-run.md](references/workflow-run.md#refresh)); inside a working turn the work goes on with its own result.
 
 ## Ask the owner

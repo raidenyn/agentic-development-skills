@@ -4,4 +4,5 @@ gates: ["(?:^|[;&|\\n(`])[^\\S\\n]*(?:(?:[A-Za-z_]\\w*=(?:[^\\s;&|()`]|\\$\\([^;
 requires: ["head-review"]
 exempt: ["\\bready\\b.*\\s--undo(?:[\\s)`]|$)", "\\bmerge\\b.*\\s--disable-auto(?:[\\s)`]|$)"]
 ---
+
 Mark a PR ready or merge it only when its description has a `Head review:` line that covers the PR head commit. Add or update that line after a review of the current head, then run the command again. The owner can run the command by hand.

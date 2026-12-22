@@ -21,13 +21,13 @@ The hook runtime must be installed first. The gate's `install` refuses without i
 
 `verify-gate.command` in `.agents/harness.json` is an argv list, not a shell string, for example `["node", "scripts/verify.js"]` or `["make", "verify"]`. It runs from the repo root, in its own process group, with these variables:
 
-| Variable | Value |
-|---|---|
-| `VERIFY_TRIGGER` | `edit`, `task` or `turn-end` |
-| `VERIFY_FILE` | the edited file, repo-relative; set only for `edit` |
-| `VERIFY_BASE` | `git merge-base HEAD <base>`, else `HEAD`, else empty |
-| `VERIFY_CHANGED_FILES` | path of a file listing one changed path per line |
-| `VERIFY_PHASES_FILE` | path of an empty file the command may append phase lines to; unset by `cli.mjs run` |
+| Variable               | Value                                                                               |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| `VERIFY_TRIGGER`       | `edit`, `task` or `turn-end`                                                        |
+| `VERIFY_FILE`          | the edited file, repo-relative; set only for `edit`                                 |
+| `VERIFY_BASE`          | `git merge-base HEAD <base>`, else `HEAD`, else empty                               |
+| `VERIFY_CHANGED_FILES` | path of a file listing one changed path per line                                    |
+| `VERIFY_PHASES_FILE`   | path of an empty file the command may append phase lines to; unset by `cli.mjs run` |
 
 The changed list is the union of three sets: files that differ from `VERIFY_BASE` in the working tree, untracked files that are not ignored, and files whose bytes or stat data changed since the last full pass.
 
@@ -138,14 +138,14 @@ The `edit` branch is silent on a clean pass and prints the note after a rewrite.
 
 The section is `verify-gate` in `.agents/harness.json`. `check` rejects unknown keys.
 
-| Key | Default | Meaning |
-|---|---|---|
-| `command` | none, required (`install` writes `[]`) | the verify argv, a non-empty list of strings |
-| `base` | `"origin/main"` | the ref `VERIFY_BASE` is taken from |
-| `taskFiles` | `["openspec/changes/*/tasks.md"]` | globs of the task files; `*` matches within one path segment, `**` across segments, `?` one character |
-| `editFiles` | unset (every edit runs) | globs of the files the `edit` run checks, same syntax as `taskFiles`; ticks in other files are still caught |
-| `timeoutSeconds` | `900` | the command's timeout |
-| `maxBlocks` | `3` | blocks per failure and session, from 1 to 3 |
+| Key              | Default                                | Meaning                                                                                                     |
+| ---------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `command`        | none, required (`install` writes `[]`) | the verify argv, a non-empty list of strings                                                                |
+| `base`           | `"origin/main"`                        | the ref `VERIFY_BASE` is taken from                                                                         |
+| `taskFiles`      | `["openspec/changes/*/tasks.md"]`      | globs of the task files; `*` matches within one path segment, `**` across segments, `?` one character       |
+| `editFiles`      | unset (every edit runs)                | globs of the files the `edit` run checks, same syntax as `taskFiles`; ticks in other files are still caught |
+| `timeoutSeconds` | `900`                                  | the command's timeout                                                                                       |
+| `maxBlocks`      | `3`                                    | blocks per failure and session, from 1 to 3                                                                 |
 
 The `tool.after` and `turn.end` deadline is `timeoutSeconds` plus 10 s. That value is read when the handler loads, so restart OpenCode after you change it.
 
@@ -156,6 +156,7 @@ A change to the section's effective settings counts as a change, so the next tri
 ## `verify-pass`
 
 The gate registers the proof `verify-pass`. Another handler calls `context.proof("verify-pass")`, for example before it allows a commit or a pull request. The proof waits up to 2 s for the gate lock and compares the current content key and config with `pass.json`.
+
 - It returns null when they match.
 - Otherwise it returns one of: `verify-pass: no full pass yet`, `verify-pass: the content changed since the last pass`, `verify-pass: the verify-gate config changed since the last pass`, or `verify-pass: verification is running`.
 

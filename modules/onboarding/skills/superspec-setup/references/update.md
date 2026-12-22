@@ -149,14 +149,14 @@ mv "$work/status.partial" "$work/status" || stop "cannot finish the merge"
 
 It prints `status` lines, `<kind><tab><path>`, with these kinds:
 
-| Kind | Meaning |
-|---|---|
-| `unchanged` | nobody changed it |
-| `same-on-both` | both sides made the same change; it is taken once |
-| `from-fork` | only the fork changed it; the fork's version is taken, a deletion included |
-| `from-ours` | only the repository changed it; the repository's version is kept, a deletion included |
-| `merged` | both sides changed different lines; Git merged them |
-| `conflict` | Git found a clash; `$work/result/<path>` holds conflict markers |
+| Kind            | Meaning                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------- |
+| `unchanged`     | nobody changed it                                                                                 |
+| `same-on-both`  | both sides made the same change; it is taken once                                                 |
+| `from-fork`     | only the fork changed it; the fork's version is taken, a deletion included                        |
+| `from-ours`     | only the repository changed it; the repository's version is kept, a deletion included             |
+| `merged`        | both sides changed different lines; Git merged them                                               |
+| `conflict`      | Git found a clash; `$work/result/<path>` holds conflict markers                                   |
 | `contradiction` | all three differ and one side is missing, for example edited on one side and deleted on the other |
 
 Then read the changes:
@@ -433,15 +433,15 @@ the block, show the new report to the owner and run the block again.
 |---|---|---|---|---|
 ```
 
-| Status | Kind in the report |
-|---|---|
-| `from-ours` | `taken from ours` |
-| `from-fork` | `taken from the fork` |
-| `same-on-both` | `same on both sides` |
+| Status               | Kind in the report                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------- |
+| `from-ours`          | `taken from ours`                                                                                         |
+| `from-fork`          | `taken from the fork`                                                                                     |
+| `same-on-both`       | `same on both sides`                                                                                      |
 | `merged`, `conflict` | one row per change, each with its own kind: the three above, or `contradiction` where the owner was asked |
-| `contradiction` | `contradiction` |
-| consistency finding | `contradiction` or `duplicate` |
-| — | `placement` is reserved for migration; a stamped update never uses it |
+| `contradiction`      | `contradiction`                                                                                           |
+| consistency finding  | `contradiction` or `duplicate`                                                                            |
+| —                    | `placement` is reserved for migration; a stamped update never uses it                                     |
 
 `Source file` is the path in the version the change came from (`ours` or the fork); `Destination file` is the path in
 the updated folder, or `deleted`. With no changed file, the table has no rows and the report says the schema folder

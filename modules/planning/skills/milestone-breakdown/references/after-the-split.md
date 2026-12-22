@@ -17,11 +17,11 @@ This one is not optional and has no trigger. No design work, brainstorming, Open
 3. Find the real place of everything the task refers to: an earlier task's work, a contract between tasks, a starting point. Check the assumptions in force.
 4. Sort what differs:
 
-| What differs | What to do |
-|---|---|
-| A path, a name, where a contract landed, an assumption that is now a fact and agrees with the task | Fill it in, in the change or pull request description. Go on. |
-| The scope, an acceptance criterion, a dependency, a contract, or an assumption the code contradicts | Stop and report to the person. The task goes through "Reconcile the remaining tasks" below before anyone starts it. |
-| A dependency that is not done, other than the task this one is stacked on, or a condition under "Ready to start when" that does not hold or cannot be confirmed | Stop and report. The task is not ready. |
+| What differs                                                                                                                                                    | What to do                                                                                                          |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| A path, a name, where a contract landed, an assumption that is now a fact and agrees with the task                                                              | Fill it in, in the change or pull request description. Go on.                                                       |
+| The scope, an acceptance criterion, a dependency, a contract, or an assumption the code contradicts                                                             | Stop and report to the person. The task goes through "Reconcile the remaining tasks" below before anyone starts it. |
+| A dependency that is not done, other than the task this one is stacked on, or a condition under "Ready to start when" that does not hold or cannot be confirmed | Stop and report. The task is not ready.                                                                             |
 
 The implementing session never rewrites its own scope or criteria. That would let the task drift with nobody deciding it.
 

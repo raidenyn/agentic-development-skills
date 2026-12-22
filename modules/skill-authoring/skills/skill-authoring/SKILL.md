@@ -59,16 +59,16 @@ Anything else gives one error, `frontmatter uses YAML this check does not read`,
 
 ## The conventions and why each exists
 
-| Convention | Finding | Why |
-| --- | --- | --- |
-| `name` is required, at most 64 characters, lowercase `a-z`, `0-9` and single hyphens | error | The name is an identifier in plugin catalogs, folder names and commands; one portable form loads everywhere. |
-| `name` is not reserved: not `claude`, `anthropic`, `anthropics`, `claude-code` or `claude-mods`, and no `claude-`, `anthropic-`, `anthropics-` or `cc-plugin-` prefix | error | Claude Code reserves these for its own plugins and refuses them. |
-| `name` equals the skill's folder name | error | Agents and catalogs find a skill by its folder; a different name loads under the wrong name or not at all. |
-| `description` is required, at most 1024 characters, with no `<` or `>` | error | The description is what decides when an agent loads the skill; claude.ai and the Skills API reject a longer one or one with angle brackets. |
-| `description` starts with "Use when" | error | It makes the description name the triggers, so an agent can tell from it alone when to load the skill. |
-| `metadata` is a map of string values | error | The spec allows only strings there; quote a number such as `version: "1.0"`. |
-| Frontmatter keys are only `name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools` | warning | Other keys work in Claude Code but claude.ai and the Skills API reject the skill. |
-| `SKILL.md` stays under 500 lines | warning | The whole file enters the agent's context when the skill loads. |
+| Convention                                                                                                                                                            | Finding | Why                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name` is required, at most 64 characters, lowercase `a-z`, `0-9` and single hyphens                                                                                  | error   | The name is an identifier in plugin catalogs, folder names and commands; one portable form loads everywhere.                                |
+| `name` is not reserved: not `claude`, `anthropic`, `anthropics`, `claude-code` or `claude-mods`, and no `claude-`, `anthropic-`, `anthropics-` or `cc-plugin-` prefix | error   | Claude Code reserves these for its own plugins and refuses them.                                                                            |
+| `name` equals the skill's folder name                                                                                                                                 | error   | Agents and catalogs find a skill by its folder; a different name loads under the wrong name or not at all.                                  |
+| `description` is required, at most 1024 characters, with no `<` or `>`                                                                                                | error   | The description is what decides when an agent loads the skill; claude.ai and the Skills API reject a longer one or one with angle brackets. |
+| `description` starts with "Use when"                                                                                                                                  | error   | It makes the description name the triggers, so an agent can tell from it alone when to load the skill.                                      |
+| `metadata` is a map of string values                                                                                                                                  | error   | The spec allows only strings there; quote a number such as `version: "1.0"`.                                                                |
+| Frontmatter keys are only `name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools`                                                           | warning | Other keys work in Claude Code but claude.ai and the Skills API reject the skill.                                                           |
+| `SKILL.md` stays under 500 lines                                                                                                                                      | warning | The whole file enters the agent's context when the skill loads.                                                                             |
 
 ## Keeping a skill small
 

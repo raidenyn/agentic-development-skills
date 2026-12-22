@@ -2,7 +2,7 @@
 
 A subagent starts with nothing from this conversation. Give it everything below. Fill in the angle brackets and keep the rules as they are.
 
-````markdown
+```markdown
 Break down one milestone of an accepted feature RFC into tasks. Use the `milestone-breakdown` skill, break-down mode.
 
 **RFC:** <path to the RFC file>
@@ -44,4 +44,4 @@ Break down one milestone of an accepted feature RFC into tasks. Use the `milesto
 7. Area values and shared names you needed that are not on the list.
 8. Findings that need a follow-up RFC.
 9. The result of the checks: every check that is not a plain "yes".
-````
+```

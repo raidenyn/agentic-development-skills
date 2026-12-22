@@ -19,13 +19,13 @@ is not machine-checked.
 
 Every event is one OTLP/HTTP JSON log record posted to `<endpoint>/v1/logs`.
 
-| Part | Value |
-| --- | --- |
-| `resource.attributes` | `service.name` = `agent-harness` |
-| `scopeLogs[].scope.name` | `agent-harness` |
-| `logRecords[].body` | the event name as a `stringValue` |
+| Part                        | Value                                                                                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resource.attributes`       | `service.name` = `agent-harness`                                                                                                                              |
+| `scopeLogs[].scope.name`    | `agent-harness`                                                                                                                                               |
+| `logRecords[].body`         | the event name as a `stringValue`                                                                                                                             |
 | `logRecords[].timeUnixNano` | the event time in integer milliseconds + `000000`, as a decimal string: the declaration is `kind` = `milliseconds-plus-000000` with per-event `sources` below |
-| `logRecords[].attributes` | the attributes below, encoded as `stringValue` or `intValue` (an `intValue` is a decimal string) |
+| `logRecords[].attributes`   | the attributes below, encoded as `stringValue` or `intValue` (an `intValue` is a decimal string)                                                              |
 
 The time is per event, and `contract.json` names each event's source:
 
@@ -48,35 +48,35 @@ means a free value governed by its rule.
 
 ### Both events
 
-| Attribute | Type | Presence | Values | Rule |
-| --- | --- | --- | --- | --- |
-| `event.name` | string | always | the event's own name | The record name. |
-| `event.version` | int | always | `1` | The wire event version; it must equal `contract.json` `eventVersion`. |
-| `session.id` | string | always | free | The root session id as the host reports it. |
-| `agent.id` | string | always | free | `main` for a root agent, else the subagent id. |
-| `agent.host` | string | always | `claude-code`, `opencode` | The host that ran the hook. |
+| Attribute       | Type   | Presence | Values                    | Rule                                                                  |
+| --------------- | ------ | -------- | ------------------------- | --------------------------------------------------------------------- |
+| `event.name`    | string | always   | the event's own name      | The record name.                                                      |
+| `event.version` | int    | always   | `1`                       | The wire event version; it must equal `contract.json` `eventVersion`. |
+| `session.id`    | string | always   | free                      | The root session id as the host reports it.                           |
+| `agent.id`      | string | always   | free                      | `main` for a root agent, else the subagent id.                        |
+| `agent.host`    | string | always   | `claude-code`, `opencode` | The host that ran the hook.                                           |
 
 ### `harness.versions`
 
-| Attribute | Type | Presence | Rule |
-| --- | --- | --- | --- |
-| `harness.tools` | string | optional | The tools in `.agents/harness/lock.json` as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, holds unparseable JSON or a malformed `tools` map (not an object), has no tools, or a tool version is not a string or is empty. `modules/hook-runtime/src/hook-runtime/lib/versions.test.mts` proves the broken-lock case (`a broken lock leaves out harness.tools ...`). |
-| `harness.config` | string | optional | The first 12 hex digits of sha256 over the raw bytes of `.agents/harness.json`. Absent when the file is missing or unreadable. |
+| Attribute        | Type   | Presence | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `harness.tools`  | string | optional | The tools in `.agents/harness/lock.json` as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, holds unparseable JSON or a malformed `tools` map (not an object), has no tools, or a tool version is not a string or is empty. `modules/hook-runtime/src/hook-runtime/lib/versions.test.mts` proves the broken-lock case (`a broken lock leaves out harness.tools ...`).                                                                                                                                                                                                                                                               |
+| `harness.config` | string | optional | The first 12 hex digits of sha256 over the raw bytes of `.agents/harness.json`. Absent when the file is missing or unreadable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `harness.skills` | string | optional | The release of the installed skill set. On Claude Code the records come from `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`, else `~/.claude/plugins/installed_plugins.json`; within each matching `@agentic-development-skills` plugin, records for this repository win over records without a `projectPath`, and the releases combined from all such plugins must agree on one valid `major.minor.patch` release, else the field is absent. On OpenCode the value is the newest valid release stamped into the `metadata` of a cached `SKILL.md`, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release. |
-| `build.config` | string | optional | The first 12 hex digits of sha256 over the sorted, deduplicated `path\nsha256(file)\n` lines of `hook-runtime.buildFiles` in `.agents/harness.json`. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails. |
+| `build.config`   | string | optional | The first 12 hex digits of sha256 over the sorted, deduplicated `path\nsha256(file)\n` lines of `hook-runtime.buildFiles` in `.agents/harness.json`. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ### `harness.verify_run`
 
-| Attribute | Type | Presence | Values | Rule |
-| --- | --- | --- | --- | --- |
-| `trigger` | string | always | `edit`, `task`, `turn-end` | What started the gate run. |
-| `status` | string | always | `passed`, `failed` | `passed` only when `exit_kind` is `exit` and the process exited 0; `failed` otherwise, including a command that failed to start (`spawn-error`). A run the gate never attempted (`skipped`, `contended`) sends nothing. |
-| `exit_kind` | string | always | `exit`, `timeout`, `signal`, `spawn-error` | A normal process exit, the run's timeout, a signal, or a command that could not be started. A failed launch is still a sent `failed` run. `aborted` is never sent. |
-| `duration_ms` | int | always | free | The wall time of the command run only (`runCommand`), from just before it starts to just after it returns, rounded to integer milliseconds; it excludes the lock wait, content-key and changed-file work, phase-file reading and pass/block bookkeeping. |
-| `block_n` | int | optional | free | Turn end only, when the failure was charged: the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter, or a refused block. |
-| `block_limit` | int | optional | free | Turn end only, when the failure was not charged because a limit was reached: either `maxBlocks` or the session backstop. Absent for other triggers, a busy counter, or an accepted block. |
-| `phases` | string | optional | free | The valid phase file entries joined by `,` in file order, at most `maxEntries`, read from at most the first `maxBytes` (1 MiB) of a regular file. Absent when the file is missing, unreadable, not a regular file, or has no valid line; valid lines past 1 MiB are ignored. |
-| `time_source` | string | always | `host`, `receipt`, `receipt-late` | `host` when the hook context carried a finite and positive `hostCreatedAt` (an invalid but present value takes the non-host path). Otherwise `receipt`, or `receipt-late` for an OpenCode turn end without usable `hostCreatedAt`; the fallback clock does not change the source. |
+| Attribute     | Type   | Presence | Values                                     | Rule                                                                                                                                                                                                                                                                              |
+| ------------- | ------ | -------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trigger`     | string | always   | `edit`, `task`, `turn-end`                 | What started the gate run.                                                                                                                                                                                                                                                        |
+| `status`      | string | always   | `passed`, `failed`                         | `passed` only when `exit_kind` is `exit` and the process exited 0; `failed` otherwise, including a command that failed to start (`spawn-error`). A run the gate never attempted (`skipped`, `contended`) sends nothing.                                                           |
+| `exit_kind`   | string | always   | `exit`, `timeout`, `signal`, `spawn-error` | A normal process exit, the run's timeout, a signal, or a command that could not be started. A failed launch is still a sent `failed` run. `aborted` is never sent.                                                                                                                |
+| `duration_ms` | int    | always   | free                                       | The wall time of the command run only (`runCommand`), from just before it starts to just after it returns, rounded to integer milliseconds; it excludes the lock wait, content-key and changed-file work, phase-file reading and pass/block bookkeeping.                          |
+| `block_n`     | int    | optional | free                                       | Turn end only, when the failure was charged: the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter, or a refused block.                                                                                    |
+| `block_limit` | int    | optional | free                                       | Turn end only, when the failure was not charged because a limit was reached: either `maxBlocks` or the session backstop. Absent for other triggers, a busy counter, or an accepted block.                                                                                         |
+| `phases`      | string | optional | free                                       | The valid phase file entries joined by `,` in file order, at most `maxEntries`, read from at most the first `maxBytes` (1 MiB) of a regular file. Absent when the file is missing, unreadable, not a regular file, or has no valid line; valid lines past 1 MiB are ignored.      |
+| `time_source` | string | always   | `host`, `receipt`, `receipt-late`          | `host` when the hook context carried a finite and positive `hostCreatedAt` (an invalid but present value takes the non-host path). Otherwise `receipt`, or `receipt-late` for an OpenCode turn end without usable `hostCreatedAt`; the fallback clock does not change the source. |
 
 ## Never sent
 
@@ -112,12 +112,12 @@ The gate sets `VERIFY_PHASES_FILE`. The verify command may append one JSON line 
 
 - `line` declares each field:
 
-  | Field | Type | Required | Rule |
-  | --- | --- | --- | --- |
-  | `phase` | string | no | one of `phaseReport.names` (the single authoritative name list); any other name becomes `fallback` (`other`), and a missing or non-string phase also becomes `other`. |
-  | `ms` | number | yes | finite and `>= min` (0); `round`ed and capped at `max` (`maxMs`, 86 400 000). Any other value rejects the whole line. |
-  | `ok` | boolean | yes | any other value rejects the whole line. |
-  | `cached` | boolean | no | a present non-boolean value rejects the whole line. |
+  | Field    | Type    | Required | Rule                                                                                                                                                                  |
+  | -------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `phase`  | string  | no       | one of `phaseReport.names` (the single authoritative name list); any other name becomes `fallback` (`other`), and a missing or non-string phase also becomes `other`. |
+  | `ms`     | number  | yes      | finite and `>= min` (0); `round`ed and capped at `max` (`maxMs`, 86 400 000). Any other value rejects the whole line.                                                 |
+  | `ok`     | boolean | yes      | any other value rejects the whole line.                                                                                                                               |
+  | `cached` | boolean | no       | a present non-boolean value rejects the whole line.                                                                                                                   |
 
 `phaseReport.names` is the one authoritative list of names; `line.phase.valuesFrom` points at it, so
 adding a name changes only `names`. A missing or non-string `phase` is not an error: the reader

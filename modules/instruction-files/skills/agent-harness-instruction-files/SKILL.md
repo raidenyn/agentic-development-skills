@@ -33,17 +33,17 @@ text the model follows.
 
 ## What it checks
 
-| Group | Settings | Checks |
-|---|---|---|
-| Legacy | `legacy` | each checked file against the first matching pattern |
-| Root | `root` | the root file exists, holds `root.lines` and is at most `root.cap` lines |
-| Nodes | `nodes` | each `nodes.paths` folder holds `<folder>/<root.path>`; every checked node file holds `nodes.lines` and is at most `nodes.cap` lines |
-| Node map | — | the root file's node map lines and the tracked nested files agree |
-| `CLAUDE.md` | `claudeMd` | each place holds the configured import or symlink, or no `CLAUDE.md` exists |
-| Rules | `rules` | every file under `rules.dir` is a named, sized, valid scoped rule its scope file lists |
-| Always-on | `rules.alwaysOn` | `rules.dir` holds exactly the configured `repo-*` rules, each listed by the root file |
-| Moved | `rules.moved` | a moved rule lives only at its new path, which exists |
-| Links | `links` | `.claude/rules` and the `.claude/skills` links point where expected |
+| Group       | Settings         | Checks                                                                                                                               |
+| ----------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Legacy      | `legacy`         | each checked file against the first matching pattern                                                                                 |
+| Root        | `root`           | the root file exists, holds `root.lines` and is at most `root.cap` lines                                                             |
+| Nodes       | `nodes`          | each `nodes.paths` folder holds `<folder>/<root.path>`; every checked node file holds `nodes.lines` and is at most `nodes.cap` lines |
+| Node map    | —                | the root file's node map lines and the tracked nested files agree                                                                    |
+| `CLAUDE.md` | `claudeMd`       | each place holds the configured import or symlink, or no `CLAUDE.md` exists                                                          |
+| Rules       | `rules`          | every file under `rules.dir` is a named, sized, valid scoped rule its scope file lists                                               |
+| Always-on   | `rules.alwaysOn` | `rules.dir` holds exactly the configured `repo-*` rules, each listed by the root file                                                |
+| Moved       | `rules.moved`    | a moved rule lives only at its new path, which exists                                                                                |
+| Links       | `links`          | `.claude/rules` and the `.claude/skills` links point where expected                                                                  |
 
 The checked files are the tracked files plus the untracked files git does not ignore; an ignored file
 counts as absent and a nested worktree is not read. A required line is a whole line after trimming and
@@ -117,25 +117,25 @@ which it ignores. Every key is optional and every default is filled in. An unkno
 value of the wrong type and a value a group cannot use are each an error, and one error means no setting
 is used, so `lint` runs no check and `install`/`update` refuse before writing.
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `root.path` | file name at the root | `AGENTS.md` | the root instruction file; a nested file is `<dir>/<same name>` |
-| `root.cap` | positive integer | `40` | line cap of the root file |
-| `root.lines` | list of strings | `[]` | lines the root file must hold |
-| `nodes.paths` | list of relative folders | `[]` | folders that must hold `<folder>/<root.path>` |
-| `nodes.cap` | positive integer | `root.cap` | line cap of every nested file |
-| `nodes.lines` | list of strings | `[]` | lines every nested file must hold |
-| `claudeMd` | `none`, `import` or `symlink` | `none` | the `CLAUDE.md` mode |
-| `legacy` | object: pattern → hint | `{}` | legacy paths, with the hint each finding carries |
-| `rules` | object, or absent | absent | scoped rules; absent, none of the rule groups runs |
-| `rules.dir` | relative folder | `.agents/rules` | where the scoped rules live |
-| `rules.cap` | positive integer of bytes | `24000` | size cap of a node rule |
-| `rules.repoCap` | positive integer of bytes | `4096` | size cap of a `repo` rule |
-| `rules.alwaysOn` | list of `repo-<topic>.md` names | absent | the exact always-on set; absent, not checked |
-| `rules.moved` | object: old rule name → new path | absent | moved rules; absent, not checked |
-| `links` | object, or absent | absent | `.claude/` links; absent, none is checked |
-| `links.rules` | boolean | `false` | check `.claude/rules` |
-| `links.skills` | boolean | `false` | check the `.claude/skills` links |
+| Key              | Type                             | Default         | Meaning                                                         |
+| ---------------- | -------------------------------- | --------------- | --------------------------------------------------------------- |
+| `root.path`      | file name at the root            | `AGENTS.md`     | the root instruction file; a nested file is `<dir>/<same name>` |
+| `root.cap`       | positive integer                 | `40`            | line cap of the root file                                       |
+| `root.lines`     | list of strings                  | `[]`            | lines the root file must hold                                   |
+| `nodes.paths`    | list of relative folders         | `[]`            | folders that must hold `<folder>/<root.path>`                   |
+| `nodes.cap`      | positive integer                 | `root.cap`      | line cap of every nested file                                   |
+| `nodes.lines`    | list of strings                  | `[]`            | lines every nested file must hold                               |
+| `claudeMd`       | `none`, `import` or `symlink`    | `none`          | the `CLAUDE.md` mode                                            |
+| `legacy`         | object: pattern → hint           | `{}`            | legacy paths, with the hint each finding carries                |
+| `rules`          | object, or absent                | absent          | scoped rules; absent, none of the rule groups runs              |
+| `rules.dir`      | relative folder                  | `.agents/rules` | where the scoped rules live                                     |
+| `rules.cap`      | positive integer of bytes        | `24000`         | size cap of a node rule                                         |
+| `rules.repoCap`  | positive integer of bytes        | `4096`          | size cap of a `repo` rule                                       |
+| `rules.alwaysOn` | list of `repo-<topic>.md` names  | absent          | the exact always-on set; absent, not checked                    |
+| `rules.moved`    | object: old rule name → new path | absent          | moved rules; absent, not checked                                |
+| `links`          | object, or absent                | absent          | `.claude/` links; absent, none is checked                       |
+| `links.rules`    | boolean                          | `false`         | check `.claude/rules`                                           |
+| `links.skills`   | boolean                          | `false`         | check the `.claude/skills` links                                |
 
 A node folder must be relative and non-empty, with no `..` segment and no leading or trailing `/`; it is
 listed once, its last segment is not `repo` and no other node folder uses it, because that segment is the

@@ -10,7 +10,7 @@ Three reading depths should each stand alone:
 
 ---
 
-````markdown
+```markdown
 # RFC: <title phrased as the decision, e.g. "Move job scheduling from cron hosts to a managed queue">
 
 | Field | Value |
@@ -135,4 +135,4 @@ One entry per review round: date, what was asked, what changed (by name), what w
 ## Appendix
 
 Spike findings (questions, what was and was not tested, results, link to code), raw data, detailed calculations.
-````
+```

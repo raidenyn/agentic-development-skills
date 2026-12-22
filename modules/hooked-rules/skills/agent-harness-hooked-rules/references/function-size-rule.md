@@ -38,10 +38,10 @@ repository with several languages or several modules.
 
 Choose by what the repository already delivers.
 
-| Repository has | Form | Repo part |
-|---|---|---|
+| Repository has                     | Form                                                  | Repo part                                   |
+| ---------------------------------- | ----------------------------------------------------- | ------------------------------------------- |
 | Path-scoped rules on all its hosts | One rule per module, globbed to that module's sources | One line naming that module's linter config |
-| Only hooked rules | One hooked rule delivered at `openspec-apply-change` | A table of path and linter config |
+| Only hooked rules                  | One hooked rule delivered at `openspec-apply-change`  | A table of path and linter config           |
 
 If any host the repository uses has no path-scoped delivery, use the hooked-rule form for the whole
 repository rather than mixing the forms.

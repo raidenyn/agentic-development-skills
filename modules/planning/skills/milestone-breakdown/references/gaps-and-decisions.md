@@ -48,14 +48,14 @@ Three questions place any decision:
 
 A simple test: if changing the decision later would mean editing more than one task, decide it before the tasks. If it would change only the task it appears in, defer it.
 
-| Decision | Where |
-|---|---|
-| Module boundaries, interfaces between milestones, the data model, auth and error conventions, shared library choices, rollout strategy | The RFC. If missing, it is a follow-up RFC or a blocking question |
-| An interface, event or config key shared by two tasks in this milestone | A milestone-level contract, written during the breakdown |
-| The name of something several tasks add to, such as a spec capability | The plan, with the task that creates it. For a whole RFC, the shared vocabulary |
-| Acceptance criteria, verification commands, the order of migration steps, which guard covers which task | The breakdown |
-| Internal structure, algorithms, local names, test cases inside a module, where to log | The implementing agent |
-| A name that appears in a public interface, a config key or a database column | Wherever the contract that holds it is decided, never the implementing agent |
+| Decision                                                                                                                               | Where                                                                           |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Module boundaries, interfaces between milestones, the data model, auth and error conventions, shared library choices, rollout strategy | The RFC. If missing, it is a follow-up RFC or a blocking question               |
+| An interface, event or config key shared by two tasks in this milestone                                                                | A milestone-level contract, written during the breakdown                        |
+| The name of something several tasks add to, such as a spec capability                                                                  | The plan, with the task that creates it. For a whole RFC, the shared vocabulary |
+| Acceptance criteria, verification commands, the order of migration steps, which guard covers which task                                | The breakdown                                                                   |
+| Internal structure, algorithms, local names, test cases inside a module, where to log                                                  | The implementing agent                                                          |
+| A name that appears in a public interface, a config key or a database column                                                           | Wherever the contract that holds it is decided, never the implementing agent    |
 
 ## Checking for a design gap
 
@@ -73,12 +73,12 @@ Before slicing, ask whether any of these is true and not already settled by the 
 
 If one is true, settle it first, in the lightest form that works:
 
-| The gap | Form |
-|---|---|
-| A seam between tasks | A milestone-level contract: types, a schema or an error table, with one producing task, or one per part when several tasks build it. Where practical the producing task lands it in code so later tasks consume the merged thing |
-| A durable choice between alternatives, inside the RFC's bounds | A one-page decision record in the RFC's folder |
-| A question about what is feasible | A spike |
-| A missing example | Make the first task that introduces the pattern the reference, and put it early |
+| The gap                                                        | Form                                                                                                                                                                                                                             |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A seam between tasks                                           | A milestone-level contract: types, a schema or an error table, with one producing task, or one per part when several tasks build it. Where practical the producing task lands it in code so later tasks consume the merged thing |
+| A durable choice between alternatives, inside the RFC's bounds | A one-page decision record in the RFC's folder                                                                                                                                                                                   |
+| A question about what is feasible                              | A spike                                                                                                                                                                                                                          |
+| A missing example                                              | Make the first task that introduces the pattern the reference, and put it early                                                                                                                                                  |
 
 Keep the scope to this milestone. If the gap is in an RFC-level decision or a frozen contract, it needs a follow-up RFC.
 

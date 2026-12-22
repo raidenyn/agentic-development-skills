@@ -17,12 +17,12 @@ The board thread is the thread named by `boardThread` in the settings block, the
 
 Every Ready item starts, whatever its Phase; no Phase value refuses it. The run reads its first line and Phase, picks the first instruction from this one table (`modules/execution/src/conductor/lib/run-kind.mts`), and starts a new thread with it; a restart takes the same row, with the restart paragraph from attempt 2. (Spec: conductor-rules, Run kind table.)
 
-| Item | Run | First instruction | From attempt 2 | Branch |
-|---|---|---|---|---|
-| first line `<!-- plan: … -->`, any Phase | close run | `templates/close.md` | `restart-close.md` | `chore/` |
-| Phase Planning | item run (planning) | `templates/planning.md` | `restart-planning.md` | `chore/` |
-| Phase Outline | item run (outline) | `templates/outline.md` | `restart-outline.md` | `chore/` |
-| any other Phase, empty or unknown | task: plan, switch, apply, care | `templates/start.md` | `restart-start.md` | by Phase, else `feat/` |
+| Item                                     | Run                             | First instruction       | From attempt 2        | Branch                 |
+| ---------------------------------------- | ------------------------------- | ----------------------- | --------------------- | ---------------------- |
+| first line `<!-- plan: … -->`, any Phase | close run                       | `templates/close.md`    | `restart-close.md`    | `chore/`               |
+| Phase Planning                           | item run (planning)             | `templates/planning.md` | `restart-planning.md` | `chore/`               |
+| Phase Outline                            | item run (outline)              | `templates/outline.md`  | `restart-outline.md`  | `chore/`               |
+| any other Phase, empty or unknown        | task: plan, switch, apply, care | `templates/start.md`    | `restart-start.md`    | by Phase, else `feat/` |
 
 An item run is one thread on the plan model with no model switch, no commit and no pull request, done only when a fresh read shows its issue closed. An outline run replaces the outline by its milestone's replacement table (`task-publishing` › Replace outlines) or asks the owner; it never changes code.
 
@@ -30,19 +30,19 @@ An item run is one thread on the plan model with no model switch, no commit and 
 
 The owner gives a board URL to this skill in any thread, whatever its T3 project and its first message, such as `/project-conductor <board URL>` or "onboard this board: <board URL>". Onboarding runs in that thread. The thread is not renamed and not bound to a scheduled task; by default it becomes the board thread. (Spec: Skill and procedure exist.)
 
-| Input | Default | Notes |
-|---|---|---|
-| Board URL | none | `https://github.com/users/<owner>/projects/<n>` or `https://github.com/orgs/<owner>/projects/<n>`. The repositories come from the board's issues. If it is missing, ask for it before the survey. |
-| Dry run | no | Yes: survey, show the plan and the report, write nothing. |
-| Proceed without asking | no | Yes: show the plan and write without waiting for agreement. |
-| Board thread | this thread | Another thread id the owner names in the plan. A `boardThread` already in the block is kept unless the owner names another. |
-| Public origin | the one recorded in `project-conductor/webhook/origin` | The address under which GitHub reaches this server, such as `https://t3.example.net`. With none recorded the plan asks for it; it is never guessed. |
-| Keeper folder | the verified one in `project-conductor/keeper` | The folder of a T3 project on this server, for the helper turns. The plan names it when none is verified. |
-| Plan model | `claudeAgent/claude-opus-5-5#medium` | A cell `<providerInstanceId>/<model id>#<effort>`. Shown in the plan for the person to confirm. |
-| Review model | `opencode/openai/gpt-6.2-sol#medium` | Shown in the plan for the person to confirm, or `none`. |
-| Implement model | DeepSeek | The exact cell must be confirmed by the person. Never guess it. |
-| Switch model | none | The model of the switch and the helper turns, a small one. The exact cell must be confirmed by the person. Never guess it. |
-| Effort per role | `medium` | The `#<effort>` of each cell. Shown in the plan for the person to confirm. |
+| Input                  | Default                                                | Notes                                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Board URL              | none                                                   | `https://github.com/users/<owner>/projects/<n>` or `https://github.com/orgs/<owner>/projects/<n>`. The repositories come from the board's issues. If it is missing, ask for it before the survey. |
+| Dry run                | no                                                     | Yes: survey, show the plan and the report, write nothing.                                                                                                                                         |
+| Proceed without asking | no                                                     | Yes: show the plan and write without waiting for agreement.                                                                                                                                       |
+| Board thread           | this thread                                            | Another thread id the owner names in the plan. A `boardThread` already in the block is kept unless the owner names another.                                                                       |
+| Public origin          | the one recorded in `project-conductor/webhook/origin` | The address under which GitHub reaches this server, such as `https://t3.example.net`. With none recorded the plan asks for it; it is never guessed.                                               |
+| Keeper folder          | the verified one in `project-conductor/keeper`         | The folder of a T3 project on this server, for the helper turns. The plan names it when none is verified.                                                                                         |
+| Plan model             | `claudeAgent/claude-opus-5-5#medium`                   | A cell `<providerInstanceId>/<model id>#<effort>`. Shown in the plan for the person to confirm.                                                                                                   |
+| Review model           | `opencode/openai/gpt-6.2-sol#medium`                   | Shown in the plan for the person to confirm, or `none`.                                                                                                                                           |
+| Implement model        | DeepSeek                                               | The exact cell must be confirmed by the person. Never guess it.                                                                                                                                   |
+| Switch model           | none                                                   | The model of the switch and the helper turns, a small one. The exact cell must be confirmed by the person. Never guess it.                                                                        |
+| Effort per role        | `medium`                                               | The `#<effort>` of each cell. Shown in the plan for the person to confirm.                                                                                                                        |
 
 A model line already in the block is kept as written and counts as confirmed unless the person changes it in the plan: the defaults fill only a missing line.
 
@@ -50,12 +50,12 @@ A model line already in the block is kept as written and counts as confirmed unl
 
 These are frozen. Write them verbatim.
 
-| What | Name and value |
-|---|---|
+| What           | Name and value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Settings block | the line `<!-- project-conductor -->` in the board readme, followed by one fenced `text` block with the keys `conductor` (`held`, then `server:<environment id>`), `boardThread`, `maxParallel` (2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440: a timer tick conducts the board only once this many minutes, rounded up to a multiple of the timer's 10, have passed since its last full pass; webhook and hand ticks always conduct it), `maxAttempts` (2), `model.plan`, `model.review`, `model.implement`, `model.switch` |
-| Board fields | "Run phase" (single select: `plan`, `implement`, `closeout`, `care`), "Attempt" (number), "Run thread" (text) |
-| Task key | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`, the first line of the issue body |
-| Server records | the workflow files and the store entry `project-conductor/keeper`, both through `cli.mjs install --project <folder>` |
+| Board fields   | "Run phase" (single select: `plan`, `implement`, `closeout`, `care`), "Attempt" (number), "Run thread" (text)                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Task key       | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`, the first line of the issue body                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Server records | the workflow files and the store entry `project-conductor/keeper`, both through `cli.mjs install --project <folder>`                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 A field is never renamed. A released name is never changed. Onboarding does not set `PROJECT_URL`, write `.agents/harness.json` or `repo-run-models.md`, or open a pull request: those steps are no longer used, and what an earlier onboarding left is not changed. (Spec: Settings block in the board readme.)
 
@@ -102,13 +102,13 @@ Reference: [Fields](references/onboarding-github.md#fields). Spec: Run fields on
 
 Survey: read every field of the board with its type and, for single-select fields, its options with id, color and description.
 
-| Found | Plan |
-|---|---|
-| a field with the exact name, case included, and the right type | reuse |
-| "Run phase" without some of `plan`, `implement`, `closeout`, `care` | change: add the missing options, keeping every existing option and its id |
-| a field with the exact name and another type | cannot do: report it, leave it unchanged |
-| a field whose name differs only in case, such as "Run Phase" | cannot do: owner step. Do not reuse it and do not create a competing field |
-| no field with that name in any case | create |
+| Found                                                               | Plan                                                                       |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| a field with the exact name, case included, and the right type      | reuse                                                                      |
+| "Run phase" without some of `plan`, `implement`, `closeout`, `care` | change: add the missing options, keeping every existing option and its id  |
+| a field with the exact name and another type                        | cannot do: report it, leave it unchanged                                   |
+| a field whose name differs only in case, such as "Run Phase"        | cannot do: owner step. Do not reuse it and do not create a competing field |
+| no field with that name in any case                                 | create                                                                     |
 
 An option of "Run phase" whose name differs from a planned one only in case is an owner step too; no option is added beside it.
 
@@ -135,11 +135,11 @@ Survey: read every item of the board, page by page, to the end. Each repository 
    5. Allocate the numbers in one pass, in ascending issue number: for each prefix `<rfc-slug>/<milestone-slug>`, start from the highest number used under it in any issue of the repository, open or closed, and give each issue the next one. Numbers given in one run are distinct.
 4. **Its approval rule:** read the rulesets that apply to its default branch, and the branch's classic protection.
 
-   | Found | Answer |
-   |---|---|
-   | either source requires at least one approving review | yes |
-   | both sources were read and neither requires one | no: owner step to add a rule, with the repository's rules page |
-   | any other case, such as classic protection that cannot be read without admin | unknown: owner checks, with the rules page |
+   | Found                                                                        | Answer                                                         |
+   | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
+   | either source requires at least one approving review                         | yes                                                            |
+   | both sources were read and neither requires one                              | no: owner step to add a rule, with the repository's rules page |
+   | any other case, such as classic protection that cannot be read without admin | unknown: owner checks, with the rules page                     |
 
    This only reads. It never writes a rule.
 

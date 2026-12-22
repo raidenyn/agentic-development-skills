@@ -32,21 +32,21 @@ The last two are in [references/after-the-split.md](references/after-the-split.m
 
 The values below are defaults. If `openspec/design/README.md` (or the README of the design folder the repo uses) has a "Settings" section, a table with the same setting names, its values win. The person can also override any of them in the request.
 
-| Setting | Default |
-|---|---|
-| Task size, acceptance criteria | 2 to 5 |
-| Tasks per milestone | up to about 15 |
-| Milestone size overrun | about 2 times the RFC's estimate for the milestone |
-| Independent review | from 6 tasks, or when the list marks any tasks as parallel |
-| Independent review model | ask the person, once per session |
-| Independent review rounds | at most 2 |
-| How a task is started | the repo's own process, read in step 2. Ask the person only when the repo does not say |
-| Tasks in flight | 2 to 3 per reviewer |
-| Failed attempts before a task returns to planning | 2 |
-| Share of remaining tasks needing edits that triggers a new breakdown | about a quarter |
-| Inline spike budget | a handful of tool calls, at most about 20% of the session's context |
-| Standalone spike budget | one separate session, 1 to 2 hours of run time, or the cost cap the person sets |
-| Document language | English |
+| Setting                                                              | Default                                                                                |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Task size, acceptance criteria                                       | 2 to 5                                                                                 |
+| Tasks per milestone                                                  | up to about 15                                                                         |
+| Milestone size overrun                                               | about 2 times the RFC's estimate for the milestone                                     |
+| Independent review                                                   | from 6 tasks, or when the list marks any tasks as parallel                             |
+| Independent review model                                             | ask the person, once per session                                                       |
+| Independent review rounds                                            | at most 2                                                                              |
+| How a task is started                                                | the repo's own process, read in step 2. Ask the person only when the repo does not say |
+| Tasks in flight                                                      | 2 to 3 per reviewer                                                                    |
+| Failed attempts before a task returns to planning                    | 2                                                                                      |
+| Share of remaining tasks needing edits that triggers a new breakdown | about a quarter                                                                        |
+| Inline spike budget                                                  | a handful of tool calls, at most about 20% of the session's context                    |
+| Standalone spike budget                                              | one separate session, 1 to 2 hours of run time, or the cost cap the person sets        |
+| Document language                                                    | English                                                                                |
 
 The size estimate, and any size limit the repository sets, counts code and configuration, tests included. Documents, generated files and process files (an OpenSpec change's own files, task notes, changelogs) are not counted.
 
@@ -106,12 +106,12 @@ Keep the findings short. They are facts the tasks need, not a summary of the cod
 
 For every missing detail that matters to the split, choose one of four actions. The full rules are in [references/gaps-and-decisions.md](references/gaps-and-decisions.md).
 
-| The gap | Action |
-|---|---|
-| Local, reversible, best decided with the code open | Leave it to the implementing agent, as an open choice in the task |
-| A safe, reversible default that no behavior visible in the RFC depends on | Record a named assumption. Tasks that rely on it cite it |
+| The gap                                                                                    | Action                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local, reversible, best decided with the code open                                         | Leave it to the implementing agent, as an open choice in the task                                                                                        |
+| A safe, reversible default that no behavior visible in the RFC depends on                  | Record a named assumption. Tasks that rely on it cite it                                                                                                 |
 | The answer changes the task list, a contract, the data model, security or visible behavior | Ask a blocking question as soon as you find it, with the readings and your recommendation. Do not write the tasks that depend on it until it is answered |
-| The RFC is wrong or cannot work given the code, or the choice would change scope | Stop that part of the milestone and propose a follow-up RFC |
+| The RFC is wrong or cannot work given the code, or the choice would change scope           | Stop that part of the milestone and propose a follow-up RFC                                                                                              |
 
 Then check for a design gap. If two or more tasks must agree on something the RFC does not define precisely, write it down as a milestone-level contract before writing either task, with one producing task, or one per part when several tasks build it. The same goes for a name that two tasks would each have to pick, such as a spec capability, a package or a config section: fix it in the plan. If the task list depends on a question only an experiment can answer, the first task is a spike and the tasks that depend on it are written after it reports.
 
@@ -127,7 +127,7 @@ If the whole milestone has one outcome and fits the acceptance criteria setting,
 
 ### 5. Slice and order
 
-**Slice vertically.** Each task cuts through every layer it needs (data, logic, interface, tests) to deliver one behavior. Test every task with one question: *what can be shown working or checked right after this pull request merges?* If the answer is "nothing until later tasks land", reshape it. Do not split by layer ("the schema", "the API", "the UI").
+**Slice vertically.** Each task cuts through every layer it needs (data, logic, interface, tests) to deliver one behavior. Test every task with one question: _what can be shown working or checked right after this pull request merges?_ If the answer is "nothing until later tasks land", reshape it. Do not split by layer ("the schema", "the API", "the UI").
 
 **Enabling tasks are the exception, and they say so.** A task with no behavior of its own is fine when it creates something stable that other tasks consume: a contract, an agreed migration step, scaffolding every slice needs, a preparatory refactor, a missing check. Mark it as enabling and name what it enables. Where possible, a new interface arrives together with its first use.
 

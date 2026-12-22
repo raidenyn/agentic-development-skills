@@ -371,12 +371,12 @@ fi
 
 Ask the agent harness to run these OpenSpec 2 skills; they are not shell commands, and the schema's steps are the rule. If a run stops, resume it with the matching skill.
 
-| To | Skill |
-|---|---|
-| Start a change; it begins with brainstorm | `openspec-ff-change` or `openspec-new-change` |
-| Produce the next artifact, including `verify` and `finalize` | `openspec-continue-change` |
-| Implement | `openspec-apply-change` |
-| Verify the implementation against the specs | `openspec-verify-change` |
+| To                                                           | Skill                                         |
+| ------------------------------------------------------------ | --------------------------------------------- |
+| Start a change; it begins with brainstorm                    | `openspec-ff-change` or `openspec-new-change` |
+| Produce the next artifact, including `verify` and `finalize` | `openspec-continue-change`                    |
+| Implement                                                    | `openspec-apply-change`                       |
+| Verify the implementation against the specs                  | `openspec-verify-change`                      |
 
 Finalize does the ship flow: merge back, sync, archive, draft pull request, then monitoring to merge. There is no
 separate archive step. Once `finalize.md` exists, tell the agent to follow

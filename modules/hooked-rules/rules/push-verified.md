@@ -4,4 +4,5 @@ gates: ["^\\s*(?:\\(\\s*)?(?:(?:[A-Za-z_]\\w*=\\S*|env|command|sudo|time|nohup|e
 requires: ["verify-pass"]
 exempt: ["^(?:(?!\\bpush\\b).)*\\bpush\\b.*\\s(?:--dry-run|-n)(?:\\s|=|$)"]
 ---
+
 Push only what verify passed. Run `node .agents/harness/verify-gate/cli.mjs run`, fix what it reports, then push again.

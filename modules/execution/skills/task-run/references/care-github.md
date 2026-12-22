@@ -55,13 +55,13 @@ gh pr view <n> --json state,autoMergeRequest --jq '"\(.state) \(if .autoMergeReq
 
 After arming, run the second command alone. What it prints decides, never an exit code:
 
-| Printed | After turning off | After arming |
-|---|---|---|
-| `OPEN off` | go on | not armed: the Auto-merge rule's "cannot be armed" |
-| `OPEN on` | failed | armed |
+| Printed    | After turning off                     | After arming                                          |
+| ---------- | ------------------------------------- | ----------------------------------------------------- |
+| `OPEN off` | go on                                 | not armed: the Auto-merge rule's "cannot be armed"    |
+| `OPEN on`  | failed                                | armed                                                 |
 | `MERGED …` | [Merged or closed](#merged-or-closed) | merged at once: [Merged or closed](#merged-or-closed) |
-| `CLOSED …` | [Merged or closed](#merged-or-closed) | [Merged or closed](#merged-or-closed) |
-| nothing | failed | read once more, then ask the owner ("read it again") |
+| `CLOSED …` | [Merged or closed](#merged-or-closed) | [Merged or closed](#merged-or-closed)                 |
+| nothing    | failed                                | read once more, then ask the owner ("read it again")  |
 
 A failed turn-off is run once more. When it fails again, push nothing and return `question` ([Ask the owner](../SKILL.md#ask-the-owner)): auto-merge could not be turned off, they can turn it off on the pull request page, and "go on" runs the step again. With an uncleared `Head review stopped` line, say it in that stop's question, so that there is one question.
 

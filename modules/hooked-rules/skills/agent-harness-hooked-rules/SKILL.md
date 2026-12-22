@@ -56,15 +56,15 @@ Before committing, write `type(scope): summary` with one of `feat`, `fix`, `perf
 
 Frontmatter keys:
 
-| Key | Kind | Meaning |
-|---|---|---|
-| `pointer` | a required, non-empty, double-quoted string | the one-line description in the `AGENTS.md` pointer block |
-| `skills` | list of strings | skill names that deliver the rule |
-| `commands` | list of regexes | shell commands whose success delivers the rule |
-| `gates` | list of regexes | shell commands that are matched before they run |
-| `requires` | list of proof names | proofs that must hold before a matching gated command runs |
-| `exempt` | list of regexes | command segments a rule's `gates` do not apply to |
-| `stops` | list of stop predicates | turn ends that block with the rule: `superspec-finalize-pending` while a change needs finalize, `conductor-phase-open` while a conductor run phase is open |
+| Key        | Kind                                        | Meaning                                                                                                                                                    |
+| ---------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pointer`  | a required, non-empty, double-quoted string | the one-line description in the `AGENTS.md` pointer block                                                                                                  |
+| `skills`   | list of strings                             | skill names that deliver the rule                                                                                                                          |
+| `commands` | list of regexes                             | shell commands whose success delivers the rule                                                                                                             |
+| `gates`    | list of regexes                             | shell commands that are matched before they run                                                                                                            |
+| `requires` | list of proof names                         | proofs that must hold before a matching gated command runs                                                                                                 |
+| `exempt`   | list of regexes                             | command segments a rule's `gates` do not apply to                                                                                                          |
+| `stops`    | list of stop predicates                     | turn ends that block with the rule: `superspec-finalize-pending` while a change needs finalize, `conductor-phase-open` while a conductor run phase is open |
 
 - A list is flow (`["a", "b"]`) or block, one `  - "a"` per line, of double-quoted strings.
 - The only escapes are `\"` and `\\`; write a regex backslash as `\\`.
@@ -97,12 +97,12 @@ turn-end block described under "Stop reminder" and "Conductor phase stop" below.
 resets the ordinary moments and delivers a rule again; neither resets a stop phase, which is recorded by
 change, apply iteration and verify state, or by launch key and phase for a conductor run.
 
-| Moment | Event that matches | Trigger |
-|---|---|---|
-| Skill | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>` | `skill:<name>` |
-| Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex | `command:<pattern source>` |
-| Gate | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once, or, with `requires`, denies until its proofs hold | none |
-| Stop | `turn.end` in the main context while a pending change's phase has no record, or the worktree's run mark has an open phase | none |
+| Moment  | Event that matches                                                                                                                  | Trigger                    |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Skill   | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>`                                       | `skill:<name>`             |
+| Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex                                               | `command:<pattern source>` |
+| Gate    | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once, or, with `requires`, denies until its proofs hold | none                       |
+| Stop    | `turn.end` in the main context while a pending change's phase has no record, or the worktree's run mark has an open phase           | none                       |
 
 - **Skill.** A skill call delivers every rule whose `skills` lists the call's name exactly. A skill file
   read also answers to each listed name's part after the last `:`, so a read of

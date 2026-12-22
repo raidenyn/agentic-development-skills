@@ -39,11 +39,11 @@ In a conductor run, see SKILL.md › In a conductor run instead of asking.
 
 A marker is an HTML comment. It is invisible on GitHub and is how a later run recognizes what this skill created.
 
-| On | Marker |
-|---|---|
-| Project readme | `<!-- rfc: <rfc-slug> -->` |
-| Repository milestone, in its description | `<!-- rfc: <rfc-slug>/<milestone-slug> -->` |
-| Plan issue, first line of the body | `<!-- plan: <rfc-slug>/<milestone-slug> -->` |
+| On                                                      | Marker                                                |
+| ------------------------------------------------------- | ----------------------------------------------------- |
+| Project readme                                          | `<!-- rfc: <rfc-slug> -->`                            |
+| Repository milestone, in its description                | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`           |
+| Plan issue, first line of the body                      | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          |
 | Task, outline or planning issue, first line of the body | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` |
 
 ## Find what exists
