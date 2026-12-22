@@ -10,7 +10,7 @@
 
 ## 3. The four groups
 
-- [ ] 3.1 Add the four group manifests and entries and set every skill's category; `validate`, `claude plugin validate .` and the integration tests pass
+- [x] 3.1 Add the four group manifests and entries and set every skill's category; `validate`, `claude plugin validate .` and the integration tests pass (evidence: validate, claude plugin validate and integration tests at c0d9a29c)
 - [ ] 3.2 Show the groups in `README.md` and state the group conventions in `AGENTS.md`; lint and the instruction-file check pass
 
 ## 4. Proof
