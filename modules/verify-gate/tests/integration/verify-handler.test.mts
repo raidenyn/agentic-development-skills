@@ -1560,3 +1560,71 @@ test('tiered: an invalid graph fails the hook with the diagnosis', async () => {
   await r.setSection(r.section);
   await assert.rejects(fire(h, r, turnEnd()), /duplicate command id "lint"/);
 });
+
+// The records a tiered turn end or tick hands to the runtime.
+async function reported(handler: any, r: any, event: any, extra: Record<string, unknown> = {}) {
+  const records: any[] = [];
+  const ctx = { ...proofCtx(r), trace: () => {}, report: (batch: any[]) => records.push(...batch), ...extra } as any;
+  const result = await handler.handle(event, ctx);
+  return { result, fields: records.map((x) => x.fields) };
+}
+
+test('tiered: a turn end sends one record for the group, with the charged command and both phase files', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  const phase = (name: string) => `echo '{"phase":"${name}","ms":5,"ok":true}' >> "$VERIFY_PHASES_FILE"`;
+  r.on('lint', `sleep 0.1; ${phase('lint')}; exit 1`);
+  r.on('unit', `${phase('test')}; kill -9 $$`);
+  const { fields } = await reported(h, r, turnEnd());
+  assert.equal(fields.length, 1);
+  const { duration_ms, ...rest } = fields[0];
+  assert.ok(Number.isInteger(duration_ms));
+  assert.deepEqual(rest, {
+    trigger: 'turn-end',
+    status: 'failed',
+    exit_kind: 'exit',
+    block_n: 1,
+    phases: 'lint:5:1,test:5:1',
+    time_source: 'receipt',
+  });
+});
+
+test('tiered: an exhausted turn end reports the limit, a busy or read-only one no block field', async () => {
+  const r = await tiered();
+  await r.setSection({ ...r.section, maxBlocks: 1 });
+  r.on('lint', 'exit 1');
+  const readOnly = await reported(h, r, turnEnd());
+  assert.equal('block_n' in readOnly.fields[0] || 'block_limit' in readOnly.fields[0], false);
+  markAgentEdited(r);
+  assert.equal((await reported(h, r, turnEnd())).fields[0].block_n, 1);
+  assert.equal((await reported(h, r, turnEnd())).fields[0].block_limit, 1);
+});
+
+test('tiered: a tick reports its trigger, and unchanged, moved, contended and proof runs report nothing', async () => {
+  const r = await tiered();
+  await fire(h, r, editBefore([TASKS]));
+  await r.write(TASKS, tick(TASKS_TEXT, '1.2'));
+  const ticked = await reported(h, r, edit([TASKS]));
+  assert.deepEqual(
+    ticked.fields.map((f: any) => [f.trigger, f.status]),
+    [['task', 'passed']],
+  );
+  assert.deepEqual((await reported(h, r, turnEnd())).fields, []);
+  r.on('unit', `echo late > "${join(r.dir, 'late.js')}"`);
+  await r.write('src/a.js', 'b\n');
+  assert.deepEqual((await reported(h, r, turnEnd())).fields, []);
+  const held = await localLock.acquire(r.toolDir);
+  assert.deepEqual((await reported(h, r, turnEnd(), { deadline: Date.now() })).fields, []);
+  await held.release();
+  await h.proofs['verify-pass'](proofCtx(r));
+});
+
+test('tiered: a timeout after a command started is one failed timeout record', async () => {
+  const r = await tiered();
+  markAgentEdited(r);
+  const { fields } = await reported(expiring(), r, turnEnd());
+  assert.equal(fields.length, 1);
+  assert.equal(fields[0].exit_kind, 'timeout');
+  assert.equal(fields[0].status, 'failed');
+  assert.equal(fields[0].block_n, 1);
+});

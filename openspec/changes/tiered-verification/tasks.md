@@ -7,7 +7,7 @@
 ## 2. Entry points and evidence
 
 - [x] 2.1 Combine runner, CLI and proof lookup; prove stable reuse, incomplete-run rejection and clean HEAD binding. (evidence: tier-run, cli-verify, verify-proof and verify-handler integration tests, unit suite at 454ec850)
-- [ ] 2.2 Route hooks and account for concurrent failures; prove trigger selection, limits, refunds and notice behavior.
+- [x] 2.2 Route hooks and account for concurrent failures; prove trigger selection, limits, refunds and notice behavior. (evidence: verify-handler, verify-hosts and ledger-worktree integration tests, unit suite at 14bbde2c)
 - [ ] 2.3 Report aggregate hook outcomes; prove one privacy-safe event and correct suppression and phases.
 
 ## 3. Adoption

@@ -45,7 +45,7 @@ import {
   unchargedNotice,
 } from './lib/tier-blocks.mts';
 import { NEEDS_TIERS, runTier, tierProof } from './lib/tiers.mts';
-import { runRecord, withRecords } from './lib/report.mts';
+import { aggregate, runRecord, withRecords } from './lib/report.mts';
 import type { Charge } from './lib/report.mts';
 import type {
   EventPayload,
@@ -403,14 +403,35 @@ async function fastTier(
   return { r, failing };
 }
 
-async function tierTick(ticks: Tick[], ctx: Ctx, deps: Deps, trace: Trace): Promise<HandlerResult | null> {
+async function tierTick(
+  ticks: Tick[],
+  ctx: Ctx,
+  deps: Deps,
+  trace: Trace,
+  records: HarnessEventRecord[],
+): Promise<HandlerResult | null> {
   const { r, failing } = await fastTier(ctx, deps, 'task');
+  note(records, runRecord(aggregate(r, new Set()), 'task', ctx));
   trace(traceOf(r));
   const [first] = failing;
   return first ? tickNotice(tickedItems(ticks), first.label, r) : neutralNotice(r);
 }
 
-async function tierTurnEnd(event: EventPayload, ctx: Ctx, deps: Deps, trace: Trace): Promise<HandlerResult | null> {
+// The group's charge as the block fields of its record: those of the first charged failure.
+function recordCharge(failing: Failing[], charge: GroupCharge | undefined): Charge | undefined {
+  if (!charge) return undefined;
+  const first = failing.find((f) => charge.charged.includes(f.key));
+  if (first) return { charged: true, n: charge.counts[first.key] };
+  return { charged: false, limit: charge.limit, busy: charge.busy };
+}
+
+async function tierTurnEnd(
+  event: EventPayload,
+  ctx: Ctx,
+  deps: Deps,
+  trace: Trace,
+  records: HarnessEventRecord[],
+): Promise<HandlerResult | null> {
   const { maxBlocks } = parseLevels(ctx.config);
   const { lock } = services(ctx);
   const { charging, background } = await attribution(event, ctx);
@@ -426,6 +447,8 @@ async function tierTurnEnd(event: EventPayload, ctx: Ctx, deps: Deps, trace: Tra
         maxBlocks,
       );
   });
+  const charged = new Set(failing.filter((f) => charge?.charged.includes(f.key)).map((f) => f.label));
+  note(records, runRecord(aggregate(r, charged), 'turn-end', ctx, recordCharge(failing, charge)));
   trace(traceOf(r));
   const [first] = failing;
   if (!first) return neutralNotice(r);
@@ -523,7 +546,7 @@ async function afterTool(
     trace('contended');
     return { context: CONTENDED };
   }
-  if (!cfg) return found.ticks!.length ? tierTick(found.ticks!, ctx, deps, trace) : null;
+  if (!cfg) return found.ticks!.length ? tierTick(found.ticks!, ctx, deps, trace, records) : null;
   const cmd = cfg.command.join(' ');
   if (found.ticks!.length) return await taskTickResult(found.ticks!, ctx, deps, trace, records, cmd);
   if (kind !== 'edit') return null;
@@ -587,7 +610,7 @@ async function turnEnd(
   trace: Trace,
   records: HarnessEventRecord[],
 ): Promise<HandlerResult | null> {
-  if (isTiered(ctx.config)) return tierTurnEnd(event, ctx, deps, trace);
+  if (isTiered(ctx.config)) return tierTurnEnd(event, ctx, deps, trace, records);
   const cfg = resolveConfig(ctx.config);
   const cmd = cfg.command.join(' ');
   const { lock } = services(ctx);
