@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "taskKey": "^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$",
+  "planMarker": "^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$",
+  "runLine": "^<!-- run: ([a-z0-9-]+(?::[a-z0-9-]+)?) -->$",
+  "skillMaxLength": 128,
+  "kinds": [
+    { "kind": "close", "tell": "the first line is the plan marker", "runLine": true },
+    { "kind": "planning", "tell": "Phase is Planning", "runLine": true },
+    { "kind": "outline", "tell": "Phase is Outline", "runLine": true },
+    { "kind": "task", "tell": "anything else", "runLine": false }
+  ],
+  "status": ["Backlog", "Ready", "In progress", "Done"],
+  "startConditions": { "label": "**Ready to start when:**", "none": ["no conditions", "none"] },
+  "unattended": {
+    "heading": "## Unattended mode",
+    "phrase": "in unattended mode",
+    "needs": "^Needs: (none|[a-z0-9:-]+(, [a-z0-9:-]+)*)$"
+  },
+  "questionRecord": "conductor-questions.md",
+  "runs": { "close": "milestone-breakdown", "planning": "rfc-breakdown", "outline": "task-publishing" },
+  "examples": [
+    {
+      "name": "plan item",
+      "phase": null,
+      "body": "<!-- plan: rfc/milestone -->\n<!-- run: milestone-breakdown -->\n\n# Tasks: milestone\n",
+      "kind": "close",
+      "skill": "milestone-breakdown"
+    },
+    {
+      "name": "planning item",
+      "phase": "Planning",
+      "body": "<!-- task: rfc/milestone/2 -->\n<!-- run: rfc-breakdown -->\n\n## Break down the milestone\n",
+      "kind": "planning",
+      "skill": "rfc-breakdown"
+    },
+    {
+      "name": "outline",
+      "phase": "Outline",
+      "body": "<!-- task: rfc/milestone/1 -->\n<!-- run: task-publishing -->\n\n## An outline\n",
+      "kind": "outline",
+      "skill": "task-publishing"
+    },
+    {
+      "name": "task",
+      "phase": "Feature",
+      "body": "<!-- task: rfc/milestone/3 -->\n\n## A task\n",
+      "kind": "task",
+      "skill": null
+    },
+    {
+      "name": "task with a second comment line",
+      "phase": "Feature",
+      "body": "<!-- task: rfc/milestone/4 -->\n<!-- run: task-publishing -->\n\n## A task\n",
+      "kind": "task",
+      "skill": null
+    }
+  ]
+}

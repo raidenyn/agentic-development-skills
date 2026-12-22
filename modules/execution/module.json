@@ -6,7 +6,7 @@
   "external": ["superspec"],
   "offers": {
     "api": [],
-    "contracts": [],
+    "contracts": ["contracts/board-tasks/"],
     "extensionPoints": []
   },
   "specs": [

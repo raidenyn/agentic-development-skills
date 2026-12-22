@@ -6,7 +6,7 @@ Owns the planning skills: `feature-rfc`, `rfc-breakdown`, `milestone-breakdown` 
 - Uses: none
 - External: `superspec`
 - Offers api: none
-- Offers contracts: none
+- Offers contracts: `contracts/board-tasks/`
 - Extension points: none
 - Tools: none
 - Specs: `milestone-task-sizing`

@@ -39,12 +39,13 @@ In a conductor run, see SKILL.md › In a conductor run instead of asking.
 
 A marker is an HTML comment. It is invisible on GitHub and is how a later run recognizes what this skill created.
 
-| On                                                      | Marker                                                |
-| ------------------------------------------------------- | ----------------------------------------------------- |
-| Project readme                                          | `<!-- rfc: <rfc-slug> -->`                            |
-| Repository milestone, in its description                | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`           |
-| Plan issue, first line of the body                      | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          |
-| Task, outline or planning issue, first line of the body | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` |
+| On                                                       | Marker                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------- |
+| Project readme                                           | `<!-- rfc: <rfc-slug> -->`                                |
+| Repository milestone, in its description                 | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`               |
+| Plan issue, first line of the body                       | `<!-- plan: <rfc-slug>/<milestone-slug> -->`              |
+| Task, outline or planning issue, first line of the body  | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`     |
+| Plan, planning or outline issue, second line of the body | `<!-- run: <skill> -->`, see SKILL.md › What is published |
 
 ## Find what exists
 
@@ -119,7 +120,7 @@ Read the fields first:
 gh project field-list <n> --owner <owner> --format json --jq '.fields[] | {name, id, options}'
 ```
 
-**Status** exists on every project, with the options Todo, In Progress and Done on a new one. The board needs at least Backlog and Ready. On a new project, set the options to Backlog, Ready, In Progress, In Review, Done. On an existing project, add only the missing ones.
+**Status** exists on every project, with the options Todo, In Progress and Done on a new one. The board needs at least Backlog and Ready. On a new project, set the options to Backlog, Ready, In progress, In Review, Done, spelled exactly so: GitHub's `In Progress` is renamed by sending its `id` with the new name, which keeps the items' values. On an existing project, add only the missing ones.
 
 **An option sent without its `id` is created anew, and every item that had the old option loses its value.** So always send the complete list, with the `id` of every option that already exists:
 
@@ -129,7 +130,7 @@ mutation($field: ID!) {
   updateProjectV2Field(input: {fieldId: $field, singleSelectOptions: [
     {name: "Backlog",     color: GRAY,   description: "Something still blocks it"},
     {name: "Ready",       color: GREEN,  description: "Nothing blocks it"},
-    {id: "<existing id>", name: "In Progress", color: YELLOW, description: ""},
+    {id: "<existing id>", name: "In progress", color: YELLOW, description: ""},
     {name: "In Review",   color: PURPLE, description: ""},
     {id: "<existing id>", name: "Done",  color: BLUE,   description: ""}
   ]}) { projectV2Field { ... on ProjectV2SingleSelectField { options { id name } } } }
@@ -175,11 +176,11 @@ There is no `gh milestone` command. An existing milestone is updated with `gh ap
 
 ### 4. Plan issues
 
-One per milestone. The body is the marker line followed by `00-plan.md`.
+One per milestone. The body is the marker line, the run line `<!-- run: milestone-breakdown -->`, then `00-plan.md`. A restored file that already starts with these lines is not given them twice.
 
 ```bash
 gh issue create --repo <repo> --title "Plan: <milestone name>" --milestone "<milestone name>" \
-  --body-file <file with the marker and the plan>
+  --body-file <file with the marker, the run line and the plan>
 gh project item-add <n> --owner <owner> --url <issue URL> --format json --jq .id
 ```
 
@@ -297,7 +298,7 @@ gh issue close <outline number> --repo <repo> --reason "not planned" \
   --comment "Replaced by <task URLs> when the milestone was broken down."
 
 # 6. update the plan issue
-gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker and the new plan>
+gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker, the run line and the new plan>
 
 # 7. close the milestone's planning issue, last
 gh issue close <planning issue number> --repo <repo> --reason completed \
@@ -323,7 +324,7 @@ Run this check alone and read its output before anything else. If it prints a li
 ```bash
 # 2. and 3. the plan with its closing entry, then close the plan issue
 #    each write runs only if the one before it succeeded
-gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker and the plan> &&
+gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker, the run line and the plan> &&
 gh issue close <plan issue number> --repo <repo> --reason completed &&
 # 4. close the repository milestone
 gh api -X PATCH repos/<repo>/milestones/<milestone number> -f state=closed --jq .state

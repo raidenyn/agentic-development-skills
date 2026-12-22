@@ -589,6 +589,11 @@ function readGraph(root: string): Graph {
   };
 }
 
+// The board task contract test reads both sides as text, which the import graph cannot see.
+const BOARD_TASKS_TEST = 'tests/unit/board-tasks.test.mts';
+const BOARD_TASKS_SIDES =
+  /^(contracts\/board-tasks\/|modules\/planning\/skills\/|modules\/execution\/skills\/(task-run|project-conductor)\/)/;
+
 function selectTests(graph: Graph, paths: string[]): { unit: string[]; integration: string[] } {
   const { index, reverse, importers, preload } = graph;
   const unit = new Set<string>();
@@ -596,6 +601,7 @@ function selectTests(graph: Graph, paths: string[]): { unit: string[]; integrati
   for (const path of paths) {
     addSelected(index, reverse, importers, preload, path, unit, integration);
     for (const test of toolTests(graph, path)) addTest(index, unit, integration, test);
+    if (BOARD_TASKS_SIDES.test(path)) addTest(index, unit, integration, BOARD_TASKS_TEST);
   }
   return { unit: sort(unit), integration: sort(integration) };
 }

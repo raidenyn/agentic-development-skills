@@ -8,7 +8,7 @@ The `conductor-guards` tool (`src/conductor-guards/`) is a `rule-engine` plug-in
 - Uses: `superspec-guards`, `rule-engine`, `hook-runtime`
 - External: `superspec`
 - Offers api: none
-- Offers contracts: none
+- Offers contracts: `contracts/board-tasks/`
 - Extension points: none
 - Tools: `conductor` (skill `project-conductor`), `conductor-guards` (skill `harness-setup`)
 - Specs: `conductor-workflow`, `conductor-rules`, `conductor-tick`, `conductor-phase-stop`, `board-onboarding`, `task-run-thread`, `head-review-coverage`
