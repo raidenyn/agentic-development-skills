@@ -16,14 +16,22 @@ The tool `hooked-rules` SHALL be a plug-in of the rule engine that ships exactly
 - **THEN** the test that parses every module's shipped rules with the engine's own rule reader fails and names the file
 
 ### Requirement: Harness read-only rule
-`harness-read-only` SHALL be delivered at the skills `agent-harness-hook-runtime`, `agent-harness-verify-gate`, `agent-harness-rule-engine`, `agent-harness-hooked-rules`, `agent-harness-instruction-files`, `agent-harness-commits`, `agent-harness-conductor-guards`, `agent-harness-superspec-guards` and `harness-setup`, each plain and behind its plugin prefix. Its text SHALL say that `.agents/harness/` is an installed release of the tools, that it is never edited by hand, and that it changes only through a tool's `install` or `update`.
+`harness-read-only` SHALL protect `.agents/harness/` and be delivered at the skills `agent-harness-hook-runtime`, `agent-harness-verify-gate`, `agent-harness-rule-engine`, `agent-harness-hooked-rules`, `agent-harness-instruction-files`, `agent-harness-commits`, `agent-harness-conductor-guards`, `agent-harness-superspec-guards` and `harness-setup`, each plain and behind its plugin prefix. Its text SHALL say that `.agents/harness/` is an installed release of the tools, that it is never edited by hand, and that it changes only through a tool's `install` or `update` or the repository's own script that pins a release.
 
 #### Scenario: Read-only rule at setup
 - **WHEN** an agent loads the skill `harness-setup` in a repository that enables `harness-read-only`
 - **THEN** the rule is delivered
 
+#### Scenario: Edit of the installed tools
+- **WHEN** a repository enables `harness-read-only` and an agent's edit call names `.agents/harness/lock.json`
+- **THEN** the call is denied with the rule's text
+
+#### Scenario: Update of the installed tools
+- **WHEN** the same repository's agent runs `node <skill>/assets/hooked-rules/cli.mjs update --repo .` in a shell call
+- **THEN** the rule does not deny it
+
 ### Requirement: Shipped rules in this repository
-This repository SHALL enable every rule its installed plug-ins ship except `harness-read-only`, which its own `repo-harness-tools.md` covers, and SHALL keep no copy of a shipped rule.
+This repository SHALL enable every rule its installed plug-ins ship, and SHALL keep no copy of a shipped rule.
 
 #### Scenario: One text per shipped rule
 - **WHEN** `.agents/hooked-rules/` is compared with the names of all shipped rules

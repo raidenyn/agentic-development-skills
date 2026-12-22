@@ -38,7 +38,7 @@
     {
       "name": "agent-harness-rule-engine",
       "source": "./modules/rule-engine/skills/agent-harness-rule-engine",
-      "description": "Use when writing, reviewing or validating rule files in .agents/hooked-rules/, when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale, or when changing the rule-engine settings or enabling a shipped rule.",
+      "description": "Use when writing, reviewing or validating rule files in .agents/hooked-rules/, when a rule file is invalid, a gate denies a command or an edit of a protected path, or the AGENTS.md pointer block is stale, or when changing the rule-engine settings or enabling a shipped rule.",
       "category": "harness-daily"
     },
     {

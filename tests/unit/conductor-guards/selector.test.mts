@@ -23,6 +23,7 @@ function rule(exempt: string[] = []): Rule {
     stops: [],
     requires: ['head-review'],
     exempt: exempt.map((source) => ({ source, regex: new RegExp(source) })),
+    protects: [],
     body: 'Rule.\n',
   };
 }

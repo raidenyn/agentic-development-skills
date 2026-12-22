@@ -17,6 +17,7 @@ const rule = (name: string, path: string): Rule => ({
   stops: [],
   requires: [],
   exempt: [],
+  protects: [],
   body: 'Body.\n',
 });
 

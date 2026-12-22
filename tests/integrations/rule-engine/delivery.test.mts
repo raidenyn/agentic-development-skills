@@ -1775,7 +1775,7 @@ test('a ledger that cannot be read rejects instead of passing silently', async (
   await assert.rejects(call(h, r, shellBefore('git commit -m "x"')), /EISDIR|directory/i);
 });
 
-test('an edit-kind tool.before never denies', async () => {
+test('a command gate is not checked on an edit-kind tool.before', async () => {
   const r = await repo({ '.agents/hooked-rules/commit.md': RULE(`gates: ["${COMMIT_FILE}"]`, 'Commit types.\n') });
   const event = { ...shellBefore('git commit -m "x"'), tool: { name: 'Edit', kind: 'edit', input: {} } };
   assert.equal(await call(h, r, event), null);

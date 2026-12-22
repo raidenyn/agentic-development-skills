@@ -8,6 +8,7 @@
     "rules": [
       "commit-types",
       "conductor-run",
+      "harness-read-only",
       "head-review-ready",
       "push-verified",
       "search-first",

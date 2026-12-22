@@ -397,3 +397,7 @@ A plug-in (`rule-plugin-contract`) SHALL hold the rules it ships as `rules/<name
 **Reason**: Each module now ships its own rules in its own tool.
 
 **Migration**: See `generic-rule-set` for `push-verified`, `search-first` and `harness-read-only`; `commit-validation` for `commit-types`; `openspec-stop-reminder` for `superspec-finalize`; `conductor-phase-stop` for `conductor-run`; `head-review-coverage` for `head-review-ready`.
+### Requirement: The harness-read-only rule
+**Reason**: The rule belongs to the module of the generic rules.
+
+**Migration**: See `generic-rule-set`, "Harness read-only rule".

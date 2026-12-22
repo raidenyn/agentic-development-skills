@@ -30,7 +30,7 @@ its rules on in the `rule-engine` settings, without copying them:
 | ------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `push-verified`     | Denies `git push` until verify passed for the current tree                                                            | the verify gate, whose proof `verify-pass` it requires |
 | `search-first`      | Points to `repo-search` before `grep`/`rg` for where/why questions, and is delivered at the planning and apply skills | a `repo-search` command                                |
-| `harness-read-only` | Says `.agents/harness/` is an installed release, never edited by hand                                                 | nothing                                                |
+| `harness-read-only` | Denies an edit of `.agents/harness/` and says how the folder may change                                               | nothing; on OpenCode, hook-runtime 0.11.0 for `patch`  |
 
 A repository file `.agents/hooked-rules/<name>.md` with the same file name wins over a shipped rule, which
 is how a repository gives its own text.

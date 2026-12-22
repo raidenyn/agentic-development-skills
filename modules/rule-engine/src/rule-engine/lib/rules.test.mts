@@ -554,3 +554,14 @@ test('an issue of an enabled shipped rule is marked shipped, one of a repository
     await r.cleanup();
   }
 });
+
+test('protects alone is a valid rule', () => {
+  const parsed = parseRule('a.md', rule('pointer: "p"\nprotects: ["dist/", ".agents/harness", "a b/c.md"]'));
+  assert.deepEqual(parsed.protects, ['dist', '.agents/harness', 'a b/c.md']);
+  assert.deepEqual(parseRule('b.md', rule('pointer: "p"\nskills: ["a"]')).protects, []);
+});
+
+test('a protects entry must be a plain repository path', () => {
+  const paths = ['', '/', '/etc', '../other', 'a/../b', './a', 'a//b', 'dist/**', 'a\\\\b'];
+  for (const path of paths) assert.match(errorFor(`pointer: "p"\nprotects: ["${path}"]`), /protects/, path);
+});

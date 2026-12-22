@@ -67,10 +67,7 @@ test('the stop-gated rules throw while their predicate is off', () => {
 test('this repository enables shipped rules and keeps no copy of them', () => {
   const config = JSON.parse(read(join(REPO, '.agents', 'harness.json')));
   const enabled: string[] = config['hooked-rules'].rules;
-  assert.deepEqual(
-    enabled.filter((name) => !rules.has(name)),
-    [],
-  );
+  assert.deepEqual([...enabled].sort(), [...rules.keys()].sort());
   const own = readdirSync(OWN_RULES);
   for (const name of rules.keys()) {
     assert.ok(!own.includes(`${name}.md`) && !own.includes(`repo-${name}.md`), `${name} is shipped, not copied`);
@@ -91,6 +88,20 @@ test('harness-read-only is delivered at the nine tool skills, plain and behind t
     'harness-setup',
   ];
   assert.deepEqual([...parsed.skills].sort(), skills.flatMap((name) => [name, `${name}:${name}`]).sort());
+});
+
+test('harness-read-only protects the installed tools and says how to change them', () => {
+  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOPS });
+  assert.deepEqual(parsed.protects, ['.agents/harness']);
+  for (const way of ['`install`', '`update`', 'pins a release']) assert.ok(parsed.body.includes(way), way);
+});
+
+test('the skill lists what a protected path does not stop', () => {
+  const skill = read(join(MODULES, 'rule-engine', 'skills', 'agent-harness-rule-engine', 'SKILL.md'));
+  const section = skill.split('\n## Protected paths\n')[1]?.split('\n## ')[0] ?? '';
+  for (const open of ['sed -i', 'MCP', 'symlink', 'letter case', 'another checkout', '0.11.0', '`check`']) {
+    assert.ok(section.includes(open), open);
+  }
 });
 
 test('commit-types names no release rule of this repository', () => {

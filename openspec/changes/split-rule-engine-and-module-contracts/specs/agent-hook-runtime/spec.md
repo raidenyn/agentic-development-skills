@@ -20,7 +20,7 @@ On a `PreToolUse`, `PostToolUse` or `PostToolUseFailure`, once the checkout is r
 - **THEN** the handlers are loaded and the existing `was not loaded` notice is reported
 
 #### Scenario: Plain read with the rules handler installed
-- **WHEN** the verify gate and the rule engine (`"tools": ["shell", "skill", "other"]`) are installed and a `PostToolUse` for `Read` of `src/a.mts` arrives
+- **WHEN** the verify gate and the rule engine (`"tools": ["shell", "edit", "skill", "other"]`) are installed and a `PostToolUse` for `Read` of `src/a.mts` arrives
 - **THEN** no handler is loaded and the output is empty
 
 #### Scenario: Skill file read with the rules handler installed
@@ -28,5 +28,5 @@ On a `PreToolUse`, `PostToolUse` or `PostToolUseFailure`, once the checkout is r
 - **THEN** the handlers are loaded and the rule engine receives the event with `skill: "agent-harness-verify-gate"`
 
 #### Scenario: Agent call with the rules handler installed
-- **WHEN** the verify gate and the rule engine (`"tools": ["shell", "skill", "other"]`) are installed and a `PreToolUse` for `Agent` arrives
+- **WHEN** the verify gate and the rule engine (`"tools": ["shell", "edit", "skill", "other"]`) are installed and a `PreToolUse` for `Agent` arrives
 - **THEN** the handlers are loaded and the rule engine receives the event with kind `other`

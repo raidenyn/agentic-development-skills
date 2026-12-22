@@ -19,6 +19,8 @@ export interface Rule {
   stops: string[];
   /** The stops it names that are switched on and that no loaded plug-in offers; they are dropped. */
   lost?: string[];
+  /** The repository paths no edit call may touch, each without a trailing `/`. */
+  protects: string[];
   /** The proof names its gate requires: trimmed, non-empty, unique and in the file's order. */
   requires: string[];
   /** The patterns that exempt one command segment from the gate. */

@@ -1,6 +1,6 @@
 ---
 name: agent-harness-rule-engine
-description: "Use when writing, reviewing or validating rule files in .agents/hooked-rules/, when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale, or when changing the rule-engine settings or enabling a shipped rule."
+description: "Use when writing, reviewing or validating rule files in .agents/hooked-rules/, when a rule file is invalid, a gate denies a command or an edit of a protected path, or the AGENTS.md pointer block is stale, or when changing the rule-engine settings or enabling a shipped rule."
 ---
 
 # Agent harness rule engine
@@ -65,11 +65,12 @@ Frontmatter keys:
 | `requires` | list of proof names                         | proofs that must hold before a matching gated command runs                  |
 | `exempt`   | list of regexes                             | command segments a rule's `gates` do not apply to                           |
 | `stops`    | list of stop predicates                     | turn ends that block with the rule while a predicate a plug-in offers holds |
+| `protects` | list of paths                               | files and folders no edit call may touch                                    |
 
 - A list is flow (`["a", "b"]`) or block, one `  - "a"` per line, of double-quoted strings.
 - The only escapes are `\"` and `\\`; write a regex backslash as `\\`.
 - Tabs, indentation, unknown keys, duplicate keys and empty lists are errors.
-- A rule needs at least one entry in `skills`, `commands`, `gates` or `stops`.
+- A rule needs at least one entry in `skills`, `commands`, `gates`, `stops` or `protects`.
 - `requires` needs `gates`, with no duplicate proof name; `exempt` needs `requires`.
 
 The body is the text the model sees. It is at most 4096 bytes, counted on the raw bytes before line
@@ -110,6 +111,7 @@ the key the plug-in gives.
 | Skill   | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>`                                       | `skill:<name>`             |
 | Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex                                               | `command:<pattern source>` |
 | Gate    | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once, or, with `requires`, denies until its proofs hold | none                       |
+| Protect | `tool.before` of kind `edit` whose `files` touch a `protects` path; denies every time                                               | none                       |
 | Stop    | `turn.end` in the main context while a listed stop predicate holds and has no record for that key                                   | none                       |
 
 - **Skill.** A skill call delivers every rule whose `skills` lists the call's name exactly. A skill file
@@ -126,6 +128,25 @@ the key the plug-in gives.
   rule is pending, and its pattern joins the pending set. A rule that was already delivered at a skill
   or command never denies. A rule with `requires` is not a deny-once gate: it applies on every match and
   denies only while a proof fails (see "Gate with a proof").
+
+## Protected paths
+
+`protects` lists files and folders, relative to the repository root with forward slashes. A path covers
+what it names and everything below it, with or without a trailing `/`; `protects: ["dist/"]` covers
+`dist/a.js` and not `dist-notes/a.md`. An empty or absolute path, an empty, `.` or `..` segment, and `\`
+or `*` are errors. There are no patterns: any other character, such as `?` or `{`, is read literally.
+
+An `edit` call that touches a covered path is denied with the rule's text and the files it names, every
+time, whatever was delivered before; the gate keeps no state. It does not see:
+
+- shell writes such as `sed -i`, so a tool's `install`, `update` and a pin script still work;
+- tools of kind `other`, such as MCP tools;
+- a path that reaches the file through a symlink or in another letter case;
+- a file of another checkout;
+- an OpenCode `patch` under a hook runtime older than 0.11.0.
+
+The tools' `check` finds a changed copy afterwards. An unreadable rules folder or an invalid rule file
+also opens the gate, as in the list under [Gate with a proof](#gate-with-a-proof).
 
 ## Gate with a proof
 

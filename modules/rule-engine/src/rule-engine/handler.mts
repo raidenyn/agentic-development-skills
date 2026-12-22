@@ -1,5 +1,6 @@
 // The rule-engine handler (design D2–D5): delivers rule texts at a skill, a `/<skill>` prompt or
-// a successful command, denies a gated command once, and keeps one ledger per agent context. It also
+// a successful command, denies a gated command once, denies every edit of a protected path without
+// state, and keeps one ledger per agent context. It also
 // keeps the session file, shared by the session's agent contexts, that records the apply flag and the
 // change names the turn end reads. Outside an applying `requires` gate any failure passes the host's
 // call with the manual text (design D6); a gate arms fail-closed, resolves its proofs in parallel
@@ -8,6 +9,7 @@ import {
   blockText,
   decide,
   headReviewSegments,
+  protectedDenial,
   requiredRules,
   requiresDenial,
   PROOF_RESERVE_MS,
@@ -527,8 +529,17 @@ function withNotice(result: HandlerResult | null, notice: HandlerResult | null):
   return { ...result, context: `${result.context}\n\n${notice.context}` };
 }
 
-// `tool.before`: each plug-in's guard in tool order, whose first deny ends the call; then the gates of
-// a shell command. A start a guard recorded and a gate then denied is taken back by its `undo`.
+// An edit call that touches a protected path is denied, every time and without state: no ledger or
+// session file is read or written, so no lock can make the denial fail.
+function protectedEdit(env: Env, event: EventPayload, ctx: Ctx, options: RuleOptions): HandlerResult | null {
+  const files = event.files ?? [];
+  if (files.length === 0) return null;
+  const denial = protectedDenial(loadChecked(env.load, ctx, options).rules, files);
+  return denial === null ? null : { deny: denial };
+}
+
+// `tool.before`: each plug-in's guard in tool order, whose first deny ends the call; then the protected
+// paths of an edit call, or the gates of a shell command. A start a guard recorded and a gate then denied is taken back by its `undo`.
 async function toolBefore(
   env: Env,
   stateDir: string,
@@ -539,7 +550,8 @@ async function toolBefore(
   const calls = guardCalls(env, ctx, options);
   const denied = await guardBefore(calls, event);
   if (denied !== null) return denied;
-  // A gate is checked on a shell command only; an edit or read call never denies.
+  if (event.tool?.kind === 'edit') return protectedEdit(env, event, ctx, options);
+  // A gate is checked on a shell command only; a read call never denies.
   if (event.tool?.kind !== 'shell') return null;
   const result = await gatedCommand(env, stateDir, event, ctx, options);
   if (result !== null && 'deny' in result) await guardUndo(calls, event);

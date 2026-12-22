@@ -26,6 +26,7 @@ const rule = (over: Partial<Rule> = {}): Rule => ({
   commands: [],
   gates: [],
   stops: [],
+  protects: [],
   requires: [],
   exempt: [],
   body: 'Body.',
