@@ -1,4 +1,4 @@
-import { checksOf, failedCheck, newCareState } from './care.mts';
+import { checksOf, failedCheck } from './care.mts';
 import type { CareRead, Need, ThreadFacts, ThreadShow, ThreadVerdict } from './conductor.types.mts';
 
 /** Whether the thread runs no turn, waits for no answer and has no background work. */
@@ -30,7 +30,7 @@ export function needOf(pull: CareRead): Need | null {
     };
   }
   if (pull.mergeable === 'CONFLICTING') return { key: 'conflict', text: `${pull.url} conflicts with its base branch` };
-  const passed = checksOf(pull, newCareState()) === 'passed';
+  const passed = checksOf(pull) === 'passed';
   const next = passed ? needAfterChecks(pull) : null;
   if (next !== null) return next;
   const remark = pull.remarks[0];

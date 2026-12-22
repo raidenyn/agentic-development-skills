@@ -1,11 +1,8 @@
 import type {
   AgentOutcome,
-  Deps,
   EngineCtx,
-  EngineEnd,
   EngineGlobals,
   Io,
-  LedgerStore,
   Op,
   RunInfo,
   RunsQuery,
@@ -13,8 +10,6 @@ import type {
   SchemaApi,
   Store,
 } from './lib/conductor.types.mts';
-import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mts';
-import { writeEnd } from './lib/run-record.mts';
 import { keeperResultSchema, smokeResultSchema } from './lib/result.mts';
 import { RUN_STATUSES } from './lib/store.mts';
 
@@ -36,7 +31,7 @@ function put(o: Record<string, unknown>, key: string, value: unknown): void {
 function fromOption(o: any): { value: unknown } | null {
   if (o?._tag === 'None') return null;
   if (o?._tag === 'Some') return { value: o.value };
-  throw new Error('the ledger store did not answer with an Option');
+  throw new Error('the store did not answer with an Option');
 }
 
 /** An error as the store's failure value. */
@@ -156,32 +151,6 @@ function withIo<T>(g: EngineGlobals, use: (io: Io) => Promise<T>): unknown {
   });
 }
 
-/** A store answer that is a failure throws, for a caller with no failure variant (the ledger). */
-function stored(value: unknown): unknown {
-  if (value !== null && typeof value === 'object' && 'failed' in value) {
-    throw new Error(String((value as { failed: unknown }).failed));
-  }
-  return value;
-}
-
-/** The run's ledger over a JSON store, under `key`. */
-export function ledgerStore(store: Store, key: string): LedgerStore {
-  return {
-    async read() {
-      const value = stored(await store.get(key));
-      return value === null ? null : decodeLedger(value);
-    },
-    async update(f) {
-      return decodeLedger(
-        stored(await store.update(key, (prev) => f(prev === null ? emptyLedger() : decodeLedger(prev)))),
-      );
-    },
-    async remove() {
-      stored(await store.delete(key));
-    },
-  };
-}
-
 function* nameOp(op: Extract<Op, { op: 'name' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
   yield* g.T3.title(op.title);
   yield* g.T3.subject(op.subject);
@@ -213,26 +182,6 @@ function* startOp(op: Extract<Op, { op: 'start' }>, { g }: EngineCtx): Generator
   const value = r.value as { runId?: unknown } | undefined;
   if (typeof value?.runId !== 'string' || value.runId === '') return { failed: 'start returned no run id' };
   return { runId: value.runId };
-}
-
-/** The `runs` effect: one call per status, merged into the fields `RunInfo` keeps. */
-function runsEffect(g: EngineGlobals, op: Extract<Op, { op: 'runs' }>): unknown {
-  return g.Effect.gen(function* () {
-    const pages: unknown[] = [];
-    for (const status of queryStatuses(op)) pages.push(yield* g.T3.runs(runFilter(op, status)));
-    return mergeRuns(pages);
-  });
-}
-
-function* runsOp(op: Extract<Op, { op: 'runs' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
-  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, runsEffect(g, op)));
-  return 'failed' in r ? r : (r.value as RunInfo[]);
-}
-
-function* cancelOp(op: Extract<Op, { op: 'cancel' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
-  const cancel = g.T3.cancel(op.runId, op.reason);
-  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, cancel));
-  return 'failed' in r ? r : true;
 }
 
 function* skipOp(op: Extract<Op, { op: 'skip' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
@@ -295,8 +244,6 @@ const PERFORM: { [K in Op['op']]: (op: Extract<Op, { op: K }>, c: EngineCtx) => 
     skip: skipOp,
     within: withinOp,
     start: startOp,
-    runs: runsOp,
-    cancel: cancelOp,
   };
 
 /** Exported for its test only: one operation as the matching primitive's effect. */
@@ -312,18 +259,4 @@ export function* drive<T>(gen: Generator<Op, T, unknown>, c: EngineCtx): Generat
     if (done) return value;
     last = yield* perform(value, c);
   }
-}
-
-/** The asynchronous onEnd callback, independent of the run's (or a tick's) lock. */
-export async function finishRun(end: EngineEnd, deps: Deps, records: Store): Promise<void> {
-  await writeEnd(records, end.id, end.outcome);
-  const store = ledgerStore(records, ledgerKey(end.id));
-  const action = onEndAction(end.outcome);
-  if (action === 'delete') await store.remove();
-  else if (action === 'release') await releaseOnCancel(deps, store, records, end.id, end.reason);
-}
-
-/** `onEnd`'s effect: the run's record takes the end before the ledger goes; a record that does not take it keeps the ledger. */
-export function endRun(end: EngineEnd, deps: Deps, g: EngineGlobals): unknown {
-  return withIo(g, (io) => finishRun(end, deps, io.store));
 }

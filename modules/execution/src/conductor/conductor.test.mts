@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
-import type { RunEnd, EngineCtx, EngineGlobals, Op, Store } from './lib/conductor.types.mts';
-import { emptyLedger, ledgerKey } from './lib/ledger.mts';
+import type { RunEnd, EngineCtx, EngineGlobals, Op } from './lib/conductor.types.mts';
 import { keeperResultSchema } from './lib/result.mts';
-import { recordKey } from './lib/run-record.mts';
 
 type Conductor = typeof import('./conductor.mts');
 type Engine = typeof import('./engine.mts');
@@ -19,7 +17,7 @@ interface Eff {
   [Symbol.iterator](): Generator<unknown, any, unknown>;
 }
 
-const GLOBALS = ['T3', 'Effect', 'Schema', 'Option'] as const;
+const GLOBALS = ['T3', 'Effect', 'Schema'] as const;
 const none = { _tag: 'None' };
 const some = (value: unknown) => ({ _tag: 'Some', value });
 const CONTEXT = { context: true };
@@ -95,20 +93,15 @@ function fakeHost(initial: Record<string, unknown> = {}, failUpdate: Record<stri
       workflow: rec('T3.workflow'),
       step,
       agent: { try: rec('T3.agent.try') },
-      ask: rec('T3.ask'),
-      wait: rec('T3.wait'),
       sleep: rec('T3.sleep'),
       stop: rec('T3.stop'),
       skip: rec('T3.skip'),
       within: rec('T3.within'),
       start: rec('T3.start'),
       runs: rec('T3.runs'),
-      cancel: rec('T3.cancel'),
-      signal: rec('T3.signal'),
       title: rec('T3.title'),
       subject: rec('T3.subject'),
       tags: rec('T3.tags'),
-      pullRequests: { wait: rec('T3.pullRequests.wait') },
       store: {
         entry: (...args: any[]) => {
           calls.push({ tag: 'T3.store.entry', args });
@@ -138,15 +131,11 @@ function fakeHost(initial: Record<string, unknown> = {}, failUpdate: Record<stri
       String: { string: true },
       Number: { number: true },
       Boolean: { boolean: true },
-      Null: { null: true },
       Struct: (fields: unknown) => ({ struct: fields }),
       optional: (inner: unknown) => ({ optional: inner }),
       Literals: (values: unknown) => ({ literals: values }),
-      NullOr: (inner: unknown) => ({ nullOr: inner }),
       Array: (inner: unknown) => ({ array: inner }),
-      Union: (members: unknown[]) => ({ union: members }),
     },
-    Option: { isNone: (o: any) => o._tag === 'None' },
   };
   return { g: g as unknown as EngineGlobals, calls, boxOf };
 }
@@ -284,33 +273,16 @@ describe('definition', () => {
     assert.equal((first.value as Eff).tag, 'T3.title');
     assert.deepEqual((first.value as Eff).args, ['o/r#7 attempt 1']);
   });
-
-  it('onEnd of a completed run writes the end and deletes the ledger through the store bridge', async (t) => {
-    const { g, calls, boxOf } = fakeHost({
-      [ledgerKey('run-9')]: emptyLedger(),
-      [recordKey('run-9')]: { claim: 'complete' },
-    });
-    withGlobals(t, g);
-    const { onEnd } = tickOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
-    await runGen(onEnd({}, { id: 'run-9', outcome: 'completed' }));
-    assert.deepEqual(boxOf(recordKey('run-9')).stored, some({ claim: 'complete', outcome: 'completed' }));
-    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
-    const keys = calls.filter((c) => c.tag === 'T3.store.entry').map((c) => c.args[0]);
-    assert.equal(keys[0], recordKey('run-9'));
-    assert.ok(keys.indexOf(recordKey('run-9')) < keys.indexOf(ledgerKey('run-9')));
-    assert.equal(keys.filter((key) => key === ledgerKey('run-9')).length, 1);
-    assert.equal(keys.at(-1), ledgerKey('run-9'));
-    assert.deepEqual(calls.find((c) => c.tag === 'Effect.runPromiseWith')?.args, [CONTEXT]);
-  });
 });
 
 describe('the tick definition', () => {
   it('registers the timer and the github webhook, the fixed key and an unknown payload', (t) => {
     const { g, calls } = fakeHost();
     withGlobals(t, g);
-    const o = tickOf().options() as { version: number; payload: unknown; triggers: Eff[]; onEnd: unknown };
+    const o = tickOf().options() as { version: number; payload: unknown; triggers: Eff[] };
     assert.equal(tickOf().name, 'project-conductor-tick');
-    assert.equal(o.version, 2);
+    assert.equal(o.version, 3);
+    assert.equal('onEnd' in o, false);
     assert.deepEqual(o.payload, { unknown: true });
     assert.equal(o.triggers.length, 2);
     assert.deepEqual(
@@ -336,73 +308,6 @@ describe('the tick definition', () => {
     const value = first.value as Eff;
     assert.equal(value.tag, 'T3.step');
     assert.equal(value.args[0], 'discover');
-  });
-});
-
-describe('onEnd outcomes', () => {
-  it('onEnd of a cancelled run goes through releaseOnCancel: an empty ledger proves nothing and is deleted', async (t) => {
-    const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: emptyLedger() });
-    withGlobals(t, g);
-    const { onEnd } = tickOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
-    await runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' }));
-    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
-  });
-
-  /** A host whose record entry fails `fail`, and whose ledger entry is normal. */
-  function hostWithRecordFailure(t: { after(f: () => void): void }, fail: 'read' | 'write' | 'both') {
-    const { g, boxOf } = fakeHost({
-      [ledgerKey('run-9')]: emptyLedger(),
-      [recordKey('run-9')]: { claim: 'complete' },
-    });
-    const normalEntry = g.T3.store.entry;
-    const entry = (key: string) => {
-      const normal = normalEntry(key);
-      if (key !== recordKey('run-9')) return normal;
-      if (fail === 'both') return throwingEntry();
-      const failed = () => {
-        throw new Error('store down');
-      };
-      return fail === 'read'
-        ? { get: { run: failed }, delete: normal.delete, update: normal.update }
-        : { get: normal.get, delete: normal.delete, update: () => ({ run: failed }) };
-    };
-    g.T3.store.entry = entry;
-    withGlobals(t, g);
-    return { g, boxOf };
-  }
-
-  for (const fail of ['read', 'write', 'both'] as const) {
-    it(`onEnd throws and keeps the ledger when the run record's end does not land (${fail})`, async (t) => {
-      const { boxOf } = hostWithRecordFailure(t, fail);
-      const { onEnd } = tickOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
-      await assert.rejects(runGen(onEnd({}, { id: 'run-9', outcome: 'completed' })), /store down/);
-      assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some(emptyLedger()));
-    });
-  }
-
-  it('onEnd settles a run that has no record, as a run cancelled before its first step', async (t) => {
-    const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: emptyLedger() });
-    withGlobals(t, g);
-    const { onEnd } = tickOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
-    await runGen(onEnd({}, { id: 'run-9', outcome: 'stopped' }));
-    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
-  });
-
-  it('onEnd of a cancelled run with a ledger that does not decode throws and keeps the entry', async (t) => {
-    const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: { facts: 1 } });
-    withGlobals(t, g);
-    const { onEnd } = tickOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
-    await assert.rejects(runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' })), /not a conductor ledger/);
-    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some({ facts: 1 }));
-  });
-
-  it('onEnd of an unknown outcome keeps the ledger', async (t) => {
-    const stored = { ...emptyLedger(), intents: ['facts'] };
-    const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: stored });
-    withGlobals(t, g);
-    const { onEnd } = tickOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
-    await runGen(onEnd({}, { id: 'run-9', outcome: 'failed' }));
-    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some(stored));
   });
 });
 
@@ -480,28 +385,16 @@ describe('perform: the board operations', () => {
   it('a within takes one place at limit 1 and drives the body', () => {
     const { g, calls } = fakeHost();
     const body = function* body(): Generator<Op, unknown, unknown> {
-      return yield { op: 'runs' as const, name: 'w', workflow: 'x', statuses: ['running'] };
+      return yield { op: 'sleep' as const, name: 'w', duration: '1 minute' };
     };
     const out = runSync(engine.perform({ op: 'within', pool: 'p', body }, ctxOf(g)), (e) =>
-      e.tag === 'T3.within'
-        ? runSync((e.args[2] as Eff).args[0](), () => ({ outcome: 'done', value: 'v' }))
-        : undefined,
+      e.tag === 'T3.within' ? runSync((e.args[2] as Eff).args[0](), () => 'slept') : undefined,
     );
-    assert.equal(out, 'v');
+    assert.equal(out, undefined);
+    assert.deepEqual(calls.find((c) => c.tag === 'T3.sleep')?.args, ['w', '1 minute']);
     const call = calls.find((c) => c.tag === 'T3.within');
     assert.equal(call?.args[0], 'p');
     assert.deepEqual(call?.args[1], { limit: 1 });
-  });
-
-  it('cancel calls its primitive', () => {
-    const { g, calls } = fakeHost();
-    const cancel = runSync(
-      engine.perform({ op: 'cancel', name: 'cancel-1', runId: 'run-1', reason: 'why' }, ctxOf(g)),
-      (e) => (e.tag === 'T3.step.try' ? { outcome: 'done', value: undefined } : undefined),
-    );
-    assert.equal(cancel, true);
-    const tried = calls.filter((c) => c.tag === 'T3.step.try');
-    assert.deepEqual(tried[0]?.args[2].args, ['run-1', 'why']);
   });
 
   it('a start is one step.try of T3.start by name', () => {
@@ -528,57 +421,45 @@ describe('perform: the board operations', () => {
 
   it('a failed step.try becomes the failure value', () => {
     const { g } = fakeHost();
-    const out = runSync(
-      engine.perform({ op: 'cancel', name: 'cancel-1', runId: 'r', reason: 'why' }, ctxOf(g)),
-      answerOf({ outcome: 'failed', reason: 'down' }),
-    );
+    const op: Op = { op: 'start', name: 'start-1', workflow: 'w', payload: {}, key: 'k', subject: 's' };
+    const out = runSync(engine.perform(op, ctxOf(g)), answerOf({ outcome: 'failed', reason: 'down' }));
     assert.deepEqual(out, { failed: 'down' });
-  });
-
-  it('runs maps each status call and merges the rows', () => {
-    const { g, calls } = fakeHost();
-    const row = { id: 'run-1', key: 'k', title: 't', status: 'running', tags: ['x'], startedAt: 's' };
-    runSync(
-      engine.perform({ op: 'runs', name: 'runs-1', workflow: 'w', statuses: ['running', 'waiting'] }, ctxOf(g)),
-      (e) => {
-        if (e.tag !== 'T3.step.try') return undefined;
-        return { outcome: 'done', value: [] };
-      },
-    );
-    const effect = calls.find((c) => c.tag === 'T3.step.try')?.args[2] as Eff;
-    assert.equal(effect.tag, 'Effect.gen');
-    const rows = runSync((effect.args[0] as () => Generator<unknown, unknown, unknown>)(), (e) =>
-      e.tag === 'T3.runs' ? [row] : undefined,
-    );
-    assert.deepEqual(rows, [{ id: 'run-1', key: 'k', title: 't', status: 'running', tags: ['x'], startedAt: 's' }]);
-    assert.deepEqual(
-      calls.filter((c) => c.tag === 'T3.runs').map((c) => c.args),
-      [[{ workflow: 'w', status: 'running' }], [{ workflow: 'w', status: 'waiting' }]],
-    );
   });
 });
 
-describe('perform: run list statuses', () => {
-  it('runs with no status asks one unfiltered snapshot then once per known status', () => {
-    const { g, calls } = fakeHost();
-    runSync(engine.perform({ op: 'runs', name: 'runs-1', workflow: 'w', statuses: [] }, ctxOf(g)), (e) => {
-      if (e.tag !== 'T3.step.try') return undefined;
-      return { outcome: 'done', value: [] };
-    });
-    const effect = calls.find((c) => c.tag === 'T3.step.try')?.args[2] as Eff;
-    runSync((effect.args[0] as () => Generator<unknown, unknown, unknown>)(), (e) =>
-      e.tag === 'T3.runs' ? [] : undefined,
-    );
+/** The run list a step sees, over a host whose `T3.runs` answers `rows`; `asked` holds each filter it was given. */
+async function listed(rows: unknown[], query: { statuses: string[]; tag?: string; keyPrefix?: string }) {
+  const { g, calls } = fakeHost();
+  const asked: unknown[] = [];
+  g.T3.runs = (filter: unknown) => {
+    asked.push(filter);
+    return { run: () => rows };
+  };
+  let answer: unknown;
+  const run = async (io: { runs: (q: any) => Promise<unknown> }) => {
+    answer = await io.runs({ workflow: 'w', ...query });
+    return answer;
+  };
+  runSync(engine.perform({ op: 'step', name: 'list', run }, ctxOf(g)), answerOf(undefined));
+  await runGen(calls.find((c) => c.tag === 'T3.step')?.args[2] as Eff);
+  return { answer, asked };
+}
+
+describe('the run list of a step', () => {
+  it('asks once per status and holds each run once', async () => {
+    const row = { id: 'run-1', key: 'k', title: 't', status: 'running', tags: ['x'], startedAt: 's' };
+    const { answer, asked } = await listed([row], { statuses: ['running', 'waiting'], tag: 'b', keyPrefix: 'p' });
+    assert.deepEqual(answer, [row]);
     assert.deepEqual(
-      calls.filter((c) => c.tag === 'T3.runs').map((c) => c.args[0]),
-      [
-        { workflow: 'w' },
-        ...['running', 'waiting', 'paused', 'completed', 'stopped', 'skipped', 'cancelled'].map((status) => ({
-          workflow: 'w',
-          status,
-        })),
-      ],
+      asked,
+      ['running', 'waiting'].map((status) => ({ workflow: 'w', status, tag: 'b', keyPrefix: 'p' })),
     );
+  });
+
+  it('with no status asks one unfiltered snapshot, then once per known status', async () => {
+    const { asked } = await listed([], { statuses: [] });
+    const known = ['running', 'waiting', 'paused', 'completed', 'stopped', 'skipped', 'cancelled'];
+    assert.deepEqual(asked, [{ workflow: 'w' }, ...known.map((status) => ({ workflow: 'w', status }))]);
   });
 });
 
@@ -649,24 +530,6 @@ describe('perform: the store io', () => {
     const effect = calls.find((c) => c.tag === 'T3.step')?.args[2] as Eff;
     assert.equal(await runGen(effect), null);
     assert.deepEqual(boxOf('k').stored, none);
-  });
-
-  it('the ledger store reports a failed store call as an error', async () => {
-    const failed = { failed: 'store down' };
-    const store: Store = {
-      get: async () => failed,
-      put: async () => failed,
-      delete: async () => failed,
-      update: async () => failed,
-      entries: async () => failed,
-    };
-    const ledger = engine.ledgerStore(store, 'k');
-    await assert.rejects(ledger.read(), /store down/);
-    await assert.rejects(
-      ledger.update((l) => l),
-      /store down/,
-    );
-    await assert.rejects(ledger.remove(), /store down/);
   });
 });
 

@@ -4,7 +4,6 @@ import type { CallResult, CareRead, CareWrite, ClaimFacts, Deps, FreshCare, Writ
 
 /** What a care write needs of the claim. */
 type WriteFacts = Pick<ClaimFacts, 'repo' | 'owner' | 'agent'>;
-type MadeOutcome = Extract<WriteOutcome, { kind: 'done' | 'changed' | 'refused' }>;
 
 const FRESH_FIELDS = 'state,isDraft,mergeable,headRefOid,autoMergeRequest';
 
@@ -104,7 +103,7 @@ async function mergeMethod(deps: Deps, repo: string): Promise<string | null> {
   return null;
 }
 
-async function updateWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<MadeOutcome> {
+async function updateWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<WriteOutcome> {
   const call = await deps.gh([
     'api',
     '-X',
@@ -120,7 +119,7 @@ async function updateWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promi
   return head === read.head ? { kind: 'refused', reason } : { kind: 'changed' };
 }
 
-async function armWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<MadeOutcome> {
+async function armWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<WriteOutcome> {
   const method = await mergeMethod(deps, facts.repo);
   if (method === null) return { kind: 'refused', reason: 'the repository allows no merge method' };
   const call = await deps.gh([
@@ -143,7 +142,7 @@ async function armWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<
   };
 }
 
-async function autoOffWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<MadeOutcome> {
+async function autoOffWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<WriteOutcome> {
   let last: CallResult | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     last = await deps.gh(['pr', 'merge', String(read.number), '--repo', facts.repo, '--disable-auto']);
@@ -155,13 +154,18 @@ async function autoOffWrite(deps: Deps, facts: WriteFacts, read: CareRead): Prom
   return { kind: 'refused', reason };
 }
 
-async function reviewerWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<MadeOutcome> {
+async function reviewerWrite(deps: Deps, facts: WriteFacts, read: CareRead): Promise<WriteOutcome> {
   const call = await deps.gh(['pr', 'edit', String(read.number), '--repo', facts.repo, '--add-reviewer', facts.owner]);
   return call.code === 0 ? { kind: 'done' } : { kind: 'refused', reason: failedCall('gh pr edit', call) };
 }
 
 /** One care write without the claim's guard: fresh read, write and read back. */
-export async function makeWrite(deps: Deps, facts: WriteFacts, write: CareWrite, read: CareRead): Promise<MadeOutcome> {
+export async function makeWrite(
+  deps: Deps,
+  facts: WriteFacts,
+  write: CareWrite,
+  read: CareRead,
+): Promise<WriteOutcome> {
   const fresh = await readFresh(deps, facts, write, read);
   if (!writeCondition(write, read, fresh)) return { kind: 'changed' };
   switch (write) {

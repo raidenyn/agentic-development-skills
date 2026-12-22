@@ -1,10 +1,4 @@
-import type { AgentOutcome, Io, Op, OpOf, RunEnd, RunInfo, StoreFailure } from './conductor.types.mts';
-
-/** The only workflow the tick waits for: the task run it cancelled. */
-const AWAITED_WORKFLOW = 'project-conductor-task';
-/** One poll a minute, as `sleep` reads. */
-const POLL = '1 minute';
-const ENDED = ['completed', 'stopped', 'skipped', 'cancelled'];
+import type { AgentOutcome, Io, Op, OpOf, RunEnd, StoreFailure } from './conductor.types.mts';
 
 /** A named, recorded step; its value is JSON by convention, and it sees this run's store and run list. */
 export function* step<T>(name: string, run: (io: Io) => Promise<T>): Generator<Op, T, unknown> {
@@ -45,36 +39,6 @@ export function* startRun(
   op: { workflow: string; payload: unknown; key: string; subject: string },
 ): Generator<Op, { runId: string } | { failed: string }, unknown> {
   return (yield { op: 'start', name, ...op }) as { runId: string } | { failed: string };
-}
-
-/** Lists runs, or the failure as a value. */
-export function* listRuns(
-  name: string,
-  op: { workflow: string; tag?: string; keyPrefix?: string; statuses: string[] },
-): Generator<Op, RunInfo[] | { failed: string }, unknown> {
-  return (yield { op: 'runs', name, ...op }) as RunInfo[] | { failed: string };
-}
-
-/** Cancels another run: true when the call reached it, or the failure as a value. */
-export function* cancelRun(
-  name: string,
-  op: { runId: string; reason: string },
-): Generator<Op, boolean | { failed: string }, unknown> {
-  return (yield { op: 'cancel', name, ...op }) as boolean | { failed: string };
-}
-
-function ended(run: RunInfo): boolean {
-  return ENDED.includes(run.status);
-}
-
-/** Polls the run list once a minute until `runId` has ended, or `minutes` have passed; a failed lookup reads as "not ended". */
-export function* awaitEnd(name: string, op: { runId: string; minutes: number }): Generator<Op, boolean, unknown> {
-  for (let minute = 0; minute <= op.minutes; minute++) {
-    const runs = yield* listRuns(`${name}-runs-${minute}`, { workflow: AWAITED_WORKFLOW, statuses: [] });
-    if (Array.isArray(runs) && runs.some((run) => run.id === op.runId && ended(run))) return true;
-    if (minute < op.minutes) yield* sleep({ name: `${name}-sleep-${minute}`, duration: POLL });
-  }
-  return false;
 }
 
 /** A helper's agent turn. */

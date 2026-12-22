@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { ctx, drive, endRun, host } from './engine.mts';
-import type { Deps, EngineEnd, OrdinaryInput, SwitchInput } from './lib/conductor.types.mts';
+import { ctx, drive, host } from './engine.mts';
+import type { Deps, OrdinaryInput, SwitchInput } from './lib/conductor.types.mts';
 import { ghCaller, gitCaller, t3Caller } from './lib/github.mts';
 import { workflowsDir } from './lib/install.mts';
 import { payloadSchema } from './lib/result.mts';
@@ -32,11 +32,7 @@ function realDeps(): Deps {
   };
 }
 
-function onEnd(_payload: unknown, end: EngineEnd): unknown {
-  return endRun(end, realDeps(), host());
-}
-
-/** The start run's workflow; it holds nothing at its end, so it has no `onEnd`: `T3.workflow(definition.name, definition.options(), definition.body())`. */
+/** The start run's workflow; the installed entry registers it as `T3.workflow(definition.name, definition.options(), definition.body())`. */
 export const taskDefinition = {
   name: 'project-conductor-task',
   options: () => ({ version: 4, payload: payloadSchema(host().Schema) }),
@@ -68,11 +64,10 @@ export const tickDefinition = {
   options: () => {
     const { T3, Schema } = host();
     return {
-      version: 2,
+      version: 3,
       payload: Schema.Unknown,
       // The literals stay in the file the trigger check reads: the timer's 10 minutes and the `github` webhook.
       triggers: [T3.every('10 minutes'), T3.webhook('github', { key: payloadDeliveryKey })],
-      onEnd,
     };
   },
   body: () =>
@@ -81,7 +76,7 @@ export const tickDefinition = {
     ),
 };
 
-/** The smoke run's workflow: a board URL in, the four checks out; it has no trigger and no `onEnd`, and holds no ledger. */
+/** The smoke run's workflow: a board URL in, the four checks out; it has no trigger. */
 export const smokeDefinition = {
   name: SMOKE_WORKFLOW,
   options: () => ({ version: 2, payload: host().Schema.Struct({ board: host().Schema.String }) }),

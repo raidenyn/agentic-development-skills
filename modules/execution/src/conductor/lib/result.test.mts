@@ -7,13 +7,10 @@ const S = {
   String: { string: true },
   Number: { number: true },
   Boolean: { boolean: true },
-  Null: { null: true },
   Struct: (fields: unknown) => ({ struct: fields }),
   optional: (inner: unknown) => ({ optional: inner }),
   Literals: (values: unknown) => ({ literals: values }),
-  NullOr: (inner: unknown) => ({ nullOr: inner }),
   Array: (inner: unknown) => ({ array: inner }),
-  Union: (members: unknown[]) => ({ union: members }),
 } as unknown as SchemaApi;
 
 /** The fake Schema description, read as the host decodes a value: a struct's other keys are ignored, as Effect's are. */

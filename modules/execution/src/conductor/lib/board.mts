@@ -15,7 +15,6 @@ import type {
   IssueComment,
   IssueContent,
   ItemRef,
-  LabelEvent,
 } from './conductor.types.mts';
 
 const BOARD_URL = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/;
@@ -25,7 +24,6 @@ const ITEM_PAGE = 20;
 const BOARD_PAGE = 100;
 const COMPARE_FILES = 300;
 const COMMENTS_PAGE = 100;
-const EVENTS_PAGE = 100;
 const HOOK_PAGE = 100;
 const MILESTONES_PAGE = 100;
 const COMMENT_ID = /#issuecomment-(\d+)\s*$/;
@@ -511,42 +509,6 @@ function toComment(raw: any): IssueComment | null {
   };
 }
 
-const LABELS = `query($owner: String!, $name: String!, $n: Int!, $cursor: String) {
-  repository(owner: $owner, name: $name) { issue(number: $n) {
-    labels(first: 100, after: $cursor) {
-      totalCount pageInfo { hasNextPage endCursor } nodes { name } } } }
-}`;
-
-/**
- * Every label of the issue, every page: the guard's full read for an item whose one-page board read may hide a label.
- * Null when the read fails or a page claims more without a cursor, so the caller can refuse rather than guess.
- */
-export async function readAllLabels(gh: Caller, repo: string, issue: number): Promise<string[] | null> {
-  const name = 'gh api graphql';
-  const [owner, repoName] = splitRepo(repo);
-  const names: string[] = [];
-  let cursor: string | null = null;
-  for (;;) {
-    const args: string[] = [
-      'api',
-      'graphql',
-      '-f',
-      `query=${LABELS}`,
-      '-f',
-      `owner=${owner}`,
-      '-f',
-      `name=${repoName}`,
-    ];
-    const page: string[] = cursor === null ? args : [...args, '-f', `cursor=${cursor}`];
-    const labels: any = decodeGraphql(name, await gh([...page, '-F', `n=${issue}`])).repository?.issue?.labels;
-    if (!Array.isArray(labels?.nodes)) return null;
-    names.push(...labels.nodes.map((node: any) => String(node.name)));
-    if (labels.pageInfo?.hasNextPage !== true) return names;
-    if (typeof labels.pageInfo.endCursor !== 'string' || labels.pageInfo.endCursor === '') return null;
-    cursor = labels.pageInfo.endCursor;
-  }
-}
-
 /** The issue's comments, every page, or null when a page cannot be read or is not a list. */
 export async function readComments(deps: Deps, repo: string, issue: number): Promise<IssueComment[] | null> {
   const comments: IssueComment[] = [];
@@ -573,55 +535,6 @@ export async function postComment(deps: Deps, repo: string, issue: number, body:
   const id = COMMENT_ID.exec(r.stdout.trim())?.[1];
   if (id === undefined) throw new CommandError(`${name}: exit 0: no comment id`);
   return Number(id);
-}
-
-/** One label event of the issue's list, or null for another kind of event. */
-function toLabelEvent(raw: any): LabelEvent | null {
-  const action = raw?.event;
-  if (action !== 'labeled' && action !== 'unlabeled') return null;
-  return {
-    actor: String(raw?.actor?.login ?? ''),
-    label: String(raw?.label?.name ?? ''),
-    action,
-    createdAt: String(raw?.created_at ?? ''),
-  };
-}
-
-/** The issue's label events, or null when they cannot be read or a full page may hide more. */
-export async function readLabelEvents(deps: Deps, repo: string, issue: number): Promise<LabelEvent[] | null> {
-  const r = await deps.gh(['api', `repos/${repo}/issues/${issue}/events?per_page=${EVENTS_PAGE}`]);
-  if (r.code !== 0) return null;
-  let body: unknown;
-  try {
-    body = JSON.parse(r.stdout);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(body) || body.length >= EVENTS_PAGE) return null;
-  return body.map(toLabelEvent).filter((e): e is LabelEvent => e !== null);
-}
-
-/** `gh issue edit <n> --repo <repo> --add-label <label>`. */
-export function addLabel(deps: Deps, repo: string, issue: number, label: string): Promise<void> {
-  return write(deps.gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--add-label', label]);
-}
-
-/** `gh issue edit <n> --repo <repo> --remove-label <label>`. */
-export function removeLabel(deps: Deps, repo: string, issue: number, label: string): Promise<void> {
-  return write(deps.gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--remove-label', label]);
-}
-
-/** `gh label create <label> --repo <repo>` with its colour and description; the caller creates a label only after reading that it is missing. */
-export function createLabel(
-  deps: Deps,
-  repo: string,
-  label: string,
-  look: { color?: string; description?: string } = {},
-): Promise<void> {
-  const args = ['label', 'create', label, '--repo', repo];
-  if (look.color !== undefined) args.push('--color', look.color);
-  if (look.description !== undefined) args.push('--description', look.description);
-  return write(deps.gh, 'gh label create', args);
 }
 
 // ---- repository hooks ----

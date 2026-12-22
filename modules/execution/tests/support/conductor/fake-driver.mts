@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { finishRun } from '../../../src/conductor/engine.mts';
 import type {
   AgentOutcome,
   Deps,
@@ -254,10 +253,9 @@ export function carePr(over: Partial<FakePr> = {}): FakePr {
 // ---- the board a tick drives: pools, runs and store ----
 
 /** The primitives the fake can be told to fail; a failure comes back as `{ failed }`, never as a pause. */
-export type FailName = 'runs' | 'start' | 'cancel' | 'cancel-false' | 'cancel-late' | 'store';
+export type FailName = 'runs' | 'start' | 'store';
 
-/** A run as the fake lists it and as its end is recorded; `cancelled` is outside `RunEnd`. */
-export type FakeEnd = RunEnd | { outcome: 'cancelled'; reason: string };
+/** A run as the fake lists it and as its end is recorded. */
 export interface FakeRun {
   id: string;
   workflow: string;
@@ -268,15 +266,9 @@ export interface FakeRun {
   tags: string[];
   startedAt: string;
   endedAt?: string;
-  end: FakeEnd | null;
+  end: RunEnd | null;
   /** The result the run recorded at its end, as `t3 workflow show --json` reports it; none when absent. */
   result?: unknown;
-  /** The engine's retry count, as `t3 workflow show --json` reports it; none when absent. */
-  pauses?: number;
-  /** The engine's next automatic resume, `null` once the retries are used up; none when absent. */
-  resumesAt?: string | null;
-  /** The time of the run's last failed step; the run's start when absent. */
-  updatedAt?: string;
 }
 
 /** One thread of the board world, as `t3 thread show` reports it and as `t3 thread send` changes it. */
@@ -351,12 +343,6 @@ export interface BoardWorld {
   threads: Map<string, FakeThread>;
   /** The paths `t3 workflow hooks --json` lists. */
   hookPaths: { workflow: string; name: string; path: string }[];
-  /** Runs whose end lands only on the second `runs` read after their cancel, as a slow `onEnd` does. */
-  lateEnds: Map<string, { end: FakeEnd; polls: number }>;
-  /** Opt the fixture's runs into real onEnd cleanup; synthetic runs otherwise just report an end. */
-  onEndRuns: Set<string>;
-  /** Detached onEnd callbacks (a tick's run listing or cancel never waits for them). */
-  ending: Promise<{ error: unknown } | null>[];
   /** Every text `t3 thread send` sent, in order. */
   sent: { thread: string; text: string }[];
   /** The local branches of the project folder, each with the worktree that has it checked out, or null. */
@@ -444,7 +430,7 @@ interface ThreadWorld {
   localBranches: Map<string, string | null>;
 }
 
-/** One run as `t3 workflow show --json` prints it: the run and its pause facts under `run`, its steps beside them. */
+/** One run as `t3 workflow show --json` prints it: the run under `run`, its steps beside them. */
 function workflowShowJson(run: FakeRun): string {
   return JSON.stringify({
     run: {
@@ -452,10 +438,8 @@ function workflowShowJson(run: FakeRun): string {
       workflow: run.workflow,
       status: run.status,
       detail: run.detail ?? null,
-      pauses: run.pauses ?? 0,
-      resumesAt: run.resumesAt === undefined ? null : run.resumesAt,
       startedAt: run.startedAt,
-      updatedAt: run.updatedAt ?? run.startedAt,
+      updatedAt: run.startedAt,
       endedAt: run.endedAt ?? null,
       result: run.result ?? null,
     },
@@ -666,9 +650,6 @@ export function boardWorld(state: FakeBoardState = boardState()): BoardWorld {
     localBranches,
     dirty,
     unpushed,
-    lateEnds: new Map(),
-    onEndRuns: new Set(),
-    ending: [],
   };
 }
 
@@ -717,7 +698,10 @@ function readRuns(world: BoardWorld, q: RunsQuery): RunInfo[] {
 function ioOf(world: BoardWorld): Io {
   return {
     store: world.failures.has('store') ? FAILING_STORE : world.store,
-    runs: async (q) => readRuns(world, q),
+    runs: async (q) => {
+      if (world.failures.has('runs')) throw new Error('runs failed');
+      return readRuns(world, q);
+    },
   };
 }
 
@@ -886,35 +870,7 @@ function startHandler({ world, co }: StepCtx, op: Op): void {
   setLast(co, { runId: run.id });
 }
 
-/** Applies the ends a late `onEnd` left for this read: one poll first sees the run still running, the next its end. */
-function applyLateEnds(world: BoardWorld): void {
-  for (const [runId, pending] of world.lateEnds) {
-    const run = world.runs.get(runId);
-    if (run === undefined) {
-      world.lateEnds.delete(runId);
-      continue;
-    }
-    if (pending.polls > 0) {
-      world.lateEnds.delete(runId);
-      // A slow end goes through the same end a prompt cancel does, so the run's own action runs either way.
-      endRun(world, run, pending.end);
-      continue;
-    }
-    pending.polls += 1;
-  }
-}
-
-function runsHandler({ world, co }: StepCtx, op: Op): void {
-  if (world.failures.has('runs')) {
-    setLast(co, { failed: 'runs failed' });
-    return;
-  }
-  applyLateEnds(world);
-  const o = op as Extract<Op, { op: 'runs' }>;
-  setLast(co, readRuns(world, { workflow: o.workflow, tag: o.tag, keyPrefix: o.keyPrefix, statuses: o.statuses }));
-}
-
-function endRun(world: BoardWorld, run: FakeRun, end: FakeEnd): void {
+function endRun(world: BoardWorld, run: FakeRun, end: RunEnd): void {
   run.end = end;
   run.status = end.outcome;
   run.endedAt = run.startedAt;
@@ -929,41 +885,6 @@ function endRun(world: BoardWorld, run: FakeRun, end: FakeEnd): void {
     co.done = true;
     releaseAll(world, co);
   }
-  if (!world.onEndRuns.has(run.id)) return;
-  const reason = 'reason' in end ? end.reason : undefined;
-  const callback = Promise.resolve().then(() =>
-    finishRun({ id: run.id, outcome: end.outcome, reason }, world.deps, world.store),
-  );
-  world.ending.push(
-    callback.then(
-      () => null,
-      (error: unknown) => ({ error }),
-    ),
-  );
-}
-
-function cancelHandler({ world, co }: StepCtx, op: Op): void {
-  const o = op as Extract<Op, { op: 'cancel' }>;
-  if (world.failures.has('cancel')) {
-    setLast(co, { failed: 'cancel failed' });
-    return;
-  }
-  if (world.failures.has('cancel-false')) {
-    setLast(co, false);
-    return;
-  }
-  if (world.failures.has('cancel-late')) {
-    // The call reached the run, but its end has not landed yet: the tick has to wait for it.
-    setLast(co, true);
-    return;
-  }
-  const run = world.runs.get(o.runId);
-  if (run === undefined) {
-    setLast(co, { failed: `no run ${o.runId}` });
-    return;
-  }
-  if (run.end === null) endRun(world, run, { outcome: 'cancelled', reason: o.reason });
-  setLast(co, true);
 }
 
 function sleepHandler({ co }: StepCtx): void {
@@ -993,8 +914,6 @@ const HANDLERS: Record<Op['op'], Handler> = {
   skip: skipHandler,
   within: withinHandler,
   start: startHandler,
-  runs: runsHandler,
-  cancel: cancelHandler,
 };
 
 async function perform(ctx: StepCtx, op: Op): Promise<void> {
@@ -1039,9 +958,6 @@ export async function driveBoard(
     for (const co of [...world.cos.values()]) {
       if (await advance(world, co)) progress = true;
     }
-  }
-  for (const result of await Promise.all(world.ending.splice(0))) {
-    if (result !== null) throw result.error;
   }
   return { scripts: driven.map(toDriven) };
 }

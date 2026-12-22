@@ -56,7 +56,7 @@ test('the keeper turn is one agent op with a root workspace, five minutes and th
   const gen = keeper('keeper-1', {
     project: '/keeper',
     model: MODEL,
-    call: { tool: 't3_thread_interrupt', threadId: 'th-1' },
+    call: { tool: 't3_thread_organize', threadId: 'th-1', action: 'settle' },
   });
   const driven = await driveScript(w, gen as unknown as Generator<Op, unknown, unknown>, {
     agent: anyAgent(() => ({ outcome: 'done', value: { done: true } })),
@@ -69,7 +69,7 @@ test('the keeper turn is one agent op with a root workspace, five minutes and th
   assert.deepEqual(agentOp.model, MODEL);
   assert.deepEqual(agentOp.workspace, { type: 'root' });
   assert.equal(agentOp.timeout, '5 minutes');
-  assert.ok(agentOp.brief.includes('`t3_thread_interrupt` with `threadId` "th-1"'), agentOp.brief);
+  assert.ok(agentOp.brief.includes('`t3_thread_organize` with `threadId` "th-1"'), agentOp.brief);
   assert.equal(agentOp.thread, undefined);
 });
 
@@ -79,15 +79,13 @@ test('the brief is the keeper template rendered with the one call it makes', asy
   const calls = [
     { tool: 't3_project_list' as const },
     { tool: 't3_thread_organize' as const, threadId: 'th-1', action: 'settle' as const },
-    { tool: 't3_thread_organize' as const, threadId: 'th-2', action: 'archive' as const },
-    { tool: 't3_thread_interrupt' as const, threadId: 'th-3' },
   ];
   for (const call of calls) {
     const text = callText(call);
     assert.equal(keeperBrief(call), render(template, { call: text }));
     assert.ok(!keeperBrief(call).includes('{{'));
   }
-  assert.ok(callText(calls[2]!).includes('`t3_thread_organize` with `threadId` "th-2" and `action` "archive"'));
+  assert.ok(callText(calls[1]!).includes('`t3_thread_organize` with `threadId` "th-1" and `action` "settle"'));
 });
 
 test('Helper turn fails: the thread stays as it was and the step is undone', async () => {

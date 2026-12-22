@@ -41,8 +41,6 @@ export function callText(call: KeeperCall): string {
       return 'Call `t3_project_list`, following every page of it, and return every project it names.';
     case 't3_thread_organize':
       return `Call \`t3_thread_organize\` with \`threadId\` "${call.threadId}" and \`action\` "${call.action}".`;
-    case 't3_thread_interrupt':
-      return `Call \`t3_thread_interrupt\` with \`threadId\` "${call.threadId}".`;
   }
 }
 

@@ -35,8 +35,6 @@ export interface CanonicalBoard {
 }
 
 export type Phase = 'plan' | 'implement' | 'care' | 'item';
-/** What "Run phase" holds: every phase but `item`, which a board holds as `plan`. */
-export type BoardPhase = 'plan' | 'implement' | 'care';
 
 export interface EngineModel {
   instanceId: string;
@@ -53,22 +51,7 @@ export interface Resolved {
   configure: { instanceId: string; model: string; options: Record<string, string> };
 }
 export type ResolveOutcome = { ok: true; value: Resolved } | { ok: false; gap: string };
-export type Workspace =
-  | { type: 'root' }
-  | { type: 'worktree'; baseRef: string; startFromOrigin: true; branch: string }
-  /** The worktree a restart's proof found, whose branch is already checked out: git refuses a second one. */
-  | { type: 'existing_worktree'; worktreePath: string };
-
-export type Transition =
-  | 'assign'
-  | 'status'
-  | 'attempt'
-  | 'phase'
-  | 'branch'
-  | 'run-thread'
-  | 'phase-implement'
-  | 'phase-care';
-export type Intent = 'facts' | Transition;
+export type Transition = 'assign' | 'status' | 'attempt' | 'phase' | 'branch' | 'run-thread';
 export interface Done {
   t: Transition;
   /** The thread id of `run-thread`. */
@@ -176,70 +159,6 @@ export interface ClaimFacts {
   before: ClaimSnapshot;
 }
 
-export type ReleaseWrite = 'r1' | 'r2' | 'r3' | 'r4a' | 'r4b' | 'r6';
-export interface ReleaseEntry {
-  /** Which release write. */
-  write: ReleaseWrite;
-  /** `started` before the write is sent, `done` after it is confirmed. */
-  state: 'started' | 'done';
-  /** ISO time of the entry. */
-  at: string;
-}
-export interface ReleaseBaseline {
-  /** The claim as the release found it. */
-  snapshot: ClaimSnapshot;
-  /** The transitions this run had acquired. */
-  acquired: Transition[];
-}
-
-export interface Ledger {
-  /** The claim facts, or null before the facts write. */
-  facts: ClaimFacts | null;
-  /** Intents recorded so far. */
-  intents: Intent[];
-  /** The claim transitions a restart run's proof found already written. */
-  established: Transition[];
-  /** The owner question this run asked: its text, its parked reason, its label state and comment, once asked. */
-  question?: QuestionRecord;
-  /** The restart's own label: `held` while this run's ledger owns it, `foreign` when another account touched it. */
-  restartLabel?: 'held' | 'foreign';
-  /** The last decision on the `blocked` label: the question's answer or the restart's step 14. */
-  labelDecision?: 'removed' | 'kept';
-  /** The release's progress. */
-  release: {
-    baseline: ReleaseBaseline | null;
-    entries: ReleaseEntry[];
-    stamp: string | null;
-  };
-}
-
-/** Every code a stopped task run carries beside its reason (spec, "Stop reason codes"). */
-export type StopCode =
-  | 'takeover'
-  | 'owner-stop'
-  | 'guard'
-  | 'before-claim'
-  | 'turn-failed'
-  | 'thread-stopped'
-  | 'question-withdrawn'
-  | 'pr-closed'
-  | 'switch-failed'
-  | 'check-failed';
-
-/** The progress of a leftover release the tick resumed from a run record, kept so a later tick goes on with it. */
-export interface ReleaseProgress {
-  /** The claim as the release found it. */
-  baseline: ReleaseBaseline;
-  /** The release writes still to make, in order. */
-  writes: ReleaseWrite[];
-  /** The entries recorded so far. */
-  entries: ReleaseEntry[];
-  /** The renewed Ready stamp `r4b` wrote, or null. */
-  stamp: string | null;
-  /** What the release ended as; absent while it is unfinished. */
-  done?: 'released' | 'kept';
-}
-
 /** One comment of an issue, as the run and the tick read it; the body keeps its own newlines. */
 export interface IssueComment {
   id: number;
@@ -248,34 +167,6 @@ export interface IssueComment {
   body: string;
   /** The ISO time the comment was made. */
   createdAt: string;
-}
-
-/** One label event of an issue: who changed which label, when. */
-export interface LabelEvent {
-  /** The login that made the change, or an empty string for a deleted account. */
-  actor: string;
-  label: string;
-  action: 'labeled' | 'unlabeled';
-  /** The ISO time of the event. */
-  createdAt: string;
-}
-
-/** The owner question one run asked, as its ledger holds it: the text, its label state and the comment's id. */
-export interface QuestionRecord {
-  /** The question text, cut to the detail limit. */
-  text: string;
-  /** The reason the question was parked, when it was. */
-  parked?: string;
-  /**
-   * The `blocked` label's state: `none` before the run adds it, `adding` from the recorded add time until the read back,
-   * `own` when the label is the run's, `foreign` when another account set it or the read failed, and `released` once the
-   * answer's decision is recorded, whatever that decision was.
-   */
-  label: 'foreign' | 'adding' | 'own' | 'none' | 'released';
-  /** The ISO time the run recorded `adding`; the label events that follow it decide a replay. */
-  addingAt?: string;
-  /** The question comment's id, which the answer's decision needs. */
-  commentId?: number;
 }
 
 /** One repository hook, as the trigger check reads it; the secret is never read back. */
@@ -602,10 +493,8 @@ export type ProjectOutcome = { folder: string } | { gap: ProjectGap; named?: str
 /** The one call a keeper turn makes, and nothing else. */
 export type KeeperCall =
   | { tool: 't3_project_list' }
-  | { tool: 't3_thread_organize'; threadId: string; action: 'settle' | 'archive' }
-  | { tool: 't3_thread_interrupt'; threadId: string };
+  | { tool: 't3_thread_organize'; threadId: string; action: 'settle' };
 
-/** The `ctx` of every phase of one board's tick, as the brief of tasks 12 to 17 hands it. */
 /** An item the tick may act on, with its thread; null when "Run thread" is empty. */
 export interface ClaimedItem {
   item: BoardItem;
@@ -621,6 +510,7 @@ export type LaunchSearch =
   | { kind: 'one'; thread: ThreadShow }
   | { kind: 'none' }
   | { kind: 'unclear' | 'unknown' | 'no-project'; reason: string };
+/** What every phase of one board's tick works on. */
 export interface TickCtx {
   deps: Deps;
   runId: string;
@@ -676,170 +566,6 @@ export interface BoardRead {
   truncated: boolean;
 }
 
-/** The wait a run is held in, marked in its record while the wait lasts; the tick reads it and never guesses it. */
-export type WaitingFor = 'hold' | 'checks' | 'merge' | 'care';
-
-/** The exact wait a run is in: its kind and, for a pull-request wait, the pull request's number. */
-export interface Waiting {
-  kind: WaitingFor;
-  /** The pull request a checks or merge wait waits on, as its number in the item's repository. */
-  pr?: number;
-}
-
-/**
- * A wait mark as the run record stores it: the wait, the name of the wait whose recorded step wrote it, and the mark
- * it replaced, which its unmark step puts back.
- */
-export interface WaitingMark extends Waiting {
-  /** The wait's name; its recorded steps are `<wait name>-mark` and `<wait name>-unmark`. */
-  wait: string;
-  /** The mark this one replaced, if any. */
-  before?: Waiting | WaitingMark;
-}
-
-/**
- * A paused run's pause facts, as `t3 workflow show --json` reports them: the engine's retry count, its next automatic
- * resume (null once the retries are used up) and the time of the last failed step.
- */
-export interface PauseInfo {
-  pauses: number;
-  resumesAt: string | null;
-  failedAt: string;
-}
-
-/** One `Taken over by the owner.` record: the comment's id, its attempt and the run it names, when it names one. */
-export interface Takeover {
-  id: number;
-  attempt: number;
-  runId: string | null;
-}
-
-/** The run's own record in the store, under `project-conductor/run/<run id>`; it outlives its ledger. */
-export interface RunRecord {
-  board: string;
-  repo: string;
-  issue: number;
-  attempt: number;
-  /** The ready stamp of an ordinary start. */
-  ready?: string;
-  /** The restart comment id of a restart. */
-  restart?: number;
-  /** The launch key `o/r#n attempt <n>`. */
-  launchKey: string;
-  /** The claim facts, once the claim recorded them. */
-  facts?: ClaimFacts;
-  /** The claim fields the run acquired. */
-  acquired: string[];
-  /** The task thread, once a turn returned it. */
-  threadId?: string;
-  /** The implement model recorded before a restart launches its thread, so recovery compares against it. */
-  restartModel?: Resolved;
-  /** The care cutoff recorded before a restart launches its implement turn, so recovery keeps it. */
-  restartCutoff?: string | null;
-  /** The implement model was unchanged after a restart's apply turn, so a replayed first guard compares no model. */
-  modelSettled?: true;
-  isRestart: boolean;
-  /** `none` before the first claim write's intent, `partial` until the last, `complete` after it. */
-  claim: 'none' | 'partial' | 'complete';
-  /** The run's outcome, written by `onEnd`. */
-  outcome?: string;
-  /** The code of a stopped run. */
-  stopCode?: StopCode;
-  /** The reason a stopped run gave, cut to the detail limit: what the stop notice names. */
-  stopReason?: string;
-  /** The wait the run is in while it waits, so the tick tells a hold wait and a merge wait from every other wait. */
-  waiting?: Waiting | WaitingMark;
-  /** The review cell the run was told last, removed when the plan or item done is checked. */
-  told?: string;
-  /** A refresh sent to the thread: `sending` while it is sent, `sent` once the send succeeded. */
-  refreshing?: 'sending' | 'sent';
-  /** An earlier refresh was `sent` and still queued while a later refresh is `sending`; restored on a failed send. */
-  refreshPrior?: 'sent';
-  /** The cancel purpose that counted, when one did. */
-  cancelPurpose?: string;
-  /** The owner cancelled this run. */
-  ownerCancel?: boolean;
-  /** The owner's `stop` choice ended this run. */
-  ownerStop?: boolean;
-  /** The owner's `take over` choice ended this run. */
-  takeover?: boolean;
-  /** The last decision on the `blocked` label: the question's answer or the restart's step 14. */
-  labelDecision?: 'removed' | 'kept';
-  /** The progress of a leftover release of this run. */
-  release?: ReleaseProgress;
-}
-
-/** What `recordDeletable` reads on an item: its issue, the assignment, the Run thread and the Ready stamp. */
-export interface RecordItem {
-  /** The issue is closed. */
-  closed: boolean;
-  /** The agent is assigned to the issue. */
-  assigned: boolean;
-  /** The item's "Run thread" text, or null when unset. */
-  runThread: string | null;
-  /** The item's Ready stamp, or null when its Status is not Ready. */
-  readyStamp: string | null;
-  /** The thread the item names is settled or archived. */
-  settled: boolean;
-}
-
-/** What the release reads on one fresh read; `releaseDecision`, `releaseGuard` and `resumeState` decide on it. */
-export interface ReleaseRead {
-  /** The issue's one board item, or null when it is not on the board (or sits there more than once). */
-  item: BoardItem | null;
-  environmentId: string;
-  settings: ParsedSettings;
-  /** Ids of the project's threads titled with the launch key. */
-  threads: string[];
-  /** How many pull requests, in any state, come from the facts' branch. */
-  branchPrs: number;
-  /** The issue's closing pull requests as read. */
-  closing: { number: number; isCrossRepository: boolean }[];
-  /** True when the closing list's `totalCount` exceeds the nodes read. */
-  closingOverflow: boolean;
-  /** Commits of the facts' branch beyond the default branch, or null when the branch is absent. */
-  aheadBy: number | null;
-  /** The facts' branch's remote head, or null when the branch is absent (404). */
-  branchHead: string | null;
-}
-/** One release write of the D6 table: its field, its authorised before-state and its target. */
-export interface ReleaseSpec {
-  write: ReleaseWrite;
-  field: keyof ClaimSnapshot;
-  before: unknown;
-  target: unknown;
-  /** The Ready stamp the before-state needs, where it is Ready. */
-  beforeStamp: string | null;
-  /** The Ready stamp the target holds, where it is Ready. */
-  targetStamp: string | null;
-}
-export type ReleasePlan =
-  /** No claim field at its target with its intent: write nothing, delete the ledger. */
-  | { kind: 'nothing' }
-  /** `keepLedger`: a baseline was already stored. */
-  | { kind: 'keep'; reason: string; keepLedger: boolean }
-  | { kind: 'release'; baseline: ReleaseBaseline; writes: ReleaseWrite[] };
-
-/** The run's ledger in the workflow store, under the run id. */
-export interface LedgerStore {
-  /** The stored ledger, or null when none was written yet. */
-  read(): Promise<Ledger | null>;
-  /** Applies `f` to the stored ledger (an empty one when none), stores the result and returns it. */
-  update(f: (l: Ledger) => Ledger): Promise<Ledger>;
-  /** Deletes the stored ledger. */
-  remove(): Promise<void>;
-}
-
-/** What a cancel of the tick is for; the owner's own cancel has no purpose. */
-export type CancelPurpose = 'released' | 'settled' | 'restart' | 'stopped';
-/** The store entry `project-conductor/cancel/<run id>`: what the tick's cancel is for, and a value that identifies it. */
-export interface CancelEntry {
-  purpose: CancelPurpose;
-  nonce: string;
-}
-/** A thread's state as the slot count reads it; `unknown` counts as in use. */
-export type ThreadState = 'live' | 'settled' | 'archived' | 'unknown';
-
 /** One row of a run list, the fields the engine returns; `detail` is `queue <pool>` or `<step>: <error>`. */
 export interface RunInfo {
   id: string;
@@ -882,7 +608,7 @@ export interface Store {
   entries(prefix: string): Promise<{ key: string; value: unknown }[] | StoreFailure>;
 }
 
-/** What the engine binds for a step and for `onEnd`: the store and the run list of this run's context. */
+/** What the engine binds for a step: the store and the run list of this run's context. */
 export interface Io {
   store: Store;
   runs: RunsReader;
@@ -1072,7 +798,7 @@ export interface Deps {
   uid: number;
   /** The current time. */
   now(): Date;
-  /** A fresh value: the tick's cancel reason, and the name of a step that must never be replayed. */
+  /** A fresh value, such as the smoke run's word. */
   nonce(): string;
   /** The T3 home directory. */
   t3Home: string;
@@ -1093,7 +819,7 @@ export type Op =
       project?: string;
       thread?: unknown;
       model?: EngineModel;
-      workspace?: Workspace;
+      workspace?: { type: 'root' };
       title?: string;
       timeout: string;
     }
@@ -1101,16 +827,7 @@ export type Op =
   | { op: 'stop'; reason: string }
   | { op: 'skip'; reason: string }
   | { op: 'within'; pool: string; body: () => Generator<Op, unknown, unknown> }
-  | { op: 'start'; name: string; workflow: string; payload: unknown; key: string; subject: string }
-  | {
-      op: 'runs';
-      name: string;
-      workflow: string;
-      tag?: string;
-      keyPrefix?: string;
-      statuses: string[];
-    }
-  | { op: 'cancel'; name: string; runId: string; reason: string };
+  | { op: 'start'; name: string; workflow: string; payload: unknown; key: string; subject: string };
 
 export interface AgentOutcome<V> {
   outcome: 'done' | 'failed';
@@ -1162,8 +879,6 @@ export interface T3Api {
   start: any;
   /** Lists runs. */
   runs: any;
-  /** Cancels another run. */
-  cancel: any;
   /** Sets the run title. */
   title: any;
   /** Sets the run subject. */
@@ -1196,38 +911,20 @@ export interface SchemaApi {
   String: any;
   Number: any;
   Boolean: any;
-  Null: any;
   Struct: any;
   /** Marks a struct field optional. */
   optional: any;
   Literals: any;
-  NullOr: any;
   Array: any;
-  /** One of several variants: its members as an array, the host's second argument being options. */
-  Union: any;
-}
-export interface OptionApi {
-  /** True for `Option.none`. */
-  isNone: any;
 }
 /** The host globals; the engine reads them once with `globalThis as unknown as EngineGlobals`. */
 export interface EngineGlobals {
   T3: T3Api;
   Effect: EffectApi;
   Schema: SchemaApi;
-  Option: OptionApi;
 }
 
-/** What the engine hands `onEnd` as its second argument. */
-export interface EngineEnd {
-  /** The run id. */
-  id: string;
-  /** One of these four in T3 0.1.15; any other outcome a later engine adds keeps the ledger. */
-  outcome: 'completed' | 'stopped' | 'cancelled' | 'skipped' | (string & {});
-  reason?: string;
-}
-
-/** What `drive` and `perform` carry: the run id for the ledger key and the globals read once. */
+/** What `drive` and `perform` carry: the run id and the globals read once. */
 export interface EngineCtx {
   runId: string;
   g: EngineGlobals;
@@ -1347,15 +1044,8 @@ export interface CareRemark {
 
 /** One caretaker write on the pull request. */
 export type CareWrite = 'update' | 'arm' | 'auto-off' | 'reviewer';
-/** The outcome of one care write: done, changed under it, refused, held, taken over, failed or merged. */
-export type WriteOutcome =
-  | { kind: 'done' }
-  | { kind: 'changed' }
-  | { kind: 'refused'; reason: string }
-  | { kind: 'hold' }
-  | { kind: 'taken-over' }
-  | { kind: 'fail'; reason: string }
-  | { kind: 'merged'; url: string; number: number };
+/** The outcome of one care write: done, changed under it, or refused. */
+export type WriteOutcome = { kind: 'done' } | { kind: 'changed' } | { kind: 'refused'; reason: string };
 /** One care write's fresh read of the pull request. */
 export interface FreshCare {
   state: string;
@@ -1396,34 +1086,6 @@ export interface CareRead {
 /** One care round's read: a merged or closed pull request, or the full state of an open one. */
 export type CareRound = { state: 'merged' } | { state: 'closed' } | CareRead;
 
-/** The care loop's state across rounds, rebuilt by replay. */
-export interface CareState {
-  /** Key -> care turns that returned done. */
-  handled: Record<string, number>;
-  /** Heads already tried for arming auto-merge. */
-  armTried: string[];
-  /** `<head>/<base tip>` pairs already tried for a branch update. */
-  updateTried: string[];
-  /** Whether the reviewer request was tried in this run. */
-  reviewerTried: boolean;
-  /** Keys the board thread has been notified of. */
-  notified: string[];
-  /** Head -> checks waits on `<run id>/care`. */
-  shortWaits: Record<string, number>;
-  /** Heads whose pull request checks wait returned early with a required check still pending. */
-  instantWait: string[];
-  /** Head whose checks wait returned early, checked against the next read before marking `instantWait`. */
-  earlyChecks: string | null;
-  /** When the last care turn ended, ISO, or null. */
-  lastTurnEnded: string | null;
-}
-
-/** The checks of an implement `done`: the route to take. */
-export type ImplementCheck =
-  | { route: 'open'; pr: PrRef }
-  | { route: 'merged'; pr: PrRef }
-  | { route: 'stop'; reason: string };
-
 /** One body edit as a guard read shows it: the editor's login, or null for a deleted account, and whether it was deleted. */
 export interface BodyEdit {
   id: string;
@@ -1449,7 +1111,7 @@ export interface LookRead {
   projectId: string;
   /** Whether the project folder's `origin` names the repository; the URL itself is never kept. */
   originMatches: boolean;
-  models: { plan: ResolveOutcome; implement: ResolveOutcome; switch?: ResolveOutcome };
+  models: { plan: ResolveOutcome; implement: ResolveOutcome };
   /** Ids of the active threads titled with the launch key, or the search's error. */
   threads: string[] | { error: string };
 }
@@ -1467,9 +1129,6 @@ export interface TransitionSpec {
   before: unknown;
   target: unknown;
 }
-
-/** How the required checks of a pull request stand, from their buckets. */
-export type ChecksClass = 'failed' | 'pending' | 'passed' | 'none';
 
 /** Where `install` copies from: the built modules and the skill's templates. */
 export interface InstallSource {
@@ -1639,7 +1298,6 @@ export interface ThreadFacts {
   foreign: string | null;
 }
 
-/** What a pull request needs of its agent; `key` tells one need from another, `text` says it to the thread. */
 /** What one step of the tick reads about a claim: the facts of its row and those of its pull request writes. */
 export interface ItemFacts {
   facts: ThreadFacts;
@@ -1651,6 +1309,7 @@ export interface ItemFacts {
   head: string | null;
   lastActivityAt: string | null;
 }
+/** What a pull request needs of its agent; `key` tells one need from another, `text` says it to the thread. */
 export interface Need {
   key: string;
   text: string;

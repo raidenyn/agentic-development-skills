@@ -79,7 +79,6 @@ test('Stop label missing: a repository without the label blocked is no gap', asy
   const pre = await preflight(w.deps, boardOf(w));
   assert.deepEqual(pre.boardGaps, []);
   assert.deepEqual(pre.repoGaps, []);
-  assert.deepEqual(w.state.labels[REPO] ?? [], []);
 });
 
 test('a model cell that does not resolve is a gap of the whole board', async () => {

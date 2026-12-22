@@ -91,7 +91,7 @@ function read(over: Partial<LookRead> = {}): LookRead {
     fields: FIELDS,
     projectId: 'PVT_1',
     originMatches: true,
-    models: { plan: RESOLVED, implement: RESOLVED, switch: RESOLVED },
+    models: { plan: RESOLVED, implement: RESOLVED },
     threads: [],
     ...over,
   };
@@ -246,12 +246,12 @@ const failures: [string, LookRead, string | RegExp][] = [
   ['origin of another repository', read({ originMatches: false }), 'origin does not name github.com/o/r'],
   [
     'no plan model',
-    read({ models: { plan: { ok: false, gap: 'plan gap' }, implement: RESOLVED, switch: RESOLVED } }),
+    read({ models: { plan: { ok: false, gap: 'plan gap' }, implement: RESOLVED } }),
     'plan model: plan gap',
   ],
   [
     'no implement model',
-    read({ models: { plan: RESOLVED, implement: { ok: false, gap: 'impl gap' }, switch: RESOLVED } }),
+    read({ models: { plan: RESOLVED, implement: { ok: false, gap: 'impl gap' } } }),
     'implement model: impl gap',
   ],
   [
@@ -323,11 +323,6 @@ test('a plan marker in Phase Planning is a close item', () => {
   const out = judgeLook(withItem({ phase: { name: 'Planning' } }, { body: '<!-- plan: o/rfc -->\nPlan.' }), INPUT);
   assert.ok(out.ok, out.ok ? '' : out.reason);
   assert.equal(out.facts.item, 'close');
-});
-
-test('Important 3: starting a task does not need model.switch', () => {
-  const r = read({ models: { plan: RESOLVED, implement: RESOLVED, switch: { ok: false, gap: 'switch gap' } } });
-  assert.equal(judgeLook(r, INPUT).ok, true);
 });
 
 test('a fork pull request by a stranger does not make the task taken', () => {

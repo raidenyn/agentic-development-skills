@@ -144,12 +144,6 @@ function tryRead(runs: RunInfo[], item: BoardItem): TryRead {
   return { kind: 'try', value: mine.length + 1 };
 }
 
-/** The try the item's run key starts with, one more than its ended runs, or null when it may not start again. */
-export function nextTry(runs: RunInfo[], item: BoardItem): number | null {
-  const read = tryRead(runs, item);
-  return read.kind === 'try' ? read.value : null;
-}
-
 /** The fresh reads Start decides on: the board's items, the runs under its Ready keys, and the agent's login. */
 interface StartSources {
   items: BoardItem[];

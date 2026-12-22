@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CareCheck, CareRead, CareWrite, FreshCare } from './conductor.types.mts';
-import { checksOf, newCareState, writeCondition } from './care.mts';
+import { checksOf, failedCheck, writeCondition } from './care.mts';
 
 const HEAD = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const BASE_TIP = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const CHECK_LINK = 'https://github.com/o/r/pull/3/checks';
 const CHECK_TIME = '2026-12-15T09:00:00Z';
-const TURN_END = '2026-12-15T10:00:00Z';
 
 const check = (name: string, bucket: string, over: Partial<CareCheck> = {}): CareCheck => ({
   name,
@@ -39,20 +38,26 @@ function read(over: Partial<CareRead> = {}): CareRead {
   };
 }
 
-test('a head review failure that ended after the last turn is already failed', () => {
-  const failed = check('head-review', 'fail', { completedAt: TURN_END });
-  const r = read({ covered: true, required: ['head-review'], checks: [failed] });
-  const s = newCareState();
-  s.lastTurnEnded = CHECK_TIME;
-  assert.equal(checksOf(r, s), 'failed');
+const checked = (required: string[], checks: CareCheck[], covered = true) =>
+  checksOf(read({ required, checks, covered }));
+
+test('passing and skipping required checks are passed; a pending or missing one is pending; a failed one wins', () => {
+  assert.equal(checked(['a', 'b'], [check('a', 'pass'), check('b', 'skipping')]), 'passed');
+  assert.equal(checked(['a', 'b'], [check('a', 'pass'), check('b', 'pending')]), 'pending');
+  assert.equal(checked(['a', 'b'], [check('a', 'pass')]), 'pending');
+  for (const bucket of ['fail', 'cancel']) {
+    assert.equal(checked(['a', 'b'], [check('a', 'pending'), check('b', bucket)]), 'failed', bucket);
+  }
 });
 
-test('passing and skipping required checks are passed', () => {
-  const r = read({
-    required: ['a', 'b'],
-    checks: [check('a', 'pass'), check('b', 'skipping')],
-  });
-  assert.equal(checksOf(r, newCareState()), 'passed');
+test('the head review check counts only on a covered head', () => {
+  const failed = [check('test', 'pass'), check('head-review', 'fail')];
+  assert.equal(checked(['test', 'head-review'], failed), 'failed');
+  assert.equal(checked(['test', 'head-review'], failed, false), 'passed');
+  assert.equal(checked(['test', 'head-review'], [check('test', 'pass')]), 'pending');
+  assert.equal(checked(['test', 'head-review'], [check('test', 'pass')], false), 'passed');
+  assert.equal(failedCheck(read({ checks: failed }))?.name, 'head-review');
+  assert.equal(failedCheck(read({ checks: failed, covered: false })), null);
 });
 
 // ---- the fresh read before a care write ----

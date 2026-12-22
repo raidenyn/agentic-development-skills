@@ -255,14 +255,10 @@ describe('the messages into a running thread', () => {
 });
 
 describe('the issue and notice templates', () => {
-  test('the restart comments keep the form the restart rules read', () => {
+  test('the restart comment keeps the form the restart rules read', () => {
     assert.equal(
       render(templates['restart-comment'], { attempt: '2', previousThread: 'thread-1' }),
       'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\n',
-    );
-    assert.equal(
-      render(templates['restart-done'], { attempt: '2', threadId: 'thread-2' }),
-      'Run restart complete.\nAttempt: 2\nThread: thread-2\n',
     );
   });
   test('the notice names its reason and holds a question with a placeholder unchanged', () => {

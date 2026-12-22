@@ -15,7 +15,7 @@ import { fakeItem } from '../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import type { BoardResult, Op, OrdinaryInput, RunEnd, TickInput } from './lib/conductor.types.mts';
 import { ORIGIN_KEY, TRIGGERS_PREFIX } from './lib/hooks.mts';
-import { isFailure, listRuns, within } from './lib/ops.mts';
+import { attempt, isFailure, within } from './lib/ops.mts';
 import { passKey } from './lib/pace.mts';
 import { boardPool, runKey } from './lib/run-key.mts';
 import { TASK_WORKFLOW } from './lib/server.mts';
@@ -391,12 +391,12 @@ test('A step of the tick fails inside the lock: the board part ends with the fai
   assert.equal(w.cos.get('script-1')?.done, true);
   assert.deepEqual(w.gh.writes(), []);
 
-  // The primitive behind `runs` answers with its failure as a value, so the board's part ends without a pause.
+  // A run list that cannot be read is a failure value, so the board's part ends without a pause.
   const other = boardWorld();
   other.failures.add('runs');
   const script = function* (): Generator<Op, RunEnd, unknown> {
     return yield* within(boardPool('https://github.com/users/u/projects/1'), function* () {
-      const runs = yield* listRuns('runs-1', { workflow: TASK_WORKFLOW, statuses: [] });
+      const runs = yield* attempt('runs-1', (io) => io.runs({ workflow: TASK_WORKFLOW, statuses: [] }));
       return isFailure(runs)
         ? { outcome: 'stopped', reason: runs.failed }
         : { outcome: 'skipped', reason: 'the runs were read' };

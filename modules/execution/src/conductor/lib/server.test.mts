@@ -5,7 +5,6 @@ import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { CommandError } from './github.mts';
 import {
   environmentId,
-  pauseOf,
   readThread,
   runView,
   t3Home,
@@ -37,34 +36,6 @@ test('environmentId hides the path of a file it cannot read', async () => {
     assert.equal(e.message, 'the environment id file cannot be read');
     return true;
   });
-});
-
-test('Critical 2: pauseOf reads the retry facts under run, and malformed ones decide nothing', async () => {
-  const show = (run: unknown) =>
-    fakeCaller([[/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run, steps: [] }) }]]);
-  const paused = { pauses: 3, resumesAt: null, updatedAt: '2026-12-13T06:00:00.000Z' };
-  assert.deepEqual(await pauseOf(show(paused), 'run-1'), {
-    pauses: 3,
-    resumesAt: null,
-    failedAt: '2026-12-13T06:00:00.000Z',
-  });
-  const waiting = { ...paused, resumesAt: '2026-12-13T06:05:00.000Z' };
-  assert.equal((await pauseOf(show(waiting), 'run-1'))?.resumesAt, '2026-12-13T06:05:00.000Z');
-  // The recorded answer nests the facts under run; a flat older answer is accepted by the same fallback as runView.
-  assert.deepEqual(
-    await pauseOf(
-      fakeCaller([
-        [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ runId: 'run-1', ...paused, steps: [] }) }],
-      ]),
-      'run-1',
-    ),
-    { pauses: 3, resumesAt: null, failedAt: '2026-12-13T06:00:00.000Z' },
-  );
-  // A missing or non-timestamp `resumesAt`, and a missing failure time, are unknown: the run is never counted.
-  assert.equal(await pauseOf(show({ ...paused, resumesAt: undefined }), 'run-1'), null);
-  assert.equal(await pauseOf(show({ ...paused, resumesAt: 'soon' }), 'run-1'), null);
-  assert.equal(await pauseOf(show({ ...paused, updatedAt: undefined }), 'run-1'), null);
-  assert.equal(await pauseOf(show({ ...paused, pauses: undefined }), 'run-1'), null);
 });
 
 test('threadShow decodes the fixture', async () => {

@@ -4,10 +4,8 @@ import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { boardState, fakeGitHub, fakeItem, issueKey } from '../../../tests/support/conductor/fake-github.mts';
 import {
-  addLabel,
   agentLogin,
   compareChanges,
-  createLabel,
   FRAGMENTS,
   launchKeyThreads,
   parseBoardUrl,
@@ -16,11 +14,9 @@ import {
   readBoardItems,
   readComments,
   readHooks,
-  readLabelEvents,
   readReadmeById,
   readRepo,
   remoteHead,
-  removeLabel,
   rereadIssue,
   writeHook,
 } from './board.mts';
@@ -617,53 +613,6 @@ test('readComments keeps the comments it can decode and a missing author as empt
     { id: 2, author: 'a', body: 'b', createdAt: NOW },
     { id: 3, author: '', body: 'c', createdAt: NOW },
   ]);
-});
-
-test('readLabelEvents maps the label events and is null when unreadable or a full page', async () => {
-  const state = boardState();
-  state.labelEvents[issueKey(REPO, 1)] = [
-    { actor: 'agent-bot', label: 'blocked', action: 'labeled', createdAt: NOW },
-    { actor: 'o', label: 'blocked', action: 'unlabeled', createdAt: NOW },
-  ];
-  const gh = fakeGitHub(state);
-  assert.deepEqual(await readLabelEvents(depsOf(gh), REPO, 1), state.labelEvents[issueKey(REPO, 1)]);
-  state.labelEventsBroken = [issueKey(REPO, 1)];
-  assert.equal(await readLabelEvents(depsOf(gh), REPO, 1), null);
-  const full = Array.from({ length: 100 }, () => ({
-    event: 'labeled',
-    actor: { login: 'a' },
-    label: { name: 'blocked' },
-    created_at: NOW,
-  }));
-  assert.equal(
-    await readLabelEvents(depsOf(fakeCaller([[/\/events/, { stdout: JSON.stringify(full) }]])), REPO, 1),
-    null,
-  );
-  const mixed = [
-    { event: 'assigned', actor: { login: 'a' }, created_at: NOW },
-    { event: 'labeled', actor: { login: 'a' }, label: { name: 'blocked' }, created_at: NOW },
-  ];
-  assert.deepEqual(
-    await readLabelEvents(depsOf(fakeCaller([[/\/events/, { stdout: JSON.stringify(mixed) }]])), REPO, 1),
-    [{ actor: 'a', label: 'blocked', action: 'labeled', createdAt: NOW }],
-  );
-});
-
-test('the label writes are recorded by the fake and change the issue', async () => {
-  const state = boardState();
-  const gh = fakeGitHub(state);
-  const deps = depsOf(gh);
-  await createLabel(deps, REPO, 'blocked');
-  await addLabel(deps, REPO, 1, 'blocked');
-  assert.deepEqual(state.item.issue.labels, ['blocked']);
-  await removeLabel(deps, REPO, 1, 'blocked');
-  assert.deepEqual(state.item.issue.labels, []);
-  assert.deepEqual(gh.writes(), [
-    `label create blocked --repo ${REPO}`,
-    `issue edit 1 --repo ${REPO} --add-label blocked`,
-    `issue edit 1 --repo ${REPO} --remove-label blocked`,
-  ]);
-  await assert.rejects(createLabel(deps, REPO, 'blocked'), /already exists/);
 });
 
 const HOOK: Hook = {

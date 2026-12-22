@@ -1,6 +1,6 @@
 import { VIEW_FIELDS, viewPullRequest } from './advance.mts';
 import { readBack, setOption } from './board.mts';
-import { checksOf, mergeReady, newCareState } from './care.mts';
+import { checksOf, mergeReady } from './care.mts';
 import { makeWrite } from './care-writes.mts';
 import { freshClaim } from './fresh-claim.mts';
 import { CommandError, decodeJson, fail } from './github.mts';
@@ -106,7 +106,7 @@ function phaseFor(current: string | null, read: CareRead): Phase | null {
 /** Whether only the base keeps the pull request from its merge, with nothing left for the agent but auto-merge. */
 function updateDue(read: CareRead): boolean {
   if (read.behindBy <= 0 || !read.covered || !mergeReady(read)) return false;
-  if (checksOf(read, newCareState()) !== 'passed') return false;
+  if (checksOf(read) !== 'passed') return false;
   const need = needOf(read);
   return need === null || need.key === 'arm';
 }

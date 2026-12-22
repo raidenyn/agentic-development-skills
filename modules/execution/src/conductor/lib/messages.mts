@@ -14,14 +14,12 @@ export const TEMPLATE_NAMES = [
   'planning',
   'restart-close',
   'restart-comment',
-  'restart-done',
   'restart-outline',
   'restart-planning',
   'restart-start',
   'smoke',
   'smoke-again',
   'start',
-  'takeover',
 ] as const;
 
 const DEFAULT_REVIEW_ROUNDS = 5;

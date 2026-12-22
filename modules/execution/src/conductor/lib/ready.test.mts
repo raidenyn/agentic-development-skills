@@ -10,79 +10,15 @@ import {
 } from '../../../tests/support/conductor/fake-driver.mts';
 import { fakeItem, type FakeItemOver } from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
-import type {
-  BoardItem,
-  BoardRead,
-  Io,
-  Op,
-  RunEnd,
-  RunInfo,
-  Settings,
-  StartResult,
-  TickCtx,
-  TickInput,
-} from './conductor.types.mts';
-import { nextTry, readyItems, start } from './ready.mts';
+import type { BoardRead, Io, Op, RunEnd, Settings, StartResult, TickCtx, TickInput } from './conductor.types.mts';
+import { readyItems, start } from './ready.mts';
 import { noticeKey } from './notices.mts';
 import { runKey } from './run-key.mts';
 import { TASK_WORKFLOW } from './server.mts';
 import { parseSettings } from './settings.mts';
 
-const AGENT = 'agent-bot';
 const READY = '2026-12-13T04:19:46Z';
 const CLOCK = '2026-12-13T07:00:00.000Z';
-
-/** One board item as the count reads it: an issue with its assignment, labels and Run thread. */
-function item(over: {
-  number: number;
-  assigned?: boolean;
-  assignee?: string;
-  runThread?: string;
-  labels?: string[];
-  state?: 'OPEN' | 'CLOSED';
-  archived?: boolean;
-  repo?: string;
-}): BoardItem {
-  const repo = over.repo ?? 'o/r';
-  const labels = over.labels ?? [];
-  const assignee = over.assignee ?? AGENT;
-  return {
-    id: `PVTI_item_${over.number}`,
-    type: 'ISSUE',
-    isArchived: over.archived ?? false,
-    status: { name: 'Ready', updatedAt: READY },
-    phase: null,
-    runPhase: null,
-    attempt: null,
-    runThread: over.runThread === undefined ? null : { text: over.runThread },
-    content: {
-      id: `I_issue_${over.number}`,
-      number: over.number,
-      title: `Task ${over.number}`,
-      state: over.state ?? 'OPEN',
-      closedAt: null,
-      body: `<!-- task: o/rfc/m/${over.number} -->\nGoal: ${over.number}.`,
-      repository: { nameWithOwner: repo, owner: { login: 'o' } },
-      milestone: null,
-      author: { login: 'o' },
-      assignees: {
-        totalCount: over.assigned === true ? 1 : 0,
-        nodes: over.assigned === true ? [{ login: assignee }] : [],
-      },
-      labels: { totalCount: labels.length, nodes: labels.map((name) => ({ name })) },
-      blockedBy: { totalCount: 0, nodes: [] },
-      linkedBranches: { totalCount: 0, nodes: [] },
-      closedByPullRequestsReferences: { totalCount: 0, nodes: [] },
-      userContentEdits: { totalCount: 0, nodes: [] },
-      editIds: [],
-    },
-  };
-}
-
-/** A run of `project-conductor-task` as the run list reports it. */
-function run(over: Partial<RunInfo> & { title: string }): RunInfo {
-  return { id: `run-${over.title}`, key: '', status: 'running', tags: [], startedAt: CLOCK, ...over };
-}
 
 // ---- the Ready rule, start order and Start (tasks.md 5.5 to 5.9) ----
 
@@ -373,27 +309,6 @@ test('Board renamed before a start: no run is started', async () => {
   assert.deepEqual(w.gh.writes(), []);
 });
 
-test('nextTry gives 1 with no run, then one more than every ended try', () => {
-  const one = item({ number: 7 });
-  const plain = runKey({ repo: 'o/r', issue: 7, attempt: 1, ready: READY });
-  assert.equal(nextTry([], one), 1);
-  const first = run({ id: 'run-a', title: 'o/r#7 attempt 1', key: plain, status: 'skipped' });
-  const second = run({ id: 'run-b', title: 'o/r#7 attempt 1', key: `${plain} try 2`, status: 'stopped' });
-  const other = run({ id: 'run-c', title: 'o/r#7 attempt 1', key: `${plain}0`, status: 'waiting' });
-  assert.equal(nextTry([first, other], one), 2);
-  assert.equal(nextTry([first, second], one), 3);
-});
-
-test('nextTry is null while a run is unfinished and after a cancel, whatever else ran', () => {
-  const one = item({ number: 7 });
-  const plain = runKey({ repo: 'o/r', issue: 7, attempt: 1, ready: READY });
-  const done = run({ id: 'run-a', title: 'o/r#7 attempt 1', key: plain, status: 'stopped' });
-  for (const status of ['waiting', 'running', 'paused', 'cancelled']) {
-    const second = run({ id: 'run-b', title: 'o/r#7 attempt 1', key: `${plain} try 2`, status });
-    assert.equal(nextTry([done, second], one), null, status);
-  }
-});
-
 test('Limit reached', async () => {
   const w = readyWorld(2);
   inProgress(w, 2);
@@ -488,6 +403,25 @@ test('Refused run retried', async () => {
   seedRun(w, { id: 'run-refused', key: keyFor(2), status: 'skipped' });
   assert.deepEqual(await started(w), [`${keyFor(2)} try 2`]);
 });
+
+test('every ended run under the key counts as a try, and a key that only starts alike does not', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  seedRun(w, { id: 'run-a', key: keyFor(2), status: 'skipped' });
+  seedRun(w, { id: 'run-b', key: `${keyFor(2)} try 2`, status: 'stopped' });
+  seedRun(w, { id: 'run-c', key: `${keyFor(2)}0`, status: 'cancelled' });
+  assert.deepEqual(await started(w), [`${keyFor(2)} try 3`]);
+});
+
+for (const status of ['waiting', 'running', 'paused', 'cancelled']) {
+  test(`a ${status} second try starts nothing, whatever ended before it`, async () => {
+    const w = readyWorld();
+    addItem(w, 2);
+    seedRun(w, { id: 'run-a', key: keyFor(2), status: 'stopped' });
+    seedRun(w, { id: 'run-b', key: `${keyFor(2)} try 2`, status });
+    assert.deepEqual(await started(w), []);
+  });
+}
 
 test('Cancelled before the claim: no start on the same stamp, a start on the next Ready', async () => {
   const w = readyWorld();

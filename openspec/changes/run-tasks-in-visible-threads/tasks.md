@@ -24,7 +24,7 @@
 
 - [x] 4.1 Reduce `cli.mts` to status, tick, start, restart, smoke, install and the hook commands, and `lib/status.mts` to what each "In progress" item's thread does; `answer`, `cancel` and `resume` are unknown commands; delete `classify`. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 76568eb9)
 - [x] 4.2 Run helper and smoke turns on the helper model, with a note for a `model.switch` that does not resolve. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 320461da)
-- [ ] 4.3 Install, check and remove four workflows; refuse on any unfinished run of them; `remove` deletes every store entry.
+- [x] 4.3 Install, check and remove four workflows; refuse on any unfinished run of them; `remove` deletes every store entry. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 3b3b7ff1)
 - [ ] 4.4 Delete `ledger`, `run-record`, `cancel`, `owner` and the operations, engine code, types and fakes only they used; no unused export is left.
 
 ## 5. Skills, policy and docs

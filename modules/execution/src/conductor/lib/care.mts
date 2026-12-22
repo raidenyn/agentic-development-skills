@@ -1,43 +1,15 @@
-import type { CareCheck, CareRead, CareState, CareWrite, FreshCare } from './conductor.types.mts';
+import type { CareCheck, CareRead, CareWrite, FreshCare } from './conductor.types.mts';
 
 const HEAD_REVIEW = 'head-review';
-const MAX_SHORT_WAITS = 5;
 const NOT_READY_MERGE_STATES = new Set(['BLOCKED', 'DIRTY', 'DRAFT']);
-
-/** A fresh care state, as a run's first care round starts with. */
-export function newCareState(): CareState {
-  return {
-    handled: {},
-    armTried: [],
-    updateTried: [],
-    reviewerTried: false,
-    notified: [],
-    shortWaits: {},
-    instantWait: [],
-    earlyChecks: null,
-    lastTurnEnded: null,
-  };
-}
 
 // The required names that count for the checks: `head-review` only on a covered head.
 function requiredNames(read: CareRead): string[] {
   return read.required.filter((name) => name !== HEAD_REVIEW || read.covered);
 }
 
-// A failed `head-review` that completed before the last care turn ended stays pending for five short waits.
-function headReviewPending(check: CareCheck, read: CareRead, s: CareState): boolean {
-  if (check.name !== HEAD_REVIEW || !read.covered) return false;
-  if (check.completedAt === null || s.lastTurnEnded === null) return false;
-  const completed = Date.parse(check.completedAt);
-  const ended = Date.parse(s.lastTurnEnded);
-  if (!(completed < ended)) return false;
-  return (s.shortWaits[read.head] ?? 0) < MAX_SHORT_WAITS;
-}
-
-function resultStatus(check: CareCheck, read: CareRead, s: CareState): 'failed' | 'pending' | 'passed' {
-  if (check.bucket === 'fail' || check.bucket === 'cancel') {
-    return headReviewPending(check, read, s) ? 'pending' : 'failed';
-  }
+function resultStatus(check: CareCheck): 'failed' | 'pending' | 'passed' {
+  if (check.bucket === 'fail' || check.bucket === 'cancel') return 'failed';
   return check.bucket === 'pass' || check.bucket === 'skipping' ? 'passed' : 'pending';
 }
 
@@ -47,10 +19,10 @@ function countedChecks(read: CareRead): CareCheck[] {
 }
 
 /** How the required checks stand: a required name with no result is pending, and a failed check wins over a pending one. */
-export function checksOf(read: CareRead, s: CareState): 'failed' | 'pending' | 'passed' {
+export function checksOf(read: CareRead): 'failed' | 'pending' | 'passed' {
   let pending = false;
   for (const check of countedChecks(read)) {
-    const status = resultStatus(check, read, s);
+    const status = resultStatus(check);
     if (status === 'failed') return 'failed';
     if (status === 'pending') pending = true;
   }
@@ -60,13 +32,9 @@ export function checksOf(read: CareRead, s: CareState): 'failed' | 'pending' | '
   return pending ? 'pending' : 'passed';
 }
 
-function failedChecks(read: CareRead, s: CareState): CareCheck[] {
-  return countedChecks(read).filter((check) => resultStatus(check, read, s) === 'failed');
-}
-
 /** The first required check that failed or was cancelled, or null. */
 export function failedCheck(read: CareRead): CareCheck | null {
-  return failedChecks(read, newCareState())[0] ?? null;
+  return countedChecks(read).find((check) => resultStatus(check) === 'failed') ?? null;
 }
 
 function reviewReady(review: string): boolean {

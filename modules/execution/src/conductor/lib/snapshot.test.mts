@@ -8,7 +8,7 @@ const BRANCH = 'feat/7-add-a-greet-function';
 const AGENT = 'agent-bot';
 const done = (...ts: Transition[]): Done[] => ts.map((t) => (t === 'run-thread' ? { t, value: 'thread-1' } : { t }));
 const CLAIMED = done('assign', 'status', 'attempt', 'phase');
-const IMPLEMENTING = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread', 'phase-implement');
+const LAUNCHED = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread');
 
 function facts(over: Partial<ClaimFacts> = {}): ClaimFacts {
   return {
@@ -39,10 +39,10 @@ function facts(over: Partial<ClaimFacts> = {}): ClaimFacts {
   };
 }
 
-test('the latest transition of Run phase wins in the expected snapshot', () => {
-  assert.equal(expectedSnapshot(facts(), CLAIMED).runPhase, 'plan');
-  const snap = expectedSnapshot(facts(), IMPLEMENTING);
-  assert.equal(snap.runPhase, 'implement');
+test('the expected snapshot holds the target of every write made so far', () => {
+  assert.equal(expectedSnapshot(facts(), CLAIMED).runThread, null);
+  const snap = expectedSnapshot(facts(), LAUNCHED);
+  assert.equal(snap.runPhase, 'plan');
   assert.deepEqual(snap.assignees, [AGENT]);
   assert.equal(snap.status, 'In progress');
   assert.equal(snap.attempt, 1);
@@ -72,17 +72,5 @@ test('each transition has its field, before-state and target', () => {
     field: 'runThread',
     before: null,
     target: 'th',
-  });
-  assert.deepEqual(transitionSpec('phase-implement', f), {
-    t: 'phase-implement',
-    field: 'runPhase',
-    before: 'plan',
-    target: 'implement',
-  });
-  assert.deepEqual(transitionSpec('phase-care', f), {
-    t: 'phase-care',
-    field: 'runPhase',
-    before: 'implement',
-    target: 'care',
   });
 });
