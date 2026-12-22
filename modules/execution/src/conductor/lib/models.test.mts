@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'node:test';
-import { commandChar, resolveCell, splitCell } from './models.mts';
+import { commandChar, resolveCell, resolveHelper, splitCell } from './models.mts';
 
 const FIXTURES = new URL('../../../tests/support/fixtures/conductor/', import.meta.url);
 const HOME = '/t3';
@@ -206,5 +206,39 @@ describe('resolveCell no-match gaps', () => {
     const out = await resolveCell('plan', 'x/m#high', async () => snap, HOME);
     assert.equal(out.ok, false);
     assert.match(out.ok ? '' : out.gap, /asks for the effort `high`/);
+  });
+});
+
+describe('resolveHelper', () => {
+  const SWITCH = 'claudeAgent/claude-haiku-5-5#low';
+  const IMPLEMENT = 'claudeAgent/claude-opus-5-5#high';
+  const helper = async (cells: { switch: string | null; implement: string | null }) => {
+    const { model, note } = await resolveHelper(
+      { readFile: reader(), t3Home: HOME },
+      { model: { plan: null, review: null, ...cells } },
+    );
+    return { cell: model?.cell ?? null, note };
+  };
+
+  test('model.switch is the helper model when it resolves', async () => {
+    assert.deepEqual(await helper({ switch: SWITCH, implement: IMPLEMENT }), { cell: SWITCH, note: null });
+    assert.deepEqual(await helper({ switch: SWITCH, implement: null }), { cell: SWITCH, note: null });
+  });
+
+  test('No switch model: the implement model helps and there is no note', async () => {
+    assert.deepEqual(await helper({ switch: null, implement: IMPLEMENT }), { cell: IMPLEMENT, note: null });
+  });
+
+  test('Switch model does not resolve: the implement model helps and a note names the line', async () => {
+    const { cell, note } = await helper({ switch: 'claudeAgent/nope#low', implement: IMPLEMENT });
+    assert.equal(cell, IMPLEMENT);
+    assert.match(note ?? '', /`model\.switch`.*claudeAgent\/nope#low.*helper turns run on `model\.implement`/);
+  });
+
+  test('with neither there is no helper model, and the note claims no stand-in', async () => {
+    assert.deepEqual(await helper({ switch: null, implement: null }), { cell: null, note: null });
+    const { cell, note } = await helper({ switch: 'claudeAgent/nope#low', implement: 'claudeAgent/nope#high' });
+    assert.equal(cell, null);
+    assert.doesNotMatch(note ?? 'model.implement', /model\.implement/);
   });
 });

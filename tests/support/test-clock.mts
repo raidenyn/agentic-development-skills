@@ -6,7 +6,9 @@
 //   expires before the real work finishes.
 // - held: time stands still and long timers and `AbortSignal.timeout`s wait. After it has seen a checkpoint, the test moves the
 //   clock: `advance(file, ms)` jumps `ms` ahead and stays held, so only what is due by then expires;
-//   `release(file, ms)` jumps and lets time run at its real speed.
+//   `release(file, ms)` jumps and lets time run at its real speed. A thread sees the move between two
+//   turns of its event loop, never within one. So a checkpoint written by a child process also
+//   proves that every timer the hook sets in the turn that starts the child is armed before time moves.
 //
 // Patched: `Date.now`, `setTimeout`, `clearTimeout` and the `timeout` option of `child_process`, the
 // clocks and limits the shipped budgets read; and `performance.timeOrigin`, so that no process reads
@@ -240,12 +242,10 @@ export function installHeld(target: ClockTarget, epoch: number, read: () => stri
     }
   };
 
-  target.Date.now = () => {
-    check();
-    return epoch + passed();
-  };
+  // Only here and in the interval below, never in `Date.now` or `setTimeout`: see the header.
+  check();
+  target.Date.now = () => epoch + passed();
   target.setTimeout = (fn, ms, ...args) => {
-    check();
     if (move.at || ms === undefined || !(ms >= LONG_TIMER_MS)) return set(fn, ms, ...args);
     const handle = set(fn, MAX_TIMER_MS, ...args);
     held.set(handle, { fn, due: move.ms + ms, args });

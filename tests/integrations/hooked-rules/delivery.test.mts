@@ -2476,15 +2476,13 @@ test("this repository's rules load and its harness command matches the build", (
   assert.match(conductor.body, /say what you wait for and end the turn again/);
   const taskRun = readFileSync(join(repoRoot, 'modules/execution/skills/task-run/SKILL.md'), 'utf8');
   const waiting = [
-    '**Waiting.**',
-    'On Claude Code, start host subagents in the foreground',
+    '## Wait by ending the turn',
     '`waiting`',
-    '`checks`',
     'host subagents run',
     'run_in_background: false',
     'a subagent still running after its call',
     '`sleep 60`',
-    'not required are not waited for',
+    'Wait only for required checks',
   ];
   for (const phrase of waiting) assert.ok(taskRun.includes(phrase), phrase);
   assert.ok(taskRun.trimEnd().split('\n').length <= 85, 'task-run stays at most 85 lines');

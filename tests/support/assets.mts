@@ -40,6 +40,9 @@ export const ASSETS = {
   get commits(): string {
     return built('commits', 'commits');
   },
+  get conductor(): string {
+    return built('project-conductor', 'conductor');
+  },
 };
 
 /** Imports a built `.mjs` module by its computed path. Cast the result to the source module's type. */

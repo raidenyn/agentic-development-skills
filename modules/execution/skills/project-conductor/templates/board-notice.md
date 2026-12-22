@@ -2,7 +2,7 @@ Notice from the conductor workflow of this board, not a message from the owner. 
 
 Task: https://github.com/{{repo}}/issues/{{issue}}
 Launch key: {{repo}}#{{issue}} attempt {{attempt}}
-Run: {{runId}}
+Thread: {{thread}}
 Reason: {{reason}}.
 Needs: {{need}}
 

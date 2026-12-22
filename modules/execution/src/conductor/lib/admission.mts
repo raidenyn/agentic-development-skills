@@ -1,7 +1,7 @@
 import { runKind } from './run-kind.mts';
 import type { BoardItem, ItemKind } from './conductor.types.mts';
 
-/** The models a task start needs resolved: `model.review` may be absent, and `model.switch` is needed only later. */
+/** The models a task start needs resolved: `model.review` and `model.switch` may be absent. */
 export const ADMISSION_ROLES = ['plan', 'implement'] as const;
 
 /** The nested lists the board read may cut at a page, so their facts are missing and the item is not admitted. */

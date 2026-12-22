@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boardWorld, driveBoard, type FakeEnd } from '../../../tests/support/conductor/fake-driver.mts';
+import { boardWorld, driveBoard } from '../../../tests/support/conductor/fake-driver.mts';
 import type { Op, RunEnd } from './conductor.types.mts';
-import { awaitEnd, cancelRun, listRuns, signalRun, skip, sleep, startRun, step, within } from './ops.mts';
+import { attempt, skip, sleep, startRun, step, within } from './ops.mts';
 
 const BOARD = 'https://github.com/orgs/o/projects/1';
 const POOL = 'project-conductor/board/https://github.com/orgs/o/projects/1';
@@ -10,7 +10,7 @@ const TASK = 'project-conductor-task';
 type Gen = () => Generator<Op, RunEnd, unknown>;
 
 const stopped = (reason: string): RunEnd => ({ outcome: 'stopped', reason });
-const completed = (): RunEnd => ({ outcome: 'completed', issueState: 'OPEN', pullRequest: 'u' });
+const completed = (): RunEnd => ({ outcome: 'completed', thread: 'mcp:1' });
 
 function* record(order: string[], name: string): Generator<Op, void, unknown> {
   yield* step(name, async () => {
@@ -75,9 +75,9 @@ test('a start is waiting with no detail until it queues on a held pool', async (
       subject: 's',
     });
     if ('failed' in started) return stopped(started.failed);
-    fresh = yield* listRuns('runs-1', { workflow: TASK, statuses: ['waiting'] });
+    fresh = yield* step('runs-1', (io) => io.runs({ workflow: TASK, statuses: ['waiting'] }));
     yield* sleep({ name: 'board-1', duration: '1 minute' });
-    queued = yield* listRuns('runs-2', { workflow: TASK, statuses: ['waiting'] });
+    queued = yield* step('runs-2', (io) => io.runs({ workflow: TASK, statuses: ['waiting'] }));
     assert.equal(ran, false);
     return stopped('board');
   };
@@ -148,32 +148,6 @@ test('a run that pauses inside a pool lets the next one in', async () => {
   assert.deepEqual(scripts[1]?.end, stopped('b'));
 });
 
-test('cancelRun hands its reason to the cancelled run end', async () => {
-  const world = boardWorld();
-  world.starting.set('key-1', function* () {
-    yield* record([], 'child-1');
-    return completed();
-  });
-  let end: FakeEnd | null = null;
-  let ended = false;
-  const board: Gen = function* () {
-    const started = yield* startRun('start-1', {
-      workflow: TASK,
-      payload: { board: BOARD },
-      key: 'key-1',
-      subject: 's',
-    });
-    if ('failed' in started) return stopped(started.failed);
-    const cancelled = yield* cancelRun('cancel-1', { runId: started.runId, reason: 'owner said so' });
-    ended = yield* awaitEnd('wait-1', { runId: started.runId, minutes: 1 });
-    end = world.runs.get(started.runId)?.end ?? null;
-    return stopped(`${String(cancelled)} ${String(ended)}`);
-  };
-  await driveBoard(world, [board]);
-  assert.deepEqual(end, { outcome: 'cancelled', reason: 'owner said so' });
-  assert.equal(ended, true);
-});
-
 test('a failed runs call ends the board part with a value and leaves no run paused', async () => {
   const world = boardWorld();
   world.failures.add('runs');
@@ -186,8 +160,7 @@ test('a failed runs call ends the board part with a value and leaves no run paus
   const board: Gen = function* () {
     yield* startRun('start-1', { workflow: TASK, payload: { board: BOARD }, key: 'key-1', subject: 's' });
     result = yield* within(POOL, function* () {
-      const runs = yield* listRuns('runs-1', { workflow: TASK, statuses: [] });
-      return 'failed' in runs ? runs : runs.length;
+      return yield* attempt('runs-1', (io) => io.runs({ workflow: TASK, statuses: [] }));
     });
     return stopped('board');
   };
@@ -212,52 +185,6 @@ test('skip ends the run skipped', async () => {
   };
   const { scripts } = await driveBoard(boardWorld(), [board]);
   assert.deepEqual(scripts[0]?.end, { outcome: 'skipped', reason: 'not ours' });
-});
-
-test('signalRun resolves null on success and a failure as data', async () => {
-  const signal = (world: ReturnType<typeof boardWorld>) => {
-    let result: unknown;
-    const board: Gen = function* () {
-      result = yield* signalRun('signal-1', { workflow: TASK, channel: 'run-1/hold', value: null });
-      return stopped('board');
-    };
-    return { world, board, result: () => result };
-  };
-  const ok = signal(boardWorld());
-  await driveBoard(ok.world, [ok.board]);
-  assert.equal(ok.result(), null);
-  assert.deepEqual(ok.world.signals, [{ workflow: TASK, channel: 'run-1/hold', value: null }]);
-
-  const failed = signal(boardWorld());
-  failed.world.failures.add('signal');
-  await driveBoard(failed.world, [failed.board]);
-  assert.deepEqual(failed.result(), { failed: 'signal failed' });
-});
-
-test('awaitEnd stops at its bound and a failed lookup reads as not ended', async () => {
-  const world = boardWorld();
-  let bounded = true;
-  let failed = true;
-  const board: Gen = function* () {
-    const started = yield* startRun('start-1', {
-      workflow: TASK,
-      payload: { board: BOARD },
-      key: 'key-1',
-      subject: 's',
-    });
-    if ('failed' in started) return stopped(started.failed);
-    bounded = yield* awaitEnd('wait-1', { runId: started.runId, minutes: 2 });
-    world.failures.add('runs');
-    failed = yield* awaitEnd('wait-2', { runId: started.runId, minutes: 1 });
-    return stopped('board');
-  };
-  const { scripts } = await driveBoard(world, [board]);
-  assert.equal(bounded, false);
-  assert.equal(failed, false);
-  assert.deepEqual(
-    scripts[0]?.names.filter((name) => name.startsWith('wait-1')),
-    ['wait-1-runs-0', 'wait-1-sleep-0', 'wait-1-runs-1', 'wait-1-sleep-1', 'wait-1-runs-2'],
-  );
 });
 
 test('a failing store call inside a pool yields the failure and leaves no run paused', async () => {

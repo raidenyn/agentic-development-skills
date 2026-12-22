@@ -1,4 +1,4 @@
-import type { CellSplit, OptionDescriptor, ResolveOutcome } from './conductor.types.mts';
+import type { CellSplit, Deps, HelperModel, OptionDescriptor, ResolveOutcome, Settings } from './conductor.types.mts';
 
 const INSTANCE = /^[A-Za-z0-9_-]+$/;
 const DEFAULT_OPTION = 't3:default';
@@ -99,4 +99,21 @@ export async function resolveCell(
       configure: { instanceId: instance, model, options: { [only.id]: effort } },
     },
   };
+}
+
+/**
+ * The model of the helper turns: `model.switch` when the board sets it and it resolves, `model.implement` otherwise.
+ * A `model.switch` that is set and does not resolve is a note, never a gap, since it prevents nothing.
+ */
+export async function resolveHelper(
+  deps: Pick<Deps, 'readFile' | 't3Home'>,
+  settings: Pick<Settings, 'model'>,
+): Promise<HelperModel> {
+  const resolve = (role: 'switch' | 'implement') => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home);
+  const own = await resolve('switch');
+  if (own.ok) return { model: own.value, note: null };
+  const other = await resolve('implement');
+  const note = settings.model.switch === null ? null : own.gap;
+  if (!other.ok) return { model: null, note };
+  return { model: other.value, note: note && `${note} Until then helper turns run on \`model.implement\`.` };
 }

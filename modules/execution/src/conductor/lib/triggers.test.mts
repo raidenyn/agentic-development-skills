@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { README, boardWorld, type BoardWorld } from '../../../tests/support/conductor/fake-driver.mts';
 import { fakeItem } from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
-import type { BoardEnd, BoardRead, RunInfo, ThreadState, TriggerRead } from './conductor.types.mts';
+import type { BoardRead, TriggerRead } from './conductor.types.mts';
 import { ORIGIN_KEY, TRIGGERS_PREFIX } from './hooks.mts';
 import { boardEnded, checkTriggers, missedEvents, triggerRead, triggerText } from './triggers.mts';
 
@@ -24,69 +24,42 @@ function world(): BoardWorld {
 
 const readOf = (w: BoardWorld): Promise<BoardRead> => readBoardItems(w.deps, BOARD);
 
-/** The end-of-board read: the agent's login and the states of the board's threads. */
-function endRead(threads: [string, ThreadState][] = []): BoardEnd {
-  return { agent: AGENT, threads: new Map(threads) };
-}
-
-/** One unfinished run of the board, named by its key and title. */
-function unfinished(issue: number): RunInfo {
-  return {
-    id: `run-${issue}`,
-    key: `${REPO}#${issue} attempt 1 ready ${READY}`,
-    title: `${REPO}#${issue} attempt 1`,
-    status: 'waiting',
-    tags: [BOARD],
-    startedAt: CLOCK,
-  };
-}
-
 test('a board ends when every milestone holding an item is closed and no open issue is held', async () => {
   const w = world();
-  assert.equal(boardEnded(await readOf(w), [], endRead()), true);
+  assert.equal(boardEnded(await readOf(w), AGENT), true);
 });
 
 test('a board with no milestone holding an item has not ended', async () => {
   const w = world();
   w.state.item.issue.milestone = null;
-  assert.equal(boardEnded(await readOf(w), [], endRead()), false);
+  assert.equal(boardEnded(await readOf(w), AGENT), false);
 });
 
 test('Milestone reopened: the board conducts again', async () => {
   const w = world();
-  assert.equal(boardEnded(await readOf(w), [], endRead()), true);
+  assert.equal(boardEnded(await readOf(w), AGENT), true);
   w.state.item.issue.milestone = { number: 1, state: 'OPEN' };
   w.state.milestones[REPO] = [{ number: 1, title: 'M1', state: 'open' }];
   w.state.item.fields.status = { name: 'Ready', updatedAt: READY };
-  assert.equal(boardEnded(await readOf(w), [], endRead()), false);
+  assert.equal(boardEnded(await readOf(w), AGENT), false);
 });
 
 test('Open issue still assigned', async () => {
   const w = world();
   w.state.item.issue.assignees = [AGENT];
-  assert.equal(boardEnded(await readOf(w), [], endRead()), false);
+  assert.equal(boardEnded(await readOf(w), AGENT), false);
+});
+
+test('an open issue In progress holds the board open, whoever works on it', async () => {
+  const w = world();
+  w.state.item.fields.status = { name: 'In progress', updatedAt: READY };
+  assert.equal(boardEnded(await readOf(w), AGENT), false);
 });
 
 test('an assignment to another account holds no board open', async () => {
   const w = world();
   w.state.item.issue.assignees = ['someone-else'];
-  assert.equal(boardEnded(await readOf(w), [], endRead()), true);
-});
-
-test('a live Run thread holds the board; a settled one does not', async () => {
-  const w = world();
-  w.state.item.fields.runThread = { text: 'thread-1' };
-  assert.equal(boardEnded(await readOf(w), [], endRead([['thread-1', 'live']])), false);
-  assert.equal(boardEnded(await readOf(w), [], endRead([['thread-1', 'unknown']])), false);
-  assert.equal(boardEnded(await readOf(w), [], endRead([['thread-1', 'settled']])), true);
-  assert.equal(boardEnded(await readOf(w), [], endRead([['thread-1', 'archived']])), true);
-});
-
-test('an unfinished run of a board issue holds the board open', async () => {
-  const w = world();
-  assert.equal(boardEnded(await readOf(w), [unfinished(1)], endRead()), false);
-  const ended: RunInfo = { ...unfinished(1), status: 'stopped', endedAt: CLOCK };
-  assert.equal(boardEnded(await readOf(w), [ended], endRead()), true);
+  assert.equal(boardEnded(await readOf(w), AGENT), true);
 });
 
 test('a closed issue holds nothing open', async () => {
@@ -95,7 +68,7 @@ test('a closed issue holds nothing open', async () => {
   w.state.item.issue.closedAt = CLOCK;
   w.state.item.issue.assignees = [AGENT];
   w.state.item.fields.runThread = { text: 'thread-1' };
-  assert.equal(boardEnded(await readOf(w), [], endRead([['thread-1', 'live']])), true);
+  assert.equal(boardEnded(await readOf(w), AGENT), true);
 });
 
 test('a second item of a still-open milestone keeps the board open', async () => {
@@ -107,7 +80,7 @@ test('a second item of a still-open milestone keeps the board open', async () =>
   w.state.boards[0]!.items.push(
     fakeItem(2, { issue: { milestone: { number: 2, state: 'OPEN' }, body: '<!-- task: o/rfc/m/2 -->' } }),
   );
-  assert.equal(boardEnded(await readOf(w), [], endRead()), false);
+  assert.equal(boardEnded(await readOf(w), AGENT), false);
 });
 
 // ---- Hook registration's trigger check and the missed-event diagnosis (tasks.md 8.6) ----

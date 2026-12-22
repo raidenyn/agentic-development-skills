@@ -1,5 +1,5 @@
 import { RUN_KINDS, runKind } from './run-kind.mts';
-import type { CanonicalBoard, OrdinaryInput, RunInput } from './conductor.types.mts';
+import type { CanonicalBoard, OrdinaryInput, SwitchInput } from './conductor.types.mts';
 
 const BOARD = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/i;
 const POOL_PREFIX = 'project-conductor/board/';
@@ -40,12 +40,12 @@ export function runKey(i: Pick<OrdinaryInput, 'repo' | 'issue' | 'attempt' | 're
   return `${launchKey(i.repo, i.issue, i.attempt)} ready ${i.ready}${trySuffix(tryNumber)}`;
 }
 
-/** The key of a restart run: its attempt, the owner's restart comment and the try. */
-export function restartKey(repo: string, issue: number, attempt: number, commentId: number, tryNumber: number): string {
-  return `${launchKey(repo, issue, attempt)} restart ${commentId} try ${tryNumber}`;
+/** The key of a switch run, as the start instruction names it to the agent; the tick adds the try. */
+export function switchKey(repo: string, issue: number, attempt: number, head: string, tryNumber?: number): string {
+  return `${launchKey(repo, issue, attempt)} switch ${head}${trySuffix(tryNumber)}`;
 }
 
-export function runNaming(i: RunInput): { title: string; subject: string; tags: string[] } {
+export function runNaming(i: OrdinaryInput | SwitchInput): { title: string; subject: string; tags: string[] } {
   const board = canonicalBoard(i.board);
   return {
     title: launchKey(i.repo, i.issue, i.attempt),

@@ -1,16 +1,13 @@
-import { parseBoardUrl, readBoardHead, readBoardItems } from './lib/board.mts';
+import { agentLogin, parseBoardUrl, readBoardHead, readBoardItems } from './lib/board.mts';
 import { listBoards, notListed } from './lib/boards.mts';
 import type {
-  BoardItem,
   BoardRead,
   BoardRef,
   BoardResult,
   Deps,
   Op,
-  RepoGaps,
   RestartReport,
   RunEnd,
-  Settings,
   Store,
   StoreFailure,
   TickCtx,
@@ -18,21 +15,19 @@ import type {
   WebhookRefusal,
   WebhookRequest,
 } from './lib/conductor.types.mts';
-import { readItems } from './lib/classify.mts';
-import { reconcile, sweepRecords } from './lib/reconcile.mts';
+import { readClaimed } from './lib/items.mts';
+import { sweepRecords } from './lib/sweep.mts';
 import { attempt, isFailure, skip, step, within } from './lib/ops.mts';
 import { recordPass, timerPace } from './lib/pace.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { repair } from './lib/repair.mts';
-import { refresh } from './lib/refresh.mts';
-import { restartGate, stuckAndRestart } from './lib/restart.mts';
-import { judgeStuck } from './lib/stuck.mts';
+import { restart } from './lib/restart.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
 import { start } from './lib/ready.mts';
-import { parkedItems } from './lib/status.mts';
 import { settle } from './lib/settle.mts';
+import { threads } from './lib/threads.mts';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mts';
-import { boardEnded as endOfBoard, checkTriggers, missedEvents, readBoardEnd, triggerRead } from './lib/triggers.mts';
+import { boardEnded as endOfBoard, checkTriggers, missedEvents, triggerRead } from './lib/triggers.mts';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mts';
 
 /** What a hand tick's result says of a board that discovery does not list. */
@@ -210,16 +205,13 @@ function failed(result: BoardResult, failure: StoreFailure): BoardResult {
   return result;
 }
 
+/** What the first two phases hand the others. */
+interface OpenBoard extends Pick<TickCtx, 'settings' | 'agent' | 'claimed' | 'gapped' | 'boardGaps' | 'repoGaps'> {
+  read: BoardRead;
+}
+
 /** The preflight and the first board read: null when the board is not this server's or a read failed. */
-function* openBoard(
-  board: BoardRef,
-  deps: Deps,
-  result: BoardResult,
-): Generator<
-  Op,
-  { settings: Settings; read: BoardRead; gapped: string[]; boardGaps: string[]; repoGaps: RepoGaps[] } | null,
-  unknown
-> {
+function* openBoard(board: BoardRef, deps: Deps, result: BoardResult): Generator<Op, OpenBoard | null, unknown> {
   const pre = yield* attempt(phaseName(board.url, 'preflight'), () => preflight(deps, board));
   if (isFailure(pre)) {
     failed(result, pre);
@@ -227,6 +219,7 @@ function* openBoard(
   }
   result.phases.push('preflight');
   result.gaps.push(...pre.boardGaps);
+  result.notes.push(...pre.notes);
   // The step's value is JSON, so the repository gaps cross it as a list; the keys let the project phase skip them.
   result.gaps.push(...pre.repoGaps.flatMap((gaps) => gaps.gaps));
   const gapped = pre.repoGaps.map((gaps) => gaps.repo);
@@ -234,13 +227,16 @@ function* openBoard(
     result.notes.push(`${board.url} does not name this server`);
     return null;
   }
-  const read = yield* attempt(phaseName(board.url, 'read'), () => readBoardItems(deps, board.url));
+  const read = yield* attempt(phaseName(board.url, 'read'), async () => {
+    const [items, agent] = await Promise.all([readBoardItems(deps, board.url), agentLogin(deps.gh)]);
+    return { read: items, agent, claimed: await readClaimed(deps, items, agent) };
+  });
   if (isFailure(read)) {
     failed(result, read);
     return null;
   }
   result.phases.push('read');
-  return { settings: pre.settings, read, gapped, boardGaps: pre.boardGaps, repoGaps: pre.repoGaps };
+  return { settings: pre.settings, ...read, gapped, boardGaps: pre.boardGaps, repoGaps: pre.repoGaps };
 }
 
 /**
@@ -263,15 +259,14 @@ type StepEnd = 'ok' | 'stopped' | StoreFailure;
 
 /** The board and its claimed items read again, so a board renamed or a claim Repair ended drives no later phase. */
 function* readAgain(ctx: TickCtx, result: BoardResult): Generator<Op, StepEnd, unknown> {
-  const again = yield* attempt(phaseName(ctx.board.ref.url, 'read-again'), async (io) => {
+  const again = yield* attempt(phaseName(ctx.board.ref.url, 'read-again'), async () => {
     const board = await readBoardItems(ctx.deps, ctx.board.ref.url);
-    const items = await readItems(ctx.deps, io, board);
-    return { board, items };
+    return { board, claimed: await readClaimed(ctx.deps, board, ctx.agent) };
   });
   if (isFailure(again)) return again;
   result.phases.push('read-again');
   ctx.board = again.board;
-  ctx.items = again.items;
+  ctx.claimed = again.claimed;
   return 'ok';
 }
 
@@ -292,15 +287,10 @@ function* stillOurs(ctx: TickCtx, result: BoardResult): Generator<Op, StepEnd, u
  * an early step ended the board's part, and the failure that ended it otherwise.
  */
 function* phases(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure | 'done' | 'stopped', unknown> {
-  const early: [string, () => Generator<Op, Phase, unknown>][] = [
-    ['repair', () => repairPhase(ctx)],
-    ['settle', () => settlePhase(ctx)],
-  ];
-  for (const [phase, run] of early) {
-    const value = yield* run();
-    if (isFailure(value)) return value;
-    result.phases.push(phase);
-  }
+  yield* repair(ctx);
+  result.phases.push('repair');
+  yield* settle(ctx);
+  result.phases.push('settle');
   const again = yield* readAgain(ctx, result);
   if (isFailure(again)) return again;
   if (again === 'stopped') return 'stopped';
@@ -310,51 +300,23 @@ function* phases(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure 
   const projects = yield* projectPhase(ctx, result);
   if (projects !== null) return projects;
   result.phases.push('projects');
-  const ended = yield* boardEnded(ctx);
-  if (isFailure(ended)) return ended;
+  const ended = endOfBoard(ctx.board, ctx.agent);
   result.phases.push('end-of-board');
-  const later = yield* laterPhases(ctx, result, ended);
-  if (later !== null) return later;
+  if (!ended) {
+    if (ctx.input.trigger === 'hand' && ctx.input.restart !== undefined) {
+      yield* restart(ctx);
+      result.phases.push('restart');
+    }
+    yield* threads(ctx);
+    result.phases.push('threads');
+    const started = yield* startPhase(ctx, result);
+    if (isFailure(started)) return started;
+    result.phases.push('start');
+  }
   const missed = yield* missedPhases(ctx, result, ended);
   if (missed !== null) return missed;
   const hand = yield* handPhases(ctx, result);
   return hand === null ? 'done' : hand;
-}
-
-/**
- * Repair's phase: the one read of the board's claimed items, then Repair's rules over them. A failed item read ends
- * the board's part, as every other read inside the lock does.
- */
-function* repairPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  const items = yield* attempt(phaseName(ctx.board.ref.url, 'items'), (io) => readItems(ctx.deps, io, ctx.board));
-  if (isFailure(items)) return { failed: `the item read failed: ${items.failed}` };
-  ctx.items = items;
-  yield* repair(ctx);
-  return undefined;
-}
-
-/** Settle's phase: the same item read, over the merged work of every item it covers. */
-function* settlePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  yield* settle(ctx);
-  return undefined;
-}
-
-/** Reconcile, Stuck, Refresh, Start and Parked in the spec's order; Stuck, Refresh and Start skip an ended board. */
-function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Generator<Op, StoreFailure | null, unknown> {
-  const later: [string, boolean, () => Generator<Op, Phase, unknown>][] = [
-    ['reconcile', true, () => reconcilePhase(ctx)],
-    ['stuck', !ended, () => stuckPhase(ctx)],
-    ['refresh', !ended, () => refreshPhase(ctx)],
-    ['start', !ended, () => startPhase(ctx, result)],
-    ['parked', true, () => parkedPhase(ctx, result)],
-  ];
-  for (const [phase, runs, run] of later) {
-    if (!runs) continue;
-    const value = yield* run();
-    if (isFailure(value)) return value;
-    result.phases.push(phase);
-  }
-  return null;
 }
 
 /** Start's phase: its report lands in the board's result, and a failure ends the board's part. */
@@ -440,17 +402,14 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
     boardGaps: opened.boardGaps,
     gapped: opened.gapped,
     repoGaps: opened.repoGaps,
-    items: [],
-    gate: (item: BoardItem) => restartGate(ctx, item),
-    stuck: (item: BoardItem) => {
-      const read = ctx.items.find((candidate) => candidate.item.id === item.id);
-      return read === undefined ? 'unknown' : judgeStuck(read, ctx.deps.now());
-    },
+    agent: opened.agent,
+    claimed: opened.claimed,
+    settled: new Set(),
     reports: [],
     notes: [],
   };
   const end = yield* phases(ctx, result);
-  reportRestarts(ctx, input, result);
+  reportRestart(ctx, result);
   if (isFailure(end)) return failed(result, end);
   // A board whose part stopped early is swept by the next tick, not this one.
   if (end === 'stopped') return result;
@@ -460,57 +419,20 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
   return result;
 }
 
-/** Stuck's phase: the idle threads and the restart gate. */
-function* stuckPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  yield* stuckAndRestart(ctx);
-  return undefined;
-}
-
-/** Refresh's phase: the review cell updates for the planning threads that work. */
-function* refreshPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  yield* refresh(ctx);
-  return undefined;
-}
-
-/** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
-function* reconcilePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  yield* reconcile(ctx);
-  return undefined;
-}
-
-/** One restart report as the result prints it: the item, its attempt, what it came to and the owner's command. */
+/** One restart report as the result prints it: the item, the attempt, what it came to, why and the thread. */
 export function restartLine(report: RestartReport): string {
   const said = report.reason === undefined ? report.outcome : `${report.outcome}: ${report.reason}`;
-  const named =
-    report.runId !== undefined
-      ? ` (run ${report.runId})`
-      : report.thread !== undefined
-        ? ` (thread ${report.thread})`
-        : '';
-  return `restart ${report.issue} attempt ${report.attempt}: ${said}${named}; ${report.command}`;
+  const named = report.thread === undefined ? '' : ` (thread ${report.thread})`;
+  return `restart ${report.issue} attempt ${report.attempt}: ${said}${named}`;
 }
 
-/** The restarts Stuck and the gate made, in the result; a hand tick's restart hint takes its own report. */
-function reportRestarts(ctx: TickCtx, input: TickInput, result: BoardResult): void {
+/** The notes of the phases and the owner's restart, in the result. */
+function reportRestart(ctx: TickCtx, result: BoardResult): void {
   if (ctx.notes !== undefined) result.notes.push(...ctx.notes);
-  const reports = ctx.reports ?? [];
-  if (reports.length === 0) return;
-  result.restarts = reports;
-  result.notes.push(...reports.map(restartLine));
-  if (input.trigger !== 'hand' || input.restart === undefined) return;
-  const hint = input.restart;
-  result.restart = reports.find(
-    (report) =>
-      report.issue.toLowerCase() === `${hint.repo}#${hint.issue}`.toLowerCase() && report.attempt === hint.attempt,
-  );
-}
-
-/** Parked's phase: the board's parked and taken-over items, the list the status prints. */
-function* parkedPhase(ctx: TickCtx, result: BoardResult): Generator<Op, Phase, unknown> {
-  const read = yield* attempt(phaseName(ctx.board.ref.url, 'parked'), (io) => parkedItems(ctx.deps, ctx.board, io));
-  if (isFailure(read)) return { failed: `the parked list cannot be read: ${read.failed}` };
-  result.parked = read.parked;
-  return undefined;
+  const report = ctx.reports?.[0];
+  if (report === undefined) return;
+  result.restart = report;
+  result.notes.push(restartLine(report));
 }
 
 /** The automatic trigger check of a timer tick that found a missed event; its findings join the result's notes. */
@@ -527,15 +449,6 @@ export function* triggerCheck(ctx: TickCtx): Generator<Op, StoreFailure | undefi
     ctx.notes.push(...missing);
   }
   return undefined;
-}
-
-/** Whether the board has ended, read fresh; a failed read ends the board's part rather than ending the board. */
-export function* boardEnded(ctx: TickCtx): Generator<Op, boolean | StoreFailure, unknown> {
-  const read = yield* attempt(phaseName(ctx.board.ref.url, 'board-ended'), (io) =>
-    readBoardEnd(ctx.deps, io, ctx.board),
-  );
-  if (isFailure(read)) return read;
-  return endOfBoard(ctx.board, read.runs, { threads: new Map(read.threads), agent: read.agent });
 }
 
 /** Whether a close or merge older than 10 minutes came after the last delivery of its hook, and no bound explains it. */

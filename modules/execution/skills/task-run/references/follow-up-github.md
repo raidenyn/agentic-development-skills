@@ -1,8 +1,6 @@
 # Follow-up task on GitHub
 
-A failed write here is a plain stop: return `stopped` ([workflow-run.md](workflow-run.md#plain-stops)), and open no pull request.
-
-The commands of the rule "Work that does not fit becomes a follow-up task" of `SKILL.md`, for a GitHub Project board. They are copied and adapted from the `task-publishing` skill, so `task-run` needs no other skill installed. Run them in order. After each write, run its read-back and compare. A write that fails, or a read-back that differs, stops the task: return `stopped` and open no pull request.
+The commands of [Follow-up work](../SKILL.md#follow-up-work), for a GitHub Project board. They are copied and adapted from the `task-publishing` skill, so `task-run` needs no other skill installed. Run them in order. After each write, run its read-back and compare. A write that fails, or a read-back that differs, is a [plain stop](../SKILL.md#ask-the-owner): name the reason, write nothing more and open no pull request.
 
 `<repo>` is the issue's `owner/name`. `<current>` is the current task's issue number and `<current url>` its URL, both from `Issue`. `<board owner>` and `<board n>` come from the `Board` line: `https://github.com/orgs/<board owner>/projects/<board n>` or `https://github.com/users/<board owner>/projects/<board n>`.
 
@@ -18,10 +16,8 @@ Write every file of these steps outside the task's worktree, so that `git add -A
 2. Create the issue in the same repository and milestone. Its body is the task format, written from the remaining work, with the current design constraints.
 3. Add it to the board of `Board`, with Status Backlog. Copy Phase and Area only when the board has that field and the current item holds a value.
 4. Block it by the current task. Block every issue the current task blocks, the milestone's plan issue included, by it. Read each link back.
-5. Read the keys again. If another issue holds the same key, renumber the new issue once. A second collision stops the task.
+5. Read the keys again. If another issue holds the same key, renumber the new issue once. A second collision is asked about.
 6. Name the follow-up in the pull request under "Work discovered", and mark each unmet criterion "moved to #<follow-up>".
-
-A failed write stops the task: return `stopped` and open no pull request.
 
 ## 1. Read the keys
 

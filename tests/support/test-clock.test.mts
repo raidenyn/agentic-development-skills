@@ -186,6 +186,31 @@ test('held: an advance expires only what is due by then and leaves time standing
   assert.equal(next.done, true);
 });
 
+// A hook starts a child and sets its cut-off timer in one turn. The child's checkpoint can reach the
+// test, and the test can move the clock, before the hook gets to the timer.
+test('held: a move written during a turn takes effect after it, so a timer that turn still sets is due', async () => {
+  const { real, target, poll } = fakeTarget();
+  let moved: string | null = null;
+  installHeld(target, START, () => moved);
+  moved = '2000 0';
+  assert.equal(target.Date.now(), START, 'time stands still within the turn');
+  const cutOff = fired(target, 2000);
+  poll();
+  await real.advance(0);
+  assert.equal(cutOff.done, true);
+  assert.equal(target.Date.now(), START + 2000);
+});
+
+test('held: a process that starts after a move starts at the moved time', async () => {
+  const { real, target, poll } = fakeTarget();
+  installHeld(target, START, () => '2000 0');
+  assert.equal(target.Date.now(), START + 2000);
+  const next = fired(target, 1000);
+  poll();
+  await real.advance(60_000);
+  assert.equal(next.done, false, 'due at 3000');
+});
+
 test('child process limits of long timers are stretched, the rest of a call is as given', () => {
   const calls: unknown[][] = [];
   const record = (...args: unknown[]) => calls.push(args);

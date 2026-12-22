@@ -1,12 +1,4 @@
-import { emptyLedger } from '../../../src/conductor/lib/ledger.mts';
-import type {
-  CallOptions,
-  CallResult,
-  Caller,
-  Ledger,
-  LedgerStore,
-  Store,
-} from '../../../src/conductor/lib/conductor.types.mts';
+import type { CallOptions, CallResult, Caller, Store } from '../../../src/conductor/lib/conductor.types.mts';
 
 type Reply = Partial<CallResult> | ((args: string[], opts?: CallOptions) => Partial<CallResult>);
 
@@ -26,25 +18,6 @@ export function fakeCaller(entries: [RegExp, Reply][]): Caller & { calls: string
     return { code: 0, stdout: '', stderr: '', timedOut: false, ...reply };
   };
   return Object.assign(caller, { calls, inputs });
-}
-
-/** An in-memory ledger store; `failReads` makes `read` throw. */
-export function fakeStore(initial: Ledger | null = null): LedgerStore & { value: Ledger | null; failReads?: boolean } {
-  const store: LedgerStore & { value: Ledger | null; failReads?: boolean } = {
-    value: initial,
-    async read() {
-      if (store.failReads) throw new Error('store read failed');
-      return store.value;
-    },
-    async update(f) {
-      store.value = f(store.value ?? emptyLedger());
-      return store.value;
-    },
-    async remove() {
-      store.value = null;
-    },
-  };
-  return store;
 }
 
 /** A clock whose each call takes the next ISO time; the last one repeats. */

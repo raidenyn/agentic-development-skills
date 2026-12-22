@@ -1,7 +1,8 @@
 import { ADMISSION_ROLES } from './admission.mts';
 import { readBoardHead, readBoardItems, readReadmeById, readRepo } from './board.mts';
-import { resolveCell } from './models.mts';
+import { resolveCell, resolveHelper } from './models.mts';
 import { repositoriesOf } from './projects.mts';
+import { canonicalBoard } from './run-key.mts';
 import { environmentId } from './server.mts';
 import { gapMessage, namesServer, parseSettings } from './settings.mts';
 import type { BoardRef, Deps, Preflight, RepoGaps, Settings } from './conductor.types.mts';
@@ -17,7 +18,7 @@ async function thisServer(deps: Deps): Promise<string | null> {
 
 /** The preflight of a board that is not this server's: nothing is read further and nothing is known of it. */
 function notOurs(): Preflight {
-  return { identity: false, boardGaps: [], repoGaps: [], settings: null };
+  return { identity: false, boardGaps: [], repoGaps: [], notes: [], settings: null };
 }
 
 /** The gaps of one repository's read: it cannot be read, it has no default branch, or the agent cannot push to it. */
@@ -57,8 +58,20 @@ export async function stillOurs(deps: Deps, projectId: string): Promise<boolean>
   }
 }
 
+/** Whether the board's settings block, read fresh, names this server; a failed read is no. */
+export async function boardNamesServer(deps: Deps, board: string): Promise<boolean> {
+  const parsed = canonicalBoard(board);
+  if (parsed === null) return false;
+  try {
+    const { readme } = await readBoardHead(deps.gh, parsed.url);
+    return await identityHolds(deps, readme);
+  } catch {
+    return false;
+  }
+}
+
 /** The gaps of the models the board needs: the plan and implement cells, by conductor-workflow's resolver. */
-async function modelGaps(deps: Deps, settings: Settings): Promise<string[]> {
+export async function modelGaps(deps: Deps, settings: Settings): Promise<string[]> {
   const outcomes = await Promise.all(
     ADMISSION_ROLES.map((role) => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home)),
   );
@@ -80,10 +93,12 @@ export async function preflight(deps: Deps, board: BoardRef): Promise<Preflight>
   const boardGaps = [...parsed.gaps.map(gapMessage)];
   if ('gap' in read.fields) boardGaps.push(read.fields.gap);
   boardGaps.push(...(await modelGaps(deps, parsed.settings)));
+  const { note } = await resolveHelper(deps, parsed.settings);
   return {
     identity: true,
     boardGaps,
     repoGaps: await repositoryGaps(deps, repositoriesOf(read.items)),
+    notes: note === null ? [] : [note],
     settings: parsed.settings,
   };
 }

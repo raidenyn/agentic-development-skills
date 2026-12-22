@@ -6,13 +6,13 @@ Everything below runs as `node <skill>/assets/conductor/cli.mjs <command>`, wher
 
 ## Install
 
-`install` writes this server's workflow definitions and templates into the workflows folder, `<T3 home>/workflows` or the folder `T3CODE_WORKFLOWS` names: the entry file `project-conductor.mjs`, which registers the three workflows `project-conductor-task`, `project-conductor-tick` and `project-conductor-smoke`, and the `project-conductor/` modules and templates the entry imports. The tick carries the two triggers: a timer of 10 minutes, and the `github` webhook. It prints `installed <n> files`.
+`install` writes this server's workflow definitions and templates into the workflows folder, `<T3 home>/workflows` or the folder `T3CODE_WORKFLOWS` names: the entry file `project-conductor.mjs`, which registers the workflows `project-conductor-task`, `project-conductor-switch`, `project-conductor-tick` and `project-conductor-smoke`, and the `project-conductor/` modules and templates the entry imports. The tick carries the two triggers: a timer of 10 minutes, and the `github` webhook. It prints `installed <n> files`.
 
 - `install --project <folder>` also records the keeper folder, the folder T3 opens for a repository, after checking it is a T3 project. `install --dir <dir>` installs elsewhere.
-- It refuses while any run of any of the three is unfinished, or a claim or cancel entry is in the store, and says which; it then writes nothing. Only `--project` still records the keeper folder, and only while every installed file matches.
+- It refuses while any run of them is unfinished, paused ones and those of an earlier version included, and names it; it then writes nothing. Only `--project` still records the keeper folder, and only while every installed file matches.
 - After an install that replaced another, ask the owner to restart the T3 server: a changed definition is not picked up without it.
 - `check` prints each file that is `missing`, `differing` or `extra`, and exits non-zero when there is one.
-- `remove` deletes this server's cache entries (`keeper`, `notice/`, `project/`, `smoke/`, `webhook/`, `triggers/`) and keeps the `run/` and `restart/` records, which hold the owner's cancels, stops and takeovers, and keeps the GitHub hooks and the secret file. It refuses like `install`. A board is released by naming another conductor in its settings block once its runs have ended.
+- `remove` deletes the installed files and every store entry under `project-conductor/`, and keeps the GitHub hooks and the secret file. It refuses like `install`. A board is released by naming another conductor in its settings block; its task threads go on, and the owner merges or restarts them from there.
 
 ## The webhook's gate
 
@@ -59,7 +59,7 @@ A repository with these steps is an outstanding owner step, which the missed-eve
 
 ## Smoke run
 
-`smoke --board <board URL>` starts the workflow `project-conductor-smoke` for the board under a fresh key, waits for it up to 15 minutes and prints one line per check: `settings` (the block, `model.plan`, `model.implement` and `model.switch` resolve, the keeper folder is verified), `store` (an entry under `project-conductor/smoke/` is written, read back and deleted), `turn` (one agent turn on `model.switch` in the keeper folder returns a random word) and `same thread` (a second turn in that thread returns the word of the first message). It stops at the first failure and exits 0 only when all four passed. It runs on a held board too, writes nothing on GitHub, and does not prove a question to the owner, the pull request wait, the timer or the webhook. When the wait runs out it prints the run id, cancels nothing and exits 1; when the workflow is not installed it starts nothing and names the install. Onboarding runs it before a board is activated.
+`smoke --board <board URL>` starts the workflow `project-conductor-smoke` for the board under a fresh key, waits for it up to 15 minutes and prints one line per check: `settings` (the block, `model.plan` and `model.implement` resolve, the keeper folder is verified; a `model.switch` that does not resolve is only noted), `store` (an entry under `project-conductor/smoke/` is written, read back and deleted), `turn` (one agent turn in the keeper folder, on `model.switch` or else `model.implement`, returns a random word) and `same thread` (a second turn in that thread returns the word of the first message). It stops at the first failure and exits 0 only when all four passed. It runs on a held board too, writes nothing on GitHub, and does not prove opening a task thread, the model switch, the pull request watch, the timer or the webhook. When the wait runs out it prints the run id, cancels nothing and exits 1; when the workflow is not installed it starts nothing and names the install. Onboarding runs it before a board is activated.
 
 ## Check the triggers
 

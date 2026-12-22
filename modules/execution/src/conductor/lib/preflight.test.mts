@@ -79,7 +79,6 @@ test('Stop label missing: a repository without the label blocked is no gap', asy
   const pre = await preflight(w.deps, boardOf(w));
   assert.deepEqual(pre.boardGaps, []);
   assert.deepEqual(pre.repoGaps, []);
-  assert.deepEqual(w.state.labels[REPO] ?? [], []);
 });
 
 test('a model cell that does not resolve is a gap of the whole board', async () => {
@@ -114,4 +113,16 @@ test('a readme that cannot be read rejects, so the tick reports the board and go
   const w = world();
   w.state.readmeBroken = [boardOf(w).url];
   await assert.rejects(preflight(w.deps, boardOf(w)), /Server Error/);
+});
+
+test('a switch model that does not resolve is a note and no gap; a missing one is neither', async () => {
+  const w = world();
+  w.state.readme = README.replace('claude-haiku-5-5#low', 'nope#low');
+  const pre = await preflight(w.deps, boardOf(w));
+  assert.deepEqual(pre.boardGaps, []);
+  assert.equal(pre.notes.length, 1);
+  assert.match(pre.notes[0]!, /model\.switch/);
+  w.state.readme = README.replace(/model\.switch:.*\n/, '');
+  const without = await preflight(w.deps, boardOf(w));
+  assert.deepEqual([without.boardGaps, without.notes], [[], []]);
 });

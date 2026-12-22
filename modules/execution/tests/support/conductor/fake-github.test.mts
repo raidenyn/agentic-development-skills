@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addLabel,
   agentLogin,
   compareChanges,
   readBoard,
   readBoardItems,
   readComments,
-  readLabelEvents,
   readRepo,
   rereadIssue,
   setOption,
@@ -203,16 +201,7 @@ test('two repositories may hold the same issue number without sharing facts', as
     (await readComments(deps, REPO, 1))!.map((c) => c.body),
     ['primary'],
   );
-  state.labelEvents[issueKey('acme/widgets', 1)] = [
-    { actor: 'o', label: 'blocked', action: 'labeled', createdAt: state.now },
-  ];
-  assert.deepEqual(
-    (await readLabelEvents(deps, 'acme/widgets', 1))!.map((e) => e.actor),
-    ['o'],
-  );
-  await addLabel(deps, 'acme/widgets', 1, 'blocked');
-  assert.deepEqual(second.items[0]!.issue.labels, ['blocked']);
-  assert.deepEqual(state.item.issue.labels, []);
+  second.items[0]!.issue.labels = ['blocked'];
   const { items } = await rereadIssue(gh, 'acme/widgets', 1, second.id);
   assert.equal(items[0]!.content.title, 'Second one');
   assert.deepEqual(items[0]!.content.labels.nodes, [{ name: 'blocked' }]);

@@ -1,37 +1,23 @@
 import { readFile } from 'node:fs/promises';
-import { finishRun } from '../../../src/conductor/engine.mts';
-import { runOwned } from '../../../src/conductor/lib/claim.mts';
 import type {
   AgentOutcome,
-  AskAnswer,
   Deps,
   Io,
   ItemKind,
-  LedgerStore,
   Op,
+  OrdinaryInput,
   RunEnd,
   RunInfo,
   RunsQuery,
-  RunInput,
-  Standing,
-  StateWriter,
   Store,
 } from '../../../src/conductor/lib/conductor.types.mts';
-import { decodeLedger, emptyLedger, ledgerKey } from '../../../src/conductor/lib/ledger.mts';
-import { patchRecord, recordOf } from '../../../src/conductor/lib/run-record.mts';
-import { taskRun } from '../../../src/conductor/task-run.mts';
-import { boardState, type FakeBoardState, type FakePr, fakeGitHub } from './fake-github.mts';
+import { startItem } from '../../../src/conductor/start-run.mts';
+import { boardState, type FakeBoardState, fakeGitHub, type FakePr } from './fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore } from './fakes.mts';
 
 export interface Script {
-  /** By op name, e.g. `turn-1`, `switch-1`. */
+  /** By op name, e.g. `keeper settle`. */
   agent: Record<string, AgentOutcome<unknown>>;
-  ask?: Record<string, AskAnswer | null>;
-  /** A signal's JSON value, or null for a timeout. */
-  wait?: Record<string, unknown>;
-  prWait?: Record<string, Standing | null>;
-  /** Stop before yielding this name; a name ending in `*` stops at the first name with that prefix. */
-  until?: string;
 }
 export interface Driven {
   names: string[];
@@ -42,12 +28,12 @@ export interface Driven {
 
 type Named = Exclude<Op, { op: 'name' } | { op: 'stop' } | { op: 'skip' } | { op: 'within' }>;
 
-function scripted<T>(table: Record<string, T> | undefined, name: string): T {
-  if (table === undefined || !(name in table)) throw new Error(`fake driver: no script for ${name}`);
+function scripted<T>(table: Record<string, T>, name: string): T {
+  if (!(name in table)) throw new Error(`fake driver: no script for ${name}`);
   return table[name] as T;
 }
 
-/** The io an old `drive` hands a step that never reaches for it. */
+/** The io a drive without a world hands its steps. */
 const NO_IO: Io = {
   store: {
     get: async () => null,
@@ -59,117 +45,39 @@ const NO_IO: Io = {
   runs: async () => [],
 };
 
-/** What the old `drive` gives a step and an owned write: the run's store and run list, and the run id of its record. */
-interface DriveState {
-  io: Io;
-  runId: string;
+/** Runs a step for real and answers an agent turn from the script; the ops of other runs need `driveBoard`. */
+async function answer(op: Named, script: Script, io: Io): Promise<unknown> {
+  if (op.op === 'step') return op.run(io);
+  if (op.op === 'agent') return scripted(script.agent, op.name);
+  if (op.op === 'sleep') return undefined;
+  throw new Error(`fake driver: ${op.op} needs driveBoard`);
 }
 
-/** The run record fields an owned write leaves behind, as the engine's `ownedOp` does in the same step. */
-function stateWriterOf(state: DriveState | undefined, op: Extract<Op, { op: 'owned' }>): StateWriter | undefined {
-  if (state === undefined) return undefined;
-  return async (ledger) => {
-    await patchRecord(state.io.store, state.runId, { ...recordOf(ledger), ...op.runRecord });
-  };
-}
-
-/** Runs a step or an owned op for real; answers the rest from the script. */
-async function answer(op: Named, store: LedgerStore, script: Script, state?: DriveState): Promise<unknown> {
-  switch (op.op) {
-    case 'step':
-      return op.run(state?.io ?? NO_IO);
-    case 'owned':
-      return runOwned(store, op.guard, op.check, op.intent, op.write, op.record, stateWriterOf(state, op), state?.io);
-    case 'agent':
-      return scripted(script.agent, op.name);
-    case 'ask':
-      return scripted(script.ask, op.name);
-    case 'wait':
-      return scripted(script.wait, op.name);
-    case 'prWait':
-      return scripted(script.prWait, op.name);
-    case 'sleep':
-      return undefined;
-  }
-}
-
-/** Mirrors `endRun`: the run's record takes the outcome, then the ledger goes. */
-async function endOf(store: LedgerStore, state: DriveState | undefined, end: RunEnd): Promise<void> {
-  if (state !== undefined) await patchRecord(state.io.store, state.runId, { outcome: end.outcome });
-  await store.remove();
-}
-
-/** The runs a world lists, filtered as the `runs` primitive filters them. */
-function listOf(runs: RunInfo[], q: RunsQuery): RunInfo[] {
-  return runs
-    .filter((run) => q.statuses.length === 0 || q.statuses.includes(run.status))
-    .filter((run) => q.tag === undefined || run.tags.includes(q.tag))
-    .filter((run) => q.keyPrefix === undefined || run.key.startsWith(q.keyPrefix));
-}
-
-/** Runs `step` closures and `owned` ops (through runOwned on `store`, with the op's `record`) for real, answers the rest from `script`; an unscripted name throws, except: `sleep` resolves `undefined` with no script entry, `name` resolves `undefined` and is not added to `names`, and `stop` sets `end` to `{outcome: 'stopped', reason}` and ends the drive. */
-export function drive(
-  input: RunInput,
-  runId: string,
-  deps: Deps,
-  store: LedgerStore,
-  script: Script,
-  journal: Map<string, unknown> = new Map(),
-  keys: Store = fakeKeyStore(),
-  runs: RunInfo[] = [],
-): Promise<Driven> {
-  return driveOps(taskRun(input, runId, deps), store, script, journal, {
-    io: { store: keys, runs: async (q) => listOf(runs, q) },
-    runId,
-  });
-}
-
-/** Whether `name` is the `until` op: exactly, or with the prefix a trailing `*` names. */
-function untilMatches(name: string, until: string | undefined): boolean {
-  if (until === undefined) return false;
-  return until.endsWith('*') ? name.startsWith(until.slice(0, -1)) : name === until;
-}
-
-/** The decision one op of a drive leads to: stop early, end, or feed a value back. */
-type Decision = { kind: 'until' } | { kind: 'end'; end: RunEnd } | { kind: 'value'; value: unknown };
+/** The decision one op of a drive leads to: end, or feed a value back. */
+type Decision = { kind: 'end'; end: RunEnd } | { kind: 'value'; value: unknown };
 
 /** Takes one op: records it, answers it from the journal or the script; throws on a repeated name. */
-async function take(
-  op: Exclude<Op, { op: 'within' }>,
-  store: LedgerStore,
-  script: Script,
-  driven: Driven,
-  state?: DriveState,
-): Promise<Decision> {
-  const named = op.op !== 'name' && op.op !== 'stop' && op.op !== 'skip';
-  if (named && untilMatches(op.name, script.until)) return { kind: 'until' };
+async function take(op: Exclude<Op, { op: 'within' }>, script: Script, driven: Driven, io: Io): Promise<Decision> {
   driven.ops.push(op);
   if (op.op === 'stop') return { kind: 'end', end: { outcome: 'stopped', reason: op.reason } };
   if (op.op === 'skip') return { kind: 'end', end: { outcome: 'skipped', reason: op.reason } };
   if (op.op === 'name') return { kind: 'value', value: undefined };
   if (driven.names.includes(op.name)) throw new Error(`fake driver: op name ${op.name} used twice`);
   driven.names.push(op.name);
-  const value = driven.journal.has(op.name) ? driven.journal.get(op.name) : await answer(op, store, script, state);
+  const value = driven.journal.has(op.name) ? driven.journal.get(op.name) : await answer(op, script, io);
   driven.journal.set(op.name, value);
   return { kind: 'value', value };
 }
 
-/** One generator at the top of a drive's stack: the op it is at, and the value fed back. */
-interface Frame {
-  gen: Generator<Op, unknown, unknown>;
-  last: unknown;
-}
-
 /**
- * Drives any generator of ops as `drive` does; a name used twice in one drive throws, as the engine's journal would
- * replay it. `within` runs its body as the next frame, so the unshared pool of one run is the same path as the engine's.
+ * Drives one generator of ops: its steps run for real, a name in `journal` answers its recorded value, and a name used
+ * twice throws, as the engine's journal would replay it. `within` runs its body as the next frame.
  */
 export async function driveOps(
-  gen: Generator<Op, RunEnd, unknown>,
-  store: LedgerStore,
-  script: Script,
+  gen: Generator<Op, unknown, unknown>,
+  script: Script = { agent: {} },
   journal: Map<string, unknown> = new Map(),
-  state?: DriveState,
+  io: Io = NO_IO,
 ): Promise<Driven> {
   const driven: Driven = { names: [], ops: [], end: null, journal: new Map(journal) };
   const stack: Frame[] = [{ gen, last: undefined }];
@@ -178,37 +86,28 @@ export async function driveOps(
     const next = frame.gen.next(frame.last);
     if (next.done) {
       stack.pop();
-      if (stack.length > 0) {
-        stack[stack.length - 1]!.last = next.value;
-        continue;
-      }
-      await endOf(store, state, next.value as RunEnd);
-      return { ...driven, end: next.value as RunEnd };
+      if (stack.length === 0) return { ...driven, end: next.value as RunEnd };
+      stack[stack.length - 1]!.last = next.value;
+      continue;
     }
     if (next.value.op === 'within') {
       driven.ops.push(next.value);
       stack.push({ gen: next.value.body(), last: undefined });
       continue;
     }
-    const decision = await take(next.value, store, script, driven, state);
-    if (decision.kind === 'until') return driven;
-    if (decision.kind === 'end') {
-      await endOf(store, state, decision.end);
-      return { ...driven, end: decision.end };
-    }
+    const decision = await take(next.value, script, driven, io);
+    if (decision.kind === 'end') return { ...driven, end: decision.end };
     frame.last = decision.value;
   }
 }
 
-// ---- the world a run is driven in ----
+// ---- the world a start run is driven in ----
 
 export const READY = '2026-12-13T04:19:46Z';
 export const RUN_ID = 'run-1';
-export const THREAD = 'thread-1';
 export const HEAD = 'a'.repeat(40);
 export const BRANCH = 'feat/7-add-a-greet-function';
 export const ITEM_BRANCH = 'chore/7-add-a-greet-function';
-export const CLOCK = '2026-12-13T07:00:00.000Z';
 export const README = [
   '<!-- project-conductor -->',
   '```text',
@@ -220,35 +119,15 @@ export const README = [
   '```',
 ].join('\n');
 
+/** The T3 project of the board world's repository. */
+export const PROJECT_ID = 'project-1';
+
 const TEMPLATES = new URL('../../../skills/project-conductor/templates', import.meta.url).pathname;
 const FIXTURES = new URL('../fixtures/conductor/', import.meta.url);
 
-/** What `t3 thread show` reports; the test may change it before the call. */
-export interface ShownThread {
-  id: string;
-  title: string;
-  branch: string;
-  model: string;
-  /** The switch attempt whose fresh-session message the thread answered `ready`; null for no messages. */
-  switch: number | null;
-  /** How many looks after the Run thread write still find a turn running. */
-  busyLooks: number;
-}
-
-export interface RunWorld {
-  state: FakeBoardState;
-  gh: ReturnType<typeof fakeGitHub>;
-  t3: ReturnType<typeof fakeCaller>;
-  git: ReturnType<typeof fakeCaller>;
-  thread: ShownThread;
-  deps: Deps;
-  input: RunInput;
-  /** The run's ledger, bound to the same claim entry its steps see. */
-  store: LedgerStore;
-  /** The workflow store a step and an owned write see, where the run record and the cancel entries live. */
-  keys: ReturnType<typeof fakeKeyStore>;
-  /** The board's runs, as this world's run list reports them. */
-  runs: RunInfo[];
+/** The board world with one Ready issue and the payload of its start run. */
+export interface RunWorld extends BoardWorld {
+  input: OrdinaryInput;
 }
 
 /** Issue `o/r#7`, Ready at `READY`, on a board this server conducts; nothing claimed yet. */
@@ -269,49 +148,14 @@ async function serveFile(path: string): Promise<string> {
   return readFile(path, 'utf8');
 }
 
-/** The fresh-session message of switch `k` and the reply `ready`. */
-function switchMessages(k: number | null): { role: string; text: string }[] {
-  if (k === null) return [];
-  const text = `The implement phase starts.\n\nRun: ${RUN_ID}\nSwitch: ${RUN_ID} switch ${k}`;
-  return [
-    { role: 'user', text },
-    { role: 'assistant', text: 'ready' },
-  ];
-}
-
-/**
- * Once the Run thread is written, each look uses up one of `busyLooks` and finds a turn running.
- * It counts every `thread show` from then on: the idle tests rely on no other `thread show` before `idle-1-1`.
- */
-function threadShowReply(thread: ShownThread, state: FakeBoardState) {
-  return () => {
-    const busy = state.item.fields.runThread !== null && thread.busyLooks > 0;
-    if (busy) thread.busyLooks -= 1;
-    const { switch: k, busyLooks: _, ...shown } = thread;
-    return {
-      stdout: JSON.stringify({
-        thread: {
-          ...shown,
-          threadId: thread.id,
-          archived: false,
-          providerInstanceId: 'claudeAgent',
-          activeRunId: busy ? 'busy-run' : null,
-        },
-        messages: switchMessages(k),
-      }),
-    };
-  };
-}
-
 /** The secret file of a world that has none: the open fails as the real one does when the file is absent. */
 const missingFile = async (): Promise<never> => {
   throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
 };
 
-/** A fake GitHub, `t3` and `git` for the issue, the real templates, the snapshot fixtures and a fixed clock. */
+/** A world of one Ready task `o/r#7`: the fake GitHub, `t3` and `git`, the real templates and the snapshot fixtures. */
 export function runWorld(): RunWorld {
-  const state = readyState();
-  const input: RunInput = {
+  const input: OrdinaryInput = {
     board: 'https://github.com/orgs/o/projects/1',
     repo: 'o/r',
     issue: 7,
@@ -319,48 +163,45 @@ export function runWorld(): RunWorld {
     ready: READY,
     project: '/work/r',
   };
-  const thread: ShownThread = {
-    id: THREAD,
-    title: 'o/r#7 attempt 1',
-    branch: BRANCH,
-    model: 'm',
-    switch: null,
-    busyLooks: 0,
+  return Object.assign(boardWorld(readyState()), { input });
+}
+
+/** A world of one Ready item run: a planning or an outline item, or a plan item when `kind` is `close`. */
+export function itemWorld(kind: ItemKind = 'planning'): RunWorld {
+  const w = runWorld();
+  if (kind === 'planning') w.state.item.fields.phase = { name: 'Planning' };
+  else if (kind === 'outline') w.state.item.fields.phase = { name: 'Outline' };
+  else w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
+  return w;
+}
+
+/** The change folder of `planWorld`. */
+export const CHANGE_FOLDER = 'openspec/changes/greet/';
+
+/** A world whose task `o/r#7` is claimed and whose idle thread `mcp:1` pushed a complete plan at `HEAD`. */
+export function planWorld(): RunWorld {
+  const w = runWorld();
+  const { item } = w.state;
+  item.fields = {
+    ...item.fields,
+    status: { name: 'In progress', updatedAt: READY },
+    attempt: { number: 1 },
+    runPhase: { name: 'plan' },
+    runThread: { text: 'mcp:1' },
   };
-  const gh = fakeGitHub(state);
-  const t3 = fakeCaller([
-    [/^thread list/, { stdout: '[]' }],
-    [/^thread show/, threadShowReply(thread, state)],
-  ]);
-  const git = fakeCaller([[/remote get-url origin/, { stdout: 'https://github.com/o/r.git\n' }]]);
-  const deps: Deps = {
-    gh,
-    git,
-    t3,
-    readFile: serveFile,
-    now: fakeClock(CLOCK),
-    // A fresh value for every call, as the server's is: a step named with it is never replayed.
-    nonce: () => `nonce-${++nonce}`,
-    // A world has no webhook secret file until a test gives it one, so every delivery is refused.
-    open: missingFile,
-    uid: 0,
-    t3Home: '/t3',
-    templatesDir: TEMPLATES,
-  };
-  const keys = fakeKeyStore();
-  let nonce = 0;
-  return {
-    state,
-    gh,
-    t3,
-    git,
-    thread,
-    deps,
-    input,
-    store: keyLedger(keys, ledgerKey(RUN_ID)),
-    keys,
-    runs: [],
-  };
+  item.issue.assignees = ['agent-bot'];
+  item.issue.linkedBranches = [BRANCH];
+  w.state.heads[BRANCH] = HEAD;
+  const files = ['.openspec.yaml', 'tasks.md', 'plan.md'].map((name) => ({
+    filename: `${CHANGE_FOLDER}${name}`,
+    status: 'added',
+  }));
+  w.state.compare[BRANCH] = { aheadBy: 1, files };
+  w.state.fileText[`${CHANGE_FOLDER}.openspec.yaml`] = 'schema: superspec\n';
+  w.store.values.set('project-conductor/project/o/r', { folder: '/work/r' });
+  w.localBranches.set(BRANCH, '/t3/w/mcp:1');
+  w.threads.set('mcp:1', fakeThread({ id: 'mcp:1', title: 'o/r#7 attempt 1', branch: BRANCH }));
+  return w;
 }
 
 /** An agent script that answers every turn with `answer(name)`, for a test that does not know the op names beforehand. */
@@ -371,97 +212,20 @@ export function anyAgent(answer: (name: string) => AgentOutcome<unknown>): Recor
   });
 }
 
-/** One generator of any kind, driven as a run of the world: its value, the op names and the ops it yielded. */
+/** One generator of any kind, driven as a run of the world, with `journal` when it replays: its value and its ops. */
 export async function driveScript<T>(
   world: BoardWorld,
   gen: Generator<Op, T, unknown>,
   script: Script = { agent: {} },
+  journal: Map<string, unknown> = new Map(),
 ): Promise<{ value: T; names: string[]; ops: Op[]; journal: Map<string, unknown> }> {
-  const state = { io: ioOf(world), runId: 'script' };
-  const driven = await driveOps(
-    gen as unknown as Generator<Op, RunEnd, unknown>,
-    keyLedger(world.store, 'script'),
-    script,
-    new Map(),
-    state,
-  );
+  const driven = await driveOps(gen, script, journal, ioOf(world));
   return { value: driven.end as unknown as T, names: driven.names, ops: driven.ops, journal: driven.journal };
 }
 
-/** Drives the world's run with `script`, and with `journal` when it replays. */
-export function driveWorld(w: RunWorld, script: Script, journal?: Map<string, unknown>): Promise<Driven> {
-  return drive(w.input, RUN_ID, w.deps, w.store, script, journal, w.keys, w.runs);
-}
-
-/** A plan turn's `done` with `head`, in thread `THREAD`. */
-export function planDone(head: string = HEAD): AgentOutcome<unknown> {
-  return { outcome: 'done', value: { kind: 'done', phase: 'plan', head }, thread: { id: THREAD }, threadId: THREAD };
-}
-
-/** A world of one Ready item run: a planning item, or a plan item when `kind` is `close`. */
-export function itemWorld(kind: ItemKind = 'planning'): RunWorld {
-  const w = runWorld();
-  if (kind === 'planning') w.state.item.fields.phase = { name: 'Planning' };
-  else if (kind === 'outline') w.state.item.fields.phase = { name: 'Outline' };
-  else w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
-  w.thread.branch = ITEM_BRANCH;
-  return w;
-}
-
-/** An item turn's `done` without a head, in thread `THREAD`. */
-export function itemDone(): AgentOutcome<unknown> {
-  return { outcome: 'done', value: { kind: 'done', phase: 'item' }, thread: { id: THREAD }, threadId: THREAD };
-}
-
-/** The implement model of `README`, as the switcher reads it back with `effort`. */
-export const IMPLEMENT_MODEL = 'claude-opus-5-5';
-
-/** A switcher that configured the implement model with `effort`, sent the message and saw the turn end. */
-export function switchOk(effort = 'high', over: Record<string, unknown> = {}): AgentOutcome<unknown> {
-  const readBack = { instanceId: 'claudeAgent', model: IMPLEMENT_MODEL, options: { effort } };
-  return { outcome: 'done', value: { configured: true, readBack, sent: true, ended: true, detail: '', ...over } };
-}
-
-/** An implement turn's `done` with `head` and the pull request `url`, in thread `THREAD`. */
-export function implementDone(url: string, head: string = HEAD): AgentOutcome<unknown> {
-  const value = { kind: 'done', phase: 'implement', head, pullRequest: url };
-  return { outcome: 'done', value, thread: { id: THREAD }, threadId: THREAD };
-}
-
-/** A care turn's `done` with `head`, in thread `THREAD`. */
-export function careDone(head: string = HEAD): AgentOutcome<unknown> {
-  const value = { kind: 'done', phase: 'care', head };
-  return { outcome: 'done', value, thread: { id: THREAD }, threadId: THREAD };
-}
-
-/** A world whose plan turn passes `check-1` at `HEAD` and whose thread answered switch `k` on the implement model. */
-export function switchWorld(k = 1): RunWorld {
-  const w = runWorld();
-  w.state.hooks = {
-    ref: (s) => {
-      if (s.item.fields.runThread !== null) s.heads[BRANCH] = HEAD;
-    },
-  };
-  w.state.compare[BRANCH] = {
-    aheadBy: 1,
-    files: [{ filename: 'openspec/changes/greet/proposal.md', status: 'added' }],
-  };
-  w.thread.model = IMPLEMENT_MODEL;
-  w.thread.switch = k;
-  return w;
-}
-
-/** Adds hook `name` to the world; a hook already under that name still runs first. */
-export function addHook(w: RunWorld, name: string, run: (s: FakeBoardState) => void): RunWorld {
-  const before = w.state.hooks?.[name];
-  w.state.hooks = {
-    ...w.state.hooks,
-    [name]: (s) => {
-      before?.(s);
-      run(s);
-    },
-  };
-  return w;
+/** Drives the world's start run, with `journal` when it replays. */
+export function driveWorld(w: RunWorld, journal?: Map<string, unknown>): Promise<Driven> {
+  return driveOps(startItem(w.input, RUN_ID, w.deps), { agent: {} }, journal, ioOf(w));
 }
 
 /** The review body of a pull request the care reads find reviewed at `HEAD`. */
@@ -487,23 +251,12 @@ export function carePr(over: Partial<FakePr> = {}): FakePr {
   };
 }
 
-/** A world that passes `check-1` and switch 1, and gains `pr` on the first pull request read after the plan. */
-export function careWorld(pr: FakePr = carePr()): RunWorld {
-  const w = switchWorld();
-  const gain = (s: FakeBoardState) => {
-    if (s.item.fields.runPhase?.name === 'implement' && s.prs.length === 0) s.prs.push(pr);
-  };
-  addHook(w, 'pr-view', gain);
-  return addHook(w, 'pr-list', gain);
-}
-
 // ---- the board a tick drives: pools, runs and store ----
 
 /** The primitives the fake can be told to fail; a failure comes back as `{ failed }`, never as a pause. */
-export type FailName = 'runs' | 'start' | 'cancel' | 'cancel-false' | 'cancel-late' | 'signal' | 'store';
+export type FailName = 'runs' | 'start' | 'store';
 
-/** A run as the fake lists it and as its end is recorded; `cancelled` is outside `RunEnd`. */
-export type FakeEnd = RunEnd | { outcome: 'cancelled'; reason: string };
+/** A run as the fake lists it and as its end is recorded. */
 export interface FakeRun {
   id: string;
   workflow: string;
@@ -514,15 +267,9 @@ export interface FakeRun {
   tags: string[];
   startedAt: string;
   endedAt?: string;
-  end: FakeEnd | null;
+  end: RunEnd | null;
   /** The result the run recorded at its end, as `t3 workflow show --json` reports it; none when absent. */
   result?: unknown;
-  /** The engine's retry count, as `t3 workflow show --json` reports it; none when absent. */
-  pauses?: number;
-  /** The engine's next automatic resume, `null` once the retries are used up; none when absent. */
-  resumesAt?: string | null;
-  /** The time of the run's last failed step; the run's start when absent. */
-  updatedAt?: string;
 }
 
 /** One thread of the board world, as `t3 thread show` reports it and as `t3 thread send` changes it. */
@@ -543,12 +290,12 @@ export interface FakeThread {
   pendingRequestCount?: number;
   /** How many background tasks the thread holds; none unless a test says so. */
   pendingBackgroundTasks?: number;
-  /** The times of the thread's activity items, as `t3 thread show --json` reports them; none unless a test says so. */
+  /** The times the thread did something; the newest of them and of its turns is its `updatedAt`. */
   activity?: string[];
-  /** The thread's turns, oldest first, as the newest activity and the newest turn's state read them. */
+  /** The thread's turns, oldest first; the newest one that failed, runs or stopped is the status of an idle thread. */
   turns?: { status: 'done' | 'failed' | 'running' | 'stopped'; startedAt?: string; endedAt?: string }[];
   /** The pull requests the thread watches, as `t3 thread show --json` lists them; none unless a test says so. */
-  pullRequests?: { number: number; url?: string }[];
+  pullRequests?: { number: number; url?: string; state?: string }[];
   /** Messages sent while the thread is busy, which `t3 thread show` does not show until its turn ends. */
   queued?: { role: 'user' | 'assistant' | 'system'; text: string }[];
   messages: { role: 'user' | 'assistant' | 'system'; text: string }[];
@@ -565,7 +312,7 @@ export function fakeThread(over: Partial<FakeThread> & { id: string }): FakeThre
     settled: false,
     archived: false,
     worktreePath: null,
-    projectId: 'project-1',
+    projectId: PROJECT_ID,
     providerInstanceId: 'claudeAgent',
     model: 'claude-opus-5-5',
     activeRunId: null,
@@ -582,7 +329,6 @@ export interface BoardWorld {
   starting: Map<string, (runId: string) => Generator<Op, RunEnd, unknown>>;
   failures: Set<FailName>;
   answers: Script;
-  signals: { workflow: string; channel: string; value: unknown }[];
   counter: number;
   /** Every coroutine, the scripts and the runs they started. */
   cos: Map<string, Co>;
@@ -598,14 +344,14 @@ export interface BoardWorld {
   threads: Map<string, FakeThread>;
   /** The paths `t3 workflow hooks --json` lists. */
   hookPaths: { workflow: string; name: string; path: string }[];
-  /** Runs whose end lands only on the second `runs` read after their cancel, as a slow `onEnd` does. */
-  lateEnds: Map<string, { end: FakeEnd; polls: number }>;
-  /** Opt the fixture's runs into real onEnd cleanup; synthetic runs otherwise just report an end. */
-  onEndRuns: Set<string>;
-  /** Detached onEnd callbacks (a tick's run listing or cancel never waits for them). */
-  ending: Promise<{ error: unknown } | null>[];
   /** Every text `t3 thread send` sent, in order. */
   sent: { thread: string; text: string }[];
+  /** The local branches of the project folder, each with the worktree that has it checked out, or null. */
+  localBranches: Map<string, string | null>;
+  /** The worktrees that hold uncommitted changes. */
+  dirty: Set<string>;
+  /** The remote refs that do not hold every commit of the local branch, such as `origin/main`. */
+  unpushed: Set<string>;
 }
 
 export interface BoardDriven {
@@ -636,27 +382,41 @@ interface StepCtx {
 
 const STAMP = '2026-12-13T07:00:00.000Z';
 
-/** The JSON `t3 thread show` prints for one thread of the world. */
+/** The thread's `updatedAt`: the newest time it did something, or undefined when it did nothing. */
+function updatedAtOf(t: FakeThread): string | undefined {
+  const turns = (t.turns ?? []).flatMap((turn) => [turn.startedAt, turn.endedAt]);
+  return [...(t.activity ?? []), ...turns]
+    .filter((at) => at !== undefined)
+    .sort()
+    .at(-1);
+}
+
+/** The JSON `t3 thread show` prints for one thread of the world; lists that hold nothing are left out, as T3 does. */
 function threadShowJson(t: FakeThread): string {
   const {
     messages,
     queued: _queued,
     unreadable: _unreadable,
     id,
+    status,
     pendingRequestCount = 0,
     pendingBackgroundTasks = 0,
-    activity = [],
+    pullRequests = [],
+    activity: _activity,
     turns = [],
     ...rest
   } = t;
+  const newest = turns.at(-1)?.status;
+  const tasks = Array.from({ length: pendingBackgroundTasks }, (_, i) => ({ id: `task-${i}` }));
   return JSON.stringify({
     thread: {
       ...rest,
       threadId: id,
+      status: status !== 'idle' || newest === undefined || newest === 'done' ? status : newest,
+      updatedAt: updatedAtOf(t),
       pendingRequestCount,
-      pendingBackgroundTasks: Array.from({ length: pendingBackgroundTasks }, (_, i) => `task-${i}`),
-      activity: activity.map((createdAt) => ({ createdAt })),
-      turns,
+      ...(tasks.length === 0 ? {} : { pendingBackgroundTasks: tasks }),
+      ...(pullRequests.length === 0 ? {} : { pullRequests }),
     },
     messages,
   });
@@ -668,9 +428,10 @@ interface ThreadWorld {
   runs: Map<string, FakeRun>;
   hookPaths: { workflow: string; name: string; path: string }[];
   sent: { thread: string; text: string }[];
+  localBranches: Map<string, string | null>;
 }
 
-/** One run as `t3 workflow show --json` prints it: the run and its pause facts under `run`, its steps beside them. */
+/** One run as `t3 workflow show --json` prints it: the run under `run`, its steps beside them. */
 function workflowShowJson(run: FakeRun): string {
   return JSON.stringify({
     run: {
@@ -678,10 +439,8 @@ function workflowShowJson(run: FakeRun): string {
       workflow: run.workflow,
       status: run.status,
       detail: run.detail ?? null,
-      pauses: run.pauses ?? 0,
-      resumesAt: run.resumesAt === undefined ? null : run.resumesAt,
       startedAt: run.startedAt,
-      updatedAt: run.updatedAt ?? run.startedAt,
+      updatedAt: run.startedAt,
       endedAt: run.endedAt ?? null,
       result: run.result ?? null,
     },
@@ -694,7 +453,14 @@ function boardT3(world: ThreadWorld) {
   return fakeCaller([
     [
       /^thread list( --project \S+)? --json$/,
-      () => ({ stdout: JSON.stringify([...world.threads.values()].map((t) => ({ threadId: t.id, title: t.title }))) }),
+      // As T3 does, the list leaves archived threads out.
+      () => ({
+        stdout: JSON.stringify(
+          [...world.threads.values()]
+            .filter((t) => !t.archived)
+            .map((t) => ({ threadId: t.id, title: t.title, projectId: PROJECT_ID })),
+        ),
+      }),
     ],
     [
       /^thread show (\S+) --json( --messages \d+)?$/,
@@ -727,6 +493,35 @@ function boardT3(world: ThreadWorld) {
       },
     ],
     [
+      /^thread start .*--json \S+ -$/,
+      (args, opts) => {
+        const flag = (name: string): string => args[args.indexOf(name) + 1]!;
+        const thread = fakeThread({
+          id: `mcp:${world.threads.size + 1}`,
+          title: flag('--title'),
+          branch: flag('--branch'),
+          status: 'running',
+          activeRunId: 'turn-1',
+          providerInstanceId: flag('--provider'),
+          model: flag('--model'),
+          messages: [{ role: 'user', text: opts?.input ?? '' }],
+        });
+        world.threads.set(thread.id, thread);
+        world.localBranches.set(flag('--branch'), `/t3/w/${thread.id}`);
+        return { stdout: JSON.stringify({ threadId: thread.id }) };
+      },
+    ],
+    [
+      /^thread configure (\S+) --provider \S+ --model \S+( --option \S+)*$/,
+      (args) => {
+        const thread = world.threads.get(args[2]!);
+        if (thread === undefined) return { code: 1, stderr: `thread ${args[2]} not found` };
+        thread.providerInstanceId = args[args.indexOf('--provider') + 1]!;
+        thread.model = args[args.indexOf('--model') + 1]!;
+        return {};
+      },
+    ],
+    [
       /^thread archive (\S+)$/,
       (args) => {
         const thread = world.threads.get(args[2]!);
@@ -746,8 +541,67 @@ function boardT3(world: ThreadWorld) {
   ]);
 }
 
-export function boardWorld(): BoardWorld {
-  const state = boardState();
+/** The state of a project folder as its `git` caller answers from it. */
+type GitWorld = Pick<BoardWorld, 'localBranches' | 'dirty' | 'unpushed' | 'state'>;
+
+/** The branch whose worktree is `path`; undefined when no worktree is there. */
+const branchAt = (world: GitWorld, path: string): string | undefined =>
+  [...world.localBranches].find(([, at]) => at === path)?.[0];
+
+/** `git worktree remove` and `git checkout --detach`: the branch stays, with no worktree. */
+function leaveWorktree(world: GitWorld, path: string, dirtyRefuses: boolean) {
+  const branch = branchAt(world, path);
+  if (branch === undefined) return { code: 128, stderr: `fatal: '${path}' is not a working tree` };
+  if (dirtyRefuses && world.dirty.has(path)) return { code: 128, stderr: 'fatal: contains modified files' };
+  world.localBranches.set(branch, null);
+  return {};
+}
+
+/** `git branch -D`: a branch that a worktree has checked out stays. */
+function deleteLocal(world: GitWorld, branch: string) {
+  const at = world.localBranches.get(branch);
+  if (at === undefined) return { code: 1, stderr: `error: branch '${branch}' not found` };
+  if (at !== null) return { code: 1, stderr: `error: cannot delete branch '${branch}' used by worktree at '${at}'` };
+  world.localBranches.delete(branch);
+  return {};
+}
+
+function worktreeList(localBranches: Map<string, string | null>): string {
+  return [['main', '/work/r'] as const, ...localBranches]
+    .filter(([, path]) => path !== null)
+    .map(([branch, path]) => `worktree ${path}\nHEAD ${HEAD}\nbranch refs/heads/${branch}\n`)
+    .join('\n');
+}
+
+/** `git fetch origin <branch>`: a branch the remote does not have fails, the default branch never does. */
+function fetchBranch({ state }: GitWorld, branch: string) {
+  if (branch === state.repo.defaultBranch || state.heads[branch] !== undefined) return {};
+  return { code: 128, stderr: `fatal: couldn't find remote ref ${branch}` };
+}
+
+/** The `git` caller of a project folder: its origin, its local branches and their worktrees. */
+function projectGit(world: GitWorld) {
+  const { localBranches, dirty, unpushed, state } = world;
+  return fakeCaller([
+    [/rev-parse --show-toplevel/, { stdout: '/work/r\n' }],
+    [/rev-parse --verify refs\/heads\//, { stdout: `${HEAD}\n` }],
+    [/remote get-url origin/, { stdout: `https://github.com/${state.repo.nameWithOwner}.git\n` }],
+    [
+      /show-ref --verify --quiet/,
+      (args) => ({ code: localBranches.has(args.at(-1)!.slice('refs/heads/'.length)) ? 0 : 1 }),
+    ],
+    [/worktree list --porcelain/, () => ({ stdout: worktreeList(localBranches) })],
+    [/status --porcelain$/, (args) => ({ stdout: dirty.has(args[1]!) ? ' M a.ts\n' : '' })],
+    [/merge-base --is-ancestor/, (args) => ({ code: unpushed.has(args.at(-1)!) ? 1 : 0 })],
+    [/fetch origin \S+$/, (args) => fetchBranch(world, args.at(-1)!)],
+    [/worktree remove \S+$/, (args) => leaveWorktree(world, args.at(-1)!, true)],
+    [/checkout --detach$/, (args) => leaveWorktree(world, args[1]!, false)],
+    [/branch -D \S+$/, (args) => deleteLocal(world, args.at(-1)!)],
+  ]);
+}
+
+export function boardWorld(state: FakeBoardState = boardState()): BoardWorld {
+  const localBranches = new Map<string, string | null>();
   const runs = new Map<string, FakeRun>();
   const threads = new Map<string, FakeThread>();
   const hookPaths = [
@@ -759,10 +613,10 @@ export function boardWorld(): BoardWorld {
   ];
   const sent: { thread: string; text: string }[] = [];
   const gh = fakeGitHub(state);
-  const git = fakeCaller([
-    [/remote get-url origin/, { stdout: `https://github.com/${state.repo.nameWithOwner}.git\n` }],
-  ]);
-  const t3 = boardT3({ threads, runs, hookPaths, sent });
+  const dirty = new Set<string>();
+  const unpushed = new Set<string>();
+  const git = projectGit({ localBranches, dirty, unpushed, state });
+  const t3 = boardT3({ threads, runs, hookPaths, sent, localBranches });
   let nonce = 0;
   const deps: Deps = {
     gh,
@@ -782,7 +636,6 @@ export function boardWorld(): BoardWorld {
     starting: new Map(),
     failures: new Set(),
     answers: { agent: {} },
-    signals: [],
     counter: 0,
     cos: new Map(),
     holders: new Map(),
@@ -795,9 +648,9 @@ export function boardWorld(): BoardWorld {
     threads,
     hookPaths,
     sent,
-    lateEnds: new Map(),
-    onEndRuns: new Set(),
-    ending: [],
+    localBranches,
+    dirty,
+    unpushed,
   };
 }
 
@@ -846,7 +699,10 @@ function readRuns(world: BoardWorld, q: RunsQuery): RunInfo[] {
 function ioOf(world: BoardWorld): Io {
   return {
     store: world.failures.has('store') ? FAILING_STORE : world.store,
-    runs: async (q) => readRuns(world, q),
+    runs: async (q) => {
+      if (world.failures.has('runs')) throw new Error('runs failed');
+      return readRuns(world, q);
+    },
   };
 }
 
@@ -859,35 +715,6 @@ const FAILING_STORE: Store = {
   update: async () => STORE_FAILED,
   entries: async () => STORE_FAILED,
 };
-
-function ledgerOf(world: BoardWorld, co: Co): LedgerStore {
-  return keyLedger(world.store, ledgerKey(co.id));
-}
-
-/** Whether the value is a store's failure value. */
-function isFailureValue(value: unknown): value is { failed: string } {
-  return typeof value === 'object' && value !== null && typeof (value as { failed?: unknown }).failed === 'string';
-}
-
-/** A ledger store over one key of a JSON store: the same entry the steps' store reads and writes. */
-export function keyLedger(store: Store, key: string): LedgerStore {
-  return {
-    async read() {
-      const value = await store.get(key);
-      return value === null || isFailureValue(value) ? null : decodeLedger(value);
-    },
-    async update(f) {
-      const value = await store.update(key, (prev) =>
-        f(prev === null || isFailureValue(prev) ? emptyLedger() : decodeLedger(prev)),
-      );
-      if (isFailureValue(value)) throw new Error(value.failed);
-      return decodeLedger(value);
-    },
-    async remove() {
-      await store.delete(key);
-    },
-  };
-}
 
 function setLast(co: Co, value: unknown): void {
   const top = co.stack[co.stack.length - 1];
@@ -1044,35 +871,7 @@ function startHandler({ world, co }: StepCtx, op: Op): void {
   setLast(co, { runId: run.id });
 }
 
-/** Applies the ends a late `onEnd` left for this read: one poll first sees the run still running, the next its end. */
-function applyLateEnds(world: BoardWorld): void {
-  for (const [runId, pending] of world.lateEnds) {
-    const run = world.runs.get(runId);
-    if (run === undefined) {
-      world.lateEnds.delete(runId);
-      continue;
-    }
-    if (pending.polls > 0) {
-      world.lateEnds.delete(runId);
-      // A slow end goes through the same end a prompt cancel does, so the run's own action runs either way.
-      endRun(world, run, pending.end);
-      continue;
-    }
-    pending.polls += 1;
-  }
-}
-
-function runsHandler({ world, co }: StepCtx, op: Op): void {
-  if (world.failures.has('runs')) {
-    setLast(co, { failed: 'runs failed' });
-    return;
-  }
-  applyLateEnds(world);
-  const o = op as Extract<Op, { op: 'runs' }>;
-  setLast(co, readRuns(world, { workflow: o.workflow, tag: o.tag, keyPrefix: o.keyPrefix, statuses: o.statuses }));
-}
-
-function endRun(world: BoardWorld, run: FakeRun, end: FakeEnd): void {
+function endRun(world: BoardWorld, run: FakeRun, end: RunEnd): void {
   run.end = end;
   run.status = end.outcome;
   run.endedAt = run.startedAt;
@@ -1087,51 +886,6 @@ function endRun(world: BoardWorld, run: FakeRun, end: FakeEnd): void {
     co.done = true;
     releaseAll(world, co);
   }
-  if (!world.onEndRuns.has(run.id)) return;
-  const reason = 'reason' in end ? end.reason : undefined;
-  const callback = Promise.resolve().then(() =>
-    finishRun({ id: run.id, outcome: end.outcome, reason }, world.deps, world.store),
-  );
-  world.ending.push(
-    callback.then(
-      () => null,
-      (error: unknown) => ({ error }),
-    ),
-  );
-}
-
-function cancelHandler({ world, co }: StepCtx, op: Op): void {
-  const o = op as Extract<Op, { op: 'cancel' }>;
-  if (world.failures.has('cancel')) {
-    setLast(co, { failed: 'cancel failed' });
-    return;
-  }
-  if (world.failures.has('cancel-false')) {
-    setLast(co, false);
-    return;
-  }
-  if (world.failures.has('cancel-late')) {
-    // The call reached the run, but its end has not landed yet: the tick has to wait for it.
-    setLast(co, true);
-    return;
-  }
-  const run = world.runs.get(o.runId);
-  if (run === undefined) {
-    setLast(co, { failed: `no run ${o.runId}` });
-    return;
-  }
-  if (run.end === null) endRun(world, run, { outcome: 'cancelled', reason: o.reason });
-  setLast(co, true);
-}
-
-function signalHandler({ world, co }: StepCtx, op: Op): void {
-  const o = op as Extract<Op, { op: 'signal' }>;
-  if (world.failures.has('signal')) {
-    setLast(co, { failed: 'signal failed' });
-    return;
-  }
-  world.signals.push({ workflow: o.workflow, channel: o.channel, value: o.value });
-  setLast(co, null);
 }
 
 function sleepHandler({ co }: StepCtx): void {
@@ -1148,45 +902,19 @@ function skipHandler({ world, co }: StepCtx, op: Op): void {
   finish(world, co, { outcome: 'skipped', reason: o.reason });
 }
 
-async function ownedHandler({ world, co }: StepCtx, op: Op): Promise<void> {
-  const o = op as Extract<Op, { op: 'owned' }>;
-  const state = stateWriterOf({ io: ioOf(world), runId: co.id }, o);
-  setLast(co, await runOwned(ledgerOf(world, co), o.guard, o.check, o.intent, o.write, o.record, state, ioOf(world)));
-}
-
-function answered<T>(table: Record<string, T> | undefined, name: string): T {
-  return scripted(table, name);
-}
-
-function askHandler({ world, co }: StepCtx, op: Op): void {
-  setLast(co, answered(world.answers.ask, (op as Extract<Op, { op: 'ask' }>).name));
-}
-function waitHandler({ world, co }: StepCtx, op: Op): void {
-  setLast(co, answered(world.answers.wait, (op as Extract<Op, { op: 'wait' }>).name));
-}
-function prWaitHandler({ world, co }: StepCtx, op: Op): void {
-  setLast(co, answered(world.answers.prWait, (op as Extract<Op, { op: 'prWait' }>).name));
-}
 function agentHandler({ world, co }: StepCtx, op: Op): void {
-  setLast(co, answered(world.answers.agent, (op as Extract<Op, { op: 'agent' }>).name));
+  setLast(co, scripted(world.answers.agent, (op as Extract<Op, { op: 'agent' }>).name));
 }
 
 const HANDLERS: Record<Op['op'], Handler> = {
   name: nameHandler,
   step: stepHandler,
-  owned: ownedHandler,
   agent: agentHandler,
-  ask: askHandler,
-  wait: waitHandler,
-  prWait: prWaitHandler,
   sleep: sleepHandler,
   stop: stopHandler,
   skip: skipHandler,
   within: withinHandler,
   start: startHandler,
-  runs: runsHandler,
-  cancel: cancelHandler,
-  signal: signalHandler,
 };
 
 async function perform(ctx: StepCtx, op: Op): Promise<void> {
@@ -1231,9 +959,6 @@ export async function driveBoard(
     for (const co of [...world.cos.values()]) {
       if (await advance(world, co)) progress = true;
     }
-  }
-  for (const result of await Promise.all(world.ending.splice(0))) {
-    if (result !== null) throw result.error;
   }
   return { scripts: driven.map(toDriven) };
 }
