@@ -46,7 +46,7 @@ export function assertListable(paths: readonly string[]): void {
   if (bad === undefined) return;
   throw new InputError(
     'path',
-    `the changed path ${JSON.stringify(bad)} has a newline or is not UTF-8, so it cannot be listed; rename it.`,
+    `the changed path ${JSON.stringify(bad)} has a newline or is not UTF-8, so it cannot be listed; rename it, and if the base branch has it, rename it there first and update this branch.`,
   );
 }
 

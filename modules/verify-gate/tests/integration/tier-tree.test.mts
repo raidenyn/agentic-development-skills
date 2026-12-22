@@ -144,7 +144,12 @@ test('a missing merge base and a newline path are explicit errors', async () => 
     return true;
   });
   await r.write('new\nline.txt', '1\n');
-  await assert.rejects(take(r), (err: any) => err.input === 'path');
+  await assert.rejects(take(r), (err: any) => {
+    assert.equal(err.input, 'path');
+    // A name the base has stays in the branch diff after a rename here, so that alone is no remedy.
+    assert.match(err.message, /rename it, and if the base branch has it, rename it there first and update this branch/);
+    return true;
+  });
 });
 
 test('an aborted or expired capture starts no git command', async () => {

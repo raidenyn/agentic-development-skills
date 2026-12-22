@@ -64,6 +64,7 @@ Apply, whole-branch review: deferred low: SKILL.md "Two levels" table implies tu
 Apply, whole-branch review: deferred low: SKILL.md intro says everything outside "Two levels" holds for both forms, but pass.json, its comparison and the argv failure identity are single-command only
 Apply, whole-branch review: deferred low: setup reference step 6 "A limit that passes is a failure, not a pass" is unclear; "A run that reaches its limit has failed"
 Apply, whole-branch review: deferred low: handler.mts:3 header comment is overlong
+Head review: round 1/3, 0 critical, 0 high, 2 low, both fixed: the remedy for an unlistable path the base has, and the missing proof tests for a later edit, a later commit and a moved merge base
 Specs: delta specs synced and the change archived in this pull request
 
 ## Open Questions

@@ -151,7 +151,7 @@ test('tiered: a staged change that the working tree masks defeats the PR proof',
   assert.equal(await tierProof(r), 'verify-task-end-pass: dirty checkout');
 });
 
-test('tiered: changed settings, a moved base and a later edit are named', async () => {
+test('tiered: changed settings, an unknown base and unusable settings are named', async () => {
   const r = await tiered();
   await r.write('.git/info/exclude', '.agents/harness.json\n');
   await verify(r, 'task-end');
@@ -166,6 +166,22 @@ test('tiered: changed settings, a moved base and a later edit are named', async 
   assert.match(await tierProof(r), /^verify-task-end-pass: inputs unavailable: HEAD has no merge base with nowhere/);
   await r.setSection({ ...r.section, gates: {} });
   assert.match(await tierProof(r), /^verify-task-end-pass: inputs unavailable: /);
+});
+
+test('tiered: a later edit, a later commit and a moved merge base are named', async () => {
+  const r = await tiered();
+  await r.write('src/a.js', 'b\n');
+  r.git('commit', '-q', '-am', 'work');
+  await verify(r, 'task-end');
+  await r.write('src/a.js', 'c\n');
+  assert.equal(await tierProof(r, 'verify-pass'), 'verify-pass: verification inputs changed');
+  r.git('commit', '-q', '-am', 'more');
+  assert.equal(await tierProof(r), 'verify-task-end-pass: HEAD changed');
+  await verify(r, 'task-end');
+  assert.equal(await tierProof(r), null);
+  r.git('branch', '-f', 'main', 'HEAD~1');
+  assert.equal(await tierProof(r), 'verify-task-end-pass: verification inputs changed');
+  assert.equal(await tierProof(r, 'verify-pass'), 'verify-pass: verification inputs changed');
 });
 
 test('tiered: a held lock reads as running, and a proof never changes the records', async () => {
