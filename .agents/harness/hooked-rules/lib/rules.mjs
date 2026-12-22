@@ -1,7 +1,7 @@
 // Generated from modules/hooked-rules/src/hooked-rules/lib/rules.mts by scripts/build.mts. Do not edit.
 // The hooked-rule grammar (design D3, ported line by line from veles's scripts/agent_rules.py):
 // `---` frontmatter with a double-quoted `pointer` and the lists `skills`, `commands`, `gates`,
-// `stops`, `requires` and `exempt`, then a body.
+// `stops`, `protects`, `requires` and `exempt`, then a body.
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,7 +25,7 @@ export class RuleError extends Error {
 }
 
 const SCALAR_KEYS = ['pointer'];
-const LIST_KEYS = ['skills', 'commands', 'gates', 'stops', 'requires', 'exempt'];
+const LIST_KEYS = ['skills', 'commands', 'gates', 'stops', 'protects', 'requires', 'exempt'];
 const RULE_KEYS = new Set([...SCALAR_KEYS, ...LIST_KEYS]);
 // No key is rejected as unsupported any more (design D1): `requires` and `exempt` parse below, and
 // `stops` keeps its 0.2.0 checks.
@@ -237,6 +237,18 @@ function opsxError(name) {
   return new RuleError(`\`${name}\` cannot be a skill: OpenSpec 2 removed the /opsx:* commands; ${instead}`);
 }
 
+// One `protects` entry without its trailing `/`: a plain path inside the repository, written with
+// forward slashes. A pattern is rejected rather than read as a literal path that protects nothing.
+function protectedPath(item) {
+  const path = item.endsWith('/') ? item.slice(0, -1) : item;
+  const plain = !/[\\*]/.test(path) && path.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+  if (!plain)
+    throw new RuleError(
+      `\`protects\` needs plain paths inside the repository, with forward slashes and no \`*\`, got ${JSON.stringify(item)}`,
+    );
+  return path;
+}
+
 /** Parse one hooked rule file's text into a Rule shown at `path`, or throw RuleError. */
 export function parseRule(name, text, options = {}, path = `${RULES_DIR}/${name}`) {
   const { values, body, originalBody } = split(text);
@@ -266,8 +278,9 @@ export function parseRule(name, text, options = {}, path = `${RULES_DIR}/${name}
         `stop predicate ${JSON.stringify(predicate)} is not switched on; switch it on in .agents/harness.json with ${switchHint([predicate])}`,
       );
   }
-  if (skills.length === 0 && commands.length === 0 && gates.length === 0 && stops.length === 0) {
-    throw new RuleError('a rule needs at least one entry in `skills`, `commands`, `gates` or `stops`');
+  const protects = listValue(values, 'protects').map(protectedPath);
+  if ([skills, commands, gates, stops, protects].every((list) => list.length === 0)) {
+    throw new RuleError('a rule needs at least one entry in `skills`, `commands`, `gates`, `stops` or `protects`');
   }
   const size = Buffer.byteLength(originalBody, 'utf8');
   if (size > BODY_LIMIT) throw new RuleError(`the body is ${size} bytes, over the ${BODY_LIMIT} byte limit`);
@@ -281,6 +294,7 @@ export function parseRule(name, text, options = {}, path = `${RULES_DIR}/${name}
     commands,
     gates,
     stops,
+    protects,
     requires,
     exempt,
     body,
