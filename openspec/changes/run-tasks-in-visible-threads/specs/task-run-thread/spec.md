@@ -371,6 +371,29 @@ In care the thread SHALL keep the pull request ready, also on a head review stop
 - **WHEN** the thread pushes a fix for a failed required check while auto-merge is armed
 - **THEN** it has turned auto-merge off and read it back as off before the push, the pull request stays ready and watched, and auto-merge is armed again once the new head is covered and the ready gate holds
 
+### Requirement: Fix attempts counted in the pull request body
+In a conductor run, from the draft pull request on (finalize's monitoring, head-review, ready and auto-merge operations), the Implement section of `task-run`'s `SKILL.md` SHALL point to this count, and before every push of a fix, a push retried by the schema's Push rule included, the thread SHALL check the bound. Before the first push of a fix (the commit that fixes a failed required check's root cause, or a merge of the base that is the fix) the thread SHALL add its full sha, unless already listed, to the line `- attempt <a>, <root cause>: <sha> …` in the `## Conductor run` section; a failed body write SHALL mean no push. A merge commit made only to land a rejected push SHALL NOT be listed. The count SHALL be taken per root cause on the newest line of the current attempt for it, as the number of its distinct listed shas that are ancestors of the remote branch. A merge made only to resolve a conflict SHALL NOT be listed. The bound SHALL be checked on the count the push would reach (the listed shas for that root cause that are ancestors of the local head being pushed); when it would exceed 5, the thread SHALL push nothing and SHALL ask by "Bounded fixing in a conductor run". A turn that pushes nothing SHALL count nothing.
+
+#### Scenario: Fixes before arming count
+- **WHEN** three fixes for the same root cause were pushed while the pull request was a draft, and after arming the check fails again for it
+- **THEN** the count for that root cause is 3 before the next fix
+
+#### Scenario: Retried commit
+- **WHEN** a fix's sha is listed, its push is interrupted, and the same commit is pushed again
+- **THEN** it counts once
+
+#### Scenario: Rejected push
+- **WHEN** a fix's sha is listed and its push is rejected because the remote moved
+- **THEN** it counts nothing until the Push rule's retry lands it, then counts once, and the landing merge commit is not listed
+
+#### Scenario: Count survives a new context
+- **WHEN** the thread's context is compacted between two fixes of the same root cause
+- **THEN** it reads the count from the pull request body and the remote branch
+
+#### Scenario: Restarted attempt
+- **WHEN** attempt 2 reuses the pull request whose body lists five attempt-1 shas for a root cause, and that check fails
+- **THEN** the thread lists the new sha under `- attempt 2, <root cause>:` and pushes the fix
+
 ### Requirement: Bounded fixing in a conductor run
 From the draft pull request on, when a required check fails for a root cause whose count for the current attempt is already 5, the thread SHALL push no further fix for it and SHALL ask by the decision policy's bounded-fixing row, the question holding the pull request number and offering "go on", which starts a new ledger line `- attempt <a>, <root cause> (go-on <k>): …` for that root cause with a count of 0, listed shas that have not landed moving to it, or that the owner takes the task over, after which the thread writes nothing to the pull request and does no further task work; the bound SHALL read only the newest line of a root cause, the newest existing line of the same failure SHALL be reused, and a merge made only to resolve a conflict SHALL NOT be listed; an unpushed fix commit SHALL stay local and unpushed until the answer. A failure that looks unrelated to the change SHALL keep the policy's existing row.
 
