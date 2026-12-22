@@ -51,7 +51,7 @@
     {
       "name": "harness-audit",
       "source": "./modules/onboarding/skills/harness-audit",
-      "description": "Read-only audit of a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) that returns a prioritized TODO list.",
+      "description": "Use when auditing a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) to produce a prioritized TODO list of harness improvements for that repo, and to offer to set up the modules that cover its findings.",
       "category": "development",
       "tags": ["harness", "audit", "agents-md", "agentic-coding"]
     },
