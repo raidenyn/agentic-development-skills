@@ -63,7 +63,8 @@ function* tellOwner(
   );
 }
 
-const LAUNCH_NEED = 'look at the reason below; the claim stays, and the next tick records a thread that was opened';
+const LAUNCH_NEED =
+  'look at the reason below; the next tick records a thread that was opened, else it makes the task Ready again and tries again, with a growing pause of up to an hour';
 
 function* claimRefused(
   deps: Deps,

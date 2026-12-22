@@ -12,4 +12,4 @@ Review rounds: {{reviewRounds}}
 
 {{restartParagraph}}Load the task-run skill before the first write: it checks the worktree and writes the run mark.
 
-This worktree is on the branch {{branch}}. Work only on it. This run commits and pushes nothing. Ask the owner in this thread when you need a decision, and end the turn. The run is done when it has closed its planning item as completed, and has recorded that in the run mark as task-run says.
+This worktree is on the branch {{branch}}. Work only on it. This run commits and pushes nothing. Ask the owner in this thread, as task-run says, when you need a decision. The run is done when it has closed its planning item as completed, and has recorded that in the run mark as task-run says.

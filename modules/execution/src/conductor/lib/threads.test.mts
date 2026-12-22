@@ -315,6 +315,18 @@ describe('the other rows', () => {
   });
 });
 
+test('a notice held back by an open question of the board thread follows once it is answered', async () => {
+  const w = world();
+  w.threads.delete('mcp:1');
+  const board = [...w.threads.values()].find((thread) => thread.id !== 'mcp:1')!;
+  board.pendingRequestCount = 1;
+  await tick(w);
+  assert.deepEqual(notices(w), []);
+  board.pendingRequestCount = 0;
+  await tick(w, 5);
+  assert.equal(notices(w).length, 1);
+});
+
 describe('the guards of a message', () => {
   /** A failed thread, and a change another writer makes after the tick's own read. */
   async function meanwhile(change: (w: RunWorld) => void): Promise<RunWorld> {
@@ -348,6 +360,14 @@ describe('the guards of a message', () => {
       assert.deepEqual((w.store.values.get(STATE) as { done: object }).done, {});
     });
   }
+
+  test('Attempt cleared by hand: it counts as 1, and the thread still gets its message', async () => {
+    const w = world();
+    own(w).turns = [{ status: 'failed', endedAt: '2026-12-13T06:59:00.000Z' }];
+    without(w, 'attempt');
+    await tick(w);
+    assert.equal(messages(w).length, 1);
+  });
 
   test('the message is recorded before it is sent', async () => {
     const w = world();
@@ -407,6 +427,25 @@ describe('the links', () => {
     assert.match(notices(w)[0]!, /pull\/9/);
     await assertSilent(w, 30);
   });
+});
+
+test('Link of a second pull request does not appear: its own head decides about a new notice', async () => {
+  const w = world();
+  open(w);
+  const url = 'https://github.com/o/r/pull/8';
+  const at = { number: 8, url, headRefName: 'fix/other', baseRefName: 'release', headRefOid: 'e'.repeat(40) };
+  const second = carePr({ ...at, closes: false, body: 'Closes #7' });
+  w.state.prs.push(second);
+  own(w).pullRequests = [{ number: 8, url, state: 'open' }];
+  const about = () => notices(w).filter((text) => text.includes('/pull/8')).length;
+  await tick(w);
+  assert.equal(about(), 1);
+  w.state.heads[BRANCH] = 'd'.repeat(40);
+  await tick(w, 1);
+  assert.equal(about(), 1);
+  second.headRefOid = 'f'.repeat(40);
+  await tick(w, 2);
+  assert.equal(about(), 2);
 });
 
 describe('the upkeep', () => {

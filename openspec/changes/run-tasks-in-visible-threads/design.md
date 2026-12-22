@@ -143,7 +143,7 @@ The instruction templates keep `start`, `apply`, `planning`, `close`, `outline`,
 
 ## Risks / Trade-offs
 
-- [`t3 thread start` was tested from a stripped environment, not from inside a workflow step] → the conductor already calls `t3` from steps; the first start after the install is watched, and a start that fails releases the claim.
+- [`t3 thread start` was tested from a stripped environment, not from inside a workflow step] → the conductor already calls `t3` from steps; the first start after the install is watched, and a start that fails releases the claim. An item whose starts keep failing is tried again with a growing pause, up to an hour, and leaves its slot to the next item.
 - [`t3 thread start` hangs longer than the caller's 30 seconds while it makes a worktree] → a longer limit for this one call; the title search of the next step or tick finds a thread that was made all the same.
 - [Two writers of "Run phase" (switch run, tick)] → both write inside the board's lock after a fresh read.
 - [An agent pushes a half-written plan and ends its turn with a question in plain text; the tick switches] → `task-run` pushes only the finished plan, and the plan check needs `plan.md` for the schema used here.

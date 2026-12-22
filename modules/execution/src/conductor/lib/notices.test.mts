@@ -36,14 +36,20 @@ function world(state: FakeBoardState = boardState({ readme: README }), send: Par
   const store = fakeKeyStore();
   /** The notice entry as it was when each send was made. */
   const heldAtSend: unknown[] = [];
-  const shown = JSON.stringify({
-    thread: { threadId: 'x', title: 'x', archived: false, status: 'idle', providerInstanceId: 'c', model: 'm' },
-    messages: [],
-  });
+  /** What `t3 thread show` prints about the board thread beside its plain facts. */
+  const board: Record<string, unknown> = {};
+  const shown = () =>
+    JSON.stringify({
+      thread: {
+        ...{ threadId: 'x', title: 'x', archived: false, status: 'idle', providerInstanceId: 'c', model: 'm' },
+        ...board,
+      },
+      messages: [],
+    });
   const t3 = fakeCaller([
     [
       /^thread show /,
-      (args) => (args[2] === 'thread-gone' ? { code: 1, stderr: 'no such thread' } : { stdout: shown }),
+      (args) => (args[2] === 'thread-gone' ? { code: 1, stderr: 'no such thread' } : { stdout: shown() }),
     ],
     [
       /^thread send /,
@@ -68,7 +74,7 @@ function world(state: FakeBoardState = boardState({ readme: README }), send: Par
     templatesDir: 'modules/execution/skills/project-conductor/templates',
   };
   const sent = () => t3.calls.flatMap((line, i) => (line.startsWith('thread send') ? [t3.inputs[i] ?? ''] : []));
-  return { state, store, t3, deps, sent, heldAtSend };
+  return { state, store, t3, deps, sent, heldAtSend, board };
 }
 
 test('noticeKey names the repository and the issue', () => {
@@ -124,6 +130,28 @@ test('a board thread that does not exist gets nothing and records nothing', asyn
   assert.equal(await notifyItem(w.deps, w.store, notice()), 'no-thread');
   assert.deepEqual(w.sent(), []);
   assert.equal(w.store.values.size, 0);
+});
+
+test('Board thread asks the owner: the notice is no answer to it, and follows on a later tick', async () => {
+  const w = world();
+  w.board.pendingRequestCount = 1;
+  assert.equal(await notifyItem(w.deps, w.store, notice()), 'busy');
+  assert.deepEqual([w.sent(), w.store.values.has(KEY)], [[], false]);
+  w.board.pendingRequestCount = 0;
+  assert.equal(await notifyItem(w.deps, w.store, notice()), 'sent');
+});
+
+test('a board thread that only works gets the notice', async () => {
+  const w = world();
+  Object.assign(w.board, { status: 'running', activeRunId: 'turn-1' });
+  assert.equal(await notifyItem(w.deps, w.store, notice()), 'sent');
+});
+
+test('an archived board thread gets nothing and records nothing', async () => {
+  const w = world();
+  w.board.archived = true;
+  assert.equal(await notifyItem(w.deps, w.store, notice()), 'no-thread');
+  assert.deepEqual([w.sent(), w.store.values.has(KEY)], [[], false]);
 });
 
 test('the board thread is read fresh for each notice', async () => {

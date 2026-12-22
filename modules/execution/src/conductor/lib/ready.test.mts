@@ -101,7 +101,10 @@ const startOps = (ops: Op[]): Extract<Op, { op: 'start' }>[] =>
   ops.filter((op): op is Extract<Op, { op: 'start' }> => op.op === 'start');
 
 /** One run of the world's run list, as a tick started or found it. */
-function seedRun(w: BoardWorld, over: { id: string; key: string; status?: string; title?: string }): void {
+function seedRun(
+  w: BoardWorld,
+  over: { id: string; key: string; status?: string; title?: string; endedAt?: string },
+): void {
   const run: FakeRun = {
     id: over.id,
     workflow: TASK_WORKFLOW,
@@ -112,6 +115,7 @@ function seedRun(w: BoardWorld, over: { id: string; key: string; status?: string
     startedAt: CLOCK,
     end: null,
   };
+  if (over.endedAt !== undefined) run.endedAt = over.endedAt;
   w.runs.set(run.id, run);
 }
 
@@ -422,6 +426,54 @@ for (const status of ['waiting', 'running', 'paused', 'cancelled']) {
     assert.deepEqual(await started(w), []);
   });
 }
+
+/** Start runs of issue 2 that failed, each under a Ready stamp of its own, as a release leaves it. */
+function failedStarts(w: BoardWorld, ...ended: string[]): void {
+  ended.forEach((endedAt, i) => {
+    const key = runKey({ repo: REPO, issue: 2, attempt: 1, ready: `2026-12-12T0${i}:00:00Z` });
+    seedRun(w, { id: `failed-${i}`, key, status: 'stopped', endedAt });
+  });
+}
+
+test('Start keeps failing: the item waits, and the next Ready task gets the slot', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  addItem(w, 3);
+  failedStarts(w, '2026-12-13T06:50:00.000Z', '2026-12-13T06:55:00.000Z');
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.deepEqual(
+    startOps(ops).map((op) => op.key),
+    [keyFor(3)],
+  );
+  assert.equal(reasonFor(result, 2), '2 starts failed; the next try is after 2026-12-13T07:05:00.000Z');
+});
+
+test('the pause after failed starts grows to an hour, and one failure or an old one makes none', async () => {
+  const at = (minute: number): string => new Date(Date.parse(CLOCK) - minute * 60_000).toISOString();
+  for (const [ended, starts] of [
+    [[at(1)], 1],
+    [[at(30), at(9)], 0],
+    [[at(30), at(11)], 1],
+    [[at(60), at(30), at(19)], 0],
+    [[at(60), at(30), at(21)], 1],
+    [[at(400), at(300), at(200), at(100), at(90), at(59)], 0],
+    [[at(400), at(300), at(200), at(100), at(90), at(61)], 1],
+    [[at(25 * 60), at(1)], 1],
+  ] as const) {
+    const w = readyWorld();
+    addItem(w, 2);
+    failedStarts(w, ...ended);
+    assert.equal((await started(w)).length, starts, ended.join(' '));
+  }
+});
+
+test('Owner names the waiting item: it starts at once', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  failedStarts(w, '2026-12-13T06:50:00.000Z', '2026-12-13T06:55:00.000Z');
+  const { ops } = await startOf(w, await ctxOf(w, { trigger: 'hand', board: BOARD, issue: at(2) }));
+  assert.equal(startOps(ops).length, 1);
+});
 
 test('Cancelled before the claim: no start on the same stamp, a start on the next Ready', async () => {
   const w = readyWorld();

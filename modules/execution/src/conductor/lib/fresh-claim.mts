@@ -1,4 +1,5 @@
 import { readReadmeById, rereadIssue } from './board.mts';
+import { attemptOf } from './items.mts';
 import { environmentId } from './server.mts';
 import { namesServer, parseSettings } from './settings.mts';
 import type { BoardItem, ClaimFacts, Deps } from './conductor.types.mts';
@@ -37,6 +38,6 @@ export async function freshItem(deps: Deps, claim: Claim): Promise<Fresh> {
 /** The claimed item read fresh right before a write, or why nothing may be written any more. A failed read throws. */
 export async function freshClaim(deps: Deps, claim: Claim & { attempt: number }): Promise<Fresh> {
   const fresh = await freshItem(deps, claim);
-  if (!fresh.ok || fresh.item.attempt?.number === claim.attempt) return fresh;
+  if (!fresh.ok || attemptOf(fresh.item) === claim.attempt) return fresh;
   return { ok: false, reason: `Attempt is not ${claim.attempt}` };
 }

@@ -30,7 +30,11 @@ For the first instruction of the thread, before any other write:
 
 1. `git branch --show-current` prints its `Branch`. On attempt 2 or more `git status --porcelain` prints nothing, else the reason is "the worktree holds uncommitted changes of an earlier attempt". When the first instruction is an apply instruction, its `Head` is also what `git ls-remote origin refs/heads/<Branch>` prints. A failed check writes no mark: say which check failed, with both values, and end the turn.
 2. Write the mark by [run-mark.md](references/run-mark.md), in a foreground call of its own.
-3. Read the issue (`gh issue view <url> --comments`) and follow steps 1 and 2 of the task's Start section; `Branch` is the fresh branch of its step 3. Then plan with the OpenSpec skill. Continue in a change folder the branch already adds, never add a second one.
+3. Read the issue (`gh issue view <url> --comments`) and follow steps 1 and 2 of the task's Start section; `Branch` is the fresh branch of its step 3.
+4. Do what the instruction is for, in a change folder the branch already adds, never a second one:
+   - A start instruction: plan with the OpenSpec skill.
+   - An apply instruction, as a restart may send first: go on with [Implement](#implement), and plan nothing.
+   - Any other: its [item run](#item-runs).
 
 `Use <cell> for review.` at the end of an instruction's first line is the owner's reviewer instruction for the reviews of that phase (`planning reviews`; for the apply instruction `apply reviews, head review`), in the reviewer selection operation (`openspec/schemas/superspec/entrypoints/reviewer-selection.md` when present, else step 1 of `openspec/schemas/superspec/rules/review.md`). List it with that scope, quoting the sentence. A newer conductor sentence for the same phase replaces an older one; none adds no reviewer.
 

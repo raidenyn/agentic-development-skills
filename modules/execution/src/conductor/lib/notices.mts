@@ -22,18 +22,23 @@ export function restartNeed(board: string, repo: string, issue: number, attempt:
   return `run \`cli.mjs restart --board ${board} ${repo}#${issue} attempt ${attempt}\` through the board thread`;
 }
 
-/** The board's thread, read fresh; null when the board names another server, no thread, or one that does not exist. */
-async function boardThread(deps: Deps, board: string): Promise<string | null> {
+/**
+ * The board's thread, read fresh right before the send: `no-thread` when the board names another server, no thread, or
+ * one that is archived or does not exist; `busy` while it asks the owner something, since T3 would take the notice for
+ * the answer. A thread that only works takes the notice after its turn.
+ */
+async function boardThread(deps: Deps, board: string): Promise<{ to: string } | 'no-thread' | 'busy'> {
   const { readme } = await readBoardHead(deps.gh, board);
   const { settings } = parseSettings(readme);
-  if (!namesServer(settings, await environmentId(deps.readFile, deps.t3Home))) return null;
+  if (!namesServer(settings, await environmentId(deps.readFile, deps.t3Home))) return 'no-thread';
   const thread = settings.boardThread;
-  if (thread === null) return null;
+  if (thread === null) return 'no-thread';
   try {
-    await threadShow(deps.t3, thread);
-    return thread;
+    const { archived, pendingRequestCount } = await threadShow(deps.t3, thread);
+    if (archived) return 'no-thread';
+    return pendingRequestCount > 0 ? 'busy' : { to: thread };
   } catch {
-    return null;
+    return 'no-thread';
   }
 }
 
@@ -49,19 +54,15 @@ async function markSent(store: Store, n: Notice): Promise<'first' | 'already' | 
   return first ? 'first' : 'already';
 }
 
-/** Sends the board thread one notice about an item, once per key. It never throws for a failed read or send. */
+/**
+ * Sends the board thread one notice about an item, once per key. It never throws for a failed read or send. A notice
+ * that found no thread or a busy one is not recorded, so the tick that finds its reason again sends it.
+ */
 export async function notifyItem(
   deps: Deps,
   store: Store,
   n: Notice,
-): Promise<'sent' | 'already' | 'no-thread' | 'failed'> {
-  let to: string | null;
-  try {
-    to = await boardThread(deps, n.board);
-  } catch {
-    return 'failed';
-  }
-  if (to === null) return 'no-thread';
+): Promise<'sent' | 'already' | 'no-thread' | 'busy' | 'failed'> {
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
   const text = render(templates['board-notice'], {
     repo: n.repo,
@@ -72,10 +73,17 @@ export async function notifyItem(
     need: n.need,
     textQuoted: clip(n.text),
   });
+  let found: Awaited<ReturnType<typeof boardThread>>;
+  try {
+    found = await boardThread(deps, n.board);
+  } catch {
+    return 'failed';
+  }
+  if (typeof found === 'string') return found;
   const marked = await markSent(store, n);
   if (marked !== 'first') return marked;
   try {
-    await sendMessage(deps.t3, to, text);
+    await sendMessage(deps.t3, found.to, text);
     return 'sent';
   } catch {
     return 'failed';

@@ -133,6 +133,7 @@ async function tick(w: World, opts: { idle?: boolean; meanwhile?: (s: FakeBoardS
 const refOf = (over: Partial<PrRef> = {}): PrRef => ({
   number: 9,
   url: PR_URL,
+  headRefOid: HEAD,
   state: 'OPEN',
   headRefName: BRANCH,
   headRepository: REPO,

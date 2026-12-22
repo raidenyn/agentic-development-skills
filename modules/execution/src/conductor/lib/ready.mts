@@ -24,6 +24,7 @@ import { readProjectEntry } from './projects.mts';
 import { boardKey, branchName, canonicalBoard, launchKey, runKey } from './run-key.mts';
 import { gapMessage, maxParallelOf, parseSettings } from './settings.mts';
 import { TASK_WORKFLOW } from './server.mts';
+import { startPause } from './start-pause.mts';
 
 /** The reason a Ready task waits while the board is full. */
 const NO_SLOT = 'no free slot';
@@ -53,13 +54,16 @@ function readyKey(item: BoardItem): string | null {
   });
 }
 
-/** The board's runs by tag and under every Ready item's run key, each once. */
+/** What the keys of all start runs of the item begin with, whatever Ready stamp they were started under. */
+const startsOf = (item: BoardItem): string =>
+  `${launchKey(item.content.repository.nameWithOwner, item.content.number, 1)} ready `;
+
+/** The board's runs by tag and every start run of its Ready items, each once. */
 async function readRuns(io: Io, board: string, items: BoardItem[]): Promise<RunInfo[]> {
   const tag = canonicalBoard(board)?.url ?? board;
   const keys = new Set<string>();
   for (const item of items) {
-    const key = readyKey(item);
-    if (key !== null) keys.add(key);
+    if (readyKey(item) !== null) keys.add(startsOf(item));
   }
   const pages = await Promise.all([
     io.runs({ workflow: TASK_WORKFLOW, tag, statuses: [] }),
@@ -149,11 +153,13 @@ interface StartSources {
   items: BoardItem[];
   runs: RunInfo[];
   agent: string;
+  /** When they were read. */
+  now: string;
 }
 
 async function readStartSources(deps: Deps, io: Io, board: string): Promise<StartSources> {
   const [{ items }, agent] = await Promise.all([readBoardItems(deps, board), agentLogin(deps.gh)]);
-  return { items, runs: await readRuns(io, board, items), agent };
+  return { items, runs: await readRuns(io, board, items), agent, now: deps.now().toISOString() };
 }
 
 /** The whole-board gap that skips Start: a board field, or a settings block this read finds incomplete. */
@@ -210,12 +216,16 @@ function* localReason(ctx: TickCtx, item: BoardItem, project: string): Generator
   return reason;
 }
 
+/** Whether the owner named this very item in the command that started the tick. */
+const hinted = (ctx: TickCtx, item: BoardItem): boolean =>
+  ctx.input.trigger === 'hand' && ctx.input.issue === issueName(item);
+
 /** Starts one Ready item under its next try; the caller counts and reports it. */
 function* startOne(
   ctx: TickCtx,
   item: BoardItem,
   project: string,
-  runs: RunInfo[],
+  { runs, now }: StartSources,
 ): Generator<Op, ItemStart | StoreFailure, unknown> {
   const attemptNumber = item.attempt?.number ?? 1;
   if (attemptNumber !== 1) return { kind: 'skipped', reason: `attempt ${attemptNumber} needs a restart` };
@@ -228,6 +238,13 @@ function* startOne(
   if (threads.length > 0) return { kind: 'skipped', reason: `taken:thread:${threads.join(',')}` };
   const read = tryRead(runs, item);
   if (read.kind === 'held') return { kind: 'skipped', reason: read.reason };
+  const pause = hinted(ctx, item)
+    ? null
+    : startPause(
+        runs.filter((run) => run.key.startsWith(startsOf(item))),
+        now,
+      );
+  if (pause !== null) return { kind: 'skipped', reason: pause };
   const local = yield* localReason(ctx, item, project);
   if (local !== null) return { kind: 'skipped', reason: local };
   return yield* startNow(ctx, item, project, read.value);
@@ -340,7 +357,7 @@ export function* start(ctx: TickCtx): Generator<Op, StartResult, unknown> {
       report.push({ issue, started: false, reason });
       continue;
     }
-    const outcome = yield* startOne(ctx, item, projects.folders.get(repo)!, sources.runs);
+    const outcome = yield* startOne(ctx, item, projects.folders.get(repo)!, sources);
     if (isFailure(outcome)) return outcome;
     if (outcome.kind === 'skipped') {
       report.push({ issue, started: false, reason: outcome.reason });

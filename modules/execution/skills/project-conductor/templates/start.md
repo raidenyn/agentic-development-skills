@@ -12,7 +12,7 @@ Review rounds: {{reviewRounds}}
 
 {{restartParagraph}}Load the task-run skill before the first write: it checks the worktree and writes the run mark.
 
-This worktree is on the branch {{branch}}. Work only on it, and push with `git push -u origin HEAD`. Ask the owner in this thread when you need a decision, and end the turn.
+This worktree is on the branch {{branch}}. Work only on it, and push with `git push -u origin HEAD`. Ask the owner in this thread, as task-run says, when you need a decision.
 
 The plan phase is done when the complete planning files are pushed. After that push, and before the turn ends, run this command with the pushed commit, 40 characters, in both places of `<head>`:
 

@@ -1001,6 +1001,7 @@ export interface PrRef {
   url: string;
   state: 'OPEN' | 'MERGED' | 'CLOSED';
   headRefName: string;
+  headRefOid: string;
   headRepository: string;
   isCrossRepository: boolean;
   /** Numbers of the issues of the task's repository that it closes. */

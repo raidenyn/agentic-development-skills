@@ -174,6 +174,18 @@ test('a launch that throws ends stopped with one notice, never paused', async ()
   assert.deepEqual(d.names, ['claim', 'open-thread', 'notice']);
 });
 
+test('T3 opens no thread: the notice says what the next tick does', async () => {
+  const w = withBoardThread(runWorld());
+  const { t3 } = w;
+  w.deps.t3 = async (args, opts) =>
+    args[1] === 'start' ? { code: 1, stdout: '', stderr: 'no such provider', timedOut: false } : t3(args, opts);
+  const d = await driveWorld(w);
+  assert.equal(d.end?.outcome, 'stopped');
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0]!.text, /no such provider/);
+  assert.match(w.sent[0]!.text, /else it makes the task Ready again and tries again/);
+});
+
 test('a failed notice changes nothing about how the run ends', async () => {
   const w = withBoardThread(runWorld());
   w.localBranches.set(BRANCH, null);

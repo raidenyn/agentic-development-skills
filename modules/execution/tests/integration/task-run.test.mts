@@ -129,6 +129,24 @@ test('Wrong branch: the checks come before the mark, and the mark before the wor
   assert.match(text, /A failed check writes no mark/);
 });
 
+test('a restart in implement is not planned again', async () => {
+  const text = await section('Start');
+  assert.match(text, /A start instruction: plan with the OpenSpec skill/);
+  assert.match(
+    text,
+    /An apply instruction, as a restart may send first: go on with \[Implement\]\(#implement\), and plan nothing/,
+  );
+  assert.match(text, /Any other: its \[item run\]\(#item-runs\)/);
+});
+
+test('every instruction leaves how to ask to the skill, which keeps the question open', async () => {
+  for (const name of ['start', 'apply', 'planning', 'close', 'outline']) {
+    const text = await read(TEMPLATES, `${name}.md`);
+    assert.match(text, /in this thread, as task-run says/, name);
+    assert.doesNotMatch(text, /and end the turn/, name);
+  }
+});
+
 test('a question is asked in the thread and copied nowhere', async () => {
   const text = await section('Ask the owner');
   assert.match(text, /`AskUserQuestion` on Claude Code, `question` on OpenCode/);

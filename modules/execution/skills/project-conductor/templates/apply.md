@@ -16,4 +16,4 @@ Load the task-run skill before the first write: it checks the worktree and write
 
 Implement what the saved files say, not what an earlier conversation says: read the change folder first. This worktree is on the branch {{branch}}, at {{head}} or later; push with `git push -u origin HEAD`.
 
-Implement the change folder with the skill on the first line through to its pull request, and carry the pull request to its merge as task-run says. Ask the owner in this thread when you need a decision, and end the turn.
+Implement the change folder with the skill on the first line through to its pull request, and carry the pull request to its merge as task-run says. Ask the owner in this thread, as task-run says, when you need a decision.

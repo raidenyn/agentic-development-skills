@@ -3,7 +3,7 @@
 ### Requirement: Parallel limit and Start
 The tick and the start run SHALL apply conductor-rules' "Ready rule", "Items that are not tasks", "Waiting for Ready is reported", "Trusted issues only", "Taken items are left alone" (with "fork pull requests") and "Parallel limit: start order" as written there. The slots in use SHALL be the number of open, unarchived issues on the board whose Status is "In progress", and nothing else: assignees, labels, threads, runs and whether a task waits for an answer SHALL NOT change the count. While it is below `maxParallel`, the tick SHALL start one start run per Ready item with the Run key, counting each started run at once. The start run counts again inside the lock ("Admission inside the board's lock" of `conductor-workflow`), so a run that is queued when another tick counts cannot exceed the limit.
 
-A run key that has an unfinished run, or a run a person cancelled, SHALL start nothing; when all its runs ended otherwise, the next `try` is started. After a cancel the task is started again only on a new Ready stamp. A failed run lookup SHALL start nothing on this tick. A Ready item whose claimed branch exists locally or in a worktree on this machine SHALL be refused by the tick itself, before it takes a slot: it is one notice, and the next item in the order is judged. An issue hint of a tick started by hand SHALL NOT change the start order; it only selects what the tick's result reports first: whether that issue was started and, when not, why.
+A run key that has an unfinished run, or a run a person cancelled, SHALL start nothing; when all its runs ended otherwise, the next `try` is started. After a cancel the task is started again only on a new Ready stamp. A failed run lookup SHALL start nothing on this tick. A Ready item whose claimed branch exists locally or in a worktree on this machine SHALL be refused by the tick itself, before it takes a slot: it is one notice, and the next item in the order is judged. A Ready item whose start runs ended `stopped` two times or more in the last 24 hours, under whatever Ready stamp, SHALL NOT be started before a pause after the last of them has passed: 10 minutes after two, doubled with each further one, at most an hour. It takes no slot, the next item in the order is judged, and the result names the time of the next try. A tick started by hand for that very item does not wait. An issue hint of a tick started by hand SHALL NOT change the start order; it only selects what the tick's result reports first: whether that issue was started and, when not, why.
 
 #### Scenario: Limit reached
 - **WHEN** `maxParallel` is 2, two open items are "In progress" and a third is Ready
@@ -28,6 +28,10 @@ A run key that has an unfinished run, or a run a person cancelled, SHALL start n
 #### Scenario: First Ready task cannot start here
 - **WHEN** one slot is free, the first Ready task's branch is left in a local worktree and a second task is Ready
 - **THEN** the second task is started, and the board thread gets one notice for the first
+
+#### Scenario: Start keeps failing
+- **WHEN** one slot is free, T3 refused to open a thread for the first Ready task twice in the last ten minutes, each start's claim was released, and a second task is Ready
+- **THEN** the second task is started, and the result says when the first is tried again
 
 #### Scenario: Run queued behind another tick
 - **WHEN** `maxParallel` is 1, a tick started a run that has not executed yet, and a second tick starts a run for another Ready task
@@ -275,7 +279,7 @@ Only a tick started by `cli.mjs restart --board <url> <repo>#<issue> attempt <n>
 ### Requirement: Notices to the board thread
 When something needs the owner outside a task's thread, code SHALL send the thread named by the board's `boardThread` one notice rendered from `board-notice.md`: for the notices "Thread table", "Pull requests are linked to the issue" and "Pull request upkeep" name; a refused thread start; an implement model that could not be set; work without a thread; an ambiguous claim; and a merge that left its issue open. A question SHALL NOT be a notice: T3 shows the task's thread as waiting. A notice SHALL name the item and its thread and, where a restart helps, hold the restart command.
 
-`boardThread` SHALL be read fresh for each notice. Each notice SHALL be sent once per item and reason; a reason of "Thread table" is one of its states, so a new state gives a new notice; the reasons sent are recorded in the store entry `project-conductor/notice/<repo>#<n>`, which the tick SHALL delete when the item is neither "In progress" nor Ready, so a start that is refused on every tick is one notice. With no `boardThread`, or a thread that does not exist, no notice SHALL be sent and the status names the gap. A failed send SHALL NOT fail the run or the tick.
+`boardThread` SHALL be read fresh for each notice. Each notice SHALL be sent once per item and reason; a reason of "Thread table" is one of its states, so a new state gives a new notice; the reasons sent are recorded in the store entry `project-conductor/notice/<repo>#<n>`, which the tick SHALL delete when the item is neither "In progress" nor Ready, so a start that is refused on every tick is one notice. With no `boardThread`, or a thread that is archived or does not exist, no notice SHALL be sent; the status names a missing `boardThread`. While the board thread waits for the owner's answer to a question, no notice SHALL be sent, since T3 would take it for the answer. A notice that was not sent for one of these reasons is not recorded, so the next tick that finds its reason sends it. A failed send SHALL NOT fail the run or the tick.
 
 #### Scenario: Start refused on every tick
 - **WHEN** a Ready task's branch is left in a local worktree and three ticks start it in vain
@@ -288,6 +292,10 @@ When something needs the owner outside a task's thread, code SHALL send the thre
 #### Scenario: No board thread
 - **WHEN** the settings block has no `boardThread`
 - **THEN** no notice is sent and the status says so
+
+#### Scenario: Board thread asks the owner
+- **WHEN** a task's thread is missing while the board thread waits for the owner's answer
+- **THEN** nothing is sent; the first tick after the answer sends the notice
 
 #### Scenario: Thread asks the owner
 - **WHEN** a task thread waits for the owner's answer

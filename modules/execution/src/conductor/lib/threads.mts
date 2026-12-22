@@ -59,7 +59,7 @@ async function stillClaimed(ctx: TickCtx, item: BoardItem): Promise<boolean> {
 
 // ---- the pull requests ----
 
-function* linkOne(ctx: TickCtx, item: BoardItem, work: PullFacts, pull: PrRef, head: string | null) {
+function* linkOne(ctx: TickCtx, item: BoardItem, work: PullFacts, pull: PrRef) {
   const linked = yield* attempt(stepName(ctx, `link ${pull.number}`, item), () => linkPull(ctx.deps, work, pull));
   if (isFailure(linked)) return note(ctx, item, `the link of ${pull.url}: ${linked.failed}`);
   if (linked === 'edited') return note(ctx, item, `linked ${pull.url} to the issue`);
@@ -67,7 +67,7 @@ function* linkOne(ctx: TickCtx, item: BoardItem, work: PullFacts, pull: PrRef, h
   yield* tellOwner(ctx, `link ${pull.number}`, item, {
     attempt: work.attempt,
     thread: runThreadOf(item),
-    key: `link ${pull.number} ${head ?? 'none'}`,
+    key: `link ${pull.number} ${pull.headRefOid}`,
     reason: 'a pull request of the task is not linked to its issue',
     need: `link ${pull.url} to the issue on GitHub; a closing line works only for the default branch`,
     text: `${pull.url} says that it closes the issue, and GitHub shows no link`,
@@ -157,7 +157,7 @@ function wordsOf(
   }
 }
 
-/** Tells the owner once about the state; one that found no board thread is tried again. */
+/** Tells the owner once about the state; one that found no board thread, or a busy one, is tried again. */
 async function sendNotice(ctx: TickCtx, store: Store, judged: Judged): Promise<string> {
   const { item, verdict, state } = judged;
   const { repo, issue, attempt: now } = claimOf(ctx, item);
@@ -232,7 +232,7 @@ function* oneItem(ctx: TickCtx, claim: ClaimedItem): Generator<Op, void, unknown
   const read = yield* attempt(stepName(ctx, 'facts', item), (io) => readFacts(ctx, io.store, claim));
   if (isFailure(read)) return note(ctx, item, `unknown: ${read.failed}`);
   const { facts, work, pulls, head } = read;
-  if (work !== null) for (const pull of pulls) yield* linkOne(ctx, item, work, pull, head);
+  if (work !== null) for (const pull of pulls) yield* linkOne(ctx, item, work, pull);
   if (work !== null && typeof facts.pull === 'object' && !(yield* keepUp(ctx, item, read, facts.pull))) return;
   const verdict = judgeThread(facts);
   if (verdict.row === 'unknown') return note(ctx, item, `unknown: ${verdict.detail}`);
