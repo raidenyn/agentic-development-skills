@@ -61,7 +61,7 @@ The tick SHALL apply conductor-rules' "Half-made claims" with its parts "how a c
 - **THEN** it is released in the release order and is Ready again
 
 ### Requirement: Settle step
-The tick SHALL apply conductor-rules' "Settle merged work", "Settle merged work: merged pull request", "Settle merged work: issue read again", "Settle a closed issue without a merge" and "Board read again after Repair and Settle" as written there, with their writes and no other: Settle settles the thread and makes no Status write of its own. The item's thread SHALL be the one "Run thread" names, unless "Run thread" is empty or that thread is missing, archived or titled with the launch key of an earlier attempt, which a restart that broke off leaves. Then it SHALL be the one live thread an exact search finds for the launch key of the board's current Attempt, in the T3 project of the item's repository and on the item's claimed branch ("Owner's restart: branch"; with no such branch, the branch of the thread "Run thread" names). With no match, the thread "Run thread" names still gives the branch, and without one the item is settled without a thread. Several matches, a match in another project or on another branch, or a failed or full-page search, SHALL settle nothing for the item and be reported. The branch SHALL come from the item's thread.
+The tick SHALL apply conductor-rules' "Settle merged work", "Settle merged work: merged pull request", "Settle merged work: issue read again", "Settle a closed issue without a merge" and "Board read again after Repair and Settle" as written there, with their writes and no other: Settle settles the thread and makes no Status write of its own. The item's thread SHALL be the one "Run thread" names, unless "Run thread" is empty or that thread is missing, archived or titled with the launch key of an earlier attempt, which a restart that broke off leaves. Then it SHALL be the one live thread an exact search finds for the launch key of the board's current Attempt, in the T3 project of the item's repository and on the item's claimed branch ("Owner's restart: branch"; with no such branch, the branch of the thread "Run thread" names). A live thread "Run thread" names that is not the item's own for another reason (`conductor-workflow`, "Switch run: the switch", step 1) SHALL be reported and nothing settled. With no match, the thread "Run thread" names still gives the branch, and without one the item is settled without a thread. Several matches, a match in another project or on another branch, or a failed or full-page search, SHALL settle nothing for the item and be reported. The branch SHALL come from the item's thread.
 
 "Settle the thread" SHALL be done by the helper turn of "Threads are settled by a helper turn", and read back with `t3 thread show --json`. With no verified keeper folder or no helper model, Settle SHALL report `thread not settled` and settle nothing. Its report SHALL name the outcome: `done` after a trusted merge, `cancelled` for an ordinary task whose issue is closed with no trusted merge, whose thread is settled the same way. An item Settle handled SHALL NOT be judged by "Thread table" in the same tick, nor later while its pull request is merged.
 
@@ -87,6 +87,10 @@ A thread SHALL NOT be settled while it is running, has a pending request or has 
 - **WHEN** "Attempt" is 2, "Run thread" names the archived thread of attempt 1, a live thread titled for attempt 2 is on the claimed branch, and the issue is closed
 - **THEN** the thread of attempt 2 is settled
 
+#### Scenario: Run thread names a foreign thread at Settle
+- **WHEN** the issue is closed and "Run thread" names the live thread of another task
+- **THEN** that thread is not settled, and the item is reported
+
 #### Scenario: Two threads with the launch key at Settle
 - **WHEN** "Run thread" is empty and two live threads have the launch key as title
 - **THEN** nothing is settled and the item is reported
@@ -98,6 +102,7 @@ For every open board item with Status "In progress" that is assigned to the agen
 |---|---|---|
 | `gone` | The thread is confirmed missing or archived, or is a hidden workflow thread of an earlier version | One notice with the restart command |
 | `unknown` | A fact cannot be read | Nothing; a line in the result |
+| `foreign` | The thread is live but not the item's own (`conductor-workflow`, "Switch run: the switch", step 1) | One notice that names the thread and what does not fit; the owner corrects "Run thread" |
 | `busy` | The thread runs, waits for the owner's answer, or has background work | Nothing, for as long as it takes |
 | `switch` | A task in Run phase `plan` whose thread already holds the apply instruction, or that has no open pull request and passes the plan check, both as `conductor-workflow`'s "Switch run: the switch" says | Starts the switch run, on every tick that finds it and no unfinished switch run |
 | `needs` | A task with an open pull request that needs its agent | One "continue" message naming the need, then one notice |
@@ -109,9 +114,11 @@ A pull request needs its agent when it is open and one of these holds: a require
 
 Whether a comment is unanswered SHALL be read from GitHub alone, never from the thread's times. A comment in a review thread is answered when that thread is resolved or holds a later comment of the agent. A comment on the pull request, and a review with a text of its own, is answered by a later comment of the agent on the pull request. A review without text counts only by its comments.
 
+For a `foreign` thread the tick SHALL send nothing and write nothing else: no "continue", no switch, no link and no upkeep.
+
 An item that is not "In progress", or not assigned to the agent, is the owner's: the tick SHALL do nothing for its thread, branch and pull request. No thread SHALL be replaced or interrupted by a tick on its own.
 
-The thread's facts come from one `t3 thread show --json`. T3 leaves out the background tasks and the pull requests when there are none, so a missing list is an empty one; it lists merged and closed pull requests too, and only those with the state `open` count. "Runs" is an active run; "the newest turn failed" is the thread's status `failed`; a cancelled or interrupted turn is no failure. The thread's last activity is its `updatedAt`, which can only be later than its last turn, so an action may come late and never early. It serves only the waits of "Thread table: once per state".
+The thread's facts come from one `t3 thread show --json`. T3 leaves out the background tasks and the pull requests when there are none, so a missing list is an empty one; it lists merged and closed pull requests too: linking, upkeep and this table use only those with the state `open`, while Settle looks for the merged one in the whole list. "Runs" is an active run; "the newest turn failed" is the thread's status `failed`; a cancelled or interrupted turn is no failure. The thread's last activity is its `updatedAt`, which can only be later than its last turn, so an action may come late and never early. It serves only the waits of "Thread table: once per state".
 
 #### Scenario: Waiting for the owner
 - **WHEN** a thread has waited three days for an answer
@@ -128,6 +135,10 @@ The thread's facts come from one `t3 thread show --json`. T3 leaves out the back
 #### Scenario: Archived thread
 - **WHEN** the owner archived the thread of an item that is still "In progress"
 - **THEN** the board thread gets one notice that holds the restart command, and no thread is opened
+
+#### Scenario: Run thread names another task's thread
+- **WHEN** "Run thread" of `o/r#7` names the live thread titled `o/r#9 attempt 1`
+- **THEN** that thread gets no message, its pull requests are not linked to `#7`, and the board thread gets one notice
 
 #### Scenario: Pull request waits for an approval
 - **WHEN** the head is covered, auto-merge is on and the review decision is `REVIEW_REQUIRED`

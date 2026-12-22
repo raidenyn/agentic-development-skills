@@ -172,13 +172,14 @@ For models the owner was also offered one model that delegates the coding to a s
 
 Design: detailed — the switch, the tick's thread table and the restart can be built in incompatible ways from this text.
 Planning: detailed
-Execution: pending
+Execution: direct — the tasks change the same modules in a fixed order, so no split passes the delegation test.
 
 ## Review mode
 
 Mode: batch
 Source: owner (brainstorm)
 The owner's words, 2026-12-22: "review all of them with Astra. Max 3 times." The reviewer is GPT-6.3 Astra; the planning review has at most 3 rounds.
+Batched review: 3 rounds, every finding fixed; no check round, by the owner's limit of 3 reviews
 
 ## Decided without you
 
@@ -201,10 +202,14 @@ The owner's words, 2026-12-22: "review all of them with Astra. Max 3 times." The
 - A restart keeps the old thread's id in "Run thread" until the new thread replaces it, and leaves a busy or waiting thread alone.
 - A thread's last activity is T3's `updatedAt`: T3 reports no turn times, so an action may come late, never early.
 - In a conductor run only the tick requests the owner as reviewer; the thread skips the schema's request, so there are not two.
-- A restarted close run takes a yes as given only when the milestone's plan records it for exactly the entry in the tracker; else it asks again.
+- A restarted close run takes a yes as given only when its question file records it for exactly the entry in the tracker; else it asks again.
+- An item run keeps its questions and answers in `conductor-questions.md` beside the milestone's plan, not in the plan: the plan is published as an issue's body, and questions belong only in the thread.
+- "Run thread" that names a live thread of something else gets a notice and nothing else.
+- A claim whose branch exists locally is not released, since a renamed thread may work there.
 - The owner may rename a task's thread: it stays the task's thread unless its title is the launch key of another item or attempt.
 - Reviewer: openai/gpt-6.3-astra for planning reviews (owner instruction: "review all of them with Astra. Max 3 times")
 - Review cap: 3 for planning reviews (owner instruction: "Max 3 times.")
+- Batched review: 3 rounds, every finding fixed; no check round, by the owner's limit of 3 reviews. Round 3 had 6 high and 1 low finding; their fixes were checked by the author only.
 
 ## Open Questions
 

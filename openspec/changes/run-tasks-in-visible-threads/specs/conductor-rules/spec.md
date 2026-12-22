@@ -52,7 +52,8 @@ The launch key is `<repo>#<n> attempt <Attempt, or 1 when empty>`. The issue MUS
 - **THEN** the claim is neither released nor recorded, and the result names the item
 
 ### Requirement: Half-made claims: no thread
-- **No match and no work:** the claim MUST be released, by "Release order", only when there is no claimed branch, or the claimed branch has no commits beyond its base and no pull request.
+- **No match and no work:** the claim MUST be released, by "Release order", only when there is no claimed branch, or the claimed branch has no commits beyond its base, no pull request, and does not exist locally in the repository's T3 project.
+- **No match, no work and a local branch:** a start opens a thread only when the branch is not there locally, so a thread was opened and may be live under a title the owner changed. Nothing MUST be released. It is one notice that names the branch and its worktree and says what to do: write the thread's id to "Run thread" or give it back its title, or, when there is no such thread, remove the worktree and the local branch.
 - **No match and work:** a branch with commits or a pull request, or with no linked branch a closing pull request that is not cross-repository, MUST NOT be released. While Status is "In progress" it is one notice, "work without a thread", with the restart command for the next attempt.
 - **No T3 project, or several, for the issue's repository:** the item MUST be reported only. It MUST NOT be searched without a project or released.
 
@@ -61,6 +62,10 @@ A failed write MUST stop that item, not the tick. Repair SHALL write no label an
 #### Scenario: Issue assigned by hand with no thread
 - **WHEN** a keyed issue is assigned to the agent with an empty "Run thread", no thread has its launch key, and it has no branch
 - **THEN** the tick releases the claim and opens no thread for it in Repair
+
+#### Scenario: Thread renamed before it was recorded
+- **WHEN** a start opened the thread and ended before "Run thread" was written, the owner renamed the thread, and nothing is pushed yet
+- **THEN** the branch and the claim stay, and one notice names the worktree
 
 #### Scenario: Repository without a T3 project
 - **WHEN** a claimed issue's repository has no T3 project
@@ -75,7 +80,7 @@ A restart SHALL be made only by the owner's `cli.mjs restart` command (`conducto
 - **continued:** "Run thread" names a visible thread that exists and is not archived. The thread gets the "continue" message, the item's store entry of `conductor-tick`'s "Thread table: once per state" starts a new state, with its record of once-only writes kept, and "Attempt" and the board stay as they are. A thread that runs, has a pending request or has background work gets no message, since T3 would deliver it as the answer: the report says what the thread does.
 - **restarted:** that thread is missing, archived or a hidden workflow thread of an earlier version, or "Run thread" is empty. A new visible thread is opened as attempt `<n>`, by "Owner's restart: replace the thread".
 
-A read that fails MUST refuse the restart. A refusal SHALL write nothing further and name its reason and the owner's step.
+A live thread that is not the item's own (`conductor-workflow`, "Switch run: the switch", step 1) MUST refuse the restart and is named, so the owner can correct "Run thread". A read that fails MUST refuse the restart. A refusal SHALL write nothing further and name its reason and the owner's step.
 
 #### Scenario: Thread is only silent
 - **WHEN** "Run thread" names a visible, idle thread, "Attempt" is 1 and the owner gives `restart o/r#108 attempt 2`
@@ -96,6 +101,10 @@ A read that fails MUST refuse the restart. A refusal SHALL write nothing further
 #### Scenario: Hidden thread of an earlier version
 - **WHEN** "Run thread" names a hidden workflow thread whose run has ended
 - **THEN** the item is restarted into a new visible thread
+
+#### Scenario: Run thread names another task's thread
+- **WHEN** "Run thread" names the live thread of another item
+- **THEN** nothing is sent or written, and the report names the thread
 
 #### Scenario: Thread cannot be read
 - **WHEN** `t3 thread show` fails for another reason than a missing thread

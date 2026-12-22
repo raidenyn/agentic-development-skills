@@ -3,8 +3,8 @@
 ### Requirement: A conductor run is told by its run mark
 A conductor run is a visible T3 thread the `project-conductor` opened for one board item. It has one agent for the whole task; no workflow drives its turns. Its worktree holds the run mark, and in this spec "a conductor run" means a worktree with such a mark.
 
-- The first instruction (start, planning, close, outline or, on attempt 2 or more, apply) SHALL be accepted when it holds a `Launch key:` and a `Run:` line, `git branch --show-current` prints its `Branch`, and for a first apply instruction `Head` is the branch's remote head. A failed check SHALL write no mark: the thread says which check failed and ends the turn.
-- An apply instruction that follows in the same thread SHALL be accepted when its launch key is the mark's.
+- The first instruction (start, planning, close, outline or, on attempt 2 or more, apply) SHALL be accepted when it holds a `Launch key:` and a `Run:` line, `git branch --show-current` prints its `Branch`, and for a first apply instruction `Head` is the branch's remote head. On attempt 2 or more `git status --porcelain` MUST print nothing too. A failed check SHALL write no mark: the thread says which check failed and ends the turn.
+- An apply instruction that follows in the same thread SHALL be accepted when its launch key is the mark's, `git branch --show-current` prints its `Branch` and `git merge-base --is-ancestor <Head> HEAD` succeeds, so the thread implements the plan the switch checked. When only the last check fails and the worktree is clean, the thread SHALL fetch and fast-forward the branch first; when it still fails, it SHALL leave the mark unchanged and ask the owner.
 - A mark of the same repository and issue with a smaller attempt SHALL be replaced. A mark of another issue or of a later attempt SHALL stop the thread and stay unchanged.
 - A session in a worktree without a run mark, which got no instruction, SHALL follow none of this spec's conductor-run rules: it writes no mark and no `## Conductor run` section.
 
@@ -17,6 +17,10 @@ The thread SHALL give no step result, signal no workflow and report to no other 
 #### Scenario: Apply instruction after the switch
 - **WHEN** the apply instruction for `o/r#7 attempt 1` arrives in the thread that planned it
 - **THEN** the thread rewrites the mark with phase `implement` and applies
+
+#### Scenario: Checkout behind the switched plan
+- **WHEN** the apply instruction names a `Head` that the clean worktree does not hold yet
+- **THEN** the thread fast-forwards to the remote branch and applies the plan of that `Head`; when it cannot, it changes no code and asks
 
 #### Scenario: Hand-started session
 - **WHEN** a person starts `openspec-apply-change` in a worktree without a run mark and its ship flow arms auto-merge
@@ -493,15 +497,15 @@ The item run SHALL keep the tasks folder in its worktree, out of commits through
 - **THEN** the item run asks the owner and slices nothing
 
 ### Requirement: Item run: questions
-An item run SHALL ask by "Ask the owner in the task thread", as a task does. Having no change folder, it MUST copy the question and the answer to the milestone's `00-plan.md` in the tasks folder, where `milestone-breakdown` records answers, in place of a brainstorm file. A question asked before the tasks folder exists SHALL be written there once it does; when `milestone-breakdown` replaces the outline plan with the full plan, the entries MUST be carried into it. The tasks that wait on a question MUST NOT be written, and nothing SHALL be published, until it is answered.
+An item run SHALL ask by "Ask the owner in the task thread", as a task does. Having no change folder, it MUST copy the question and the answer to `conductor-questions.md` beside the milestone's `00-plan.md` in the tasks folder, in place of a brainstorm file. That file is the run's own record: it is published to no issue and no plan item, and `00-plan.md` holds only what an answer decided, as part of the plan. A question asked before the tasks folder exists SHALL be written there once it does. The tasks that wait on a question MUST NOT be written, and nothing SHALL be published, until it is answered.
 
 #### Scenario: Question before the folder exists
 - **WHEN** the item run asks whether a tracked tasks folder may be used, before Restore
-- **THEN** the thread asks in the thread, and writes the question and the answer to `00-plan.md` once the folder exists
+- **THEN** the thread asks in the thread, and writes the question and the answer to `conductor-questions.md` once the folder exists
 
 #### Scenario: Blocking question in a breakdown
 - **WHEN** `milestone-breakdown` step 3 finds a gap whose answer changes the task list
-- **THEN** the item run asks in the thread, and the question is written to the milestone's plan
+- **THEN** the item run asks in the thread, the question and its answer are written to `conductor-questions.md`, and the published plan holds only what was decided
 
 ### Requirement: Item run: end
 The item run SHALL read its planning item's state before the first tracker write of Publish and of Replace outlines, and after Replace outlines step 7. A failed read before a tracker write SHALL be retried once and then asked by Ask the owner, with no tracker write and no end of the run. A failed read after step 7, or an item still open after step 7, MUST NOT end the run: the thread repeats Replace outlines, which continues at the first step not yet true, and asks the owner when the close fails again. When it finds its planning item closed as completed after its own Replace outlines step 7 (`gh issue view --json state,stateReason` reads `CLOSED` and `COMPLETED`), it SHALL retire the files, record `item-closed` and end the turn. When it finds the item closed before its own step 7, whatever the reason, it MUST make no further tracker write, SHALL say in the thread that the item was closed before the run finished, SHALL record `item-closed` and SHALL end the turn.
@@ -573,7 +577,7 @@ A follow-up task the owner asks for SHALL be created by `task-run`'s `references
 - **THEN** the run checks #172 and asks again; nothing is closed
 
 ### Requirement: Close run: the close and its end
-On a yes, the close run SHALL first record the yes beside the entry it answers in `00-plan.md`'s question records, and run `task-publishing` › Close a milestone step 1 again, and ask with no write when it fails. It SHALL then add the closing entry to the "Changes to the plan" section of `00-plan.md`, unless that section already holds it verbatim, replacing an earlier, different closing entry of this run there; an entry is this run's when `00-plan.md`'s question records hold it as shown by this run. Before the plan item's body is written it MUST compare the current body with `00-plan.md` as it was before this close's entry was added: a difference outside the run's own question and answer records and closing entry SHALL be asked, never overwritten. It SHALL read the plan item's state (a failed read retried once, then asked, with no write), then write in this order, each only after the one before succeeded: the plan item's body (step 2), the tracker milestone's close (step 4), the plan item's close as completed (step 3), and the report of step 5 with no Status move. It SHALL read the state again: closed as completed after its own close, it SHALL record `item-closed` and end the turn, its last message naming what was closed and the planning items that became ready or still wait, or that the RFC is fully built. Closed for another reason after its own close, it SHALL say the reason and end the same way. When the plan item is found closed before the run's own close, for any reason, it MUST write nothing more, SHALL say so and end the same way. A failed read, or the item still open after its close, MUST NOT end the run: the thread repeats the close from its first step not yet true and asks when it fails again.
+On a yes, the close run SHALL first record the yes beside the entry it answers in `conductor-questions.md`, and run `task-publishing` › Close a milestone step 1 again, and ask with no write when it fails. It SHALL then add the closing entry to the "Changes to the plan" section of `00-plan.md`, unless that section already holds it verbatim, replacing an earlier, different closing entry of this run there; an entry is this run's when `conductor-questions.md` holds it as shown by this run. Before the plan item's body is written it MUST compare the current body with `00-plan.md` as it was before this close's entry was added: a difference outside the run's own closing entry and the follow-up tasks it recorded SHALL be asked, never overwritten. It SHALL read the plan item's state (a failed read retried once, then asked, with no write), then write in this order, each only after the one before succeeded: the plan item's body (step 2), the tracker milestone's close (step 4), the plan item's close as completed (step 3), and the report of step 5 with no Status move. It SHALL read the state again: closed as completed after its own close, it SHALL record `item-closed` and end the turn, its last message naming what was closed and the planning items that became ready or still wait, or that the RFC is fully built. Closed for another reason after its own close, it SHALL say the reason and end the same way. When the plan item is found closed before the run's own close, for any reason, it MUST write nothing more, SHALL say so and end the same way. A failed read, or the item still open after its close, MUST NOT end the run: the thread repeats the close from its first step not yet true and asks when it fails again.
 
 #### Scenario: Yes closes
 - **WHEN** the owner answers "yes" to a `Close question:`
@@ -588,14 +592,14 @@ On a yes, the close run SHALL first record the yes beside the entry it answers i
 - **THEN** it writes nothing more, says the item was closed before the run finished, and ends
 
 ### Requirement: Close run: restart
-A restarted close run (attempt 2 or more) SHALL take the tasks folder as "Item run: tasks folder and restart" says. It SHALL take the owner's yes as given only when both hold: the plan item's body holds a closing entry under "Changes to the plan" that the agent account wrote, and the question records of `00-plan.md` hold that exact entry as shown by an earlier attempt of this run with the owner's yes to it. An entry the records do not hold, or records that are missing, MUST be asked again. It SHALL then continue "Close run: the close and its end" at its first step not yet true. Otherwise it SHALL check and ask again in its own thread. An entry written by another account MUST NOT count as a yes. Attempt 1 MUST NOT read an existing entry as a yes.
+A restarted close run (attempt 2 or more) SHALL take the tasks folder as "Item run: tasks folder and restart" says. It SHALL take the owner's yes as given only when both hold: the plan item's body holds a closing entry under "Changes to the plan" that the agent account wrote, and `conductor-questions.md` holds that exact entry as shown by an earlier attempt of this run with the owner's yes to it. An entry the records do not hold, or records that are missing, MUST be asked again. It SHALL then continue "Close run: the close and its end" at its first step not yet true. Otherwise it SHALL check and ask again in its own thread. An entry written by another account MUST NOT count as a yes. Attempt 1 MUST NOT read an existing entry as a yes.
 
 #### Scenario: Died between the milestone and the plan item
 - **WHEN** attempt 1 got a yes, wrote the body and closed the tracker milestone, and its thread was lost before the plan item was closed
-- **THEN** attempt 2, whose `00-plan.md` records the entry as shown and the yes to it, takes the yes as given and closes the plan item as completed
+- **THEN** attempt 2, whose `conductor-questions.md` records the entry as shown and the yes to it, takes the yes as given and closes the plan item as completed
 
 #### Scenario: Entry without a recorded yes
-- **WHEN** the plan item's body holds a closing entry of the agent account, and `00-plan.md` records no yes to exactly that entry
+- **WHEN** the plan item's body holds a closing entry of the agent account, and `conductor-questions.md` records no yes to exactly that entry
 - **THEN** attempt 2 checks and asks again, and closes nothing
 
 #### Scenario: Newer question after the yes
@@ -608,7 +612,7 @@ A restarted close run (attempt 2 or more) SHALL take the tasks folder as "Item r
 
 ### Requirement: Breakdown owner points of a close in a conductor run
 Each owner point of a milestone close SHALL have a conductor-run action in its skill, in a subsection `### Milestone close` of the skill's "In a conductor run" section, which applies only when the worktree has the run mark:
-- `milestone-breakdown` › Close the milestone step 5, "Tell the person the result. When they agree": the close run's question in its thread and the owner's yes to it, recorded in `00-plan.md`. A "not checked" entry of step 1 and a carry-forward of RFC-required work without an approved follow-up RFC (step 4) MUST be gaps named in the question. Step 6's next milestone SHALL go into the question and the thread's last message. A coverage entry that needs a real device or account is such a gap: a close run never parks, and the subsection says so, so the decision policy's row for a breakdown's owner point decides it.
+- `milestone-breakdown` › Close the milestone step 5, "Tell the person the result. When they agree": the close run's question in its thread and the owner's yes to it, recorded in `conductor-questions.md`. A "not checked" entry of step 1 and a carry-forward of RFC-required work without an approved follow-up RFC (step 4) MUST be gaps named in the question. Step 6's next milestone SHALL go into the question and the thread's last message. A coverage entry that needs a real device or account is such a gap: a close run never parks, and the subsection says so, so the decision policy's row for a breakdown's owner point decides it.
 - `task-publishing` › Close a milestone, "the person agreed": the owner's yes to the close run's question, which is also the agreement Rules › "Dry run first" asks for, with no second wait. The order SHALL be steps 1, 2, 4, then 3, so the plan item's close comes last; a child that fails step 1 MUST be a question, never a close; step 5 MUST move no Status. `references/github-project.md` › Closing a milestone SHALL give the conductor-run order of the writes.
 
 The owner's yes named in both points SHALL be the one "Close run: answers" defines. Only the session that owns the run SHALL check and ask; a child returns its findings. A session without the run mark MUST keep every owner point of a close as it is, with the hand-started order of `task-publishing`'s writes.

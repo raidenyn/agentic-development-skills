@@ -61,7 +61,7 @@ The run SHALL wait until the thread is idle: no active turn, no pending request 
 
 ### Requirement: Switch run: the switch
 Once the thread is idle, the run SHALL do the following in one step inside the board's lock:
-1. Read again that the board names this server, the issue is open, "In progress" and assigned to the agent, "Attempt" is the payload's attempt, and "Run thread" names the task's thread: a live, visible thread in the T3 project of the repository, on the claimed branch, whose title is not the launch key of another item or attempt (the owner may have renamed it). Else end with the reason.
+1. Read again that the board names this server, the issue is open, "In progress" and assigned to the agent, "Attempt" is the payload's attempt, and "Run thread" names the task's own thread. Else end with the reason. An item's own thread is a live, visible thread in the T3 project of the repository, on the item's claimed branch when it has one, whose title is not the launch key of another item or attempt; the owner may have renamed it.
 2. End as already switched when "Run phase" is `implement` or `care`.
 3. When the thread already holds an apply instruction of this launch key, write "Run phase" `implement` and end. An apply instruction is a user message whose first line starts with the apply command and names a change "within task-run", and which has the lines `Phase: implement` and `Launch key: <this key>`; the newest 100 messages are read.
 4. Check the plan: the remote head of the branch is the payload's head; the branch adds exactly one folder under `openspec/changes/`; the folder holds `tasks.md`, and `plan.md` when its `.openspec.yaml` names the schema `superspec`.
