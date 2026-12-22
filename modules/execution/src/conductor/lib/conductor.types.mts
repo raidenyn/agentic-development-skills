@@ -1219,8 +1219,23 @@ export interface AgentOutcome<V> {
   thread?: unknown;
   threadId?: string;
 }
+/** The payload of the switch run, which the task's thread or the tick starts. */
+export interface SwitchInput {
+  /** The board's URL. */
+  board: string;
+  repo: string;
+  issue: number;
+  attempt: number;
+  /** The commit of the pushed plan. */
+  head: string;
+}
+/** How a switch ends; `notice` says the board thread is told the reason. */
+export type SwitchEnd =
+  | { end: 'completed'; thread: string }
+  | { end: 'skipped'; reason: string }
+  | { end: 'stopped'; reason: string; notice?: true };
 export type RunEnd =
-  /** The start run's end: the item's thread. */
+  /** The start run's and the switch run's end: the item's thread. */
   | { outcome: 'completed'; thread: string }
   /** The tick's end: what each board it conducted came to. */
   | { outcome: 'completed'; results: BoardResult[] }

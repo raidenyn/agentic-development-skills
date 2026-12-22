@@ -212,12 +212,24 @@ const taskOf = () => conductor.taskDefinition;
 const tickOf = () => conductor.tickDefinition;
 const smokeOf = () => conductor.smokeDefinition;
 
+describe('switch definition', () => {
+  it('the switch definition is version 1 with the request as payload and neither triggers nor onEnd', (t) => {
+    const { g } = fakeHost();
+    withGlobals(t, g);
+    const o = conductor.switchDefinition.options() as Record<string, any>;
+    assert.equal(o.version, 1);
+    assert.deepEqual(Object.keys(o.payload.struct), ['board', 'repo', 'issue', 'attempt', 'head']);
+    assert.equal('triggers' in o, false);
+    assert.equal('onEnd' in o, false);
+  });
+});
+
 describe('definition', () => {
-  it('imports without touching a host global, and lists all three workflows', () => {
+  it('imports without touching a host global, and lists every workflow', () => {
     assert.deepEqual(touched, []);
     assert.deepEqual(
       conductor.definitions.map((d) => d.name),
-      ['project-conductor-task', 'project-conductor-tick', 'project-conductor-smoke'],
+      ['project-conductor-task', 'project-conductor-switch', 'project-conductor-tick', 'project-conductor-smoke'],
     );
   });
 

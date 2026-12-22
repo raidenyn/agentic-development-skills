@@ -2,12 +2,10 @@ import { readBoardHead } from './board.mts';
 import { loadTemplates, render } from './messages.mts';
 import { isFailure } from './ops.mts';
 import { clip } from './result.mts';
-import { threadShow } from './server.mts';
+import { sendMessage, threadShow } from './server.mts';
 import { parseSettings } from './settings.mts';
 import type { Deps, Notice, Store } from './conductor.types.mts';
 
-/** A send that takes longer than this has failed. */
-const SEND_TIMEOUT_MS = 60_000;
 /** An entry keeps this many keys; an item that lives long must not grow it without end. */
 const MAX_KEYS = 50;
 
@@ -69,6 +67,10 @@ export async function notifyItem(
   });
   const marked = await markSent(store, n);
   if (marked !== 'first') return marked;
-  const sent = await deps.t3(['thread', 'send', to, '-'], { input: text, timeoutMs: SEND_TIMEOUT_MS });
-  return sent.code === 0 ? 'sent' : 'failed';
+  try {
+    await sendMessage(deps.t3, to, text);
+    return 'sent';
+  } catch {
+    return 'failed';
+  }
 }

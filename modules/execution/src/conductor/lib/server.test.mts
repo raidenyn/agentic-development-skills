@@ -232,6 +232,9 @@ test('threadShow keeps every pull request with its state, and counts a missing l
   assert.deepEqual([bare.pullRequests, bare.pendingBackgroundTasks], [[], 0]);
 });
 
-test('WORKFLOWS holds the task, tick and smoke workflows', () => {
-  assert.deepEqual([...WORKFLOWS], ['project-conductor-task', 'project-conductor-tick', 'project-conductor-smoke']);
+test('WORKFLOWS holds the task, switch, tick and smoke workflows', () => {
+  assert.deepEqual(
+    [...WORKFLOWS],
+    ['project-conductor-task', 'project-conductor-switch', 'project-conductor-tick', 'project-conductor-smoke'],
+  );
 });

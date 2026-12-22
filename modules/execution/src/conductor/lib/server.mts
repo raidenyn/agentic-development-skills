@@ -1,4 +1,4 @@
-import { CommandError, decodeJson } from './github.mts';
+import { CommandError, decodeJson, fail } from './github.mts';
 import type { Caller, PauseInfo, RunView, ThreadPullRequest, ThreadShow } from './conductor.types.mts';
 
 /** The task run's workflow: one run per task, admitted inside its board's lock. */
@@ -10,7 +10,9 @@ export const TICK_WORKFLOW = 'project-conductor-tick';
 /** The smoke workflow: one run per `cli.mjs smoke`, proving the server can start a turn and message it again. */
 export const SMOKE_WORKFLOW = 'project-conductor-smoke';
 /** The workflows this server installs, and the ones an install must find no unfinished run of. */
-export const WORKFLOWS: readonly string[] = [TASK_WORKFLOW, TICK_WORKFLOW, SMOKE_WORKFLOW];
+export const WORKFLOWS: readonly string[] = [TASK_WORKFLOW, SWITCH_WORKFLOW, TICK_WORKFLOW, SMOKE_WORKFLOW];
+/** A send that takes longer than this has failed. */
+const SEND_TIMEOUT_MS = 60_000;
 const CLAIM_PREFIX = 'project-conductor/claim/';
 const STOPPED = new Set(['cancelled', 'interrupted', 'stopped']);
 const UNFINISHED = ['running', 'waiting', 'paused'];
@@ -142,6 +144,12 @@ export async function pauseOf(t3: Caller, runId: string): Promise<PauseInfo | nu
   if (run?.resumesAt === null) return { pauses, resumesAt: null, failedAt: run.updatedAt };
   if (!isTimestamp(run?.resumesAt)) return null;
   return { pauses, resumesAt: run.resumesAt, failedAt: run.updatedAt };
+}
+
+/** Sends a thread one message; a failed send throws, though the message may have arrived when it timed out. */
+export async function sendMessage(t3: Caller, thread: string, text: string): Promise<void> {
+  const r = await t3(['thread', 'send', thread, '-'], { input: text, timeoutMs: SEND_TIMEOUT_MS });
+  if (r.code !== 0) fail('t3 thread send', r);
 }
 
 /** The ids of the active threads of the project folder whose title is exactly `title`. */

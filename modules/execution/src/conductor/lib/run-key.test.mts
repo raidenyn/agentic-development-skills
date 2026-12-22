@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { boardPool, branchName, canonicalBoard, launchKey, restartKey, runKey, runNaming } from './run-key.mts';
+import {
+  boardPool,
+  branchName,
+  canonicalBoard,
+  launchKey,
+  restartKey,
+  runKey,
+  runNaming,
+  switchKey,
+} from './run-key.mts';
 
 const input = { repo: 'o/r', issue: 7, attempt: 1, ready: '2026-12-01T10:00:00Z' };
 
@@ -129,4 +138,10 @@ describe('branch name', () => {
   test('an unknown Phase falls back to feat', () => {
     assert.equal(branchName(item('x', 'Other')), 'feat/15-x');
   });
+});
+
+test('the switch key is the one the start instruction tells the agent, with the try from the second on', () => {
+  assert.equal(switchKey('o/r', 7, 1, 'abc'), 'o/r#7 attempt 1 switch abc');
+  assert.equal(switchKey('o/r', 7, 1, 'abc', 1), 'o/r#7 attempt 1 switch abc');
+  assert.equal(switchKey('o/r', 7, 1, 'abc', 2), 'o/r#7 attempt 1 switch abc try 2');
 });

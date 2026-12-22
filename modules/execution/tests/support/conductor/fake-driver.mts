@@ -120,6 +120,9 @@ export const README = [
   '```',
 ].join('\n');
 
+/** The T3 project of the board world's repository. */
+export const PROJECT_ID = 'project-1';
+
 const TEMPLATES = new URL('../../../skills/project-conductor/templates', import.meta.url).pathname;
 const FIXTURES = new URL('../fixtures/conductor/', import.meta.url);
 
@@ -170,6 +173,35 @@ export function itemWorld(kind: ItemKind = 'planning'): RunWorld {
   if (kind === 'planning') w.state.item.fields.phase = { name: 'Planning' };
   else if (kind === 'outline') w.state.item.fields.phase = { name: 'Outline' };
   else w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
+  return w;
+}
+
+/** The change folder of `planWorld`. */
+export const CHANGE_FOLDER = 'openspec/changes/greet/';
+
+/** A world whose task `o/r#7` is claimed and whose idle thread `mcp:1` pushed a complete plan at `HEAD`. */
+export function planWorld(): RunWorld {
+  const w = runWorld();
+  const { item } = w.state;
+  item.fields = {
+    ...item.fields,
+    status: { name: 'In progress', updatedAt: READY },
+    attempt: { number: 1 },
+    runPhase: { name: 'plan' },
+    runThread: { text: 'mcp:1' },
+  };
+  item.issue.assignees = ['agent-bot'];
+  item.issue.linkedBranches = [BRANCH];
+  w.state.heads[BRANCH] = HEAD;
+  const files = ['.openspec.yaml', 'tasks.md', 'plan.md'].map((name) => ({
+    filename: `${CHANGE_FOLDER}${name}`,
+    status: 'added',
+  }));
+  w.state.compare[BRANCH] = { aheadBy: 1, files };
+  w.state.fileText[`${CHANGE_FOLDER}.openspec.yaml`] = 'schema: superspec\n';
+  w.store.values.set('project-conductor/project/o/r', { folder: '/work/r' });
+  w.localBranches.set(BRANCH, '/t3/w/mcp:1');
+  w.threads.set('mcp:1', fakeThread({ id: 'mcp:1', title: 'o/r#7 attempt 1', branch: BRANCH }));
   return w;
 }
 
@@ -287,7 +319,7 @@ export function fakeThread(over: Partial<FakeThread> & { id: string }): FakeThre
     settled: false,
     archived: false,
     worktreePath: null,
-    projectId: 'project-1',
+    projectId: PROJECT_ID,
     providerInstanceId: 'claudeAgent',
     model: 'claude-opus-5-5',
     activeRunId: null,
@@ -432,7 +464,11 @@ function boardT3(world: ThreadWorld) {
   return fakeCaller([
     [
       /^thread list( --project \S+)? --json$/,
-      () => ({ stdout: JSON.stringify([...world.threads.values()].map((t) => ({ threadId: t.id, title: t.title }))) }),
+      () => ({
+        stdout: JSON.stringify(
+          [...world.threads.values()].map((t) => ({ threadId: t.id, title: t.title, projectId: PROJECT_ID })),
+        ),
+      }),
     ],
     [
       /^thread show (\S+) --json( --messages \d+)?$/,
@@ -484,6 +520,16 @@ function boardT3(world: ThreadWorld) {
       },
     ],
     [
+      /^thread configure (\S+) --provider \S+ --model \S+( --option \S+)*$/,
+      (args) => {
+        const thread = world.threads.get(args[2]!);
+        if (thread === undefined) return { code: 1, stderr: `thread ${args[2]} not found` };
+        thread.providerInstanceId = args[args.indexOf('--provider') + 1]!;
+        thread.model = args[args.indexOf('--model') + 1]!;
+        return {};
+      },
+    ],
+    [
       /^thread archive (\S+)$/,
       (args) => {
         const thread = world.threads.get(args[2]!);
@@ -506,6 +552,7 @@ function boardT3(world: ThreadWorld) {
 /** The `git` caller of a project folder: its origin, its local branches and their worktrees. */
 function projectGit(repo: string, localBranches: Map<string, string | null>) {
   return fakeCaller([
+    [/rev-parse --show-toplevel/, { stdout: '/work/r\n' }],
     [/remote get-url origin/, { stdout: `https://github.com/${repo}.git\n` }],
     [
       /show-ref --verify --quiet/,

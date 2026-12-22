@@ -5,6 +5,7 @@ import type { BriefBase, Resolved, Settings, TemplateSet } from './conductor.typ
 import {
   TEMPLATE_NAMES,
   applyBrief,
+  applyIn,
   continueMessage,
   itemBrief,
   loadTemplates,
@@ -277,4 +278,26 @@ describe('the issue and notice templates', () => {
     assert.ok(out.includes('Thread: th-1\nReason: question-2.\nNeeds: an answer to its question\n'));
     assert.ok(out.includes('--- task text ---\nWhich {{boardThread}}?\n--- end of task text ---'));
   });
+});
+
+const APPLY_KEY = 'o/r#7 attempt 1';
+const applyText = (first: string, lines = ['Launch key: o/r#7 attempt 1', 'Phase: implement']): string =>
+  [first, '', ...lines, 'Branch: b'].join('\n');
+const applied = (text: string, role: 'user' | 'assistant' = 'user') => applyIn([{ role, text }], APPLY_KEY);
+
+test('an apply instruction of the launch key counts, with either command character', () => {
+  assert.equal(applied(applyText('/openspec-apply-change greet within /task-run')), true);
+  assert.equal(applied(applyText('$openspec-apply-change greet within $task-run. Use x/y#high for review.')), true);
+  assert.equal(applyIn([], APPLY_KEY), false);
+});
+
+test('what only looks like the apply instruction does not count', () => {
+  const first = '/openspec-apply-change greet within /task-run';
+  assert.equal(applied(applyText(first), 'assistant'), false);
+  assert.equal(applied(`Look at this:\n${applyText(first)}`), false);
+  assert.equal(applied(applyText('/openspec-ff-change within /task-run')), false);
+  assert.equal(applied(applyText('/openspec-apply-change greet')), false);
+  assert.equal(applied(applyText(first, ['Phase: implement'])), false);
+  assert.equal(applied(applyText(first, ['Launch key: o/r#7 attempt 1'])), false);
+  assert.equal(applied(applyText(first, ['Launch key: o/r#7 attempt 12', 'Phase: implement'])), false);
 });

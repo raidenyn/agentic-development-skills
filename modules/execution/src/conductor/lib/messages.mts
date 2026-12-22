@@ -1,7 +1,7 @@
 import { RUN_KINDS } from './run-kind.mts';
-import { launchKey } from './run-key.mts';
+import { launchKey, switchKey } from './run-key.mts';
 import { SWITCH_WORKFLOW } from './server.mts';
-import type { BriefBase, ItemKind, Resolved, Settings, TemplateSet } from './conductor.types.mts';
+import type { BriefBase, ItemKind, Resolved, Settings, TemplateSet, ThreadShow } from './conductor.types.mts';
 
 export const TEMPLATE_NAMES = [
   'apply',
@@ -77,7 +77,7 @@ function fields(b: BriefBase, s: Settings): Record<string, string> {
 /** The command a thread runs to ask for the switch, with the literal `<head>` where the pushed commit goes. */
 export function switchCommand(b: BriefBase): string {
   const input = JSON.stringify({ board: b.board, repo: b.repo, issue: b.issue, attempt: b.attempt, head: '<head>' });
-  return `t3 workflow start ${SWITCH_WORKFLOW} --key '${keyOf(b)} switch <head>' --input '${input}' --json`;
+  return `t3 workflow start ${SWITCH_WORKFLOW} --key '${switchKey(b.repo, b.issue, b.attempt, '<head>')}' --input '${input}' --json`;
 }
 
 /** The first instruction of an attempt, by the run kind table; from attempt 2 it holds the kind's restart paragraph. */
@@ -132,6 +132,21 @@ export function applyBrief(
     head: target.head,
     change: target.change,
     changeFolder: target.folder,
+  });
+}
+
+const APPLY_LINE = /^[/$]openspec-apply-change \S+ within [/$]task-run/;
+
+/** Whether the messages hold an apply instruction of this launch key; one an owner quotes below their own words does not count. */
+export function applyIn(messages: ThreadShow['messages'], key: string): boolean {
+  return messages.some(({ role, text }) => {
+    const [first = '', ...rest] = text.split('\n');
+    return (
+      role === 'user' &&
+      APPLY_LINE.test(first) &&
+      rest.includes('Phase: implement') &&
+      rest.includes(`Launch key: ${key}`)
+    );
   });
 }
 

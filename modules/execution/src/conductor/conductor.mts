@@ -3,15 +3,16 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { ctx, drive, endRun, host } from './engine.mts';
-import type { Deps, EngineEnd, RunInput } from './lib/conductor.types.mts';
+import type { Deps, EngineEnd, RunInput, SwitchInput } from './lib/conductor.types.mts';
 import { ghCaller, gitCaller, t3Caller } from './lib/github.mts';
 import { workflowsDir } from './lib/install.mts';
 import { payloadSchema } from './lib/result.mts';
-import { SMOKE_WORKFLOW, t3Home } from './lib/server.mts';
+import { SMOKE_WORKFLOW, SWITCH_WORKFLOW, t3Home } from './lib/server.mts';
 import { payloadDeliveryKey, tick, tickInput } from './tick.mts';
 import { openSecretFile } from './lib/webhook.mts';
 import { smoke } from './smoke.mts';
 import { startItem } from './start-run.mts';
+import { switchRun } from './switch-run.mts';
 
 function realDeps(): Deps {
   return {
@@ -45,6 +46,22 @@ export const taskDefinition = {
     }),
 };
 
+/** The switch run's workflow: a task's thread starts it when its plan is pushed, or the tick does. */
+export const switchDefinition = {
+  name: SWITCH_WORKFLOW,
+  options: () => {
+    const { String: text, Number: number, Struct } = host().Schema;
+    return {
+      version: 1,
+      payload: Struct({ board: text, repo: text, issue: number, attempt: number, head: text }),
+    };
+  },
+  body: () =>
+    host().Effect.fn((payload: SwitchInput, run: { id: string }) =>
+      drive(switchRun(payload, run.id, realDeps()), ctx(run.id)),
+    ),
+};
+
 /** The tick's workflow: a timer, one GitHub webhook, and the command line's own start, all with one payload shape. */
 export const tickDefinition = {
   name: 'project-conductor-tick',
@@ -75,4 +92,4 @@ export const smokeDefinition = {
 };
 
 /** Every workflow the installed entry file registers, in one list. */
-export const definitions = [taskDefinition, tickDefinition, smokeDefinition];
+export const definitions = [taskDefinition, switchDefinition, tickDefinition, smokeDefinition];
