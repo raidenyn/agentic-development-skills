@@ -1,6 +1,6 @@
 ---
 name: agent-harness-hooked-rules
-description: "Use when a repo wants rules delivered to an agent at a skill, after a successful command, before a gated command or as a block at a turn end; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale."
+description: "Use when a repo wants rules delivered to an agent at a skill, after a successful command, before a gated command, before an edit of a protected path or as a block at a turn end; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or an edit or the AGENTS.md pointer block is stale."
 ---
 
 # Agent harness hooked rules
@@ -8,7 +8,8 @@ description: "Use when a repo wants rules delivered to an agent at a skill, afte
 A handler for the agent harness hook runtime (skill `agent-harness-hook-runtime`). It reads the rule
 files in `.agents/hooked-rules/*.md` and brings each rule's text to the model at the moments the rule
 names: when a skill runs, after a matching command succeeds, as a one-time denial before a gated
-command, as a denial on every command whose required proof fails, and, in the main context, as a block
+command, as a denial on every command whose required proof fails, as a denial on every edit of a
+protected path, and, in the main context, as a block
 before a turn ends with a change that was applied but not finalized or a conductor run phase that has no
 hand-off. It keeps a per-agent-context ledger,
 so a rule arrives once per moment and again after an edit or a compaction; the stop reminder's phases are
@@ -65,11 +66,12 @@ Frontmatter keys:
 | `requires` | list of proof names                         | proofs that must hold before a matching gated command runs                                                                                                 |
 | `exempt`   | list of regexes                             | command segments a rule's `gates` do not apply to                                                                                                          |
 | `stops`    | list of stop predicates                     | turn ends that block with the rule: `superspec-finalize-pending` while a change needs finalize, `conductor-phase-open` while a conductor run phase is open |
+| `protects` | list of paths                               | files and folders no edit call may touch                                                                                                                   |
 
 - A list is flow (`["a", "b"]`) or block, one `  - "a"` per line, of double-quoted strings.
 - The only escapes are `\"` and `\\`; write a regex backslash as `\\`.
 - Tabs, indentation, unknown keys, duplicate keys and empty lists are errors.
-- A rule needs at least one entry in `skills`, `commands`, `gates` or `stops`.
+- A rule needs at least one entry in `skills`, `commands`, `gates`, `stops` or `protects`.
 - `requires` needs `gates`, with no duplicate proof name; `exempt` needs `requires`.
 
 The body is the text the model sees. It is at most 4096 bytes, counted on the raw bytes before line
@@ -102,6 +104,7 @@ change, apply iteration and verify state, or by launch key and phase for a condu
 | Skill   | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>`                                       | `skill:<name>`             |
 | Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex                                               | `command:<pattern source>` |
 | Gate    | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once, or, with `requires`, denies until its proofs hold | none                       |
+| Protect | `tool.before` of kind `edit` whose `files` touch a `protects` path; denies every time                                               | none                       |
 | Stop    | `turn.end` in the main context while a pending change's phase has no record, or the worktree's run mark has an open phase           | none                       |
 
 - **Skill.** A skill call delivers every rule whose `skills` lists the call's name exactly. A skill file
@@ -174,6 +177,25 @@ its config has not changed since. An unknown name fails as `proof <name> is not 
   running past the host's kill. At 10 s, resolution and loading can use the whole budget and skip the
   handler before it arms, one path above. `check` reports a wrong timeout, and `update` writes the
   mapped one (restart running Claude Code sessions or review the hooks in `/hooks`).
+
+## Protected paths
+
+`protects` lists files and folders, relative to the repository root with forward slashes. A path covers
+what it names and everything below it, with or without a trailing `/`; `protects: ["dist/"]` covers
+`dist/a.js` and not `dist-notes/a.md`. An empty or absolute path, an empty, `.` or `..` segment, and `\`
+or `*` are errors. There are no patterns: any other character, such as `?` or `{`, is read literally.
+
+An `edit` call that touches a covered path is denied with the rule's text and the files it names, every
+time, whatever was delivered before; the gate keeps no state. It does not see:
+
+- shell writes such as `sed -i`, so a tool's `install`, `update` and a pin script still work;
+- tools of kind `other`, such as MCP tools;
+- a path that reaches the file through a symlink or in another letter case;
+- a file of another checkout;
+- an OpenCode `patch` under a hook runtime older than 0.11.0.
+
+The tools' `check` finds a changed copy afterwards. An unreadable rules folder or an invalid rule file
+also opens the gate, as in the list under [Gate with a proof](#gate-with-a-proof).
 
 ## Head review gate
 

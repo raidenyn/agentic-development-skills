@@ -41,6 +41,7 @@ function rule(requires: string[] = ['head-review'], name = 'repo-head-review-rea
     stops: [],
     requires,
     exempt: EXEMPT.map((source) => ({ source, regex: new RegExp(source) })),
+    protects: [],
     body: `${BODY}\n`,
   };
 }

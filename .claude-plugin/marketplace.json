@@ -20,7 +20,7 @@
     {
       "name": "agent-harness-hooked-rules",
       "source": "./modules/hooked-rules/skills/agent-harness-hooked-rules",
-      "description": "Use when a repo wants rules delivered to an agent at a skill, after a successful command, before a gated command or as a block at a turn end; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale.",
+      "description": "Use when a repo wants rules delivered to an agent at a skill, after a successful command, before a gated command, before an edit of a protected path or as a block at a turn end; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or an edit or the AGENTS.md pointer block is stale.",
       "category": "harness-daily"
     },
     {

@@ -1,6 +1,6 @@
 {
   "name": "hooked-rules",
-  "description": "Delivers repository rules to an agent through hooks at the moment they apply: at a skill, after or before a command, or at turn end.",
+  "description": "Delivers repository rules to an agent through hooks at the moment they apply: at a skill, after or before a command, before an edit of a protected path, or at turn end.",
   "layer": "checks",
   "uses": ["hook-runtime"],
   "external": [],

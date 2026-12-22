@@ -704,7 +704,7 @@ async function agentStub(r: any) {
   mkdirSync(src, { recursive: true });
   writeFileSync(
     join(src, 'tool.json'),
-    JSON.stringify({ name: 'agent-stub', version: '0.1.0', handler: true, tools: ['shell', 'skill', 'other'] }),
+    JSON.stringify({ name: 'agent-stub', version: '0.1.0', handler: true, tools: ['shell', 'edit', 'skill', 'other'] }),
   );
   writeFileSync(
     join(src, 'handler.mjs'),
