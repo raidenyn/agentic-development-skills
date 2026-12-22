@@ -18,7 +18,7 @@
 - [x] 3.2 Reduce Repair to half-made claims and Settle to its helper turn; no label, no comment, no stop record; unit tests cover every scenario of the two steps. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at ad946d65)
 - [x] 3.3 Add the threads phase (`lib/threads.mts`) and put it after Settle; delete `reconcile` and `refresh`; unit tests drive a tick for every row. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 701212e8)
 - [x] 3.4 Rewrite the restart as "Owner's restart": continue or replace; delete `restart-run`, `stuck`, `ended`, `leftover` and `stop`; unit tests cover every precondition, the worktree rules, the item run and each place it can break off. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at 9adc20fc)
-- [ ] 3.5 Set the tick's phase order, the end of the board and the sweep, each with unit tests.
+- [x] 3.5 Set the tick's phase order, the end of the board and the sweep, each with unit tests. (evidence: `pnpm run test:unit` and `node scripts/verify.mts` at d6a625fc)
 
 ## 4. Commands, helper turns and install
 

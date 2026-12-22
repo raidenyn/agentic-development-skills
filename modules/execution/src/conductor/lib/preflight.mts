@@ -2,6 +2,7 @@ import { ADMISSION_ROLES } from './admission.mts';
 import { readBoardHead, readBoardItems, readReadmeById, readRepo } from './board.mts';
 import { resolveCell } from './models.mts';
 import { repositoriesOf } from './projects.mts';
+import { canonicalBoard } from './run-key.mts';
 import { environmentId } from './server.mts';
 import { gapMessage, namesServer, parseSettings } from './settings.mts';
 import type { BoardRef, Deps, Preflight, RepoGaps, Settings } from './conductor.types.mts';
@@ -52,6 +53,18 @@ export async function identityHolds(deps: Deps, readme: string): Promise<boolean
 export async function stillOurs(deps: Deps, projectId: string): Promise<boolean> {
   try {
     return await identityHolds(deps, await readReadmeById(deps.gh, projectId));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the board's settings block, read fresh, names this server; a failed read is no. */
+export async function boardNamesServer(deps: Deps, board: string): Promise<boolean> {
+  const parsed = canonicalBoard(board);
+  if (parsed === null) return false;
+  try {
+    const { readme } = await readBoardHead(deps.gh, parsed.url);
+    return await identityHolds(deps, readme);
   } catch {
     return false;
   }

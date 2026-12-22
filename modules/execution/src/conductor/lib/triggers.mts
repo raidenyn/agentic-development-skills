@@ -26,9 +26,9 @@ import {
   triggerEntry,
 } from './hooks.mts';
 import { inProgress } from './items.mts';
+import { boardNamesServer } from './preflight.mts';
 import { repositoriesOf } from './projects.mts';
 import { canonicalBoard } from './run-key.mts';
-import { boardNamesServer } from './status.mts';
 
 /** Whether the item is assigned to the agent; an assignment list cut by its page may hide the agent, so it counts. */
 function assignedTo(item: BoardItem, agent: string): boolean {

@@ -16,15 +16,6 @@ const SEND_TIMEOUT_MS = 60_000;
 const CLAIM_PREFIX = 'project-conductor/claim/';
 const STOPPED = new Set(['cancelled', 'interrupted', 'stopped']);
 const UNFINISHED = ['running', 'waiting', 'paused'];
-const ENDED_STEP = new Set(['completed', 'failed', 'cancelled', 'skipped', 'stopped']);
-
-/** Whether the steps hold an ask step that has not ended; T3 reports an open ask as `running` or `waiting`. */
-export function openAsk(steps: unknown): boolean {
-  return (
-    Array.isArray(steps) &&
-    steps.some((step: any) => step?.kind === 'ask' && typeof step.status === 'string' && !ENDED_STEP.has(step.status))
-  );
-}
 
 export function t3Home(env: NodeJS.ProcessEnv, home: string): string {
   return env.T3CODE_HOME || `${home}/.t3`;
@@ -108,12 +99,7 @@ export async function runView(t3: Caller, runId: string): Promise<RunView> {
   const body = decodeJson(name, await t3(['workflow', 'show', runId, '--json'])) as any;
   const run = body?.run ?? body;
   if (typeof run?.status !== 'string') throw new CommandError(`${name}: exit 0: no status`);
-  const asking = run.status === 'waiting' && openAsk(body.steps);
-  return {
-    status: run.status,
-    asking,
-    result: run.result ?? null,
-  };
+  return { status: run.status, result: run.result ?? null };
 }
 
 /** Whether the value is a timestamp, as the engine prints one; an unparsable stamp decides nothing. */

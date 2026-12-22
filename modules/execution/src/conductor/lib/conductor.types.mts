@@ -435,37 +435,6 @@ export interface BoardResult {
   start?: StartReport;
   /** What the owner's restart came to, when the hand tick was asked for one. */
   restart?: RestartReport;
-  /** The board's parked and taken-over tasks, as Parked's phase found them. */
-  parked?: ParkedEntry[];
-}
-
-/** One parked or taken-over task as the status lists it. */
-export interface ParkedEntry {
-  /** The repository and issue, `<repo>#<n>`. */
-  issue: string;
-  /** The attempt the question's run holds. */
-  attempt: number;
-  /** The parked reason, one line; absent for a task the owner took over. */
-  reason?: string;
-  /** The phase the task resumes in, `plan` when "Run phase" is empty; absent for a taken-over task. */
-  phase?: Phase | 'care';
-  /** The owner took it over: listed as taken over, never as parked. */
-  takenOver: boolean;
-}
-
-/** The store and run reads a parked list needs, or null when the run records cannot be read. */
-export interface StatusIo {
-  store: Store;
-  runs: RunsReader;
-}
-
-/** The parked and taken-over tasks, and why the run records could not complete them. */
-export interface ParkedRead {
-  /** The items whose labels or comments could not be read. */
-  unreadable: string[];
-  parked: ParkedEntry[];
-  /** The reason the run records could not be read; null when they were. */
-  noRecords: string | null;
 }
 
 /** One open run as the status lists it. */
@@ -492,10 +461,9 @@ export interface StatusRead {
   held: boolean;
   /** The reason the run list could not be read; absent when it could. */
   noRunList?: string;
-  /** The reason the run records could not be read; absent when they could. */
-  noRecords?: string;
+  /** One line per item in progress. */
+  items: string[];
   runs: StatusRun[];
-  parked: ParkedEntry[];
   gaps: string[];
   /** The trigger diagnosis from the stored records of each repository, then the command of the full check. */
   triggers: string[];
@@ -1539,8 +1507,6 @@ export interface CliDeps {
 /** One run as `t3 workflow show --json` reports it: its status, its detail and the result it recorded at its end. */
 export interface RunView {
   status: string;
-  /** The run is waiting on an `ask` step, not a pool, signal or pull request. */
-  asking: boolean;
   /** The run's recorded result, as the engine left it; null when the answer holds none. */
   result: unknown;
 }

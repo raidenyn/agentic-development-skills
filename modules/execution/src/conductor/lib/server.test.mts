@@ -187,17 +187,8 @@ test('runView reads a run’s status and its recorded result', async () => {
     ],
     [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ status: 'running' }) }],
   ]);
-  assert.deepEqual(await runView(t3, 'run-1'), { status: 'completed', asking: false, result: [{ board: 'b' }] });
-  assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', asking: false, result: null });
-});
-
-test('runView treats an unfinished ask step as asking, running or waiting, and a finished one as not', async () => {
-  const show = (steps: unknown[]) =>
-    fakeCaller([[/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'waiting' }, steps }) }]]);
-  assert.equal((await runView(show([{ kind: 'ask', status: 'running' }]), 'run-1')).asking, true);
-  assert.equal((await runView(show([{ kind: 'ask', status: 'waiting' }]), 'run-1')).asking, true);
-  assert.equal((await runView(show([{ kind: 'ask', status: 'completed' }]), 'run-1')).asking, false);
-  assert.equal((await runView(show([{ kind: 'pr-wait', status: 'running' }]), 'run-1')).asking, false);
+  assert.deepEqual(await runView(t3, 'run-1'), { status: 'completed', result: [{ board: 'b' }] });
+  assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', result: null });
 });
 
 test('threadShow takes the last activity from updatedAt and the newest turn from the status', async () => {
