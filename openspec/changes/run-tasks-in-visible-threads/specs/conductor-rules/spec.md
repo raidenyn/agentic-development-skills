@@ -63,7 +63,7 @@ A failed write MUST stop that item, not the tick. Repair SHALL write no label an
 ### Requirement: Owner's restart
 A restart SHALL be made only by the owner's `cli.mjs restart` command (`conductor-tick`, "Restart step"), for one item and one attempt. `<n>` in the command is the attempt to reach. It SHALL have one of two outcomes:
 - **continued:** "Run thread" names a visible thread that exists and is not archived. The thread gets the "continue" message, the item's store entry of `conductor-tick`'s "Thread table: once per state" is deleted, and "Attempt" and the board stay as they are.
-- **restarted:** that thread is missing, archived or a hidden workflow thread of an earlier version, or "Run thread" is empty. A new visible thread is opened as attempt `<n>`, by "Restart a task: replace the thread".
+- **restarted:** that thread is missing, archived or a hidden workflow thread of an earlier version, or "Run thread" is empty. A new visible thread is opened as attempt `<n>`, by "Owner's restart: replace the thread".
 
 A read that fails MUST refuse the restart. A refusal SHALL write nothing further and name its reason and the owner's step.
 
@@ -98,7 +98,7 @@ A read that fails MUST refuse the restart. A refusal SHALL write nothing further
 - **WHEN** the item is not assigned to the agent
 - **THEN** nothing is written and the report says so
 
-### Requirement: Restart a task: replace the thread
+### Requirement: Owner's restart: replace the thread
 The restart SHALL make these steps in this order, each only when its effect is not there yet, and stop at the first that fails:
 1. Refuse when the old thread still runs, has a pending request or has background work.
 2. Remove the claimed branch's worktree and local branch on this machine, only when the worktree is clean and the local head is an ancestor of the branch's remote head. Otherwise refuse, naming the worktree and what is not pushed. A branch or worktree that is not there needs nothing. The project's main checkout MUST NOT be removed. The worktree of an item run holds a tasks folder git does not track, so it SHALL be kept: it is detached from the branch, then only the local branch is removed, and the new instruction names its path.
@@ -426,7 +426,7 @@ The close instruction SHALL begin with `<c>milestone-breakdown within <c>task-ru
 ### Requirement: Repair half-made claims: stops
 **Reason**: Repair reports by notice.
 
-**Migration**: "Half-made claims: thread found" and "release and reports".
+**Migration**: "Half-made claims: thread found" and "Half-made claims: no thread".
 
 ### Requirement: Stuck threads
 **Reason**: Threads are replaced only by the owner's command.
@@ -436,12 +436,12 @@ The close instruction SHALL begin with `<c>milestone-breakdown within <c>task-ru
 ### Requirement: Automatic restart: gate
 **Reason**: Threads are replaced only by the owner's command.
 
-**Migration**: "Owner's restart" and "Restart a task: replace the thread".
+**Migration**: "Owner's restart" and "Owner's restart: replace the thread".
 
 ### Requirement: Automatic restart: once per attempt
 **Reason**: Threads are replaced only by the owner's command.
 
-**Migration**: "Owner's restart" and "Restart a task: replace the thread".
+**Migration**: "Owner's restart" and "Owner's restart: replace the thread".
 
 ### Requirement: Restart a task: resume preconditions
 **Reason**: They are part of the resume phase.
@@ -451,22 +451,22 @@ The close instruction SHALL begin with `<c>milestone-breakdown within <c>task-ru
 ### Requirement: Restart a task: finish
 **Reason**: There is no restart comment or label that marks a restart as open.
 
-**Migration**: "Restart a task: replace the thread": the same command goes on at the first step that is not done.
+**Migration**: "Owner's restart: replace the thread": the same command goes on at the first step that is not done.
 
 ### Requirement: Restart a task: write order
 **Reason**: No label and no archive are written.
 
-**Migration**: "Owner's restart" and "Restart a task: replace the thread".
+**Migration**: "Owner's restart" and "Owner's restart: replace the thread".
 
 ### Requirement: Restart a task: claim reset
 **Reason**: The claim is kept: only "Run thread" and "Attempt" change.
 
-**Migration**: "Owner's restart" and "Restart a task: replace the thread".
+**Migration**: "Owner's restart" and "Owner's restart: replace the thread".
 
 ### Requirement: Restart a task: thread launch
 **Reason**: The restart opens the thread itself.
 
-**Migration**: "Owner's restart" and "Restart a task: replace the thread".
+**Migration**: "Owner's restart" and "Owner's restart: replace the thread".
 
 ### Requirement: Restart a task: lock kept for a question
 **Reason**: The label `blocked` is not used as a lock.
@@ -481,7 +481,7 @@ The close instruction SHALL begin with `<c>milestone-breakdown within <c>task-ru
 ### Requirement: Restart a task: resume
 **Reason**: Each step reads its own effect first.
 
-**Migration**: "Owner's restart" and "Restart a task: replace the thread".
+**Migration**: "Owner's restart" and "Owner's restart: replace the thread".
 
 ### Requirement: Restart a task: resume by attempt
 **Reason**: Each step reads its own effect first.

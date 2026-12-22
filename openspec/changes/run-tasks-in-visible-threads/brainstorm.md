@@ -171,7 +171,7 @@ For models the owner was also offered one model that delegates the coding to a s
 ## Work decisions
 
 Design: detailed — the switch, the tick's thread table and the restart can be built in incompatible ways from this text.
-Planning: pending
+Planning: detailed
 Execution: pending
 
 ## Review mode

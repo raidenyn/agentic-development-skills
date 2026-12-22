@@ -1,0 +1,40 @@
+## 1. New parts beside the old run
+
+- [ ] 1.1 Add `lib/launch.mts` (search, local branch and worktree check, `t3 thread start`, read-back) with unit tests for one match, several matches, a branch left behind, a wrong title or branch, and a timeout.
+- [ ] 1.2 Add `lib/plan-check.mts` (the switch's plan check over the remote head) with unit tests for a complete plan, two folders, no `plan.md`, an archived folder and a moved head.
+- [ ] 1.3 Add `lib/thread-table.mts` and `lib/states.mts` (one row per item, one action per state) with a unit test for every row, the 60-minute waits and the crash order.
+- [ ] 1.4 Add `lib/notices.mts`: notices keyed by item and reason, from the sender in `lib/owner.mts`, with unit tests for once per reason and no board thread.
+- [ ] 1.5 Add `lib/pulls.mts` (link pull requests to the issue; Run phase `care`; branch update, auto-merge off, reviewer) with unit tests of each write and of its refusal after a competing change.
+
+## 2. The start run and the switch run
+
+- [ ] 2.1 Rewrite the instruction templates and `lib/messages.mts`: no step result, the owner's messages, the switch command, the new `continue` and `plan-check`; unit tests check first lines and field lines.
+- [ ] 2.2 Replace the task run by the start run (`start-run.mts`): look, count, claim, open the thread, write "Run thread", all under the board's lock; delete `task-run`, `turns`, `care-run`, `item-run` and their tests; unit tests cover the claim's order, every refusal and a run that dies half-way.
+- [ ] 2.3 Add the switch run (`switch-run.mts`) and register `project-conductor-switch`; unit tests cover the idle wait, every end of "Switch run: the switch" and the retry after a sent apply instruction.
+
+## 3. The tick
+
+- [ ] 3.1 Count slots by Status "In progress" in Start and drop the reads of threads, records and assignments for the count; unit tests cover every scenario of "Parallel limit and Start".
+- [ ] 3.2 Reduce Repair to half-made claims and Settle to its helper turn; no label, no comment, no stop record; unit tests cover every scenario of the two steps.
+- [ ] 3.3 Add the threads phase (`lib/threads.mts`) and put it after Settle; delete `reconcile`, `stuck`, `refresh`, `ended`, `leftover` and `classify`; unit tests drive a tick for every row.
+- [ ] 3.4 Rewrite the restart as "Owner's restart": continue or replace; delete `restart-run`; unit tests cover every precondition, the worktree rules, the item run and each place it can break off.
+- [ ] 3.5 Set the tick's phase order, the end of the board and the sweep; delete `ledger`, `run-record`, `cancel`, `stop`, `owner` and the operations, engine code and types only they used; no unused export is left.
+
+## 4. Commands, helper turns and install
+
+- [ ] 4.1 Reduce `cli.mts` to status, tick, start, restart, smoke, install and the hook commands, and `lib/status.mts` to what each "In progress" item's thread does; `answer`, `cancel` and `resume` are unknown commands.
+- [ ] 4.2 Run helper and smoke turns on the helper model, with a note for a `model.switch` that does not resolve.
+- [ ] 4.3 Install, check and remove four workflows; refuse on any unfinished run of them; `remove` deletes every store entry.
+
+## 5. Skills, policy and docs
+
+- [ ] 5.1 Rewrite `task-run`: `SKILL.md` under 85 lines, its references without step results, signals or issue questions; delete `references/workflow-run.md`.
+- [ ] 5.2 Rewrite the parts of `project-conductor` that name task runs, questions on the issue, `blocked`, answer, cancel and resume; `references/board-thread.md` names only the four commands.
+- [ ] 5.3 Update `openspec/decision-policy.md` and its template in `superspec-setup` alike, the "In a conductor run" sections of the planning skills, the marketplace descriptions and the README rows.
+
+## 6. Proof
+
+- [ ] 6.1 Rewrite the integration tests of the workflows, the board thread, the park and care texts and the onboarding for the new behaviour.
+- [ ] 6.2 `node scripts/skills.mts validate`, `claude plugin validate .`, `openspec validate run-tasks-in-visible-threads` and `pnpm run check` pass, and an install into an empty folder followed by its check reports nothing missing or extra.
+
+After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

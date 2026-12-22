@@ -46,7 +46,7 @@ A run key that has an unfinished run, or a run a person cancelled, SHALL start n
 - **THEN** the tick starts nothing for it and the result says why
 
 ### Requirement: Repair step
-The tick SHALL apply conductor-rules' "Half-made claims" with its parts "how a claim is decided", "results" and "release and reports", and "Release order", as written there, reading threads with the `t3` command line. A start run makes its claim and opens its thread under the board's lock, so a claim Repair sees inside the lock is never one that a run is still making.
+The tick SHALL apply conductor-rules' "Half-made claims" with its parts "how a claim is decided", "thread found" and "no thread", and "Release order", as written there, reading threads with the `t3` command line. A start run makes its claim and opens its thread under the board's lock, so a claim Repair sees inside the lock is never one that a run is still making.
 
 #### Scenario: Run waits for the lock
 - **WHEN** a start run is queued behind the tick
@@ -136,7 +136,7 @@ An item that is not "In progress", or not assigned to the agent, is the owner's:
 ### Requirement: Thread table: once per state
 An item's state SHALL be its attempt, the remote head of its branch and the row that held. Each action of a row SHALL be made once per state: "continue" first, where the row has one, and one notice when the same state is found again on a later tick; then nothing until the state changes. `busy` and `unknown` SHALL leave the state as it is, so a thread that fails again after its "continue" gets the notice, not a second message. The state SHALL be kept in the store entry `project-conductor/state/<repo>#<n>` with the time it was first found, and SHALL be written before the message is sent, so a crash loses a message and never doubles it.
 
-`needs` and `quiet` SHALL act only when both the thread's last activity and the time the state was first found are at least 60 minutes ago; for the notice of `needs` the 60 minutes count from the thread's last activity after the "continue". The other rows act at once.
+`needs` and `quiet` SHALL act only when both the thread's last activity and the time the state was first found are at least 60 minutes ago; for the notice of `needs` the 60 minutes count from the "continue" or the thread's last activity after it, whichever is later. The other rows act at once.
 
 #### Scenario: Lost watch
 - **WHEN** a required check failed, the thread has been idle for 60 minutes and no "continue" was sent for this head
@@ -224,7 +224,11 @@ Only a tick started by `cli.mjs restart --board <url> <repo>#<issue> attempt <n>
 ### Requirement: Notices to the board thread
 When something needs the owner outside a task's thread, code SHALL send the thread named by the board's `boardThread` one notice rendered from `board-notice.md`: for the notices "Thread table", "Pull requests are linked to the issue" and "Pull request upkeep" name; a refused thread start; an implement model that could not be set; work without a thread; an ambiguous claim; and a merge that left its issue open. A question SHALL NOT be a notice: T3 shows the task's thread as waiting. A notice SHALL name the item and its thread and, where a restart helps, hold the restart command.
 
-`boardThread` SHALL be read fresh for each notice. Each notice SHALL be sent once per item and reason; the reasons sent are recorded in the store entry `project-conductor/notice/<repo>#<n>`, which the tick SHALL delete when the item is no longer "In progress". With no `boardThread`, or a thread that does not exist, no notice SHALL be sent and the status names the gap. A failed send SHALL NOT fail the run or the tick.
+`boardThread` SHALL be read fresh for each notice. Each notice SHALL be sent once per item and reason; a reason of "Thread table" is one of its states, so a new state gives a new notice; the reasons sent are recorded in the store entry `project-conductor/notice/<repo>#<n>`, which the tick SHALL delete when the item is neither "In progress" nor Ready, so a start that is refused on every tick is one notice. With no `boardThread`, or a thread that does not exist, no notice SHALL be sent and the status names the gap. A failed send SHALL NOT fail the run or the tick.
+
+#### Scenario: Start refused on every tick
+- **WHEN** a Ready task's branch is left in a local worktree and three ticks start it in vain
+- **THEN** the board thread gets one notice
 
 #### Scenario: Two ticks over one missing thread
 - **WHEN** two ticks find the same thread missing
@@ -401,7 +405,7 @@ The tick SHALL decide anew on every tick whether the board has ended. It has end
 - **THEN** the board does not count as ended
 
 ### Requirement: Server records only
-The store entries under `project-conductor/` SHALL hold only this server's own records: `keeper`, `project/<repo>`, `pass/<canonical board URL>`, `state/<repo>#<n>`, `notice/<repo>#<n>`, `smoke/`, `webhook/` and `triggers/`. No entry SHALL hold a board's registration, a setting, a claim, or anything that decides who conducts a board or who works on a task. The sweep SHALL delete the `state/` and `notice/` entries of items that are not "In progress". `remove` SHALL delete every entry under `project-conductor/`, those of an earlier version included.
+The store entries under `project-conductor/` SHALL hold only this server's own records: `keeper`, `project/<repo>`, `pass/<canonical board URL>`, `state/<repo>#<n>`, `notice/<repo>#<n>`, `smoke/`, `webhook/` and `triggers/`. No entry SHALL hold a board's registration, a setting, a claim, or anything that decides who conducts a board or who works on a task. The sweep SHALL delete the `state/` entries of items that are not "In progress" and the `notice/` entries of items that are neither "In progress" nor Ready. `remove` SHALL delete every entry under `project-conductor/`, those of an earlier version included.
 
 #### Scenario: Store wiped
 - **WHEN** every entry but `keeper` is deleted
