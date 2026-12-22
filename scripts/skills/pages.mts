@@ -22,6 +22,8 @@ import type { Document, Pair, YAMLMap } from 'yaml';
 
 import { readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
 import { DIST } from '../build.mts';
+import { GROUPS_REL, isGroupEntry, marketGroups } from './groups.mts';
+import type { Group } from './groups.types.mts';
 import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
 import { skillDirs, validate } from './validate.mts';
 import type { SkillDir } from './validate.types.mts';
@@ -119,7 +121,7 @@ export function claudeMarketplace(market: any, version: string, slug: string): a
     plugin.source = {
       source: 'git-subdir',
       url: `https://github.com/${slug}.git`,
-      path: `skills/${entry.name}`,
+      path: `${isGroupEntry(entry) ? GROUPS_REL : 'skills'}/${entry.name}`,
       ref: builtTag(version),
     };
     return plugin;
@@ -139,8 +141,8 @@ export function htmlEscape(text: string): string {
 }
 
 /** The table rows: raw names, descriptions and version, each HTML-escaped. */
-function tableRows(market: any, version: string): string {
-  return (market.plugins ?? [])
+function tableRows(entries: any[], version: string): string {
+  return entries
     .map(
       (entry: any) =>
         `      <tr><td>${htmlEscape(entry.name)}</td><td>${htmlEscape(
@@ -150,10 +152,45 @@ function tableRows(market: any, version: string): string {
     .join('\n');
 }
 
-/** The settings.json block that adds the marketplace and enables every plugin. */
+function skillTable(entries: any[], version: string): string {
+  return `  <table>
+    <thead>
+      <tr><th>Name</th><th>Description</th><th>Version</th></tr>
+    </thead>
+    <tbody>
+${tableRows(entries, version)}
+    </tbody>
+  </table>`;
+}
+
+/** The marketplace's skill entries; a group entry holds no skill. */
+const skillEntries = (market: any): any[] => (market.plugins ?? []).filter((entry: any) => !isGroupEntry(entry));
+
+/** One section per group, then the skills in no group; without groups, the one table of all skills. */
+function skillSections(market: any, version: string, base: string): string {
+  const skills = skillEntries(market);
+  const groups = marketGroups(market);
+  if (groups.length === 0) return skillTable(skills, version);
+  const sections = groups.map((group) => groupSection(market, group, version, base));
+  const grouped = new Set(groups.flatMap((group) => group.skills));
+  const others = skills.filter((entry) => !grouped.has(entry.name));
+  if (others.length > 0) sections.push(`  <h2>Other skills</h2>\n${skillTable(others, version)}`);
+  return sections.join('\n');
+}
+
+function groupSection(market: any, group: Group, version: string, base: string): string {
+  const members = skillEntries(market).filter((entry) => group.skills.includes(entry.name));
+  return `  <h2>${htmlEscape(group.name)}</h2>
+  <p>${htmlEscape(group.description)}</p>
+  <p>Claude Code: <code>${htmlEscape(`claude plugin install ${group.name}@${market.name}`)}</code></p>
+  <p>OpenCode catalog: <code>${htmlEscape(`${base}opencode/${GROUPS_REL}/${group.name}/`)}</code></p>
+${skillTable(members, version)}`;
+}
+
+/** The settings.json block that adds the marketplace and enables every skill plugin. */
 function claudeSettings(market: any, name: string, base: string): any {
   const enabledPlugins: Record<string, boolean> = {};
-  for (const entry of market.plugins ?? []) enabledPlugins[`${entry.name}@${name}`] = true;
+  for (const entry of skillEntries(market)) enabledPlugins[`${entry.name}@${name}`] = true;
   return {
     extraKnownMarketplaces: {
       [name]: {
@@ -165,7 +202,7 @@ function claudeSettings(market: any, name: string, base: string): any {
   };
 }
 
-/** Returns the static Pages index: the skill table and install snippets. */
+/** Returns the static Pages index: the skills by group and the install snippets. */
 export function indexPage(market: any, version: string, slug: string): string {
   const cut = slug.indexOf('/');
   // Pages is served from <owner>.github.io, which GitHub lowercases; the repo keeps its case.
@@ -184,14 +221,7 @@ export function indexPage(market: any, version: string, slug: string): string {
 </head>
 <body>
   <h1>${nameText}</h1>
-  <table>
-    <thead>
-      <tr><th>Name</th><th>Description</th><th>Version</th></tr>
-    </thead>
-    <tbody>
-${tableRows(market, version)}
-    </tbody>
-  </table>
+${skillSections(market, version, base)}
   <h2>OpenCode</h2>
   <p>Add this to <code>opencode.jsonc</code>:</p>
   <pre>${opencode}</pre>
@@ -465,13 +495,29 @@ function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${asciiJson(JSON.stringify(value, null, 2))}\n`);
 }
 
-/** Writes the copied skills and opencode/index.json into the temporary build directory. */
-function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string, yaml: typeof import('yaml')): void {
-  const opencode = join(temp, 'opencode');
+/** Writes the copied skills and their index.json into one OpenCode catalog folder. */
+function writeCatalog(
+  opencode: string,
+  filesBySkill: SkillFiles[],
+  version: string,
+  yaml: typeof import('yaml'),
+): void {
   for (const skill of filesBySkill) copySkill(skill, opencode, version, yaml);
   const catalog = filesBySkill.map(({ name, files }) => ({ name, version, files }));
   mkdirSync(opencode, { recursive: true });
   writeJson(join(opencode, 'index.json'), { skills: catalog });
+}
+
+type Catalog = { dir: string; skills: SkillFiles[] };
+
+/** The full catalog and one per group, which OpenCode needs below its own index URL. */
+function catalogs(temp: string, market: any, filesBySkill: SkillFiles[]): Catalog[] {
+  const opencode = join(temp, 'opencode');
+  const perGroup = marketGroups(market).map((group) => ({
+    dir: join(opencode, GROUPS_REL, group.name),
+    skills: filesBySkill.filter((skill) => group.skills.includes(skill.name)),
+  }));
+  return [{ dir: opencode, skills: filesBySkill }, ...perGroup];
 }
 
 /** True when path parses with the release stamp; a read that fails counts as a failed stamp. */
@@ -542,12 +588,14 @@ export async function buildPages(version: string, out: string, slug: string, roo
     return 1;
   }
   try {
-    writeCatalog(temp, filesBySkill, version, yaml);
-    checkStamps(
-      join(temp, 'opencode'),
-      filesBySkill.map(({ name }) => name),
-      version,
-    );
+    for (const { dir, skills } of catalogs(temp, market, filesBySkill)) {
+      writeCatalog(dir, skills, version, yaml);
+      checkStamps(
+        dir,
+        skills.map(({ name }) => name),
+        version,
+      );
+    }
     mkdirSync(join(temp, 'claude'));
     writeJson(join(temp, 'claude', 'marketplace.json'), claudeMarket);
     writeFileSync(join(temp, 'index.html'), page);
