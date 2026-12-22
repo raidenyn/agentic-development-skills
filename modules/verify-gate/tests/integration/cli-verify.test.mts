@@ -2,7 +2,8 @@
 // repos, plus a real node:test failure counted across turn ends.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../../../tests/support/assets.mts';
@@ -376,4 +377,56 @@ test('the single-command form rejects both levels and never seeds the tiered rec
   await r.setSection(r.section);
   assert.equal((await vg(r, 'run')).code, 0);
   assert.deepEqual(r.ids(), ['lint', 'unit']);
+});
+
+// ---- what the setup reference documents ---------------------------------------------------------
+
+const SETUP = join(
+  import.meta.dirname,
+  '../../../../modules/onboarding/skills/harness-setup/references/verify-gate.md',
+);
+const documentedWrapper = () => {
+  const [, text] = /^```sh\n(#!\/bin\/sh\n[\s\S]*?)^```$/m.exec(readFileSync(SETUP, 'utf8')) ?? [];
+  assert.ok(text, 'the setup reference has no wrapper');
+  return text;
+};
+const runIn = (cwd: string, file: string, ...args: string[]) => {
+  const res = spawnSync(file, args, { cwd, encoding: 'utf8', env: { ...process.env, CDPATH: '/tmp' } });
+  return { code: res.status, text: res.stdout + res.stderr };
+};
+
+test('the documented wrapper forwards the level and the exit status from any folder', async () => {
+  const r = await tiered();
+  await installBothTiered(r);
+  writeFileSync(join(r.dir, 'verify'), documentedWrapper());
+  chmodSync(join(r.dir, 'verify'), 0o755);
+  mkdirSync(join(r.dir, 'src/deep'), { recursive: true });
+  const at = (...args: string[]) => runIn(join(r.dir, 'src/deep'), '../../verify', ...args);
+  const fast = at();
+  assert.equal(fast.code, 0, fast.text);
+  assert.match(fast.text, /turn-end passed/);
+  assert.match(at('task-end').text, /task-end passed/);
+  assert.equal(at('nope').code, 1);
+  r.on('lint', 'exit 7');
+  await r.write('src/a.js', 'b\n');
+  assert.equal(at('turn-end').code, 1);
+});
+
+test('a related-test command selects a shared test again for each new input and never an unrelated one', async () => {
+  const r = await tiered();
+  const tests = join(r.gitDir, 'tests.log');
+  r.on(
+    'unit',
+    `while IFS= read -r f; do case "$f" in
+      src/a.js) echo a.test; echo shared.test;; src/b.js) echo shared.test;; *) echo unrelated.test;;
+    esac; done < "$VERIFY_PENDING_FILES" | sort -u > "${tests}"`,
+  );
+  const selected = async () => {
+    assert.equal((await vg(r, 'run')).code, 0);
+    return readFileSync(tests, 'utf8').split('\n').filter(Boolean);
+  };
+  await r.write('src/a.js', 'b\n');
+  assert.deepEqual(await selected(), ['a.test', 'shared.test']);
+  await r.write('src/b.js', 'b\n');
+  assert.deepEqual(await selected(), ['shared.test']);
 });

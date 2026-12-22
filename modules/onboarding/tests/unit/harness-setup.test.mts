@@ -117,3 +117,21 @@ test('the skill warns about an untrusted checkout', () => {
   assert.ok(warning.includes('.agents/harness.json'), 'the warning does not name .agents/harness.json');
   assert.ok(warning.includes('.agents/harness/'), 'the warning does not name .agents/harness/');
 });
+
+test('the verify gate reference sets up both levels, their budgets and the pre-PR check', () => {
+  const setup = read('verify-gate');
+  assert.match(setup, /VERIFY_PENDING_FILES/);
+  for (const text of [
+    '"turn-end"',
+    '"task-end"',
+    '"timeoutSeconds": 10',
+    '"timeoutSeconds": 180',
+    'verify-task-end-pass',
+    'at least 200 seconds',
+    'node .agents/harness/hooked-rules/cli.mjs pointers',
+    'If the repository already has a `verify` path',
+    'git ls-remote',
+    'Roll back',
+  ])
+    assert.ok(setup.includes(text), `the reference does not mention ${text}`);
+});
