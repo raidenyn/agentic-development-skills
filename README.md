@@ -129,10 +129,11 @@ node scripts/skills.mts new --module planning my-skill "Use when ... (what trigg
 # write modules/planning/skills/my-skill/SKILL.md and add a row to the Skills table above
 node scripts/skills.mts validate
 claude plugin validate .
+pnpm run format
 pnpm run check
 ```
 
-`new` creates the folder in the named module and its marketplace entry. `validate` holds every skill to the conventions in [AGENTS.md](AGENTS.md), so that the skill loads in every agent and on claude.ai, and so that an agent can tell from the description when to use it. `pnpm run check` runs everything CI runs; `pnpm run test:unit` is the fast loop. Changing a shipped tool is covered in [AGENTS.md](AGENTS.md#node-code).
+`new` creates the folder in the named module and its marketplace entry. `validate` holds every skill to the conventions in [AGENTS.md](AGENTS.md), so that the skill loads in every agent and on claude.ai, and so that an agent can tell from the description when to use it. `pnpm run format` lays out code and Markdown, tables included, as the lint expects. `pnpm run check` runs everything CI runs; `pnpm run test:unit` is the fast loop. Changing a shipped tool is covered in [AGENTS.md](AGENTS.md#node-code).
 
 ## Timing tests
 
