@@ -2,7 +2,7 @@
 // make_repo. A key `name` puts the skill in the module DEFAULT_MODULE, a key `module/name` in that
 // module; every skill gets one marketplace entry, sorted by name, with the same test description.
 import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /** The module a skill key without a `module/` prefix goes into; makeRepo always creates it. */
@@ -74,4 +74,21 @@ export function writeDist(root: string): void {
       cpSync(join(skills, name), join(dist, name), { recursive: true, verbatimSymlinks: true });
     }
   }
+}
+
+const readMarket = async (root: string): Promise<any> =>
+  JSON.parse(await readFile(join(root, '.claude-plugin', 'marketplace.json'), 'utf8'));
+
+/** Adds each group's folder, manifest and entry, and sets its members' category. */
+export async function writeGroups(root: string, groups: Record<string, string[]>): Promise<void> {
+  const market = await readMarket(root);
+  for (const [name, members] of Object.entries(groups)) {
+    for (const entry of market.plugins) if (members.includes(entry.name)) entry.category = name;
+    market.plugins.push({ name, source: `./groups/${name}`, description: `${name} test group.`, category: name });
+    const dir = join(root, 'groups', name, '.claude-plugin');
+    await mkdir(dir, { recursive: true });
+    const manifest = { name, dependencies: [...members].sort() };
+    await writeFile(join(dir, 'plugin.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  }
+  await writeFile(join(root, '.claude-plugin', 'marketplace.json'), `${JSON.stringify(market, null, 2)}\n`, 'utf8');
 }

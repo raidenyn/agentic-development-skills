@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import test, { after } from 'node:test';
 
 import { readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
-import { makeRepo } from '../../tests/support/skills-repo.mts';
+import { makeRepo, writeGroups } from '../../tests/support/skills-repo.mts';
 import { skillDirs, validate } from './validate.mts';
 
 const root = await mkdtemp(join(tmpdir(), 'validate-'));
@@ -412,4 +412,142 @@ test('skillDirs walks modules/*/skills/* sorted by module, then name', async () 
     { module: 'a', name: 'two', dir: join(repo, 'modules', 'a', 'skills', 'two') },
     { module: 'b', name: 'one', dir: join(repo, 'modules', 'b', 'skills', 'one') },
   ]);
+});
+
+// -- skill groups -------------------------------------------------------------------------------
+
+const MARKET = '.claude-plugin/marketplace.json';
+const MANIFEST = 'groups/g/.claude-plugin/plugin.json';
+const MEMBERS = `${MANIFEST}: dependencies must be the skills with the category 'g': a, b`;
+const EXACT = `${MANIFEST}: must hold exactly 'name' and 'dependencies'`;
+
+/** A repo with skills a and b in the group g. */
+async function grouped(): Promise<string> {
+  const repo = await make({ a: validSkill('a'), b: validSkill('b') });
+  await writeGroups(repo, { g: ['a', 'b'] });
+  return repo;
+}
+
+/** Changes the marketplace's entries in place. */
+async function editEntries(repo: string, edit: (plugins: any[]) => void): Promise<void> {
+  const market = JSON.parse(await readFile(join(repo, MARKET), 'utf8'));
+  edit(market.plugins);
+  await writeMarketplace(repo, market.plugins);
+}
+
+/** Runs validate and asserts that it fails with exactly these errors. */
+async function assertErrors(repo: string, errors: string[], skills = 2): Promise<void> {
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [...errors.map((e) => `error: ${e}`), `${skills} skill(s), ${errors.length} error(s), 0 warning(s)`],
+  });
+}
+
+const manifest = (repo: string, text: string): Promise<void> => writeFile(join(repo, MANIFEST), text);
+
+test('a valid group passes and is not counted as a skill', async () => {
+  assert.deepEqual(await run(await grouped()), { code: 0, lines: ['2 skill(s), 0 error(s), 0 warning(s)'] });
+});
+
+const entryCases: [string, (group: any) => void, string[]][] = [
+  [
+    'a wrong group source',
+    (group) => {
+      group.source = './groups/other';
+    },
+    [`${MARKET} plugins[2]: source must be './groups/g', found './groups/other'`],
+  ],
+  [
+    'a wrong group category',
+    (group) => {
+      group.category = 'x';
+    },
+    [`${MARKET} plugins[2]: category must be 'g'`],
+  ],
+  [
+    'a version in a group entry',
+    (group) => {
+      group.version = '1.0.0';
+    },
+    [`${MARKET} plugins[2]: remove 'version'; release versions exist only in the generated Pages marketplace`],
+  ],
+];
+
+for (const [label, edit, errors] of entryCases) {
+  test(`${label} is reported`, async () => {
+    const repo = await grouped();
+    await editEntries(repo, (plugins) => edit(plugins[2]));
+    await assertErrors(repo, errors);
+  });
+}
+
+test('a manifest that cannot be read is reported', async () => {
+  const repo = await grouped();
+  await rm(join(repo, MANIFEST));
+  const result = await run(repo);
+  assert.equal(result.code, 1);
+  assert.ok(result.lines[0].startsWith(`error: ${MANIFEST}: cannot read: `), result.lines[0]);
+});
+
+const manifestCases: [string, string, string][] = [
+  ['a list', '[]', EXACT],
+  ['null', 'null', EXACT],
+  ['a string', '"x"', EXACT],
+  ['a version key', '{"name":"g","dependencies":["a","b"],"version":"1.0.0"}', EXACT],
+  ['no dependencies', '{"name":"g"}', EXACT],
+  ['a wrong name', '{"name":"h","dependencies":["a","b"]}', `${MANIFEST}: name must be 'g'`],
+  ['a missing member', '{"name":"g","dependencies":["a"]}', MEMBERS],
+  ['unsorted members', '{"name":"g","dependencies":["b","a"]}', MEMBERS],
+  ['dependencies that are no list', '{"name":"g","dependencies":"a"}', MEMBERS],
+];
+
+for (const [label, text, error] of manifestCases) {
+  test(`a manifest with ${label} is reported`, async () => {
+    const repo = await grouped();
+    await manifest(repo, text);
+    await assertErrors(repo, [error]);
+  });
+}
+
+test('a group without members is reported', async () => {
+  const repo = await grouped();
+  await editEntries(repo, (plugins) => {
+    for (const entry of plugins.slice(0, 2)) entry.category = 'x';
+  });
+  await assertErrors(repo, [`${MARKET} plugins[2]: no skill has the category 'g'`]);
+});
+
+test('a group folder without an entry is reported', async () => {
+  const repo = await grouped();
+  await mkdir(join(repo, 'groups', 'extra'));
+  await assertErrors(repo, [`groups/extra/: not listed in ${MARKET}`]);
+});
+
+test('a skill named groups is reserved', async () => {
+  const repo = await make({ groups: validSkill('groups') });
+  await assertErrors(repo, ["skill name 'groups' is reserved: the OpenCode group catalogs use opencode/groups/"], 1);
+});
+
+test('a group does not list the skill of its name', async () => {
+  const repo = await grouped();
+  await editEntries(repo, (plugins) => {
+    plugins.splice(0, 1);
+    plugins[1].source = './groups/a';
+    plugins[1].name = 'a';
+    plugins[1].category = 'a';
+  });
+  const result = await run(repo);
+  assert.ok(
+    result.lines.includes(
+      `error: modules/demo/skills/a/: not listed in ${MARKET} (add an entry, or create skills with: node scripts/skills.mts new)`,
+    ),
+    result.lines.join('\n'),
+  );
+});
+
+test('a group named like a skill is listed twice', async () => {
+  const repo = await make({ a: validSkill('a'), b: validSkill('b') });
+  await writeGroups(repo, { a: ['b'] });
+  const result = await run(repo);
+  assert.ok(result.lines.includes(`error: ${MARKET}: plugin 'a' is listed 2 times`), result.lines.join('\n'));
 });
