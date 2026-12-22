@@ -11,18 +11,18 @@ A small Node runtime that is copied into a repo, under `.agents/harness/hook-run
 
 The runtime does not depend on a particular host. It states what it needs from the agent host it runs under, and each host adapter declares, in its own module, which of these it meets. The adapters that exist are Claude Code (`claude-code`, verified on 2.1.332) and OpenCode (`opencode`, verified on 2.4.1); both meet every requirement. A new adapter only declares its own list.
 
-| Id | What the host must do | Needed by handlers of |
-|---|---|---|
-| `deny-tool-call` | Refuse a tool call before it runs and give the model the reason. | `tool.before` |
-| `identify-tool-calls` | Name the tool, its input and one call id, the same before and after the call, and whether it succeeded. | `tool.before`, `tool.after` |
-| `context-after-tool` | Add text to the model context after a tool call. | `tool.after` |
-| `context-on-prompt` | Add text to the model context when a prompt is submitted. | `prompt` |
-| `block-turn-end` | Refuse a turn end and resume the agent with a reason. | `turn.end` |
-| `report-compaction` | Report that the context is about to be compacted. | `compact` |
-| `context-at-session-start` | Add text to the model context when a session starts. | `session.start` |
-| `redeliver-after-compaction` | Add text to the model context again right after a compaction. | `session.start` |
-| `identify-subagents` | Tell a subagent's events from its root session's and name the subagent. | every event |
-| `track-background-work` | Report the subagents and background tasks a tool call launched, which still run at a turn end, and when one finishes. | `tool.after`, `turn.end`, `prompt` |
+| Id                           | What the host must do                                                                                                 | Needed by handlers of              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `deny-tool-call`             | Refuse a tool call before it runs and give the model the reason.                                                      | `tool.before`                      |
+| `identify-tool-calls`        | Name the tool, its input and one call id, the same before and after the call, and whether it succeeded.               | `tool.before`, `tool.after`        |
+| `context-after-tool`         | Add text to the model context after a tool call.                                                                      | `tool.after`                       |
+| `context-on-prompt`          | Add text to the model context when a prompt is submitted.                                                             | `prompt`                           |
+| `block-turn-end`             | Refuse a turn end and resume the agent with a reason.                                                                 | `turn.end`                         |
+| `report-compaction`          | Report that the context is about to be compacted.                                                                     | `compact`                          |
+| `context-at-session-start`   | Add text to the model context when a session starts.                                                                  | `session.start`                    |
+| `redeliver-after-compaction` | Add text to the model context again right after a compaction.                                                         | `session.start`                    |
+| `identify-subagents`         | Tell a subagent's events from its root session's and name the subagent.                                               | every event                        |
+| `track-background-work`      | Report the subagents and background tasks a tool call launched, which still run at a turn end, and when one finishes. | `tool.after`, `turn.end`, `prompt` |
 
 The runtime itself also needs Node 24.0.0 or newer to run its hook code, and a git checkout.
 
@@ -41,14 +41,14 @@ Before starting an agent in a clone you do not trust, read its `.claude/settings
 
 The tool runs on Node 24.0.0 or newer, has no npm dependencies, and uses plain `.mjs` files.
 
-| Path | What it is |
-|---|---|
-| `.agents/harness/hook-runtime/` | The copied tool. Never edit it: `check` and every later `install` or `update` refuse an edited copy. |
-| `.agents/harness/lock.json` | One entry per tool: `{version, files: {relpath: sha256}}`. Handlers load only when their copy matches it. |
-| `.agents/harness.json` | Config, one top-level key per tool. `install` adds `"hook-runtime": {}`. |
-| `.claude/settings.json` | One hook entry per Claude Code event, all running `node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"`. |
-| `opencode.json` | `./.agents/harness/hook-runtime/opencode` added to `plugins`. |
-| `<git dir>/agent-harness/<tool>/` | Runtime state per tool and per session. It is outside the work tree and never committed. |
+| Path                                     | What it is                                                                                                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.agents/harness/hook-runtime/`          | The copied tool. Never edit it: `check` and every later `install` or `update` refuse an edited copy.                                                           |
+| `.agents/harness/lock.json`              | One entry per tool: `{version, files: {relpath: sha256}}`. Handlers load only when their copy matches it.                                                      |
+| `.agents/harness.json`                   | Config, one top-level key per tool. `install` adds `"hook-runtime": {}`.                                                                                       |
+| `.claude/settings.json`                  | One hook entry per Claude Code event, all running `node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"`.                                        |
+| `opencode.json`                          | `./.agents/harness/hook-runtime/opencode` added to `plugins`.                                                                                                  |
+| `<git dir>/agent-harness/<tool>/`        | Runtime state per tool and per session. It is outside the work tree and never committed.                                                                       |
 | `~/.config/agent-harness/telemetry.json` | Telemetry settings, created holding `{}` when it is missing. It is outside the repository and never overwritten; add `endpoint` there to send (see Telemetry). |
 
 Claude Code hook timeouts written by `install`: `PostToolUse`, `PostToolUseFailure`, `Stop` and
@@ -81,15 +81,15 @@ For host wiring, onboarding a repository and what each harness metric means, see
 
 **The record** is an OTLP/HTTP JSON log record: a `POST` to `<endpoint>/v1/logs` with the resource attribute `service.name` `agent-harness` and the attributes `event.name` `harness.versions` and `event.version` 1. The fields:
 
-| Field | Value | Left out when |
-|---|---|---|
-| `session.id` | the root session, as the host reports it | never |
-| `agent.id` | `main` | never |
-| `agent.host` | `claude-code` or `opencode` | never |
-| `harness.tools` | the lock's tools as `name@version`, sorted by name, comma separated: `hook-runtime@0.5.0,verify-gate@0.4.0` | the lock is unreadable or lists no tool |
-| `harness.config` | the first 12 hex digits of the sha256 of the bytes of `.agents/harness.json` | the file is unreadable |
+| Field            | Value                                                                                                                                                                                                                                                                                                                    | Left out when                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `session.id`     | the root session, as the host reports it                                                                                                                                                                                                                                                                                 | never                                                                                                                           |
+| `agent.id`       | `main`                                                                                                                                                                                                                                                                                                                   | never                                                                                                                           |
+| `agent.host`     | `claude-code` or `opencode`                                                                                                                                                                                                                                                                                              | never                                                                                                                           |
+| `harness.tools`  | the lock's tools as `name@version`, sorted by name, comma separated: `hook-runtime@0.5.0,verify-gate@0.4.0`                                                                                                                                                                                                              | the lock is unreadable or lists no tool                                                                                         |
+| `harness.config` | the first 12 hex digits of the sha256 of the bytes of `.agents/harness.json`                                                                                                                                                                                                                                             | the file is unreadable                                                                                                          |
 | `harness.skills` | on Claude Code, the one release version of the `agentic-development-skills` plugins that apply to the repository; on OpenCode, the highest `metadata.agentic-development-skills-release` stamp among the cached skills under `$XDG_CACHE_HOME/opencode/skills` (default `~/.cache/opencode/skills`), for example `0.8.0` | no matching plugin, or versions that differ or are not releases (Claude Code); no cached skill holds a release stamp (OpenCode) |
-| `build.config` | the hash of the `hook-runtime.buildFiles` list, described under What it installs | no valid list, or a listed file is missing, unreadable, not a regular file or outside the repository |
+| `build.config`   | the hash of the `hook-runtime.buildFiles` list, described under What it installs                                                                                                                                                                                                                                         | no valid list, or a listed file is missing, unreadable, not a regular file or outside the repository                            |
 
 A field whose source cannot be read is left out and the record is still sent. The record carries no prompt, command, file name, path, tool output or file contents; the build values are hashes only.
 
@@ -99,7 +99,7 @@ A field whose source cannot be read is left out and the record is still sent. Th
 
 ## Handler interface
 
-A handler is its own tool folder `.agents/harness/<name>/` with a lock entry, a `tool.json` of `{"name", "version", "handler": true, "tools"?}` and a `handler.mjs` whose default export is the handler object. The verify gate (`modules/verify-gate/skills/agent-harness-verify-gate/assets/verify-gate/`) is the reference: its `cli.mjs` installs it with the shared `lib/install.mjs`. A tool without `"handler": true` is not loaded. A copy that differs from its lock is not loaded, and a `hook <tool> was not loaded` notice says why: on Claude Code at every event that has a channel and reaches handler loading, on OpenCode at `session.start`. On Claude Code, a tool call whose kind every installed handler's `tools` list provably excludes returns before handlers load and prints nothing.
+A handler is its own tool folder `.agents/harness/<name>/` with a lock entry, a `tool.json` of `{"name", "version", "handler": true, "tools"?}` and a `handler.mjs` whose default export is the handler object. The verify gate (the `agent-harness-verify-gate` skill's `assets/verify-gate/`) is the reference: its `cli.mjs` installs it with the shared `lib/install.mjs`. A tool without `"handler": true` is not loaded. A copy that differs from its lock is not loaded, and a `hook <tool> was not loaded` notice says why: on Claude Code at every event that has a channel and reaches handler loading, on OpenCode at `session.start`. On Claude Code, a tool call whose kind every installed handler's `tools` list provably excludes returns before handlers load and prints nothing.
 
 ```
 handler: { name, events, handle(event, context) -> result | null,
@@ -150,18 +150,19 @@ The names marked as additions are optional and extend the RFC's handler shape wi
 
 Result kinds per event. Any other kind is dropped and reported as a hook failure.
 
-| Event | Accepted result |
-|---|---|
-| `tool.before` | `deny` |
-| `tool.after`, `prompt`, `session.start` | `context` |
-| `turn.end` | `block`, `context` |
-| `compact` | none |
+| Event                                   | Accepted result    |
+| --------------------------------------- | ------------------ |
+| `tool.before`                           | `deny`             |
+| `tool.after`, `prompt`, `session.start` | `context`          |
+| `turn.end`                              | `block`, `context` |
+| `compact`                               | none               |
 
 When several handlers answer, any `deny` wins, and the `block` and `context` texts are joined in handler-name order. The `stale` texts are joined in handler-name order too.
 
 On a block, the runtime calls `ack` once the host accepted it and `release` when it is known not to have been delivered. Charge any limit before returning the block, confirm it in `ack` and refund it in `release`.
 
 **Deadlines.** A handler's deadline is `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5000 ms. Each event also has a work deadline that the handler deadline cannot pass:
+
 - On Claude Code, the host timeout is the smallest `timeout` the project's settings files give this runtime's hook entry, falling back to the mapped value when no settings file has a runtime entry (an entry without a valid timeout counts as 10 s at `PreToolUse`). The work deadline is the host timeout minus 7 s, which leaves about 23 s for the 30 s `PreToolUse`, about 3 s for the 10 s events and 1793 s for the 1800 s ones.
 - On OpenCode, the work deadline of an event is the largest budget among the handlers subscribed to it (each `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5000 ms), not their sum, even though the handlers run one after another; the host deadline adds 6 s for cleanup. The clock of a turn end starts when its queued entry starts running.
 
@@ -170,6 +171,7 @@ A settings timeout lower than the mapped value shrinks the work deadline with it
 A handler that would start after the work deadline is skipped and reported. Loading a handler is bounded at 2 s.
 
 **Fail open.** A throw, a rejection, a timeout or an invalid result skips that handler, and the host call proceeds. Where the event has a model channel, the model gets `hook <name> failed on <event>: <reason>.`, followed by the handler's `manual` text or `Do this step by hand.`.
+
 - A `tool.before` handler that armed with `failClosed` is the exception: every such failure becomes `{deny: armed text + "\n\n" + the failure line}`. `claude.mjs` also prints the armed text when its own process crashes or is killed after the arm and before it wrote output, so the command is denied rather than run.
 - On Claude Code, a `PreToolUse` failure of a handler that did not arm goes out as `additionalContext` with no permission decision, so the command still runs.
 - On Claude Code, a `Stop` notice is a `systemMessage`, which only the user sees. A `SubagentStop` notice is sent the same way, as `systemMessage` like a root `Stop` notice, so it reaches the user, not the model. Only a `block` reason reaches the model. `PreCompact` notices are dropped.
@@ -188,43 +190,44 @@ On Claude Code, on the first SIGTERM, SIGHUP or SIGINT, if `main()` has returned
 
 How each existing adapter meets the environment requirements:
 
-| Requirement | Claude Code 2.1.332 | OpenCode 2.4.1 |
-|---|---|---|
-| `deny-tool-call` | `PreToolUse` `hookSpecificOutput.permissionDecision: "deny"` with `permissionDecisionReason` | throw `Error(text)` from the `execute.before` tool hook |
-| `identify-tool-calls` | `tool_name`, `tool_input` and `tool_use_id`; `PostToolUse` or `PostToolUseFailure` | the tool, its arguments and `callID`; the `execute.after` status |
-| `context-after-tool` | `PostToolUse` `hookSpecificOutput.additionalContext` | in `execute.after` with `status: "completed"`, append `{type: "text", text}` to `input.result.content` |
-| `context-on-prompt` | `UserPromptSubmit` `additionalContext` | the session hook `prompt` |
-| `block-turn-end` | `Stop` or `SubagentStop` output `{decision: "block", reason}` | on `session.execution.succeeded`, `ctx.session.synthetic({sessionID, text, resume: true})` |
-| `report-compaction` | `PreCompact` | `session.compaction.started` |
-| `context-at-session-start` | `SessionStart` `additionalContext` | system text at the session's first `context` hook |
-| `redeliver-after-compaction` | `SessionStart` with `source: "compact"`, `additionalContext` | on `session.compaction.ended`, mark the session; at the next `context` hook, append the text to `input.system` |
-| `identify-subagents` | `agent_id` in the hook input | `ctx.session.get` returns `parentID` for a child session |
-| `track-background-work` | the `Agent` and backgrounded `Bash` results, the `Stop` payload's `background_tasks`, `<task-notification>` prompts | child sessions and their execution events |
+| Requirement                  | Claude Code 2.1.332                                                                                                 | OpenCode 2.4.1                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `deny-tool-call`             | `PreToolUse` `hookSpecificOutput.permissionDecision: "deny"` with `permissionDecisionReason`                        | throw `Error(text)` from the `execute.before` tool hook                                                        |
+| `identify-tool-calls`        | `tool_name`, `tool_input` and `tool_use_id`; `PostToolUse` or `PostToolUseFailure`                                  | the tool, its arguments and `callID`; the `execute.after` status                                               |
+| `context-after-tool`         | `PostToolUse` `hookSpecificOutput.additionalContext`                                                                | in `execute.after` with `status: "completed"`, append `{type: "text", text}` to `input.result.content`         |
+| `context-on-prompt`          | `UserPromptSubmit` `additionalContext`                                                                              | the session hook `prompt`                                                                                      |
+| `block-turn-end`             | `Stop` or `SubagentStop` output `{decision: "block", reason}`                                                       | on `session.execution.succeeded`, `ctx.session.synthetic({sessionID, text, resume: true})`                     |
+| `report-compaction`          | `PreCompact`                                                                                                        | `session.compaction.started`                                                                                   |
+| `context-at-session-start`   | `SessionStart` `additionalContext`                                                                                  | system text at the session's first `context` hook                                                              |
+| `redeliver-after-compaction` | `SessionStart` with `source: "compact"`, `additionalContext`                                                        | on `session.compaction.ended`, mark the session; at the next `context` hook, append the text to `input.system` |
+| `identify-subagents`         | `agent_id` in the hook input                                                                                        | `ctx.session.get` returns `parentID` for a child session                                                       |
+| `track-background-work`      | the `Agent` and backgrounded `Bash` results, the `Stop` payload's `background_tasks`, `<task-notification>` prompts | child sessions and their execution events                                                                      |
 
 Event mapping:
 
-| Event | Claude Code | OpenCode |
-|---|---|---|
-| `tool.before` | `PreToolUse` | `execute.before` |
-| `tool.after` | `PostToolUse`, `PostToolUseFailure` | `execute.after` (any status) |
-| `prompt` | `UserPromptSubmit` | session hook `prompt` |
-| `turn.end` | `Stop`, `SubagentStop` (except compaction's own `agent_type: ""` agent) | `session.execution.succeeded`, detached and queued per session |
-| `compact` | `PreCompact` | `session.compaction.started` |
-| `session.start` | `SessionStart` | the first event seen for a session the copy serves, and the next `context` hook after a compaction |
+| Event           | Claude Code                                                             | OpenCode                                                                                           |
+| --------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `tool.before`   | `PreToolUse`                                                            | `execute.before`                                                                                   |
+| `tool.after`    | `PostToolUse`, `PostToolUseFailure`                                     | `execute.after` (any status)                                                                       |
+| `prompt`        | `UserPromptSubmit`                                                      | session hook `prompt`                                                                              |
+| `turn.end`      | `Stop`, `SubagentStop` (except compaction's own `agent_type: ""` agent) | `session.execution.succeeded`, detached and queued per session                                     |
+| `compact`       | `PreCompact`                                                            | `session.compaction.started`                                                                       |
+| `session.start` | `SessionStart`                                                          | the first event seen for a session the copy serves, and the next `context` hook after a compaction |
 
 Tool kinds:
 
-| Kind | Claude Code | OpenCode |
-|---|---|---|
-| `shell` | `Bash` | `shell`, `bash` |
-| `edit` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | `patch`, `edit`, `write` |
-| `read` | `Read`, `Glob`, `Grep` | `read`, `glob`, `grep` |
-| `skill` | `Skill` | `skill` |
-| `other` | everything else, `Agent` included | everything else, `subagent` included |
+| Kind    | Claude Code                                  | OpenCode                             |
+| ------- | -------------------------------------------- | ------------------------------------ |
+| `shell` | `Bash`                                       | `shell`, `bash`                      |
+| `edit`  | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | `patch`, `edit`, `write`             |
+| `read`  | `Read`, `Glob`, `Grep`                       | `read`, `glob`, `grep`               |
+| `skill` | `Skill`                                      | `skill`                              |
+| `other` | everything else, `Agent` included            | everything else, `subagent` included |
 
 A `Read` or `read` of a skill's `SKILL.md` stays kind `read` and carries `skill`/`skillVia: "read"`, so a handler that declares `read` sees it as before. Use `skill` in a handler's `tools` to receive skill calls, and also any such read. A handler that declares only `other` no longer receives a Skill call, because a Skill call is now kind `skill`; declare `skill` (or no `tools` list) to keep seeing it.
 
 Host behaviour to know when you write a handler:
+
 - **Background subagents.** A background subagent can still edit when a root turn ends, which is what `background` is for, and both hosts start a new root turn when a background subagent finishes. A Claude Code `Agent` call with `run_in_background: false` returns the subagent's result in the current turn instead, so no turn end comes while it runs.
 - **On OpenCode, a plugin copy serves only the sessions of its own folder.** One OpenCode server can host several projects, worktrees and folders of one checkout. It sets up one copy of the plugin per session folder and sends a session's hooks to that copy only, but every copy receives every session's events. A copy serves a session's turn ends and compactions only when the session's folder is the copy's folder, so each turn end runs once, in the copy OpenCode set up for that folder; a session started in a subfolder is served by the subfolder's copy, which loads the same checkout's handlers. When OpenCode reports no folder, the session is served. When the lookup fails, a copy serves a session that has hook evidence: any of its hooks reached it (its prompt, a tool call or a `context` hook), or one of a known ancestor's, since a subagent's hooks reach its parent's copy. It skips the other sessions' turn ends and compactions, and reads the record again at the session's next execution start, turn end or compaction only while ownership remains undecided; hook evidence, or a later `session.created` folder, can decide it first, and then no further read is made. A slow lookup never skips a tool hook or its deny. A nested checkout or submodule is served by its own folder's copy, not the outer one. The fix is complete on a server only once every checkout it hosts runs 0.2.2: a copy of 0.2.1 still serves every session.
 - **On OpenCode, the parent is handed every round of a blocked subagent's work.** That includes the failing round before the fix, and the round after it.

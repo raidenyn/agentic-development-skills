@@ -11,7 +11,8 @@
     "instruction-files",
     "superspec-guards",
     "planning",
-    "execution"
+    "execution",
+    "skill-authoring"
   ],
   "external": [],
   "offers": {

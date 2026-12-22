@@ -55,15 +55,13 @@ export function runCheck(
   const findings = 'crossings' in read ? applyCrossings(found, list) : [...found, read];
   findings.push(...checkMisplaced(set));
   findings.push(...checkShrink(set, opts.run, resolveBase(opts.run, opts.env)));
-  findings.push(...checkMap(set, list));
+  findings.push(...checkMap(set));
   return findings;
 }
 
 export function runMap(root: string, check: boolean): Finding[] {
   const set = loadModules(root);
-  const read = readCrossings(root, { allowMissing: true });
-  const list: CrossingList = 'crossings' in read ? read : { crossings: [] };
-  return [...set.findings, ...(check ? checkMap(set, list) : writeMap(set, list))];
+  return [...set.findings, ...(check ? checkMap(set) : writeMap(set))];
 }
 
 function dispatch(argv: string[], deps: Deps): Finding[] | null {

@@ -10,9 +10,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,9 +22,11 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { checkCommitMsg, gitCommentChar } from '../../../modules/commits/src/commits/lib/message.mts';
-import { buildPages } from '../../../scripts/skills/pages.mts';
+import { readFrontmatter } from '../../../modules/skill-authoring/api/lib/frontmatter.mts';
+import { buildPages, STAMP_KEY } from '../../../scripts/skills/pages.mts';
+import { validate } from '../../../scripts/skills/validate.mts';
 import { runNode } from '../../support/process.mts';
-import { makeRepo } from '../../support/skills-repo.mts';
+import { makeRepo, writeDist } from '../../support/skills-repo.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import type { TempRepo } from '../../support/temp.mts';
 
@@ -82,6 +85,12 @@ async function fixtureRepo(): Promise<TempRepo> {
   repo.git('add', '-A');
   repo.git('commit', '-q', '-m', 'chore: fixture');
   return repo;
+}
+
+/** Copies the skill-authoring api/ that validate and new import from the scripts. */
+function copySkillAuthoringApi(dir: string): void {
+  const api = join('modules', 'skill-authoring', 'api');
+  cpSync(join(ROOT, api), join(dir, api), { recursive: true });
 }
 
 /** Writes an executable script; the explicit chmod makes the mode independent of the umask. */
@@ -334,7 +343,10 @@ test('check-commit-msg names the missing copy', async (t) => {
   const script = join(repo.dir, 'scripts', 'skills.mts');
   const result = await runNode(script, ['check-commit-msg', '--text=feat: x'], { cwd: repo.dir });
   assert.equal(result.code, 1);
-  assert.match(result.stderr, /error: \.agents\/harness\/commits\/cli\.mjs is missing; run pnpm run harness:update/);
+  assert.match(
+    result.stderr,
+    /error: \.agents\/harness\/commits\/cli\.mjs is missing; restore \.agents\/harness from a commit that has it/,
+  );
 });
 
 test('the CLI checks titles and commit message files', async (t) => {
@@ -378,6 +390,10 @@ test('build-pages writes the catalog through the CLI', async () => {
     const source = readFileSync(join(ROOT, 'modules', 'onboarding', 'skills', 'harness-audit', 'SKILL.md'), 'utf8');
     const stamped = source.replace('\n---\n', '\nmetadata:\n  agentic-development-skills-release: "0.1.0"\n---\n');
     assert.equal(readFileSync(join(out, 'opencode', 'harness-audit', 'SKILL.md'), 'utf8'), stamped);
+    const market = JSON.parse(readFileSync(join(out, 'claude', 'marketplace.json'), 'utf8'));
+    const audit = market.plugins.find((plugin: { name: string }) => plugin.name === 'harness-audit');
+    assert.equal(audit.source.path, 'skills/harness-audit');
+    assert.equal(audit.source.ref, 'dist-v0.1.0');
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -386,14 +402,12 @@ test('build-pages writes the catalog through the CLI', async () => {
 test('new scaffolds into a module through the CLI and validate accepts it', async (t) => {
   const repo = await fixtureRepo();
   t.after(() => repo.cleanup());
-  cpSync(join(ROOT, 'template'), join(repo.dir, 'template'), { recursive: true });
-  // validate needs the yaml package; the link reuses this checkout's install.
-  symlinkSync(join(ROOT, 'node_modules'), join(repo.dir, 'node_modules'), 'dir');
+  copySkillAuthoringApi(repo.dir);
   const script = join(repo.dir, 'scripts', 'skills.mts');
 
   const missing = await runNode(script, ['new', 'my-skill', 'Use when testing.'], { cwd: repo.dir });
   assert.equal(missing.code, 1);
-  assert.equal(missing.stdout, 'error: --module must name one of: demo\n');
+  assert.equal(missing.stdout, 'error: --module must name one of: demo, skill-authoring\n');
   assert.ok(!existsSync(join(repo.dir, 'modules', 'demo', 'skills', 'my-skill')));
 
   const created = await runNode(script, ['new', 'my-skill', 'Use when testing.', '--module', 'demo'], {
@@ -412,11 +426,12 @@ test('new scaffolds into a module through the CLI and validate accepts it', asyn
 
 // -- no dependencies ---------------------------------------------------------------------------
 
-test('without node_modules the CLI runs and validate names the install hint', async () => {
+test('without node_modules every command but build-pages runs', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'no-node-modules-'));
   try {
     const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
     cpSync(join(ROOT, 'scripts'), join(root, 'scripts'), { recursive: true });
+    copySkillAuthoringApi(root);
     cpSync(join(ROOT, '.agents', 'harness', 'commits'), join(root, '.agents', 'harness', 'commits'), {
       recursive: true,
     });
@@ -434,8 +449,45 @@ test('without node_modules the CLI runs and validate names the install hint', as
     assert.equal(hooks.code, 0, hooks.stderr);
 
     const validate = await runNode(script, ['validate'], { cwd: root });
-    assert.equal(validate.code, 1);
-    assert.match(validate.stderr, /yaml is required: pnpm install --frozen-lockfile/);
+    assert.deepEqual(validate, { code: 0, stdout: '1 skill(s), 0 error(s), 0 warning(s)\n', stderr: '' });
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+/** The manifest of the fixture's demo module, whose one tool ships in the skill demo. */
+const DEMO_MANIFEST = {
+  name: 'demo',
+  description: 'A demo module.',
+  layer: 'checks',
+  uses: [],
+  external: [],
+  offers: { api: [], contracts: [], extensionPoints: [] },
+  specs: [],
+  tools: { demo: { skill: 'demo', copy: [] } },
+  misplaced: [],
+};
+
+test('without node_modules build-pages names the install hint before it builds', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'no-yaml-'));
+  try {
+    const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
+    cpSync(join(ROOT, 'scripts'), join(root, 'scripts'), { recursive: true });
+    copySkillAuthoringApi(root);
+    // The tool makes the build call Biome, which node_modules would hold too.
+    const demo = join(root, 'modules', 'demo');
+    writeFileSync(join(demo, 'module.json'), JSON.stringify(DEMO_MANIFEST));
+    mkdirSync(join(demo, 'src', 'demo'), { recursive: true });
+    writeFileSync(join(demo, 'src', 'demo', 'cli.mts'), 'export const demo: number = 1;\n');
+    const out = join(temp, 'site');
+
+    const script = join(root, 'scripts', 'skills.mts');
+    const result = await runNode(script, ['build-pages', '--version', '0.9.0', '--out', out], { cwd: root });
+    assert.equal(result.code, 1, result.stdout + result.stderr);
+    assert.equal(result.stderr, 'yaml is required: pnpm install --frozen-lockfile\n');
+    assert.equal(result.stdout, '');
+    assert.ok(!existsSync(join(root, 'dist')), 'dist/ was written');
+    assert.ok(!existsSync(out), 'the output directory was written');
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -448,6 +500,7 @@ test('the generated marketplace passes claude plugin validate', { skip: !onPath(
   try {
     const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
     const out = join(temp, 'site');
+    writeDist(root);
     assert.equal(await buildPages('0.1.0', out, 'owner/repo', root), 0);
     const scratch = join(temp, 'scratch');
     mkdirSync(join(scratch, '.claude-plugin'), { recursive: true });
@@ -464,4 +517,104 @@ test('the generated marketplace passes claude plugin validate', { skip: !onPath(
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+// -- build-pages on this repository's built skills ---------------------------------------------------
+// test:integration builds dist/ first, so these read the current build of this checkout.
+
+type Built = { code: number; output: string };
+
+/** Runs buildPages on this checkout with both console streams captured. */
+async function buildRoot(version: string, out: string, slug: string): Promise<Built> {
+  const lines: string[] = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  console.log = (...args: unknown[]) => lines.push(args.map(String).join(' '));
+  console.error = (...args: unknown[]) => lines.push(args.map(String).join(' '));
+  try {
+    return { code: await buildPages(version, out, slug, ROOT), output: lines.join('\n') };
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+}
+
+/** Every file under dir as POSIX paths relative to it. */
+function relativeFiles(dir: string, prefix = ''): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
+    return entry.isDirectory() ? relativeFiles(join(dir, entry.name), rel) : [rel];
+  });
+}
+
+/** Asserts that every <dir>/<skill>/SKILL.md parses with the release stamp in its metadata. */
+function assertStampedCatalog(dir: string, version: string): void {
+  const skills = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  assert.ok(skills.length > 0, `${dir} has no skill directories`);
+  for (const skill of skills) {
+    const frontmatter = readFrontmatter(readFileSync(join(dir, skill.name, 'SKILL.md'), 'utf8'));
+    assert.ok(frontmatter.ok, skill.name);
+    const { metadata } = frontmatter.data as { metadata?: Record<string, unknown> };
+    assert.equal(metadata?.[STAMP_KEY], version, skill.name);
+  }
+}
+
+/** A fresh output path in its own temp parent, removed after the test. */
+function outPath(t: TestContext): string {
+  const parent = mkdtempSync(join(tmpdir(), 'pages-root-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  return join(parent, 'site');
+}
+
+test('build-pages leaves the committed marketplace unchanged', async (t) => {
+  const path = join(ROOT, '.claude-plugin', 'marketplace.json');
+  const before = readFileSync(path);
+  const result = await buildRoot('0.2.0', outPath(t), 'o/r');
+  assert.equal(result.code, 0, result.output);
+  assert.deepEqual(readFileSync(path), before);
+});
+
+test('build-pages publishes the harness assets from the real repo', async (t) => {
+  const version = '0.0.1';
+  const out = outPath(t);
+  const result = await buildRoot(version, out, 'raidenyn/agentic-development-skills');
+  assert.equal(result.code, 0, result.output);
+  const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
+  const files = new Map<string, string[]>(
+    index.skills.map((entry: any): [string, string[]] => [entry.name, entry.files]),
+  );
+  for (const skill of [
+    'agent-harness-commits',
+    'agent-harness-hook-runtime',
+    'agent-harness-hooked-rules',
+    'agent-harness-instruction-files',
+    'agent-harness-verify-gate',
+    'project-conductor',
+  ]) {
+    const assets = relativeFiles(join(ROOT, 'dist', 'skills', skill, 'assets')).map((rel) => `assets/${rel}`);
+    assert.ok(assets.length > 0, skill);
+    for (const rel of assets) {
+      assert.ok(files.get(skill)?.includes(rel), `${skill}: ${rel} is missing from the catalog`);
+      assert.ok(statSync(join(out, 'opencode', skill, rel)).isFile(), `${skill}: ${rel} was not copied`);
+    }
+  }
+  assertStampedCatalog(join(out, 'opencode'), version);
+});
+
+test('build-pages: the stamped catalog skills pass validate', async (t) => {
+  const version = '0.9.0';
+  const out = outPath(t);
+  const result = await buildRoot(version, out, 'o/r');
+  assert.equal(result.code, 0, result.output);
+  // validate() checks the source before the build; this proves the stamped catalog validates too.
+  const repo = mkdtempSync(join(tmpdir(), 'validate-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  // The catalog is flat; each copy goes back to the module folder its marketplace source names.
+  const market = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
+  for (const entry of market.plugins) {
+    cpSync(join(out, 'opencode', entry.name), join(repo, entry.source), { recursive: true });
+  }
+  cpSync(join(ROOT, '.claude-plugin', 'marketplace.json'), join(repo, '.claude-plugin', 'marketplace.json'));
+  assert.equal(await validate(repo, () => {}), 0);
+  assertStampedCatalog(join(out, 'opencode'), version);
 });

@@ -1,11 +1,20 @@
 // Unit tests for the build's tool list and specifier rewriting, which loads source by its real api/ path
 // and emits the in-tool copy. Biome-backed build tests live in tests/integrations/scripts/build.test.mts.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from '../tests/support/temp.mts';
-import { BuildError, buildable, reachable, readTools, rewriteSpecifiers } from './build.mts';
+import {
+  BuildError,
+  buildable,
+  collectRules,
+  main,
+  outputSources,
+  reachable,
+  readTools,
+  rewriteSpecifiers,
+} from './build.mts';
 import { loadModules } from './modules/manifest.mts';
 import { manifest, tree } from './modules/test-fixtures.mts';
 
@@ -57,7 +66,7 @@ test('readTools maps a tool to its module paths', async () => {
       skill: 'agent-harness-commits',
       copy: COPY,
       sourceDir: 'modules/commits/src/commits',
-      assetsDir: 'modules/commits/skills/agent-harness-commits/assets/commits',
+      assetsDir: 'dist/skills/agent-harness-commits/assets/commits',
     },
   ]);
 });
@@ -169,4 +178,186 @@ test('rootDirs is gone, src/build.json is gone and every copied file exists', ()
   const tsconfig = JSON.parse(readFileSync(join(repo, 'tsconfig.json'), 'utf8'));
   assert.equal(tsconfig.compilerOptions.rootDirs, undefined);
   assert.ok(readTools(repo).length >= 6);
+});
+
+const commitsTool = (copy: string[] = COPY) => commits({ commits: { skill: 'agent-harness-commits', copy } });
+const SKILL = 'dist/skills/agent-harness-commits';
+const SKILL_SRC = 'modules/commits/skills/agent-harness-commits';
+const sourcesIn = (extra: Record<string, string>, copy?: string[], opts?: { tolerant?: boolean }) =>
+  inTree([...base, commitsTool(copy)], extra, (root) => outputSources(root, opts));
+
+test('outputSources maps a tool file to its source', async () => {
+  const map = await sourcesIn({ 'modules/commits/src/commits/tool.json': '{}' });
+  assert.equal(map.get(`${SKILL}/assets/commits/cli.mjs`), 'modules/commits/src/commits/cli.mts');
+  assert.equal(map.get(`${SKILL}/assets/commits/tool.json`), 'modules/commits/src/commits/tool.json');
+});
+
+test('outputSources maps a copied api file to the api source', async () => {
+  const map = await sourcesIn({});
+  assert.equal(map.get(`${SKILL}/assets/commits/lib/config.mjs`), 'modules/hook-runtime/api/lib/config.mts');
+  assert.equal(map.get(`${SKILL}/assets/commits/lib/telemetry.mjs`), 'modules/telemetry/api/lib/telemetry.mts');
+});
+
+test('outputSources maps skill files to themselves under dist/skills', async () => {
+  const map = await sourcesIn({ 'modules/commits/skills/agent-harness-commits/references/a.md': 'a\n' });
+  assert.equal(map.get(`${SKILL}/SKILL.md`), `${SKILL_SRC}/SKILL.md`);
+  assert.equal(map.get(`${SKILL}/references/a.md`), `${SKILL_SRC}/references/a.md`);
+});
+
+test('outputSources leaves out dotfiles, tests and type files', async () => {
+  const map = await sourcesIn({
+    'modules/commits/src/commits/.hidden.mts': 'export {};\n',
+    'modules/commits/src/commits/cli.test.mts': 'export {};\n',
+    'modules/commits/src/commits/t.types.mts': 'export {};\n',
+    'modules/commits/skills/agent-harness-commits/.DS_Store': 'x',
+    'modules/commits/skills/agent-harness-commits/references/a.test.mts': 'export {};\n',
+    'modules/commits/skills/agent-harness-commits/references/a.types.mts': 'export {};\n',
+  });
+  const keys = [...map.keys()];
+  assert.ok(!keys.some((k) => /\.hidden|\.test\.|\.types\.|DS_Store/.test(k)), keys.join('\n'));
+});
+
+test('outputSources has a skill without a tool and no key under modules/', async () => {
+  const map = await sourcesIn({});
+  assert.equal(
+    map.get('dist/skills/agent-harness-verify-gate/SKILL.md'),
+    'modules/verify-gate/skills/agent-harness-verify-gate/SKILL.md',
+  );
+  assert.ok([...map.keys()].every((k) => k.startsWith('dist/skills/')));
+});
+
+test('outputSources throws on a missing copy entry and skips it when tolerant', async () => {
+  const copy = [...COPY, 'hook-runtime/api/lib/absent.mts'];
+  await inTree([...base, commitsTool(copy)], {}, (root) => throwsBuild(() => outputSources(root), 'absent.mts'));
+  const map = await sourcesIn({}, copy, { tolerant: true });
+  assert.equal(map.get(`${SKILL}/assets/commits/lib/config.mjs`), 'modules/hook-runtime/api/lib/config.mts');
+  assert.equal(map.get(`${SKILL}/SKILL.md`), `${SKILL_SRC}/SKILL.md`);
+});
+
+test('outputSources skips a tool it cannot resolve when tolerant', async () => {
+  const mods = [...base, commits({ gone: { skill: 'agent-harness-commits', copy: [] } })];
+  await inTree(mods, {}, (root) => {
+    throwsBuild(() => outputSources(root), 'is not listed');
+    assert.equal(outputSources(root, { tolerant: true }).get(`${SKILL}/SKILL.md`), `${SKILL_SRC}/SKILL.md`);
+  });
+});
+
+test('main rejects --check', (t) => {
+  const errors: string[] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args.join(' ')));
+  assert.equal(main(['--check'], repo), 2);
+  assert.ok(
+    errors.some((e) => e.includes('--check was removed: run node scripts/build.mts')),
+    errors.join('\n'),
+  );
+});
+
+const RULES_OUT = 'dist/skills/agent-harness-hooked-rules/assets/hooked-rules/rules';
+const hookedRules = manifest('hooked-rules', { uses: ['hook-runtime'] });
+const ruleUser = (name: string, uses = ['hooked-rules']) => manifest(name, { uses });
+const rulesIn = (mods: unknown[], extra: Record<string, string>, opts?: { tolerant?: boolean }) =>
+  inTree([telemetry, hookRuntime, hookedRules, ...mods], extra, (root) =>
+    collectRules(root, loadModules(root), opts?.tolerant === true),
+  );
+
+test('collectRules maps a rule of a module that uses hooked-rules and one of hooked-rules itself', async () => {
+  const map = await rulesIn([ruleUser('commits')], {
+    'modules/commits/rules/a.md': 'a\n',
+    'modules/hooked-rules/rules/b-1.md': 'b\n',
+  });
+  assert.equal(map.get(`${RULES_OUT}/a.md`), 'modules/commits/rules/a.md');
+  assert.equal(map.get(`${RULES_OUT}/b-1.md`), 'modules/hooked-rules/rules/b-1.md');
+  assert.equal(map.size, 2);
+});
+
+test('collectRules reaches hooked-rules through uses transitively', async () => {
+  const map = await rulesIn([ruleUser('planning'), ruleUser('commits', ['planning'])], {
+    'modules/commits/rules/a.md': 'a\n',
+  });
+  assert.equal(map.get(`${RULES_OUT}/a.md`), 'modules/commits/rules/a.md');
+});
+
+test('collectRules throws for a module that does not reach hooked-rules', async () => {
+  await inTree(
+    [telemetry, hookRuntime, hookedRules, ruleUser('commits', ['telemetry'])],
+    { 'modules/commits/rules/a.md': 'a\n' },
+    (root) => throwsBuild(() => collectRules(root, loadModules(root)), 'modules/commits/rules/a.md', 'hooked-rules'),
+  );
+});
+
+test('collectRules throws when two modules ship the same rule name', async () => {
+  const mods = [ruleUser('commits'), ruleUser('planning')];
+  await inTree(
+    [telemetry, hookRuntime, hookedRules, ...mods],
+    { 'modules/commits/rules/a.md': '1\n', 'modules/planning/rules/a.md': '2\n' },
+    (root) =>
+      throwsBuild(
+        () => collectRules(root, loadModules(root)),
+        'modules/commits/rules/a.md',
+        'modules/planning/rules/a.md',
+      ),
+  );
+});
+
+test('collectRules throws on a bad name, a non-markdown file and a symlink', async () => {
+  const mods = [telemetry, hookRuntime, hookedRules, ruleUser('commits')];
+  for (const file of ['Bad_Name.md', 'note.txt', '.gitkeep']) {
+    await inTree(mods, { [`modules/commits/rules/${file}`]: 'x\n' }, (root) =>
+      throwsBuild(() => collectRules(root, loadModules(root)), `modules/commits/rules/${file}`),
+    );
+  }
+  await inTree(mods, { 'modules/commits/rules/real.md': 'x\n' }, (root) => {
+    symlinkSync('real.md', join(root, 'modules/commits/rules/link.md'));
+    throwsBuild(() => collectRules(root, loadModules(root)), 'modules/commits/rules/link.md');
+  });
+});
+
+test('collectRules skips what would throw when tolerant', async () => {
+  const map = await rulesIn(
+    [ruleUser('commits')],
+    {
+      'modules/commits/rules/ok.md': 'x\n',
+      'modules/commits/rules/Bad_Name.md': 'x\n',
+    },
+    { tolerant: true },
+  );
+  assert.deepEqual([...map.keys()], [`${RULES_OUT}/ok.md`]);
+});
+
+test('collectRules, when tolerant, keeps the first of a duplicate, skips a symlink and an unreachable module', async () => {
+  const mods = [
+    telemetry,
+    hookRuntime,
+    hookedRules,
+    ruleUser('commits'),
+    ruleUser('planning'),
+    ruleUser('stray', ['telemetry']),
+  ];
+  const extra = {
+    'modules/commits/rules/a.md': '1\n',
+    'modules/planning/rules/a.md': '2\n',
+    'modules/commits/rules/real.md': 'x\n',
+    'modules/stray/rules/s.md': 's\n',
+  };
+  await inTree(mods, extra, (root) => {
+    symlinkSync('real.md', join(root, 'modules/commits/rules/link.md'));
+    const map = collectRules(root, loadModules(root), true);
+    assert.deepEqual([...map].sort(), [
+      [`${RULES_OUT}/a.md`, 'modules/commits/rules/a.md'],
+      [`${RULES_OUT}/real.md`, 'modules/commits/rules/real.md'],
+    ]);
+  });
+});
+
+test('outputSources includes rules and does not crash on a bad one when tolerant', async () => {
+  const mods = [
+    telemetry,
+    hookRuntime,
+    hookedRules,
+    manifest('commits', { uses: ['hooked-rules'], tools: { commits: { skill: 'agent-harness-commits', copy: COPY } } }),
+  ];
+  await inTree(mods, { 'modules/commits/rules/ok.md': 'x\n', 'modules/commits/rules/Bad_Name.md': 'x\n' }, (root) => {
+    assert.equal(outputSources(root, { tolerant: true }).get(`${RULES_OUT}/ok.md`), 'modules/commits/rules/ok.md');
+    throwsBuild(() => outputSources(root), 'Bad_Name.md');
+  });
 });

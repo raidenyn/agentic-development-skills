@@ -8,24 +8,25 @@ Each release publishes versioned catalogs to [GitHub Pages](https://raidenyn.git
 
 The skills cover three jobs: keeping a coding agent inside a repository's rules (the `agent-harness-*` tools and `harness-audit`), planning large work so agents can take it in reviewable pieces (`feature-rfc` to `task-publishing`), and running that work unattended from a project board (`project-conductor`, `task-run`).
 
-| Skill | What it is for |
-| --- | --- |
-| [`agent-harness-hook-runtime`](modules/hook-runtime/skills/agent-harness-hook-runtime/SKILL.md) | Lets a repository react to what its agent does, without depending on one agent product: any host that meets the listed environment requirements can run the repo's hook handlers. |
-| [`agent-harness-verify-gate`](modules/verify-gate/skills/agent-harness-verify-gate/SKILL.md) | Keeps an agent from finishing a turn on a broken tree: the repo's own verify command runs as the agent works and blocks it while it fails. |
-| [`agent-harness-hooked-rules`](modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md) | Puts a repo rule in front of the agent at the moment it matters (a skill, a command, a push or merge), instead of hoping it was read in `AGENTS.md`. |
-| [`agent-harness-instruction-files`](modules/instruction-files/skills/agent-harness-instruction-files/SKILL.md) | Keeps agent instruction files short, consistent and correctly linked, using each repository's own limits. |
-| [`agent-harness-commits`](modules/commits/skills/agent-harness-commits/SKILL.md) | Keeps commit messages and PR titles in Conventional Commits form, so releases and changelogs can be derived from them. |
-| [`agent-harness-telemetry`](modules/telemetry/skills/agent-harness-telemetry/SKILL.md) | Shows whether the harness is helping: how its events reach a telemetry receiver and what each metric says about the agent's work. |
-| [`harness-audit`](modules/onboarding/skills/harness-audit/SKILL.md) | Tells a team what to improve first in a repository's agent setup, as a prioritized list with evidence and tool options, without changing anything. |
-| [`feature-rfc`](modules/planning/skills/feature-rfc/SKILL.md) | Gets a system-level design agreed before a large feature is split into tasks, so the pieces fit together. An accepted RFC is frozen; a later change is a new RFC. |
-| [`rfc-breakdown`](modules/planning/skills/rfc-breakdown/SKILL.md) | Turns an accepted RFC into a backlog for all its milestones, splitting in detail only what can be planned now. |
-| [`milestone-breakdown`](modules/planning/skills/milestone-breakdown/SKILL.md) | Splits one milestone into PR-sized tasks an agent can finish and a person can review, and keeps them true to the merged code as work lands. |
-| [`task-publishing`](modules/planning/skills/task-publishing/SKILL.md) | Puts the planned tasks on a tracker (a GitHub Project) and keeps the tracker in step with the plan. |
-| [`project-conductor`](modules/execution/skills/project-conductor/SKILL.md) | Lets a GitHub Project board run itself: Ready tasks are started, watched, restarted when stuck and settled when merged, while the owner keeps control from the board. |
-| [`task-run`](modules/execution/skills/task-run/SKILL.md) | What a task thread must do inside a conductor run so the conductor can follow it: report each step, ask the owner instead of guessing, and deliver one pull request per task. |
-| [`superspec-setup`](modules/onboarding/skills/superspec-setup/SKILL.md) | Gives a repository spec-driven development with OpenSpec and the Superspec schema, and keeps that setup current with its upstream. |
+| Skill                                                                                                          | What it is for                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`agent-harness-hook-runtime`](modules/hook-runtime/skills/agent-harness-hook-runtime/SKILL.md)                | Lets a repository react to what its agent does, without depending on one agent product: any host that meets the listed environment requirements can run the repo's hook handlers. |
+| [`agent-harness-verify-gate`](modules/verify-gate/skills/agent-harness-verify-gate/SKILL.md)                   | Keeps an agent from finishing a turn on a broken tree: the repo's own verify command runs as the agent works and blocks it while it fails.                                        |
+| [`agent-harness-hooked-rules`](modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md)                | Puts a repo rule in front of the agent at the moment it matters (a skill, a command, a push or merge), instead of hoping it was read in `AGENTS.md`.                              |
+| [`agent-harness-instruction-files`](modules/instruction-files/skills/agent-harness-instruction-files/SKILL.md) | Keeps agent instruction files short, consistent and correctly linked, using each repository's own limits.                                                                         |
+| [`agent-harness-commits`](modules/commits/skills/agent-harness-commits/SKILL.md)                               | Keeps commit messages and PR titles in Conventional Commits form, so releases and changelogs can be derived from them.                                                            |
+| [`agent-harness-telemetry`](modules/telemetry/skills/agent-harness-telemetry/SKILL.md)                         | Shows whether the harness is helping: how its events reach a telemetry receiver and what each metric says about the agent's work.                                                 |
+| [`harness-audit`](modules/onboarding/skills/harness-audit/SKILL.md)                                            | Tells a team what to improve first in a repository's agent setup, as a prioritized list with evidence and tool options, without changing anything.                                |
+| [`feature-rfc`](modules/planning/skills/feature-rfc/SKILL.md)                                                  | Gets a system-level design agreed before a large feature is split into tasks, so the pieces fit together. An accepted RFC is frozen; a later change is a new RFC.                 |
+| [`rfc-breakdown`](modules/planning/skills/rfc-breakdown/SKILL.md)                                              | Turns an accepted RFC into a backlog for all its milestones, splitting in detail only what can be planned now.                                                                    |
+| [`milestone-breakdown`](modules/planning/skills/milestone-breakdown/SKILL.md)                                  | Splits one milestone into PR-sized tasks an agent can finish and a person can review, and keeps them true to the merged code as work lands.                                       |
+| [`task-publishing`](modules/planning/skills/task-publishing/SKILL.md)                                          | Puts the planned tasks on a tracker (a GitHub Project) and keeps the tracker in step with the plan.                                                                               |
+| [`project-conductor`](modules/execution/skills/project-conductor/SKILL.md)                                     | Lets a GitHub Project board run itself: Ready tasks are started, watched, restarted when stuck and settled when merged, while the owner keeps control from the board.             |
+| [`task-run`](modules/execution/skills/task-run/SKILL.md)                                                       | What a task thread must do inside a conductor run so the conductor can follow it: report each step, ask the owner instead of guessing, and deliver one pull request per task.     |
+| [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md)                                   | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, and check a skills folder against those conventions in any repository.           |
+| [`superspec-setup`](modules/onboarding/skills/superspec-setup/SKILL.md)                                        | Gives a repository spec-driven development with OpenSpec and the Superspec schema, and keeps that setup current with its upstream.                                                |
 
-What each skill does step by step is in its `SKILL.md`; what the repository implements, and how, is in [docs/features.md](docs/features.md).
+What each skill does step by step is in its `SKILL.md`.
 
 ## Install
 
@@ -88,35 +89,36 @@ npx skills add raidenyn/agentic-development-skills --skill harness-audit
 npx skills add raidenyn/agentic-development-skills --skill harness-audit -a codex -g   # one agent, global
 ```
 
-This copies the skill from `main`; it does not follow releases and never updates itself. Run it again to pick up changes.
+This copies the skill from `main`, where a skill that ships a tool has its source but no built tool, so that skill does not work from there. It does not follow releases and never updates itself. For a skill with a tool, install from the release instead (the marketplace above, or the built tag described under Releasing).
 
 ### Manually (no auto-update)
 
-Copy `modules/<module>/skills/<name>/` into the folder your agent reads (the Skills table links each skill's folder):
+Copy the skill folder into the folder your agent reads. Skills without a tool can be copied from `modules/<module>/skills/<name>/` (the Skills table links each folder); a skill with a tool must be copied from a release's built tag, `skills/<name>/` in `dist-v<version>`, because `main` holds no built files:
 
-| Agent | Project | User |
-| --- | --- | --- |
-| Claude Code | `.claude/skills/` | `~/.claude/skills/` |
-| Codex | `.agents/skills/` | `~/.agents/skills/` |
-| OpenCode | `.agents/skills/` | `~/.config/opencode/skills/` |
+| Agent       | Project           | User                         |
+| ----------- | ----------------- | ---------------------------- |
+| Claude Code | `.claude/skills/` | `~/.claude/skills/`          |
+| Codex       | `.agents/skills/` | `~/.agents/skills/`          |
+| OpenCode    | `.agents/skills/` | `~/.config/opencode/skills/` |
 
 Copies do not update themselves. For claude.ai, zip the skill folder and upload it under Settings, Capabilities, Skills.
 
 ## Repository layout
 
-| Path | Why it is there |
-| --- | --- |
-| `modules/<module>/` | One folder per module: a feature area with a declared contract (`module.json`) of what it uses and offers, so each part can be read and checked on its own. [`docs/modules.md`](docs/modules.md) maps them. |
-| `modules/<module>/skills/<name>/` | One folder per skill, in the open Agent Skills format, so any agent can load it and each one installs as its own plugin. |
-| `.claude-plugin/marketplace.json` | Makes this repository a Claude Code marketplace with one plugin per skill. |
-| `modules/<module>/src/`, `api/` | TypeScript source of the tools some skills ship, and the code a module offers others, built into each skill's `assets/`, so the published skill carries plain Node with no build step. |
-| `scripts/` | Repository tooling: scaffolding and validating skills, building the tools and the release catalogs, and the verify command the agent hooks run. |
-| `tests/` | Tests that span modules, and those of the scripts; each module keeps its own tests under `modules/<module>/`. |
-| `contracts/` | The harness telemetry event contract, which receivers rely on, guarded against unannounced breaking changes. |
-| `openspec/` | Specs and change history for this repository's own behaviour, with its decision policy. |
-| `.agents/`, `.claude/`, `opencode.json` | This repository runs its own harness: the installed tools, their settings and its hook-delivered rules. |
-| `.github/workflows/` | CI checks, the PR title and head review checks, the board's Ready sync and the release. |
-| `template/` | The starting point for a new skill. |
+| Path                                    | Why it is there                                                                                                                                                                                                                        |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `modules/<module>/`                     | One folder per module: a feature area with a declared contract (`module.json`) of what it uses and offers, so each part can be read and checked on its own. Each module's `AGENTS.md` maps its contract.                               |
+| `modules/<module>/skills/<name>/`       | One folder per skill, in the open Agent Skills format, so any agent can load it and each one installs as its own plugin.                                                                                                               |
+| `.claude-plugin/marketplace.json`       | Makes this repository a Claude Code marketplace with one plugin per skill.                                                                                                                                                             |
+| `modules/<module>/src/`, `api/`         | TypeScript source of the tools some skills ship, and the code a module offers others, built into `dist/skills/<skill>/assets/` and published in the release's built tag, so the published skill carries plain Node with no build step. |
+| `modules/<module>/rules/`               | Repository rules a module ships, so a repository can enable them by name and have them delivered at the moment they apply instead of copying them.                                                                                     |
+| `dist/`                                 | Build output (git-ignored): the built skills with their tools, which the release publishes as the built tag.                                                                                                                           |
+| `scripts/`                              | Repository tooling: scaffolding and validating skills, building the tools and the release catalogs, and the verify command the agent hooks run.                                                                                        |
+| `tests/`                                | Tests that span modules, and those of the scripts; each module keeps its own tests under `modules/<module>/`.                                                                                                                          |
+| `contracts/`                            | The harness telemetry event contract, which receivers rely on, guarded against unannounced breaking changes.                                                                                                                           |
+| `openspec/`                             | Specs and change history for this repository's own behaviour, with its decision policy.                                                                                                                                                |
+| `.agents/`, `.claude/`, `opencode.json` | This repository runs its own harness: the installed tools, their settings and its hook-delivered rules.                                                                                                                                |
+| `.github/workflows/`                    | CI checks, the PR title and head review checks, the board's Ready sync and the release.                                                                                                                                                |
 
 ## Adding a skill
 
@@ -127,21 +129,22 @@ node scripts/skills.mts new --module planning my-skill "Use when ... (what trigg
 # write modules/planning/skills/my-skill/SKILL.md and add a row to the Skills table above
 node scripts/skills.mts validate
 claude plugin validate .
+pnpm run format
 pnpm run check
 ```
 
-`new` creates the folder in the named module and its marketplace entry. `validate` holds every skill to the conventions in [AGENTS.md](AGENTS.md), so that the skill loads in every agent and on claude.ai, and so that an agent can tell from the description when to use it. `pnpm run check` runs everything CI runs; `pnpm run test:unit` is the fast loop. Changing a shipped tool is covered in [AGENTS.md](AGENTS.md#node-code).
+`new` creates the folder in the named module and its marketplace entry. `validate` holds every skill to the conventions in [AGENTS.md](AGENTS.md), so that the skill loads in every agent and on claude.ai, and so that an agent can tell from the description when to use it. `pnpm run format` lays out code and Markdown, tables included, as the lint expects. `pnpm run check` runs everything CI runs; `pnpm run test:unit` is the fast loop. Changing a shipped tool is covered in [AGENTS.md](AGENTS.md#node-code).
 
 ## Timing tests
 
 A test that waits for real time can fail on a slow or loaded machine. Fix such a test by removing its dependence on the clock; never skip it or add a blanket retry.
 
-| Failing check | Do |
-| --- | --- |
-| Your change broke it | Fix it, no retry |
-| Unrelated | Retry, at most twice |
-| Still fails after that | Fix it or report it in the PR |
-| Fails when repeated under load | Fix the test |
+| Failing check                  | Do                            |
+| ------------------------------ | ----------------------------- |
+| Your change broke it           | Fix it, no retry              |
+| Unrelated                      | Retry, at most twice          |
+| Still fails after that         | Fix it or report it in the PR |
+| Fails when repeated under load | Fix the test                  |
 
 To repeat one test under load, run it in a loop while every core is busy:
 
@@ -167,11 +170,11 @@ Installed users only ever get a published release: merging to `main` changes not
 
 The version and the release notes come from the commit history, so every commit and PR title follows [Conventional Commits](https://www.conventionalcommits.org/): `type(optional scope): summary`.
 
-| Change | Bump |
-| --- | --- |
+| Change                                                              | Bump  |
+| ------------------------------------------------------------------- | ----- |
 | a `BREAKING CHANGE:` line in the description, or `!` after the type | major |
-| `feat` | minor |
-| anything else | patch |
+| `feat`                                                              | minor |
+| anything else                                                       | patch |
 
 GitHub squashes each PR with its title as the subject and its body as the message, so the title picks the bump. Keep GitHub's default squash message. A PR body that only discusses `BREAKING CHANGE:` at the start of a line still triggers a major bump, so reword it.
 
@@ -186,7 +189,7 @@ node scripts/skills.mts install-hooks
 1. Merge your PRs to `main` and wait for the Validate workflow to pass.
 2. In GitHub, go to Actions → Release → Run workflow, on `main`.
 
-The run works out the version and notes, refuses to tag unless the skills validate and the catalogs build, then publishes the GitHub release and deploys that release's catalogs to GitHub Pages. Runs never overlap; if `main` moved while a run was starting, it skips the release, so start a new run.
+The run works out the version and notes, refuses to tag unless the skills validate and the catalogs build, then publishes the GitHub release. It then pushes `dist-v<version>`, a commit on no branch that holds the complete built skills under `skills/<name>/`, and deploys that release's catalogs to GitHub Pages. The built skills are never committed to `main`: the built tag is how a release carries them. The generated Claude Code marketplace installs each plugin from that tag, and Pages checks that every tag it names exists before it uploads, so tool skills are installed from a release and never from `main`. The built tag is made only when the release tag's commit has a published GitHub release, and an existing tag is never moved. Runs never overlap; if `main` moved while a run was starting, it skips the release, so start a new run.
 
 ### Previewing locally
 
@@ -199,6 +202,7 @@ The dry run shows the next version and notes; it needs a token with push access 
 
 ### Recovery
 
+- **The run failed after the release tag and before the built tag.** Run the Release workflow again. On the same commit it publishes the built tag; after new merges it releases a new version instead. The built tag step fails with `See README → Releasing → Recovery` when the release is missing or an existing built tag holds a different tree: in the first case use the orphan-tag recovery below, in the second do not move the tag: merge any change and run Release again, which releases a new version; the failed version then gets no built tag.
 - **The Pages deploy failed.** Start a new release run. Do not re-run the old job, which can reuse an old artifact; with no new commits the run redeploys the latest published release.
 - **The tag exists but the GitHub release does not.** The next run fails and prints `See README → Releasing → Recovery`. Delete the orphan tag and start a new run, which makes the same version again with proper notes:
 

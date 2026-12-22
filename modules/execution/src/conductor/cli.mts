@@ -842,7 +842,8 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-// Resolved from the built cli.mjs in modules/execution/skills/project-conductor/assets/conductor/.
+// Resolved from the built cli.mjs in <skill>/assets/conductor/: dist/skills/project-conductor/ in a
+// checkout after the build, the plugin's folder when installed from a release.
 function realCliDeps(): CliDeps {
   return {
     gh: commandCaller('gh', GH_TIMEOUT_MS),

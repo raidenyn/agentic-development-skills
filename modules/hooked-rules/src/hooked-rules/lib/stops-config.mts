@@ -1,6 +1,6 @@
-// The hooked-rules config section (design D8, "Config section and rules folder"): `stops` is the
-// section's only key, a list of the stop predicates it switches on. A rule's `stops` entries may
-// name only the predicates switched on here.
+// The hooked-rules config section (design D8, "Config section and rules folder"; design D4): `stops`
+// lists the stop predicates it switches on, and `rules` the shipped rules it enables, by name without
+// `.md`. A rule's `stops` entries may name only the predicates switched on here.
 import type { SectionParse } from './stops-config.types.mts';
 export const TOOL = 'hooked-rules';
 
@@ -12,9 +12,11 @@ export const STOP_PREDICATES: readonly string[] = [CONDUCTOR_PHASE_OPEN, 'supers
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-// The `stops` key is the only key the section may name.
+const KEYS: readonly string[] = ['stops', 'rules'];
+
+// `stops` and `rules` are the only keys the section may name.
 function sectionKey(key: string, parse: SectionParse): void {
-  if (key !== 'stops') parse.errors.push(`unknown key "${key}" in "${TOOL}"`);
+  if (!KEYS.includes(key)) parse.errors.push(`unknown key "${key}" in "${TOOL}"`);
 }
 
 // One `stops` entry: a string, not a duplicate and a known predicate; a valid one is switched on.
@@ -43,16 +45,49 @@ function stopsValue(value: unknown, parse: SectionParse): void {
   for (const entry of value) stopEntry(entry, parse, seen);
 }
 
+// One `rules` entry: a string, not a duplicate and, when the shipped list is known, a shipped name.
+function ruleEntry(entry: unknown, parse: SectionParse, seen: Set<string>, shipped?: readonly string[]): void {
+  if (typeof entry !== 'string') {
+    parse.errors.push(`"rules" in "${TOOL}" must hold only strings`);
+  } else if (seen.has(entry)) {
+    parse.errors.push(`duplicate rule "${entry}" in "${TOOL}"`);
+  } else {
+    seen.add(entry);
+    if (shipped === undefined || shipped.includes(entry)) parse.rules.push(entry);
+    else
+      parse.errors.push(
+        `unknown rule "${entry}" in "${TOOL}" (shipped: ${shipped.length === 0 ? 'none' : shipped.join(', ')})`,
+      );
+  }
+}
+
+// The `rules` value: when present it must be an array of non-duplicate shipped rule names.
+function rulesValue(value: unknown, parse: SectionParse, shipped?: readonly string[]): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) {
+    parse.errors.push(`"rules" in "${TOOL}" must be an array of strings`);
+    return;
+  }
+  const seen = new Set<string>();
+  for (const entry of value) ruleEntry(entry, parse, seen, shipped);
+}
+
 /**
- * The predicates the config section switches on, and every error in it: an unknown key, a `stops`
- * value that is not a list of strings, a duplicate, and an unknown predicate. Any error switches
- * nothing on, so a broken section never leaves a rule half-accepted.
+ * The predicates the config section switches on, the shipped rules it enables, and every error in
+ * it: an unknown key, a `stops` or `rules` value that is not a list of strings, a duplicate, an
+ * unknown predicate, and a rule name `shipped` does not hold (unchecked when `shipped` is not given).
+ * Any error switches nothing on, so a broken section never leaves a rule half-accepted.
  */
-export function stopsConfig(section: unknown): { stops: string[]; errors: string[] } {
-  if (section === undefined) return { stops: [], errors: [] };
-  if (!isObject(section)) return { stops: [], errors: [`"${TOOL}" must be an object`] };
-  const parse: SectionParse = { stops: [], errors: [] };
+export function stopsConfig(
+  section: unknown,
+  shipped?: readonly string[],
+): { stops: string[]; rules: string[]; errors: string[] } {
+  if (section === undefined) return { stops: [], rules: [], errors: [] };
+  if (!isObject(section)) return { stops: [], rules: [], errors: [`"${TOOL}" must be an object`] };
+  const parse: SectionParse = { stops: [], rules: [], errors: [] };
   for (const key of Object.keys(section)) sectionKey(key, parse);
   stopsValue(section.stops, parse);
-  return parse.errors.length === 0 ? { stops: parse.stops, errors: parse.errors } : { stops: [], errors: parse.errors };
+  rulesValue(section.rules, parse, shipped);
+  if (parse.errors.length === 0) return parse;
+  return { stops: [], rules: [], errors: parse.errors };
 }

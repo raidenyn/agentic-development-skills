@@ -2,7 +2,7 @@
   "name": "commits",
   "description": "Checks commit messages and pull request titles against Conventional Commits.",
   "layer": "checks",
-  "uses": ["hook-runtime"],
+  "uses": ["hooked-rules", "hook-runtime"],
   "external": [],
   "offers": {
     "api": [],

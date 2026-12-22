@@ -1,8 +1,8 @@
 // Unit tests for the commit-message checker, ported from Python's CommitMsgTests. The git cases
 // use a fake Run that records (cmd, args, cwd); nothing here starts another program. capture()
 // replaces console.log and console.error so each CLI line is asserted, then restores them. The
-// checker delegates to the copied commits CLI, so every case awaits it; the copy comes from
-// `pnpm run harness:update` and lives beside the scripts.
+// checker delegates to the copied commits CLI, so every case awaits it; the copy is the installed
+// release in .agents/harness/commits/.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -123,4 +123,15 @@ test('a CRLF file passes', async () => {
     checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: '#\n' }]).run),
   );
   assert.deepEqual(result, { code: 0, stdout: '', stderr: '' });
+});
+
+test('a missing copy names the restore step', async () => {
+  const result = await capture(() =>
+    checkCommitMsgCli(undefined, 'feat: x', scriptedRun([]).run, tempPath('no-copy/cli.mjs')),
+  );
+  assert.equal(result.code, 1);
+  assert.equal(
+    result.stderr,
+    'error: .agents/harness/commits/cli.mjs is missing; restore .agents/harness from a commit that has it\n',
+  );
 });

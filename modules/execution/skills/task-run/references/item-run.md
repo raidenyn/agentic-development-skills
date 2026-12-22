@@ -25,7 +25,6 @@ A planning item runs as this item run, a plan item as [close-run.md](close-run.m
    Only the session that owns the run, the one that wrote the mark, asks the owner and publishes. A breakdown subagent or a reviewer in the same worktree returns its questions and findings to that session, as `milestone-breakdown` already has a child do.
 
 7. **Questions.** After the mark, every stop or question of the three skills that is for the person — for example `milestone-breakdown` › Before you start, the "Stop and ask the person" list of `rfc-breakdown` › Continue, and `task-publishing` › Input and Publish steps 2 and 3 — is asked by [Ask the owner](../SKILL.md#ask-the-owner) with the variant below, never a plain stop, so the thread does not sit idle without a hand-off.
-
    - The run posts the issue comment and adds the label `blocked`; the thread posts no question or answer comment and changes no label.
    - Having no change folder, it writes the question and the answer to the milestone's `00-plan.md` in the tasks folder, where `milestone-breakdown` records answers, in place of a brainstorm file. A question asked before the folder exists is written there once it does; the issue comments are the record until then. When `milestone-breakdown` replaces the outline plan with the full plan, the entries are carried into it.
    - The tasks that wait on a question are not written, and nothing is published, until it is answered.
@@ -33,7 +32,6 @@ A planning item runs as this item run, a plan item as [close-run.md](close-run.m
 8. **No repository work.** Make no commit, no push and no pull request. Besides the follow-up writes, the only board and issue writes are those of `task-publishing` (Publish, Replace outlines), the close of this run's own planning item, and the dry-run comment on that item, as often as the run needs. "One task, one issue, one pull request" does not apply: an item run opens no pull request.
 
 9. **The item's state.** Read it before the first tracker write of Publish and of Replace outlines, and after Replace outlines step 7: `gh issue view <issue> --json state,stateReason`. A closed item records `step-done` by [run-mark.md](run-mark.md) and returns `{"kind":"done","phase":"item"}`.
-
    - A read that fails before a tracker write is retried once, then asked by Ask the owner: no tracker write and no `done`.
    - Closed before the run's own step 7, whatever the reason: no further tracker write, say in the thread that the item was closed before the run finished, record `step-done` and return `done`.
    - Closed as completed after step 7 (`CLOSED` and `COMPLETED`): retire the files by `rfc-breakdown` Continue step 7, record `step-done` and return `done`.

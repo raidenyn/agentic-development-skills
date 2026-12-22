@@ -6,13 +6,13 @@ The only default number is the criteria setting in SKILL.md, 2 to 5. A repositor
 
 ## The envelope
 
-| Signal | Target | Split or rethink when |
-|---|---|---|
-| Behavior | exactly one | the title needs "and" |
-| Acceptance criteria | within the criteria setting (2 to 5), not counting the line about the standard checks | over the setting |
-| Entries of the coverage list delivered | a few | so many that the task is the milestone |
-| Verification | one clear path inside this pull request | it needs a later task to prove it |
-| Dependencies | only on merged work | it needs a sibling's unmerged code and the person has not asked for a stack |
+| Signal                                 | Target                                                                                | Split or rethink when                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Behavior                               | exactly one                                                                           | the title needs "and"                                                       |
+| Acceptance criteria                    | within the criteria setting (2 to 5), not counting the line about the standard checks | over the setting                                                            |
+| Entries of the coverage list delivered | a few                                                                                 | so many that the task is the milestone                                      |
+| Verification                           | one clear path inside this pull request                                               | it needs a later task to prove it                                           |
+| Dependencies                           | only on merged work                                                                   | it needs a sibling's unmerged code and the person has not asked for a stack |
 
 Count code and configuration, tests included. Leave out documents, generated files and process files such as an OpenSpec change's own files, task notes and changelogs.
 
@@ -50,14 +50,14 @@ The task still lists the scope it covers and has a check that nothing was missed
 
 Keep the rule as the default. Break it on purpose in these cases, and say in the task which case applies.
 
-| Case | Use instead |
-|---|---|
-| A migration of live data | Two or three sequential tasks (expand, then backfill or dual write, then contract), each its own pull request and deploy |
-| A large mechanical refactor | One script-driven task as above, or one task per module |
-| A spike | A task whose output is findings. Its pull request is optional or closed unmerged |
-| A change across repositories | A pull request for the contract in the owning repository first, then the consumers, then cleanup |
-| UI or flows where passing tests do not prove it works | Allow two or three review rounds, or add an independent check that exercises the UI |
-| A first attempt that failed | A new session with a corrected task, not a continuation of the failed one |
+| Case                                                  | Use instead                                                                                                              |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| A migration of live data                              | Two or three sequential tasks (expand, then backfill or dual write, then contract), each its own pull request and deploy |
+| A large mechanical refactor                           | One script-driven task as above, or one task per module                                                                  |
+| A spike                                               | A task whose output is findings. Its pull request is optional or closed unmerged                                         |
+| A change across repositories                          | A pull request for the contract in the owning repository first, then the consumers, then cleanup                         |
+| UI or flows where passing tests do not prove it works | Allow two or three review rounds, or add an independent check that exercises the UI                                      |
+| A first attempt that failed                           | A new session with a corrected task, not a continuation of the failed one                                                |
 
 ### Stacked pull requests only on request
 

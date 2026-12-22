@@ -56,15 +56,15 @@ Before committing, write `type(scope): summary` with one of `feat`, `fix`, `perf
 
 Frontmatter keys:
 
-| Key | Kind | Meaning |
-|---|---|---|
-| `pointer` | a required, non-empty, double-quoted string | the one-line description in the `AGENTS.md` pointer block |
-| `skills` | list of strings | skill names that deliver the rule |
-| `commands` | list of regexes | shell commands whose success delivers the rule |
-| `gates` | list of regexes | shell commands that are matched before they run |
-| `requires` | list of proof names | proofs that must hold before a matching gated command runs |
-| `exempt` | list of regexes | command segments a rule's `gates` do not apply to |
-| `stops` | list of stop predicates | turn ends that block with the rule: `superspec-finalize-pending` while a change needs finalize, `conductor-phase-open` while a conductor run phase is open |
+| Key        | Kind                                        | Meaning                                                                                                                                                    |
+| ---------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pointer`  | a required, non-empty, double-quoted string | the one-line description in the `AGENTS.md` pointer block                                                                                                  |
+| `skills`   | list of strings                             | skill names that deliver the rule                                                                                                                          |
+| `commands` | list of regexes                             | shell commands whose success delivers the rule                                                                                                             |
+| `gates`    | list of regexes                             | shell commands that are matched before they run                                                                                                            |
+| `requires` | list of proof names                         | proofs that must hold before a matching gated command runs                                                                                                 |
+| `exempt`   | list of regexes                             | command segments a rule's `gates` do not apply to                                                                                                          |
+| `stops`    | list of stop predicates                     | turn ends that block with the rule: `superspec-finalize-pending` while a change needs finalize, `conductor-phase-open` while a conductor run phase is open |
 
 - A list is flow (`["a", "b"]`) or block, one `  - "a"` per line, of double-quoted strings.
 - The only escapes are `\"` and `\\`; write a regex backslash as `\\`.
@@ -82,6 +82,14 @@ To give a repository a notice of its function limits before code is written, use
 unchanged, the hooked-rule and path-scoped forms, and how to choose between them. Read it when creating
 that rule; it assumes the limit already fails the repository's verify command.
 
+## Shipped rules
+
+The tool ships rules for common cases: `commit-types`, `push-verified`, `search-first`,
+`harness-read-only`, `superspec-finalize`, `conductor-run` and `head-review-ready`. A repository turns one
+on with the `rules` key (beside `stops`, see Config) without copying it.
+A repository file with the same file name wins. What each rule does and needs (a tool, a proof, a `stops`
+entry) is in [references/shipped-rules.md](references/shipped-rules.md); read it before enabling one.
+
 ## The moments
 
 A rule is delivered once it matches a moment, with one trigger per match. The stop moment is the
@@ -89,12 +97,12 @@ turn-end block described under "Stop reminder" and "Conductor phase stop" below.
 resets the ordinary moments and delivers a rule again; neither resets a stop phase, which is recorded by
 change, apply iteration and verify state, or by launch key and phase for a conductor run.
 
-| Moment | Event that matches | Trigger |
-|---|---|---|
-| Skill | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>` | `skill:<name>` |
-| Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex | `command:<pattern source>` |
-| Gate | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once, or, with `requires`, denies until its proofs hold | none |
-| Stop | `turn.end` in the main context while a pending change's phase has no record, or the worktree's run mark has an open phase | none |
+| Moment  | Event that matches                                                                                                                  | Trigger                    |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Skill   | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>`                                       | `skill:<name>`             |
+| Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex                                               | `command:<pattern source>` |
+| Gate    | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once, or, with `requires`, denies until its proofs hold | none                       |
+| Stop    | `turn.end` in the main context while a pending change's phase has no record, or the worktree's run mark has an open phase           | none                       |
 
 - **Skill.** A skill call delivers every rule whose `skills` lists the call's name exactly. A skill file
   read also answers to each listed name's part after the last `:`, so a read of
@@ -390,12 +398,12 @@ generated heading in the root `AGENTS.md`:
 
 ## Config
 
-The section is `hooked-rules` in `.agents/harness.json`. Its only key is `stops`, the list of stop
-predicates it switches on; any other key, a duplicate entry, and a value that is not a list of known
-predicates are errors for `install`, `update` and `check`:
+The section is `hooked-rules` in `.agents/harness.json`. Its keys are `rules` (shipped rules) and `stops`,
+the stop predicates it switches on; any other key, a duplicate entry, and a value that is not a list of
+known names are errors for `install`, `update` and `check`:
 
 ```json
-"hooked-rules": {"stops": ["conductor-phase-open", "superspec-finalize-pending"]}
+"hooked-rules": {"rules": ["push-verified", "conductor-run"], "stops": ["conductor-phase-open"]}
 ```
 
 A missing `stops` key or an empty list switches no predicate on, and no turn end blocks. Switch
@@ -474,8 +482,8 @@ In the skill's own source repo, `assets/hooked-rules/` is generated from TypeScr
 2. Delete `.agents/hooked-rules/` and the `## Hook-delivered rules` block in `AGENTS.md`.
 3. Delete both `check` steps from CI.
 4. Delete local references too: any `hooked-rules` `check` or `pointers --check` call in the repo's own
-   verify command or scripts (for example `scripts/verify.mts`), and any `hooked-rules` step in a
-   `harness:update`-style script. Left behind, the first calls a deleted CLI and the second reinstalls
+   verify command or scripts (for example `scripts/verify.mts`), and any `hooked-rules` `update` step in
+   an update script. Left behind, the first calls a deleted CLI and the second reinstalls
    the tool.
 5. Restart OpenCode after the removal, since it loads the plugin and its handlers once per process.
 6. Optionally, delete the `agent-harness/hooked-rules/` folders: the session folder in the repository's

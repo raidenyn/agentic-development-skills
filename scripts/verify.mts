@@ -17,12 +17,12 @@ import type { Planner } from './affected.mts';
 import {
   BIOME,
   BUILD,
-  BUILD_CHECK,
   CONTRACT_CHECK,
   createPlanner,
   INSTALL_CHECKS,
   isIntegrationPath,
   LINT,
+  LINT_PATHS,
   MODULES_CHECK,
   POINTERS,
   selectsModulesCheck,
@@ -50,7 +50,7 @@ export { editChecks } from './affected.mts';
 // `pnpm run check` without its integration tests.
 export const FULL_CHECKS: string[][] = [
   VALIDATE,
-  BUILD_CHECK,
+  BUILD,
   MODULES_CHECK,
   TYPECHECK,
   ['pnpm', 'run', 'lint'],
@@ -66,8 +66,9 @@ const isIntegrationRun = (argv: readonly string[]): boolean => argv.includes('--
 
 const MODULES_KEY = MODULES_CHECK.join(' ');
 
+// A built file under dist/ is not checked: the build-only plan writes it again from its source.
 function jsonProblem(relPath: string): string | null {
-  if (!relPath.endsWith('.json') || !existsSync(relPath)) return null;
+  if (!relPath.endsWith('.json') || relPath.startsWith('dist/') || !existsSync(relPath)) return null;
   try {
     JSON.parse(readFileSync(relPath, 'utf8'));
     return null;
@@ -177,9 +178,9 @@ export function fullUnits(planner: Planner): string[][] {
   return [
     VALIDATE,
     MODULES_CHECK,
-    [BIOME, 'check', '--error-on-warnings', 'modules', 'scripts', 'tests'],
+    [BIOME, 'check', '--error-on-warnings', ...LINT_PATHS],
     TYPECHECK,
-    BUILD_CHECK,
+    BUILD,
     ...INSTALL_CHECKS,
     POINTERS,
     LINT,
@@ -202,15 +203,16 @@ interface RunContext {
   base: string;
 }
 
-// The build writes files, so it runs whenever an edit plans it, bypassing the pass record, and is
-// never recorded.
+// The build writes files, so an edit that plans it always runs it, bypassing the pass record. On task
+// and turn end it follows the record like any other unit, so a run in which no build input changed
+// does not build.
 export const UNRECORDED = new Set([BUILD.join(' ')]);
 
 // The contract check compares contract.json against the resolved Git base and that base's
 // availability, which the file snapshot does not cover: a base that was unavailable when the check
 // passed can appear later, so a cached pass could hide a compatibility break. It is never recorded,
 // but path selection still decides whether it runs at all.
-export const NEVER_RECORDED = new Set([...UNRECORDED, CONTRACT_CHECK.join(' ')]);
+export const NEVER_RECORDED = new Set([CONTRACT_CHECK.join(' ')]);
 
 /** A test run that lists the files that passed in `results`, next to the usual output. */
 function withReporter(argv: string[], results: string): string[] {
@@ -275,11 +277,12 @@ interface Plan {
 
 /**
  * The edit checks for one file. A missing file has nothing to lint, build or test, but its path alone
- * still selects the boundary check: deleting a module file, the module map or a spec can break it.
+ * still selects the boundary check: deleting a module file, a module's AGENTS.md or a spec can break it.
  */
 function editCandidates(planner: Planner, file: string): string[][] {
   if (!file) return [];
-  if (existsSync(file)) return planner.plan([file], 'edit') ?? [];
+  // A built file the edit removed is written again by the build its path plans.
+  if (existsSync(file) || file.startsWith('dist/')) return planner.plan([file], 'edit') ?? [];
   return selectsModulesCheck(file) ? [MODULES_CHECK] : [];
 }
 
@@ -308,16 +311,29 @@ function recordedPlan(trigger: string, recorder: Recorder, ctx: RunContext): Pla
     candidates = fullUnits(planner);
     fallback = (unit) => gate === null || unit.selectedBy(gate);
   }
-  const checks = candidates
+  return { checks: keptChecks(trigger, candidates, filter, fallback, ctx), recorder };
+}
+
+/**
+ * The candidates a recorded run keeps: on an edit an unrecorded check (the build) always runs; a
+ * never-recorded check follows path selection (`fallback`); every other unit runs when the pass
+ * record or, without a usable record, `fallback` says so.
+ */
+export function keptChecks(
+  trigger: string,
+  candidates: string[][],
+  filter: PassFilter,
+  fallback: (unit: Unit) => boolean,
+  ctx: Pick<RunContext, 'base' | 'log'>,
+): string[][] {
+  return candidates
     .map((argv) => {
       const key = argv.join(' ');
-      if (UNRECORDED.has(key)) return argv;
-      // A never-recorded check follows path selection rather than the pass record.
+      if (trigger === 'edit' && UNRECORDED.has(key)) return argv;
       if (NEVER_RECORDED.has(key)) return narrow(argv, fallback, ctx.base) ? argv : null;
       return narrow(argv, keepFor(argv, filter, fallback, ctx.log), ctx.base);
     })
     .filter((argv): argv is string[] => argv !== null);
-  return { checks, recorder };
 }
 
 /**

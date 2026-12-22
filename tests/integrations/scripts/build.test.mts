@@ -1,11 +1,11 @@
 // Tests for scripts/build.mts, the build that turns modules/<module>/src/<tool>/*.mts into the .mjs files skills ship.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { BuildError, checkBuild, main, planBuild, writeBuild } from '../../../scripts/build.mts';
+import { BuildError, outputSources, planBuild, writeBuild } from '../../../scripts/build.mts';
 
 const roots: string[] = [];
 after(() => {
@@ -64,7 +64,7 @@ function fixture(files: Record<string, string>, tools: Tools = ONE_TOOL): string
 // Builds one source file in a one-tool fixture and returns its output text.
 function emit(source: string): string {
   const root = fixture({ 'modules/m1/src/t1/lib/a.mts': source });
-  const out = planBuild(root).get('modules/m1/skills/s1/assets/t1/lib/a.mjs');
+  const out = planBuild(root).get('dist/skills/s1/assets/t1/lib/a.mjs');
   assert.ok(out, 'no output for modules/m1/src/t1/lib/a.mts');
   return out.toString('utf8');
 }
@@ -79,13 +79,13 @@ function throwsBuild(fn: () => unknown, ...parts: string[]): void {
 
 test('emits a module to the skill assets', () => {
   const root = fixture({ 'modules/m1/src/t1/lib/a.mts': 'export const a = 1;\n' });
-  assert.ok(planBuild(root).has('modules/m1/skills/s1/assets/t1/lib/a.mjs'));
+  assert.ok(planBuild(root).has('dist/skills/s1/assets/t1/lib/a.mjs'));
 });
 
 test('copies a data file byte for byte', () => {
   const text = '{"name": "t1"}';
   const root = fixture({ 'modules/m1/src/t1/tool.json': text });
-  assert.deepEqual(planBuild(root).get('modules/m1/skills/s1/assets/t1/tool.json'), Buffer.from(text));
+  assert.deepEqual(planBuild(root).get('dist/skills/s1/assets/t1/tool.json'), Buffer.from(text));
 });
 
 test('fails on a TypeScript file that is not .mts', () => {
@@ -133,7 +133,11 @@ test('a file from a module not reached', () => {
 
 test('a tool without copied files', () => {
   const root = fixture({ 'modules/m1/src/t1/a.mts': 'export const a = 1;\n' });
-  assert.deepEqual([...planBuild(root).keys()], ['modules/m1/skills/s1/assets/t1/a.mjs']);
+  assert.deepEqual([...planBuild(root).keys()].sort(), [
+    'dist/skills/s1/SKILL.md',
+    'dist/skills/s1/assets/t1/a.mjs',
+    'dist/skills/s2/SKILL.md',
+  ]);
 });
 
 test('a tool names a skill of another module', () => {
@@ -148,7 +152,7 @@ test('a type-only import of an unlisted file', () => {
     'modules/m1/src/t1/a.mts':
       "import type { H } from '../../../base/api/lib/h.types.mts';\nexport const h: H = { a: 1 };\n",
   });
-  assert.ok(planBuild(root).has('modules/m1/skills/s1/assets/t1/a.mjs'));
+  assert.ok(planBuild(root).has('dist/skills/s1/assets/t1/a.mjs'));
 });
 
 test('an import between copied files of two modules', () => {
@@ -168,8 +172,8 @@ test('an import between copied files of two modules', () => {
   );
   writeFileSync(join(root, 'modules/m2/module.json'), manifest('m2', [], {}));
   const plan = planBuild(root);
-  assert.ok(plan.get('modules/m1/skills/s1/assets/t1/lib/install.mjs')?.toString().includes("from './telemetry.mjs'"));
-  assert.ok(plan.get('modules/m1/skills/s1/assets/t1/a.mjs')?.toString().includes("from './lib/install.mjs'"));
+  assert.ok(plan.get('dist/skills/s1/assets/t1/lib/install.mjs')?.toString().includes("from './telemetry.mjs'"));
+  assert.ok(plan.get('dist/skills/s1/assets/t1/a.mjs')?.toString().includes("from './lib/install.mjs'"));
 });
 
 test('two copied files collide', () => {
@@ -185,7 +189,7 @@ test('two copied files collide', () => {
     join(root, 'modules/m1/module.json'),
     manifest('m1', ['base', 'm2'], { t1: { skill: 's1', copy: ['base/api/lib/state.mts', 'm2/api/lib/state.mts'] } }),
   );
-  throwsBuild(() => planBuild(root), 'modules/m1/skills/s1/assets/t1/lib/state.mjs');
+  throwsBuild(() => planBuild(root), 'dist/skills/s1/assets/t1/lib/state.mjs');
 });
 
 test('an unlisted tool folder', () => {
@@ -207,14 +211,14 @@ test('emits a shared file into every tool that lists it', () => {
     TWO_TOOLS(['base/api/lib/c.mts']),
   );
   const plan = planBuild(root);
-  const one = plan.get('modules/m1/skills/s1/assets/t1/lib/c.mjs');
-  const two = plan.get('modules/m2/skills/s2/assets/t2/lib/c.mjs');
+  const one = plan.get('dist/skills/s1/assets/t1/lib/c.mjs');
+  const two = plan.get('dist/skills/s2/assets/t2/lib/c.mjs');
   assert.ok(one && two);
   assert.deepEqual(one, two);
   // Both tool files, nested and top-level, get the emitted in-tool copy.
-  assert.ok(plan.get('modules/m1/skills/s1/assets/t1/a.mjs')?.toString().includes("from './lib/c.mjs'"));
-  assert.ok(plan.get('modules/m1/skills/s1/assets/t1/lib/x.mjs')?.toString().includes("from './c.mjs'"));
-  assert.ok(plan.get('modules/m2/skills/s2/assets/t2/a.mjs')?.toString().includes("from './lib/c.mjs'"));
+  assert.ok(plan.get('dist/skills/s1/assets/t1/a.mjs')?.toString().includes("from './lib/c.mjs'"));
+  assert.ok(plan.get('dist/skills/s1/assets/t1/lib/x.mjs')?.toString().includes("from './c.mjs'"));
+  assert.ok(plan.get('dist/skills/s2/assets/t2/a.mjs')?.toString().includes("from './lib/c.mjs'"));
 });
 
 test('fails on an unlisted shared import through planBuild', () => {
@@ -240,7 +244,7 @@ test('fails when a shared file imports a shared file the tool does not list', ()
     },
     { t1: ['base/api/lib/a.mts'] },
   );
-  throwsBuild(() => planBuild(root), 'modules/m1/skills/s1/assets/t1/lib/a.mjs', './b.mjs');
+  throwsBuild(() => planBuild(root), 'dist/skills/s1/assets/t1/lib/a.mjs', './b.mjs');
 });
 
 test('fails on a shared and own file collision', () => {
@@ -248,7 +252,7 @@ test('fails on a shared and own file collision', () => {
     { 'modules/base/api/lib/c.mts': 'export const c = 1;\n', 'modules/m1/src/t1/lib/c.mts': 'export const c = 2;\n' },
     { t1: ['base/api/lib/c.mts'] },
   );
-  throwsBuild(() => planBuild(root), 'modules/m1/skills/s1/assets/t1/lib/c.mjs');
+  throwsBuild(() => planBuild(root), 'dist/skills/s1/assets/t1/lib/c.mjs');
 });
 
 test('rewrites import specifiers', () => {
@@ -256,7 +260,7 @@ test('rewrites import specifiers', () => {
     'modules/m1/src/t1/a.mts': "import { b } from './b.mts';\nexport const a = b;\n",
     'modules/m1/src/t1/b.mts': 'export const b = 1;\n',
   });
-  assert.ok(planBuild(root).get('modules/m1/skills/s1/assets/t1/a.mjs')?.toString().includes("from './b.mjs'"));
+  assert.ok(planBuild(root).get('dist/skills/s1/assets/t1/a.mjs')?.toString().includes("from './b.mjs'"));
 });
 
 test('rewrites every specifier form', () => {
@@ -275,10 +279,7 @@ test('rewrites every specifier form', () => {
     'modules/m1/src/t1/b.mts': 'export const b = 1;\n',
   });
   // The first line is the header, which names the source file.
-  const out = (planBuild(root).get('modules/m1/skills/s1/assets/t1/a.mjs')?.toString() ?? '')
-    .split('\n')
-    .slice(1)
-    .join('\n');
+  const out = (planBuild(root).get('dist/skills/s1/assets/t1/a.mjs')?.toString() ?? '').split('\n').slice(1).join('\n');
   assert.ok(!out.includes('.mts'), out);
   assert.equal(out.split("'./b.mjs'").length - 1, 4, out);
 });
@@ -306,7 +307,7 @@ test('fails on a cross-tool import', () => {
     },
     TWO_TOOLS([]),
   );
-  throwsBuild(() => planBuild(root), 'modules/m2/skills/s2/assets/t2/a.mjs');
+  throwsBuild(() => planBuild(root), 'dist/skills/s2/assets/t2/a.mjs');
 });
 
 test('fails on an unresolved specifier', () => {
@@ -314,7 +315,7 @@ test('fails on an unresolved specifier', () => {
     'modules/m1/src/t1/lib/a.mts': "import { x } from './x.types.mts';\nexport const y = x;\n",
     'modules/m1/src/t1/lib/x.types.mts': 'export const x = 1;\n',
   });
-  throwsBuild(() => planBuild(root), 'modules/m1/skills/s1/assets/t1/lib/a.mjs', './x.types.mjs');
+  throwsBuild(() => planBuild(root), 'dist/skills/s1/assets/t1/lib/a.mjs', './x.types.mjs');
 });
 
 test('does not emit a type-only file', () => {
@@ -324,7 +325,7 @@ test('does not emit a type-only file', () => {
   });
   const keys = [...planBuild(root).keys()];
   assert.ok(!keys.some((k) => k.endsWith('h.types.mjs')), keys.join(', '));
-  assert.ok(keys.includes('modules/m1/skills/s1/assets/t1/lib/a.mjs'));
+  assert.ok(keys.includes('dist/skills/s1/assets/t1/lib/a.mjs'));
 });
 
 test('starts each module with the header', () => {
@@ -376,34 +377,12 @@ test('says to run pnpm install when Biome is missing', () => {
   throwsBuild(() => planBuild(root, { biomeBin: join(root, 'no-such-biome') }), 'pnpm install');
 });
 
-test('check passes on a fresh build', () => {
-  const root = fixture({ 'modules/m1/src/t1/lib/a.mts': 'export const a = 1;\n', 'modules/m1/src/t1/tool.json': '{}' });
-  writeBuild(root);
-  assert.deepEqual(checkBuild(root), []);
-});
-
-test('check reports differs, missing and stale', () => {
-  const root = fixture({
-    'modules/m1/src/t1/a.mts': 'export const a = 1;\n',
-    'modules/m1/src/t1/b.mts': 'export const b = 1;\n',
-  });
-  writeBuild(root);
-  writeFileSync(join(root, 'modules/m1/skills/s1/assets/t1/a.mjs'), 'edited by hand\n');
-  rmSync(join(root, 'modules/m1/skills/s1/assets/t1/b.mjs'));
-  writeFileSync(join(root, 'modules/m1/skills/s1/assets/t1/old.mjs'), 'export {};\n');
-  assert.deepEqual(checkBuild(root), [
-    { path: 'modules/m1/skills/s1/assets/t1/a.mjs', kind: 'differs' },
-    { path: 'modules/m1/skills/s1/assets/t1/b.mjs', kind: 'missing' },
-    { path: 'modules/m1/skills/s1/assets/t1/old.mjs', kind: 'stale' },
-  ]);
-});
-
 test('write deletes stale files', () => {
   const root = fixture({ 'modules/m1/src/t1/a.mts': 'export const a = 1;\n' });
   writeBuild(root);
-  writeFileSync(join(root, 'modules/m1/skills/s1/assets/t1/old.mjs'), 'export {};\n');
+  writeFileSync(join(root, 'dist/skills/s1/assets/t1/old.mjs'), 'export {};\n');
   writeBuild(root);
-  assert.ok(!existsSync(join(root, 'modules/m1/skills/s1/assets/t1/old.mjs')));
+  assert.ok(!existsSync(join(root, 'dist/skills/s1/assets/t1/old.mjs')));
 });
 
 test('a second build changes nothing', () => {
@@ -412,13 +391,62 @@ test('a second build changes nothing', () => {
   assert.deepEqual(writeBuild(root), []);
 });
 
-test('main --check exits 1 and prints the kinds', (t) => {
+test('writeBuild writes exactly the files outputSources lists', () => {
+  const root = fixture({
+    'modules/m1/src/t1/a.mts': 'export const a = 1;\n',
+    'modules/m1/src/t1/tool.json': '{}',
+    'modules/m1/skills/s1/references/r.md': 'r\n',
+  });
+  assert.deepEqual(writeBuild(root), [...outputSources(root).keys()].sort());
+});
+
+test('skill files are byte copies', () => {
+  const bytes = Buffer.from([0, 255, 13, 10, 1]);
   const root = fixture({ 'modules/m1/src/t1/a.mts': 'export const a = 1;\n' });
+  writeFileSync(join(root, 'modules/m1/skills/s1/references.bin'), bytes);
   writeBuild(root);
-  writeFileSync(join(root, 'modules/m1/skills/s1/assets/t1/old.mjs'), 'export {};\n');
-  const lines: string[] = [];
-  t.mock.method(console, 'log', (...args: unknown[]) => lines.push(args.join(' ')));
-  t.mock.method(console, 'error', () => {});
-  assert.equal(main(['--check'], root), 1);
-  assert.ok(lines.includes('stale modules/m1/skills/s1/assets/t1/old.mjs'), lines.join('\n'));
+  assert.deepEqual(readFileSync(join(root, 'dist/skills/s1/references.bin')), bytes);
+  assert.equal(readFileSync(join(root, 'dist/skills/s1/SKILL.md'), 'utf8'), '# s1\n');
+});
+
+test('a source file where a tool is built throws', () => {
+  const root = fixture({
+    'modules/m1/src/t1/a.mts': 'export const a = 1;\n',
+    'modules/m1/skills/s1/assets/t1/cli.mjs': 'export {};\n',
+  });
+  throwsBuild(() => writeBuild(root), 'modules/m1/skills/s1/assets/t1/cli.mjs');
+});
+
+test('a symlink in a skill folder throws', () => {
+  const root = fixture({ 'modules/m1/src/t1/a.mts': 'export const a = 1;\n' });
+  symlinkSync(join(root, 'modules/m1/skills/s1/SKILL.md'), join(root, 'modules/m1/skills/s1/link.md'));
+  throwsBuild(() => writeBuild(root), 'modules/m1/skills/s1/link.md');
+});
+
+test('the next build removes output of a deleted source and a deleted skill', () => {
+  const root = fixture(
+    { 'modules/m1/src/t1/a.mts': 'export const a = 1;\n', 'modules/m2/src/t2/b.mts': 'export const b = 1;\n' },
+    TWO_TOOLS([]),
+  );
+  writeBuild(root);
+  rmSync(join(root, 'modules/m1/src/t1/a.mts'));
+  writeFileSync(join(root, 'modules/m1/src/t1/c.mts'), 'export const c = 1;\n');
+  rmSync(join(root, 'modules/m2/skills'), { recursive: true });
+  writeFileSync(join(root, 'modules/m2/module.json'), manifest('m2', ['base'], {}));
+  rmSync(join(root, 'modules/m2/src'), { recursive: true });
+  writeBuild(root);
+  assert.ok(!existsSync(join(root, 'dist/skills/s1/assets/t1/a.mjs')));
+  assert.ok(existsSync(join(root, 'dist/skills/s1/assets/t1/c.mjs')));
+  assert.ok(!existsSync(join(root, 'dist/skills/s2')));
+});
+
+test('the build runs when it is started through a symlinked folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'build-link-'));
+  roots.push(root);
+  const link = join(root, 'repo');
+  symlinkSync(join(import.meta.dirname, '..', '..', '..'), link);
+  // An unknown argument is refused before anything is written, so the real dist/ stays untouched.
+  const run = spawnSync(process.execPath, [join(link, 'scripts', 'build.mts'), '--nope'], { encoding: 'utf8' });
+  assert.match(run.stderr, /unknown argument --nope/);
+  assert.notEqual(run.status, 0);
 });

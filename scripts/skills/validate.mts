@@ -1,29 +1,23 @@
 // Validates modules/<module>/skills/<name>/SKILL.md and .claude-plugin/marketplace.json, a port of
-// Python's skills.validate. Skill folders are found with statSync, so a symlinked folder is followed.
+// Python's skills.validate. The frontmatter reader and the convention checks come from the
+// skill-authoring module's api/; this file keeps the marketplace and duplicate checks.
+// Skill folders are found with statSync, so a symlinked folder is followed.
 import { readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { readFrontmatter } from './frontmatter.mts';
+import { checkFrontmatter, checkName } from '../../modules/skill-authoring/api/lib/conventions.mts';
+import type { Report } from '../../modules/skill-authoring/api/lib/conventions.types.mts';
+import { FRONTMATTER_PROBLEMS, readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
 import { isMapping, pyStr } from './pyformat.mts';
 import type { SkillDir } from './validate.types.mts';
 
 const MODULES_REL = 'modules';
 const MARKET_REL = '.claude-plugin/marketplace.json';
 
-export const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*\n?$/;
-export const SPEC_KEYS = new Set(['name', 'description', 'license', 'compatibility', 'metadata', 'allowed-tools']);
-export const RESERVED_PREFIXES = ['claude-', 'anthropic-', 'anthropics-', 'cc-plugin-'];
-export const RESERVED_NAMES = new Set(['claude', 'anthropic', 'anthropics', 'claude-code', 'claude-mods']);
-export const MAX_SKILL_LINES = 500;
+export { checkName };
 
-type Report = { errors: string[]; warnings: string[] };
 type MarketEntry = { name?: unknown; source?: unknown; description?: unknown };
-
-/** Python len() of a string: code points, not UTF-16 units. */
-function length(value: string): number {
-  return [...value].length;
-}
 
 /** Python truthiness, for the marketplace description check. */
 function truthy(value: unknown): boolean {
@@ -49,72 +43,6 @@ function isFile(path: string): boolean {
   return tryStat(path)?.isFile() ?? false;
 }
 
-/** Python's check_name: required, code-point length, character set, then the reserved names. */
-export function checkName(name: unknown, where: string, errors: string[]): void {
-  if (typeof name !== 'string' || name === '') {
-    errors.push(`${where}: name is required`);
-    return;
-  }
-  if (length(name) > 64) errors.push(`${where}: name '${name}' is longer than 64 characters`);
-  if (!NAME_RE.test(name)) {
-    errors.push(
-      `${where}: name '${name}' must be lowercase a-z, 0-9 and single hyphens, with no leading or trailing hyphen`,
-    );
-  }
-  if (RESERVED_NAMES.has(name) || RESERVED_PREFIXES.some((prefix) => name.startsWith(prefix))) {
-    errors.push(`${where}: name '${name}' is reserved by Claude Code for plugins`);
-  }
-}
-
-function checkDescription(desc: unknown, where: string, errors: string[]): void {
-  if (typeof desc !== 'string' || desc.trim() === '') {
-    errors.push(`${where}: description is required`);
-    return;
-  }
-  const chars = length(desc);
-  if (chars > 1024) errors.push(`${where}: description is ${chars} characters (max 1024)`);
-  if (desc.includes('<') || desc.includes('>')) {
-    errors.push(`${where}: description must not contain '<' or '>'`);
-  }
-  if (!desc.startsWith('Use when')) errors.push(`${where}: description must start with "Use when"`);
-}
-
-function checkMetadata(meta: unknown, where: string, errors: string[]): void {
-  if (meta === null || meta === undefined) return;
-  const stringValues = isMapping(meta) && Object.values(meta).every((value) => typeof value === 'string');
-  if (!stringValues) errors.push(`${where}: metadata must be a map of string values (quote numbers)`);
-}
-
-function checkFrontmatter(
-  fm: Record<string, unknown>,
-  dirName: string,
-  where: string,
-  text: string,
-  report: Report,
-): void {
-  const { errors, warnings } = report;
-  checkName(fm.name, where, errors);
-  if (fm.name !== dirName) {
-    errors.push(`${where}: name '${pyStr(fm.name)}' must match its directory '${dirName}'`);
-  }
-  checkDescription(fm.description, where, errors);
-  checkMetadata(fm.metadata, where, errors);
-  const extra = Object.keys(fm)
-    .filter((key) => !SPEC_KEYS.has(key))
-    .sort();
-  if (extra.length > 0) {
-    warnings.push(
-      `${where}: non-spec keys ${pyStr(extra)} work in Claude Code but are rejected by claude.ai and the Skills API`,
-    );
-  }
-  const lines = text.split('\n').length;
-  if (lines > MAX_SKILL_LINES) {
-    warnings.push(
-      `${where}: ${lines} lines; consider moving detail into references/ (guideline is under ${MAX_SKILL_LINES})`,
-    );
-  }
-}
-
 /** The repo-relative folder of a skill, as messages and marketplace sources name it. */
 export function skillFolder(module: string, name: string): string {
   return `${MODULES_REL}/${module}/skills/${name}`;
@@ -129,12 +57,13 @@ async function checkSkill(skill: SkillDir, report: Report): Promise<boolean> {
     report.errors.push(`${rel}: missing SKILL.md`);
     return false;
   }
-  const frontmatter = await readFrontmatter(skillMd);
-  if (frontmatter.error !== null || frontmatter.data === null) {
-    report.errors.push(`${where}: ${frontmatter.error}`);
+  const text = await readFile(skillMd, 'utf8');
+  const frontmatter = readFrontmatter(text);
+  if (!frontmatter.ok) {
+    report.errors.push(`${where}: ${FRONTMATTER_PROBLEMS[frontmatter.reason]}`);
     return false;
   }
-  checkFrontmatter(frontmatter.data, skill.name, where, frontmatter.text, report);
+  checkFrontmatter(frontmatter.data, skill.name, where, text.replaceAll('\r\n', '\n'), report, pyStr);
   return true;
 }
 

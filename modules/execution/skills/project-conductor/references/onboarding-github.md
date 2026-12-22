@@ -6,26 +6,26 @@ Each section gives the read command first, then the condition for writing, then 
 
 Onboarding no longer sets the repository variable `PROJECT_URL`, writes `.agents/harness.json` or `.agents/hooked-rules/repo-run-models.md`, or opens a `chore/project-conductor-onboarding` pull request. What an earlier onboarding left there is not read and not changed; the owner closes an open onboarding pull request by hand. `repo-review-models.md` is left alone for sessions started by hand.
 
-`cli.mjs <command>` stands for `node <skill>/assets/conductor/cli.mjs <command>`, where `<skill>` is this skill's folder in the checkout the server's workflows were installed from, such as `modules/execution/skills/project-conductor`. Onboarding runs only `cli.mjs check`, `install`, `smoke` and `status`. The commands that touch the secret or a hook URL belong to the owner's terminal: see [Webhook secret](#webhook-secret) and [Hooks](#hooks).
+`cli.mjs <command>` stands for `node <skill>/assets/conductor/cli.mjs <command>`, where `<skill>` is this skill's folder as installed from a release (the plugin's folder), or `dist/skills/project-conductor` in a checkout of this repository after `pnpm run build`. Onboarding runs only `cli.mjs check`, `install`, `smoke` and `status`. The commands that touch the secret or a hook URL belong to the owner's terminal: see [Webhook secret](#webhook-secret) and [Hooks](#hooks).
 
 Placeholders:
 
-| Placeholder | Meaning |
-|---|---|
-| `<board owner>`, `<n>` | The board's owner and number, from its URL: `https://github.com/users/<board owner>/projects/<n>` or `.../orgs/<board owner>/projects/<n>`. |
-| `<board URL>` | The board's URL as `gh project view` returns it. |
-| `<project id>` | The board's node id, from Preflight. |
-| `<board title>` | The board's `title`, from Preflight. |
-| `<this thread>` | The id of the thread onboarding runs in, from Preflight. It becomes `boardThread` unless the owner names another thread or the block already holds one. |
-| `<T3 home>` | `${T3CODE_HOME:-$HOME/.t3}`, the T3 home of this server. |
-| `<env id>` | This server's environment id, the trimmed contents of `<T3 home>/userdata/environment-id`, from Preflight. |
-| `<agent>` | The agent's login, from Preflight. |
-| `<repo>` | **One** repository of the board, as `owner/name`, spelled as the board item's `repository.nameWithOwner`. A board may hold issues of several repositories: every per-repository command runs once for each, with its own `<repo>`. |
-| `<owner>`, `<name>` | The two halves of `<repo>`. `<owner>` is the repository owner's login, from `<work>/repos.json`. |
-| `<default>` | `<repo>`'s default branch, from `<work>/repos.json`. |
-| `<origin>` | The public address under which GitHub reaches this server, such as `https://t3.example.net`: the one recorded in `project-conductor/webhook/origin`, else the one the owner gives in the plan. Never guessed. |
-| `<keeper folder>` | The folder of a T3 project on this server that holds the keeper's helper turns, named in the plan when none is verified. |
-| `<work>` | A folder of this run in the scratchpad, such as `<scratchpad>/onboard-<n>`. Every saved file goes here. A file of one repository is named with `<owner>-<name>`. |
+| Placeholder            | Meaning                                                                                                                                                                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<board owner>`, `<n>` | The board's owner and number, from its URL: `https://github.com/users/<board owner>/projects/<n>` or `.../orgs/<board owner>/projects/<n>`.                                                                                        |
+| `<board URL>`          | The board's URL as `gh project view` returns it.                                                                                                                                                                                   |
+| `<project id>`         | The board's node id, from Preflight.                                                                                                                                                                                               |
+| `<board title>`        | The board's `title`, from Preflight.                                                                                                                                                                                               |
+| `<this thread>`        | The id of the thread onboarding runs in, from Preflight. It becomes `boardThread` unless the owner names another thread or the block already holds one.                                                                            |
+| `<T3 home>`            | `${T3CODE_HOME:-$HOME/.t3}`, the T3 home of this server.                                                                                                                                                                           |
+| `<env id>`             | This server's environment id, the trimmed contents of `<T3 home>/userdata/environment-id`, from Preflight.                                                                                                                         |
+| `<agent>`              | The agent's login, from Preflight.                                                                                                                                                                                                 |
+| `<repo>`               | **One** repository of the board, as `owner/name`, spelled as the board item's `repository.nameWithOwner`. A board may hold issues of several repositories: every per-repository command runs once for each, with its own `<repo>`. |
+| `<owner>`, `<name>`    | The two halves of `<repo>`. `<owner>` is the repository owner's login, from `<work>/repos.json`.                                                                                                                                   |
+| `<default>`            | `<repo>`'s default branch, from `<work>/repos.json`.                                                                                                                                                                               |
+| `<origin>`             | The public address under which GitHub reaches this server, such as `https://t3.example.net`: the one recorded in `project-conductor/webhook/origin`, else the one the owner gives in the plan. Never guessed.                      |
+| `<keeper folder>`      | The folder of a T3 project on this server that holds the keeper's helper turns, named in the plan when none is verified.                                                                                                           |
+| `<work>`               | A folder of this run in the scratchpad, such as `<scratchpad>/onboard-<n>`. Every saved file goes here. A file of one repository is named with `<owner>-<name>`.                                                                   |
 
 Always pass `--repo <repo>` to `gh issue` and `gh pr`. Without it, `gh` resolves a bare number against the current checkout, which may be another repository, or none.
 
@@ -69,13 +69,13 @@ jq -r --arg me "server:$envid" --slurpfile p <work>/settings-parsed.json '
     else "earlier version \(.conductor)" end' <work>/settings.json
 ```
 
-| Output | Plan |
-|---|---|
-| `nobody`: no block, no `conductor` key, or `held` | go on. The board is held from step 6 until the activation |
-| `unknown <gap>`: two markers, or `conductor` twice | **stop the run.** Nothing is written. The report names the gap with its owner step from [Settings block](#settings-block) |
-| `this server` | the board is active: go on, and every later step only compares, as "Active board" in SKILL.md says |
-| `another server <id>` | **stop the run.** Nothing is written: "The board is conducted by server `<id>`. Onboard it on that server, or have its owner change `conductor` in the board readme first." |
-| `earlier version <id>` | the id of a conductor thread of an earlier version: check [A thread of an earlier version](#a-thread-of-an-earlier-version) |
+| Output                                             | Plan                                                                                                                                                                        |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nobody`: no block, no `conductor` key, or `held`  | go on. The board is held from step 6 until the activation                                                                                                                   |
+| `unknown <gap>`: two markers, or `conductor` twice | **stop the run.** Nothing is written. The report names the gap with its owner step from [Settings block](#settings-block)                                                   |
+| `this server`                                      | the board is active: go on, and every later step only compares, as "Active board" in SKILL.md says                                                                          |
+| `another server <id>`                              | **stop the run.** Nothing is written: "The board is conducted by server `<id>`. Onboard it on that server, or have its owner change `conductor` in the board readme first." |
+| `earlier version <id>`                             | the id of a conductor thread of an earlier version: check [A thread of an earlier version](#a-thread-of-an-earlier-version)                                                 |
 
 Thread titles are never searched for a conductor: the block alone says who conducts the board. An earlier run that stopped after it wrote `conductor: held` shows `nobody`: the run goes on from the first step that is not done, and the smoke run counts as not done, since no record of it is kept.
 
@@ -122,11 +122,11 @@ query($project: ID!) {
 }' -f project=<project id> --jq '.data.node.fields.nodes[]' > <work>/fields.json
 ```
 
-| Field | `dataType` | Options |
-|---|---|---|
-| Run phase | `SINGLE_SELECT` | `plan`, `implement`, `closeout`, `care` |
-| Attempt | `NUMBER` | |
-| Run thread | `TEXT` | |
+| Field      | `dataType`      | Options                                 |
+| ---------- | --------------- | --------------------------------------- |
+| Run phase  | `SINGLE_SELECT` | `plan`, `implement`, `closeout`, `care` |
+| Attempt    | `NUMBER`        |                                         |
+| Run thread | `TEXT`          |                                         |
 
 Compare names exactly, case included:
 
@@ -214,13 +214,13 @@ jq -n --slurpfile gh <work>/repos-gh.json --slurpfile p <work>/t3-projects.json 
 
 Each repository then gets its own findings. None of them stops the other repositories:
 
-| `<work>/repos.json` | Plan, owner step |
-|---|---|
-| `owner` is null: the repository could not be read | cannot do: "Give the agent account read access to `<repo>`." Its keys and approval rule are not checked |
-| `projectIds` is empty | cannot do: "Add a T3 project for a checkout of `<repo>`." |
-| `projectIds` has more than one id | cannot do: "`<repo>` has several T3 projects: <ids>. Keep one." |
-| `push` is not `true` | cannot do: its keys. "Give the agent account write access to `<repo>`." |
-| `admin` is not `true` | its classic branch protection cannot be read (approval rule), and its hook is added by the owner by hand (see [Hooks](#hooks)) |
+| `<work>/repos.json`                               | Plan, owner step                                                                                                               |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `owner` is null: the repository could not be read | cannot do: "Give the agent account read access to `<repo>`." Its keys and approval rule are not checked                        |
+| `projectIds` is empty                             | cannot do: "Add a T3 project for a checkout of `<repo>`."                                                                      |
+| `projectIds` has more than one id                 | cannot do: "`<repo>` has several T3 projects: <ids>. Keep one."                                                                |
+| `push` is not `true`                              | cannot do: its keys. "Give the agent account write access to `<repo>`."                                                        |
+| `admin` is not `true`                             | its classic branch protection cannot be read (approval rule), and its hook is added by the owner by hand (see [Hooks](#hooks)) |
 
 The keys and the approval rule below run once per repository, with that repository's `<repo>`, `<owner>` and `<default>`.
 
@@ -232,12 +232,12 @@ The board read and the board's RFC slug are shared. Everything else runs once fo
 
 ### Markers
 
-| On | Marker | Form of the whole first line |
-|---|---|---|
-| Board readme | `<!-- rfc: <rfc-slug> -->` | (anywhere in the readme) |
-| Milestone description | `<!-- rfc: <rfc-slug>/<milestone-slug> -->` | (anywhere in the description) |
-| Plan issue | `<!-- plan: <rfc-slug>/<milestone-slug> -->` | `^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$` |
-| Task issue | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` | `^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$` |
+| On                    | Marker                                                | Form of the whole first line                    |
+| --------------------- | ----------------------------------------------------- | ----------------------------------------------- |
+| Board readme          | `<!-- rfc: <rfc-slug> -->`                            | (anywhere in the readme)                        |
+| Milestone description | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`           | (anywhere in the description)                   |
+| Plan issue            | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          | `^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$`        |
+| Task issue            | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` | `^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$` |
 
 The first line is the body up to the first `\n`, with one `\r` at its end removed. It is matched whole.
 
@@ -417,10 +417,10 @@ On a 404, `gh` prints the error body (with its `message`) and `gh: ... (HTTP 404
 
 How to read them:
 
-| Source | Read, requires an approval | Read, requires none | Not read |
-|---|---|---|---|
-| Rulesets | a number of 1 or more | 0 | the command failed |
-| Classic | a number of 1 or more | 0, or a 404 with the message "Branch not protected" while `admin` is true | any other error. Without admin the endpoint answers 404 "Not Found", as on `line-mcp`, which says nothing |
+| Source   | Read, requires an approval | Read, requires none                                                       | Not read                                                                                                  |
+| -------- | -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Rulesets | a number of 1 or more      | 0                                                                         | the command failed                                                                                        |
+| Classic  | a number of 1 or more      | 0, or a 404 with the message "Branch not protected" while `admin` is true | any other error. Without admin the endpoint answers 404 "Not Found", as on `line-mcp`, which says nothing |
 
 - **yes:** either source requires an approval.
 - **no:** both were read and neither requires one. Owner step: "Require a pull request with at least 1 approving review on `<default>`: add a branch ruleset at https://github.com/<repo>/settings/rules".
@@ -461,10 +461,10 @@ t3 workflow store list project-conductor/keeper --json          # the row whose 
 t3 thread list --project '<keeper folder>' --json > /dev/null && echo verified   # the stored folder is still a T3 project
 ```
 
-| Found | Plan |
-|---|---|
-| `check` reports nothing, and the stored keeper folder is verified | reuse: nothing is installed and no restart is asked for |
-| a file is `missing`, `differing` or `extra`, or no keeper folder is stored or verified | change: install with the keeper folder the plan names |
+| Found                                                                                  | Plan                                                    |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `check` reports nothing, and the stored keeper folder is verified                      | reuse: nothing is installed and no restart is asked for |
+| a file is `missing`, `differing` or `extra`, or no keeper folder is stored or verified | change: install with the keeper folder the plan names   |
 
 `<keeper folder>` is the folder of a T3 project on this server, as `t3_project_list` lists it; the plan names it, by default the stored one or the T3 project of the board's first repository. Write:
 
@@ -503,7 +503,7 @@ model.switch: claudeAgent/claude-sonnet-5-5#low
 
 ### The parser
 
-The parser splits the readme on `\n`, with one `\r` at each line's end removed. It finds the line that is the marker, trimmed. After it, it takes the first line that starts with ```` ``` ```` as the opening fence, and the next line that is ```` ``` ```` alone as the closing one. Every non-empty line between them, trimmed, is split at its first `: `: before it the key, after it the value. Text before the marker and after the block is never read. It reads the block as the server does.
+The parser splits the readme on `\n`, with one `\r` at each line's end removed. It finds the line that is the marker, trimmed. After it, it takes the first line that starts with ` ``` ` as the opening fence, and the next line that is ` ``` ` alone as the closing one. Every non-empty line between them, trimmed, is split at its first `: `: before it the key, after it the value. Text before the marker and after the block is never read. It reads the block as the server does.
 
 ````bash
 cat > <work>/settings.jq <<'EOF'
@@ -552,26 +552,26 @@ jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line i
 
 `<work>/settings.json` holds `{conductor, boardThread, maxParallel, reviewRounds, reconcileMinutes, maxAttempts, model: {plan, review, implement, switch}}`. A missing number takes its default; a repeated or invalid key is `null`, never its default; a missing model line or `boardThread` is `null`. `conductor` is read whenever it appears exactly once with a value, also when the block has other gaps.
 
-| Output line | Gap, owner step |
-|---|---|
-| `gap missing-marker` | "Add the line `<!-- project-conductor -->` and its settings block to the board readme: run the onboarding procedure of project-conductor." |
-| `gap missing-block` | "Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ```` ```text ```` and closed with ```` ``` ````." |
-| `gap two-markers` | "The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block." |
-| `gap unknown-key:<key>` | "Remove or correct the line `<key>` in the board readme block. The keys are `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement` and `model.switch`." |
-| `gap repeated-key:<key>` | "The board readme block holds `<key>` more than once: keep one line." |
-| `gap not-a-positive-integer:<key>=<value>` | "Set `<key>` in the board readme block to a whole number of 1 or more." |
-| `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440." |
-| `gap not-a-token:boardThread` | "Write `boardThread` in the board readme block as one thread id without spaces." |
-| `gap missing-conductor` | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board." |
+| Output line                                             | Gap, owner step                                                                                                                                                                                                                                |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gap missing-marker`                                    | "Add the line `<!-- project-conductor -->` and its settings block to the board readme: run the onboarding procedure of project-conductor."                                                                                                     |
+| `gap missing-block`                                     | "Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ` ```text ` and closed with ` ``` `."                                                                                                           |
+| `gap two-markers`                                       | "The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block."                                                                                                                                           |
+| `gap unknown-key:<key>`                                 | "Remove or correct the line `<key>` in the board readme block. The keys are `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement` and `model.switch`." |
+| `gap repeated-key:<key>`                                | "The board readme block holds `<key>` more than once: keep one line."                                                                                                                                                                          |
+| `gap not-a-positive-integer:<key>=<value>`              | "Set `<key>` in the board readme block to a whole number of 1 or more."                                                                                                                                                                        |
+| `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440."                                                                                                                                                           |
+| `gap not-a-token:boardThread`                           | "Write `boardThread` in the board readme block as one thread id without spaces."                                                                                                                                                               |
+| `gap missing-conductor`                                 | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board."                                                                                                              |
 
 ### Plan the block
 
-| Gaps | Plan |
-|---|---|
-| none, and the planned readme below equals `readme.survey` | reuse |
-| `missing-marker` | create: the marker and the block are added after the readme's text |
-| none, or only `missing-conductor` | change: the planned block, shown as a diff |
-| any other gap | cannot do: the block is not rewritten, and the board is not activated. The owner step is the gap's step above, and the report shows the planned block for the owner to compare |
+| Gaps                                                      | Plan                                                                                                                                                                           |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| none, and the planned readme below equals `readme.survey` | reuse                                                                                                                                                                          |
+| `missing-marker`                                          | create: the marker and the block are added after the readme's text                                                                                                             |
+| none, or only `missing-conductor`                         | change: the planned block, shown as a diff                                                                                                                                     |
+| any other gap                                             | cannot do: the block is not rewritten, and the board is not activated. The owner step is the gap's step above, and the report shows the planned block for the owner to compare |
 
 Build two objects of `<key>: <value>`:
 
@@ -681,13 +681,13 @@ done
 
 Run it on the planned block (`planned-parsed.json`, made above). A `review missing`, or a `review bare` for the cell `none`, is no gap: the board has no review model.
 
-| Line | Report line, owner step |
-|---|---|
-| `<role> ok <option>=<effort>` | resolves |
-| `<role> missing` | "The `model.<role>` line of the board readme block is missing: add `model.<role>: <providerInstanceId>/<model id>#<effort>`." |
-| `<role> bare` | "The `model.<role>` line of the board readme block, `<cell>`, is not provider-qualified: write it as `<providerInstanceId>/<model id>#<effort>`." |
-| `<role> no-match …` | "The `model.<role>` line of the board readme block, `<cell>`, names a model that instance `<instance>` does not offer: change it to a model the host lists." with the snapshot that could not be read, when it says so |
-| `<role> effort <values>` | "The `model.<role>` line of the board readme block, `<cell>`, asks for the effort `<effort>`; the model offers `<values>`: change the effort." |
+| Line                          | Report line, owner step                                                                                                                                                                                                |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<role> ok <option>=<effort>` | resolves                                                                                                                                                                                                               |
+| `<role> missing`              | "The `model.<role>` line of the board readme block is missing: add `model.<role>: <providerInstanceId>/<model id>#<effort>`."                                                                                          |
+| `<role> bare`                 | "The `model.<role>` line of the board readme block, `<cell>`, is not provider-qualified: write it as `<providerInstanceId>/<model id>#<effort>`."                                                                      |
+| `<role> no-match …`           | "The `model.<role>` line of the board readme block, `<cell>`, names a model that instance `<instance>` does not offer: change it to a model the host lists." with the snapshot that could not be read, when it says so |
+| `<role> effort <values>`      | "The `model.<role>` line of the board readme block, `<cell>`, asks for the effort `<effort>`; the model offers `<values>`: change the effort."                                                                         |
 
 The cell `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high` is instance `opencode`, model `ollama-cloud/deepseek-v4.1-flash:1017`, effort `high`, and resolves when the snapshot lists that slug with the option `variant` holding `high`; the effort `xhigh` would be unsupported.
 
@@ -700,10 +700,10 @@ stat -c '%F %u %a' "${T3CODE_HOME:-$HOME/.t3}/userdata/secrets/project-conductor
 id -u                                                                                       # <own uid>
 ```
 
-| Output | Plan |
-|---|---|
-| `regular file <own uid> 600` | reuse: the owner is asked for nothing |
-| an error: no such file | owner step: the command below, then the run waits |
+| Output                                                       | Plan                                                                                                                                                                                                                   |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `regular file <own uid> 600`                                 | reuse: the owner is asked for nothing                                                                                                                                                                                  |
+| an error: no such file                                       | owner step: the command below, then the run waits                                                                                                                                                                      |
 | anything else, such as `symbolic link`, another uid or `644` | owner step: the server refuses every delivery with this file. The owner makes it a regular file of the server's user with mode 600, or replaces it with `--replace` and then registers every hook of this server again |
 
 When the file is not right, print this for the owner and end the turn; the board stays held:

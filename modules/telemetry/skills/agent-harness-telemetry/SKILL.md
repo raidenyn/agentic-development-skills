@@ -23,20 +23,20 @@ This is per machine, in user-level files: set the host variables in the user-lev
 
 In the user's `~/.claude/settings.json`, under `env`:
 
-| Key | Value | Meaning |
-|---|---|---|
-| `CLAUDE_CODE_ENABLE_TELEMETRY` | `1` | Turns Claude Code's OpenTelemetry export on. |
-| `OTEL_LOGS_EXPORTER` | `otlp` | Sends logs, which carry the events. |
-| `OTEL_TRACES_EXPORTER` | `otlp` | Sends spans, which bound turns and carry call ids. |
-| `OTEL_METRICS_EXPORTER` | `none` | Sends no metrics; the receiver uses logs and traces. |
-| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/json` | Uses OTLP/HTTP with JSON bodies, which the receiver reads. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | the receiver's base URL, `http://agent-stats:4318` | Where every signal is posted. |
-| `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` | `1` | Enables span tracing; without it `OTEL_TRACES_EXPORTER` sends nothing. |
-| `OTEL_LOGS_EXPORT_INTERVAL` | `5000` | Batches logs for at most 5000 ms before sending. |
-| `OTEL_TRACES_EXPORT_INTERVAL` | `5000` | Batches spans for at most 5000 ms before sending. |
-| `OTEL_METRICS_INCLUDE_SESSION_ID` | `true` | Includes `session.id` on metrics and events. |
-| `OTEL_METRICS_INCLUDE_REPOSITORY` | `true` | Includes the `vcs.*` repository attributes on metrics and events; the receiver names the repository by them. |
-| `OTEL_LOG_TOOL_DETAILS` | `1` | Includes Bash commands, MCP server and tool names, skill names and command names; the receiver reads tool names from this. |
+| Key                                   | Value                                              | Meaning                                                                                                                    |
+| ------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_ENABLE_TELEMETRY`        | `1`                                                | Turns Claude Code's OpenTelemetry export on.                                                                               |
+| `OTEL_LOGS_EXPORTER`                  | `otlp`                                             | Sends logs, which carry the events.                                                                                        |
+| `OTEL_TRACES_EXPORTER`                | `otlp`                                             | Sends spans, which bound turns and carry call ids.                                                                         |
+| `OTEL_METRICS_EXPORTER`               | `none`                                             | Sends no metrics; the receiver uses logs and traces.                                                                       |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                        | Uses OTLP/HTTP with JSON bodies, which the receiver reads.                                                                 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`         | the receiver's base URL, `http://agent-stats:4318` | Where every signal is posted.                                                                                              |
+| `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` | `1`                                                | Enables span tracing; without it `OTEL_TRACES_EXPORTER` sends nothing.                                                     |
+| `OTEL_LOGS_EXPORT_INTERVAL`           | `5000`                                             | Batches logs for at most 5000 ms before sending.                                                                           |
+| `OTEL_TRACES_EXPORT_INTERVAL`         | `5000`                                             | Batches spans for at most 5000 ms before sending.                                                                          |
+| `OTEL_METRICS_INCLUDE_SESSION_ID`     | `true`                                             | Includes `session.id` on metrics and events.                                                                               |
+| `OTEL_METRICS_INCLUDE_REPOSITORY`     | `true`                                             | Includes the `vcs.*` repository attributes on metrics and events; the receiver names the repository by them.               |
+| `OTEL_LOG_TOOL_DETAILS`               | `1`                                                | Includes Bash commands, MCP server and tool names, skill names and command names; the receiver reads tool names from this. |
 
 The receiver needs `OTEL_LOG_TOOL_DETAILS` and `OTEL_METRICS_INCLUDE_REPOSITORY` as shown.
 

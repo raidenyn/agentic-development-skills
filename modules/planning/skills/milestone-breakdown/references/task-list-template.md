@@ -2,7 +2,7 @@
 
 The list does not depend on where tasks are stored. The first part is the plan for the milestone. Each task after it is self-contained, so it can be copied into an issue, a board card, a file or an OpenSpec change as it stands.
 
-````markdown
+```markdown
 # Tasks: <milestone name>
 
 RFC: <link to the RFC file> · Milestone: <name> · Prepared: YYYY-MM-DD
@@ -197,7 +197,7 @@ Never drop a criterion silently, change or delete existing tests to make them pa
 ## <Next task name>
 
 …
-````
+```
 
 ## Notes on the fields
 

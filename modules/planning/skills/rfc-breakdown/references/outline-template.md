@@ -6,7 +6,7 @@ An outline is a placeholder for work in a milestone that cannot be broken down y
 
 `00-plan.md` in the milestone's folder:
 
-````markdown
+```markdown
 # Outline: <milestone name>
 
 RFC: <link to the RFC file> · Milestone: <name> · Prepared: YYYY-MM-DD
@@ -28,7 +28,7 @@ RFC: <link to the RFC file> · Milestone: <name> · Prepared: YYYY-MM-DD
 ## Replaced by
 
 Empty until the milestone is broken down. Then, for each outline: the keys of the tasks that replace it, and for every item that was blocked by the outline, the key of the task that blocks it from now on.
-````
+```
 
 When the milestone is broken down, this file is replaced by the full plan from `milestone-breakdown`. The "Replaced by" table moves into the full plan.
 
@@ -36,7 +36,7 @@ When the milestone is broken down, this file is replaced by the full plan from `
 
 One file per outline, `NN-<name>.md`:
 
-````markdown
+```markdown
 <!-- task: <rfc-slug>/<milestone-slug>/<number> -->
 
 ## <Title: the deliverable, phrased as a goal>
@@ -59,13 +59,13 @@ One file per outline, `NN-<name>.md`:
 - **RFC:** <link> · **Milestone:** <name>
 - **Decisions that apply:** <decision names, each linked to the RFC>
 - **Contracts:** <name (frozen or provisional), produced or consumed, each linked>
-````
+```
 
 ## The planning item
 
 One file per outlined milestone, `NN-break-down-<milestone-slug>.md`, numbered after the outlines:
 
-````markdown
+```markdown
 <!-- task: <rfc-slug>/<milestone-slug>/<number> -->
 
 ## Break down <milestone name> into tasks
@@ -98,7 +98,7 @@ One file per outlined milestone, `NN-break-down-<milestone-slug>.md`, numbered a
 
 - **RFC:** <link> · **Milestone:** <name>
 - **Rule:** Fix the tasks, never the plan. A finding that would change a milestone's scope, order or contracts is proposed to the person as a follow-up RFC.
-````
+```
 
 Closing this item unblocks only the outlines of its own milestone, and those are retired in the same step. It does not unblock the planning item of the next milestone. That one waits for this milestone's plan to be closed.
 

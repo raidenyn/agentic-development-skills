@@ -23,16 +23,16 @@ These hold in every step.
 
 The values below are defaults. If `openspec/design/README.md` (or the README of the design folder the repo uses) has a "Settings" section, a table with the same setting names, its values win. The person can also override any of them in the request.
 
-| Setting | Default |
-|---|---|
-| Main body word cap | 2,500 words |
-| Main body target | 1,500 to 2,000 words |
-| Inline spike budget | a handful of tool calls, at most about 20% of the session's context. Stop sooner if it starts crowding out the design discussion |
-| Standalone spike budget | one separate session, 1 to 2 hours of run time, or the cost cap the person sets |
-| Diagram size | about 12 nodes |
-| Milestone size | about 3 to 6 PRs |
-| Archive folder | `archive/` inside the design folder, one folder per feature named `YYYY-MM-<feature-name>` |
-| Document language | English |
+| Setting                 | Default                                                                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Main body word cap      | 2,500 words                                                                                                                      |
+| Main body target        | 1,500 to 2,000 words                                                                                                             |
+| Inline spike budget     | a handful of tool calls, at most about 20% of the session's context. Stop sooner if it starts crowding out the design discussion |
+| Standalone spike budget | one separate session, 1 to 2 hours of run time, or the cost cap the person sets                                                  |
+| Diagram size            | about 12 nodes                                                                                                                   |
+| Milestone size          | about 3 to 6 PRs                                                                                                                 |
+| Archive folder          | `archive/` inside the design folder, one folder per feature named `YYYY-MM-<feature-name>`                                       |
+| Document language       | English                                                                                                                          |
 
 The main body runs from Summary through Open questions. Code and Mermaid blocks, Decision outcome, Review log and Appendix do not count. If the body cannot fit under the cap after cutting, tell the person the feature is probably two features, each with its own RFC.
 

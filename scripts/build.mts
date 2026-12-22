@@ -1,13 +1,24 @@
-// Builds the shipped harness tools: modules/<module>/src/<tool>/*.mts → modules/<module>/skills/<skill>/assets/<tool>/*.mjs,
+// Builds complete skills into dist/skills/<skill>/: every file of modules/<module>/skills/<skill>/ copied as it
+// is, plus the shipped harness tools modules/<module>/src/<tool>/*.mts → dist/skills/<skill>/assets/<tool>/*.mjs,
 // with the tools listed in each modules/<module>/module.json.
-// Each module is type-stripped, has its relative .mts specifiers rewritten to .mjs, is formatted
-// with Biome and gets a "generated" header. The output is committed; `--check` fails when it
-// differs from a fresh build. See openspec/changes/archive/2026-11-25-add-typescript-build-system/design.md (D2, D3).
+// Each tool module is type-stripped, has its relative .mts specifiers rewritten to .mjs, is formatted
+// with Biome and gets a "generated" header. dist/ is not committed. See
+// openspec/changes/archive/2026-11-25-add-typescript-build-system/design.md (D2, D3).
 //
-// Usage: node scripts/build.mts [--check]
+// Usage: node scripts/build.mts
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,24 +34,25 @@ export interface ToolPlan {
   sourceDir: string;
   assetsDir: string;
 }
-export type ProblemKind = 'differs' | 'missing' | 'stale';
-// path is relative to root, with POSIX separators.
-export interface Problem {
-  path: string;
-  kind: ProblemKind;
-}
 export interface BuildOptions {
   biomeBin?: string;
   biomeConfigDir?: string;
+}
+export interface SourceOptions {
+  /** Skip a tool, a copy entry or a skill that cannot be resolved instead of throwing. */
+  tolerant?: boolean;
 }
 export class BuildError extends Error {}
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_BIOME = join(REPO, 'node_modules', '.bin', 'biome');
 const MODULES = 'modules';
+export const DIST = 'dist/skills';
 const API = /^modules\/([^/]+)\/api\/(.+)$/;
 const TOOL_SRC = /^modules\/([^/]+)\/src\/([^/]+)\/(.+)$/;
 const RELATIVE = /^\.\.?\//;
+export const RULE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const RULES_DIR = `${DIST}/agent-harness-hooked-rules/assets/hooked-rules/rules`;
 
 const header = (sourcePath: string) => `// Generated from ${sourcePath} by scripts/build.mts. Do not edit.\n`;
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -234,42 +246,71 @@ function checkToolFolders(root: string, set: ModuleSet, module: string): void {
   }
 }
 
-// Each copied file comes from a module the tool's module reaches, and exists.
-function checkCopy(root: string, set: ModuleSet, module: string, tool: string, copy: string[]): void {
+// Each copied file comes from a module the tool's module reaches, and exists. Returns the entries that do
+// when `tolerant`, otherwise throws on the first that does not.
+function checkCopy(
+  root: string,
+  set: ModuleSet,
+  module: string,
+  tool: string,
+  copy: string[],
+  tolerant = false,
+): string[] {
   const reached = reachable(set, module);
+  const valid: string[] = [];
   for (const entry of copy) {
     const from = /^([^/]+)\/api\/.+$/.exec(entry)?.[1];
-    if (from === undefined || !reached.has(from)) {
-      throw new BuildError(`${tool} lists ${entry}, but ${module} does not reach ${from ?? entry} through uses`);
-    }
-    if (!existsSync(join(root, MODULES, entry))) {
+    if (from !== undefined && reached.has(from) && existsSync(join(root, MODULES, entry))) {
+      valid.push(entry);
+    } else if (!tolerant) {
+      if (from === undefined || !reached.has(from)) {
+        throw new BuildError(`${tool} lists ${entry}, but ${module} does not reach ${from ?? entry} through uses`);
+      }
       throw new BuildError(`${tool} lists ${entry}, but ${MODULES}/${entry} does not exist`);
     }
   }
+  return valid;
 }
 
-function toolPlan(root: string, set: ModuleSet, module: string, tool: string): ToolPlan {
+function toolPlan(root: string, set: ModuleSet, module: string, tool: string, tolerant: boolean): ToolPlan {
   const entry = set.modules.get(module)!.tools[tool]!;
   const sourceDir = `${MODULES}/${module}/src/${tool}`;
   if (!isDir(join(root, sourceDir))) throw new BuildError(`${sourceDir} not found`);
   if (!existsSync(join(root, MODULES, module, 'skills', entry.skill, 'SKILL.md'))) {
     throw new BuildError(`tool ${tool} names skill ${entry.skill}, which ${MODULES}/${module}/skills/ does not hold`);
   }
-  checkCopy(root, set, module, tool, entry.copy);
-  const assetsDir = `${MODULES}/${module}/skills/${entry.skill}/assets/${tool}`;
-  return { module, tool, skill: entry.skill, copy: [...entry.copy], sourceDir, assetsDir };
+  const copy = checkCopy(root, set, module, tool, entry.copy, tolerant);
+  return { module, tool, skill: entry.skill, copy, sourceDir, assetsDir: `${DIST}/${entry.skill}/assets/${tool}` };
 }
 
-/** Every tool of every module, from the manifests. Throws BuildError on an invalid manifest or tool entry. */
-export function readTools(root: string): ToolPlan[] {
+/**
+ * Every tool of every module, from the manifests. Throws BuildError on an invalid manifest or tool entry,
+ * or skips what it cannot resolve when `tolerant`.
+ */
+export function readTools(root: string, tolerant = false): ToolPlan[] {
   const set = loadModules(root);
   const bad = set.findings.find((f) => f.file.endsWith('module.json'));
-  if (bad) throw new BuildError(`${bad.file}: invalid manifest (${bad.target})`);
+  if (bad && !tolerant) throw new BuildError(`${bad.file}: invalid manifest (${bad.target})`);
   const plans: ToolPlan[] = [];
   for (const module of [...set.modules.keys()].sort()) {
+    plans.push(...modulePlans(root, set, module, tolerant));
+  }
+  return plans;
+}
+
+function modulePlans(root: string, set: ModuleSet, module: string, tolerant: boolean): ToolPlan[] {
+  const plans: ToolPlan[] = [];
+  try {
     checkToolFolders(root, set, module);
-    for (const tool of Object.keys(set.modules.get(module)!.tools).sort())
-      plans.push(toolPlan(root, set, module, tool));
+  } catch (err) {
+    if (!tolerant) throw err;
+  }
+  for (const tool of Object.keys(set.modules.get(module)!.tools).sort()) {
+    try {
+      plans.push(toolPlan(root, set, module, tool, tolerant));
+    } catch (err) {
+      if (!tolerant) throw err;
+    }
   }
   return plans;
 }
@@ -327,7 +368,7 @@ function checkSpecifiers(tool: string, dir: string, files: Map<string, { text: s
 }
 
 // output path relative to the tool's assets folder -> source path relative to root
-function toolSources(root: string, plan: ToolPlan): Map<string, string> {
+function toolSources(root: string, plan: ToolPlan, tolerant = false): Map<string, string> {
   const sources = new Map<string, string>();
   const add = (rel: string, source: string) => {
     const out = outName(rel);
@@ -338,16 +379,140 @@ function toolSources(root: string, plan: ToolPlan): Map<string, string> {
     }
     sources.set(out, source);
   };
-  for (const rel of listFiles(join(root, plan.sourceDir))) {
-    const source = posix.join(plan.sourceDir, rel);
-    if (buildable(rel, source)) add(rel, source);
-  }
+  const take = (rel: string, source: string) => {
+    try {
+      if (buildable(rel, source)) add(rel, source);
+    } catch (err) {
+      if (!tolerant || !(err instanceof BuildError) || sources.has(outName(rel))) throw err;
+    }
+  };
+  for (const rel of listFiles(join(root, plan.sourceDir))) take(rel, posix.join(plan.sourceDir, rel));
   for (const entry of [...plan.copy].sort()) {
-    const rel = entry.slice(entry.indexOf('/api/') + '/api/'.length);
-    const source = posix.join(MODULES, entry);
-    if (buildable(rel, source)) add(rel, source);
+    take(entry.slice(entry.indexOf('/api/') + '/api/'.length), posix.join(MODULES, entry));
   }
   return sources;
+}
+
+// The files of a skill folder that ship: no dotfiles, tests or type-only files.
+const ships = (name: string) => !name.startsWith('.') && !name.endsWith('.test.mts') && !name.endsWith('.types.mts');
+
+// Every file of a skill folder, as POSIX paths relative to it. A symlink or another special file throws.
+function skillFileList(root: string, dir: string, rel = ''): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(join(root, dir, rel), { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const child = rel === '' ? entry.name : posix.join(rel, entry.name);
+    if (entry.isDirectory()) out.push(...skillFileList(root, dir, child));
+    else if (!entry.isFile())
+      throw new BuildError(`${posix.join(dir, child)} is not a regular file; skills ship regular files only`);
+    else if (ships(entry.name)) out.push(child);
+  }
+  return out.sort();
+}
+
+// The skill folders of one module: skill name -> source folder relative to root.
+function moduleSkills(root: string, module: string, tolerant: boolean): [string, string][] {
+  const skills = join(root, MODULES, module, 'skills');
+  if (!isDir(skills)) return [];
+  const found: [string, string][] = [];
+  for (const skill of readdirSync(skills).sort()) {
+    const dir = `${MODULES}/${module}/skills/${skill}`;
+    if (skill.startsWith('.') || !isDir(join(root, dir))) continue;
+    if (existsSync(join(root, dir, 'SKILL.md'))) found.push([skill, dir]);
+    else if (!tolerant) throw new BuildError(`${dir} has no SKILL.md`);
+  }
+  return found;
+}
+
+// Every skill folder: skill name -> source folder relative to root, in module order.
+function skillFolders(root: string, tolerant: boolean): Map<string, string> {
+  const folders = new Map<string, string>();
+  const modules = join(root, MODULES);
+  for (const module of isDir(modules) ? readdirSync(modules).sort() : []) {
+    for (const [skill, dir] of moduleSkills(root, module, tolerant)) {
+      if (folders.has(skill)) throw new BuildError(`skill ${skill} is in both ${folders.get(skill)} and ${dir}`);
+      folders.set(skill, dir);
+    }
+  }
+  return folders;
+}
+
+// Why a rule file cannot ship, or null. `module` must reach hooked-rules through uses.
+function ruleProblem(set: ModuleSet, module: string, name: string, kind: 'file' | 'link' | 'other'): string | null {
+  if (kind !== 'file') return 'is not a regular file; rules ship regular files only';
+  if (!name.endsWith('.md') || !RULE_NAME.test(name.slice(0, -3))) {
+    return 'is not a rule name: use lowercase a-z, 0-9 and single hyphens, with the .md extension';
+  }
+  if (!reachable(set, module).has('hooked-rules'))
+    return `is in ${module}, which does not reach hooked-rules through uses`;
+  return null;
+}
+
+const entryKind = (abs: string): 'file' | 'link' | 'other' => {
+  const stat = lstatSync(abs);
+  return stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : 'other';
+};
+
+/**
+ * Hook-delivered rules: modules/<module>/rules/<name>.md, mapped from the path in the hooked-rules tool
+ * (dist/skills/agent-harness-hooked-rules/assets/hooked-rules/rules/<name>.md) to its source. A rule the
+ * build cannot ship throws BuildError naming the file; `tolerant` skips it (and a repeated name) instead. Dotfiles are not exempt.
+ */
+export function collectRules(root: string, set: ModuleSet, tolerant = false): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const module of [...set.modules.keys()].sort()) {
+    const dir = `${MODULES}/${module}/rules`;
+    if (!isDir(join(root, dir))) continue;
+    for (const name of readdirSync(join(root, dir)).sort()) addRule(root, set, found, module, name, tolerant);
+  }
+  return found;
+}
+
+function addRule(
+  root: string,
+  set: ModuleSet,
+  found: Map<string, string>,
+  module: string,
+  name: string,
+  tolerant: boolean,
+): void {
+  const source = `${MODULES}/${module}/rules/${name}`;
+  const out = `${RULES_DIR}/${name}`;
+  const problem = ruleProblem(set, module, name, entryKind(join(root, source)));
+  const clash = found.get(out);
+  if (problem === null && clash === undefined) found.set(out, source);
+  else if (tolerant) return;
+  else if (problem !== null) throw new BuildError(`${source} ${problem}`);
+  else throw new BuildError(`${out} would be written from both ${clash} and ${source}`);
+}
+
+/**
+ * Every file the build writes under dist/skills/, mapped to the root-relative source it comes from. It
+ * reads the manifests and the tree only: no Biome call, no write. Throws BuildError on a collision, an
+ * invalid manifest or tool, or a symlink in a skill; `tolerant` skips what it cannot resolve instead.
+ */
+export function outputSources(root: string, opts: SourceOptions = {}): Map<string, string> {
+  const tolerant = opts.tolerant === true;
+  const map = new Map<string, string>();
+  const put = (out: string, source: string) => {
+    if (map.has(out)) throw new BuildError(`${out} would be written from both ${map.get(out)} and ${source}`);
+    map.set(out, source);
+  };
+  for (const plan of readTools(root, tolerant)) {
+    for (const [rel, source] of toolSources(root, plan, tolerant)) put(posix.join(plan.assetsDir, rel), source);
+  }
+  for (const [out, source] of collectRules(root, loadModules(root), tolerant)) put(out, source);
+  const built = readTools(root, tolerant).map((plan) => `${plan.assetsDir}/`);
+  for (const [skill, dir] of skillFolders(root, tolerant)) {
+    for (const rel of skillFileList(root, dir)) {
+      const out = posix.join(DIST, skill, rel);
+      if (built.some((prefix) => out.startsWith(prefix))) {
+        throw new BuildError(`${posix.join(dir, rel)} sits where the build writes a tool: ${out}`);
+      }
+      put(out, posix.join(dir, rel));
+    }
+  }
+  return map;
 }
 
 // Emits one tool's sources into the output map, then checks every specifier against what it emitted.
@@ -374,29 +539,25 @@ function emitTool(
 export function planBuild(root: string, opts: BuildOptions = {}): Map<string, Buffer> {
   const biomeBin = opts.biomeBin ?? DEFAULT_BIOME;
   const biomeConfigDir = opts.biomeConfigDir ?? REPO;
+  const sources = outputSources(root);
   const plan = new Map<string, Buffer>();
   for (const tool of readTools(root)) emitTool(plan, root, tool, biomeBin, biomeConfigDir);
+  for (const [out, source] of sources) if (!plan.has(out)) plan.set(out, readFileSync(join(root, source)));
   return plan;
 }
 
+// Every file under dir (dotfiles and symlinks included), as POSIX paths relative to root.
 function existingOutputs(root: string): string[] {
   const out: string[] = [];
-  for (const { assetsDir } of readTools(root)) {
-    for (const rel of listFiles(join(root, assetsDir))) out.push(posix.join(assetsDir, rel));
-  }
+  const walk = (rel: string) => {
+    for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
+      const child = posix.join(rel, entry.name);
+      if (entry.isDirectory()) walk(child);
+      else out.push(child);
+    }
+  };
+  if (isDir(join(root, DIST))) walk(DIST);
   return out.sort();
-}
-
-export function checkBuild(root: string, opts: BuildOptions = {}): Problem[] {
-  const plan = planBuild(root, opts);
-  const problems: Problem[] = [];
-  for (const [path, bytes] of plan) {
-    const abs = join(root, path);
-    if (!existsSync(abs)) problems.push({ path, kind: 'missing' });
-    else if (!readFileSync(abs).equals(bytes)) problems.push({ path, kind: 'differs' });
-  }
-  for (const path of existingOutputs(root)) if (!plan.has(path)) problems.push({ path, kind: 'stale' });
-  return problems.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 // Removes now-empty folders between dir and stop (exclusive).
@@ -407,45 +568,43 @@ function pruneEmpty(dir: string, stop: string): void {
   }
 }
 
-/** Writes changed files, deletes stale ones, returns the paths it touched. */
+// A file is current when it is a regular file with the planned bytes.
+function isCurrent(abs: string, bytes: Buffer): boolean {
+  return existsSync(abs) && lstatSync(abs).isFile() && readFileSync(abs).equals(bytes);
+}
+
+/** Writes changed files, deletes stale ones under dist/skills/, returns the paths it touched. */
 export function writeBuild(root: string, opts: BuildOptions = {}): string[] {
   const touched: string[] = [];
   const plan = planBuild(root, opts);
-  for (const [path, bytes] of plan) {
-    const abs = join(root, path);
-    if (existsSync(abs) && readFileSync(abs).equals(bytes)) continue;
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, bytes);
-    touched.push(path);
-  }
   for (const path of existingOutputs(root)) {
     if (plan.has(path)) continue;
     const abs = join(root, path);
     rmSync(abs);
-    pruneEmpty(dirname(abs), join(root, MODULES));
+    pruneEmpty(dirname(abs), join(root, 'dist'));
+    touched.push(path);
+  }
+  for (const [path, bytes] of plan) {
+    const abs = join(root, path);
+    if (isCurrent(abs, bytes)) continue;
+    rmSync(abs, { force: true });
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, bytes);
     touched.push(path);
   }
   return touched.sort();
 }
 
 export function main(argv: string[], root: string = REPO): number {
-  const check = argv.includes('--check');
-  const unknown = argv.filter((a) => a !== '--check');
-  if (unknown.length > 0) {
-    console.error(`build: unknown argument ${unknown[0]}. Usage: node scripts/build.mts [--check]`);
+  if (argv.includes('--check')) {
+    console.error('build: --check was removed: run node scripts/build.mts');
+    return 2;
+  }
+  if (argv.length > 0) {
+    console.error(`build: unknown argument ${argv[0]}. Usage: node scripts/build.mts`);
     return 2;
   }
   try {
-    if (check) {
-      const problems = checkBuild(root);
-      for (const p of problems) console.log(`${p.kind} ${p.path}`);
-      if (problems.length === 0) {
-        console.log('build: up to date');
-        return 0;
-      }
-      console.error(`build: ${problems.length} file(s) out of date; run pnpm run build`);
-      return 1;
-    }
     const touched = writeBuild(root);
     for (const path of touched) console.log(path);
     console.log(`build: ${touched.length} file(s) written or removed`);
@@ -457,4 +616,4 @@ export function main(argv: string[], root: string = REPO): number {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (import.meta.main) process.exitCode = main(process.argv.slice(2));

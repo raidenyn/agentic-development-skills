@@ -11,8 +11,8 @@ This skill does not decide how work is split. It takes the plan and task files t
 
 ## Targets
 
-| Target | Reference |
-|---|---|
+| Target                                        | Reference                                                    |
+| --------------------------------------------- | ------------------------------------------------------------ |
 | GitHub Project, with issues in one repository | [references/github-project.md](references/github-project.md) |
 
 Only the targets in this table are supported. For any other tracker, say so and offer the task files as they are. Do not improvise a target.
@@ -86,17 +86,17 @@ The Ready check of Status moves no Status of an existing item in a conductor run
 
 **One item per task and per outline.** The item is the whole task file, so that an implementing agent needs only the item and the repository. The fields are regrouped under fixed headings and are not reworded:
 
-| Part of the item | From the task file |
-|---|---|
-| Title | The task's name. If it does not already state a goal in under about 70 characters, rephrase it and show the new title in the dry run. |
-| First line | The key, as a hidden comment |
-| Summary line | Link to the RFC, the milestone, Phase, Area, Size |
-| Goal | Outcome, Why now, Delivers |
-| Context | In scope, Out of scope, Produces and Consumes, Contracts between tasks, Assumptions in force, Starting points, Guard, Open choices |
-| Prerequisites | Every blocking task as a link, with what it provides. Then "Ready to start when". |
-| Start | Unchanged. It is the first thing the implementing session does, so it comes before the acceptance criteria. |
-| Acceptance criteria | The criteria, as a checklist |
-| Design constraints, If it does not fit, The pull request reports | Unchanged. The task's own link is filled in once the item exists. |
+| Part of the item                                                 | From the task file                                                                                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Title                                                            | The task's name. If it does not already state a goal in under about 70 characters, rephrase it and show the new title in the dry run. |
+| First line                                                       | The key, as a hidden comment                                                                                                          |
+| Summary line                                                     | Link to the RFC, the milestone, Phase, Area, Size                                                                                     |
+| Goal                                                             | Outcome, Why now, Delivers                                                                                                            |
+| Context                                                          | In scope, Out of scope, Produces and Consumes, Contracts between tasks, Assumptions in force, Starting points, Guard, Open choices    |
+| Prerequisites                                                    | Every blocking task as a link, with what it provides. Then "Ready to start when".                                                     |
+| Start                                                            | Unchanged. It is the first thing the implementing session does, so it comes before the acceptance criteria.                           |
+| Acceptance criteria                                              | The criteria, as a checklist                                                                                                          |
+| Design constraints, If it does not fit, The pull request reports | Unchanged. The task's own link is filled in once the item exists.                                                                     |
 
 For an outline: the title, the key, the summary line, Goal, "Stands for", Prerequisites from "Blocked by", the "Refine first" paragraph and Design constraints.
 
@@ -106,14 +106,14 @@ Links in a task must work from the tracker. A link that is relative to the tasks
 
 **Tracker fields per item:**
 
-| Field | Value |
-|---|---|
-| Milestone | The task's milestone |
+| Field      | Value                                                                                                                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Milestone  | The task's milestone                                                                                                                                                               |
 | Blocked by | Every task under "Depends on" or "Blocked by", by key, including those in other milestones. A blocker written as `plan: <rfc-slug>/<milestone-slug>` is that milestone's plan item |
-| Parent | The milestone's plan item |
-| Phase | The task's Phase: Spike, Refactor, Foundation, Feature, Migration, Hardening, Outline or Planning |
-| Area | The task's Area |
-| Status | See below |
+| Parent     | The milestone's plan item                                                                                                                                                          |
+| Phase      | The task's Phase: Spike, Refactor, Foundation, Feature, Migration, Hardening, Outline or Planning                                                                                  |
+| Area       | The task's Area                                                                                                                                                                    |
+| Status     | See below                                                                                                                                                                          |
 
 ## Status
 

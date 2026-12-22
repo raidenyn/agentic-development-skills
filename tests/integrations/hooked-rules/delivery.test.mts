@@ -949,7 +949,7 @@ const PATTERN_TABLES: Record<string, PatternTable> = {
     rows: [
       { command: 'pnpm run build', matches: true },
       { command: 'pnpm build', matches: true },
-      { command: 'pnpm run harness:update', matches: true },
+      { command: 'pnpm run update', matches: false },
       { command: 'pnpm run build\npnpm test', matches: true },
       { command: 'cd x && pnpm run build', matches: true },
       { command: 'timeout 5 pnpm run build', matches: true },
@@ -2431,7 +2431,7 @@ function installedStops(repoRoot: string): string[] {
 }
 
 // This repository onboards its own rules (design D9, "Hooked rules installed in this repository").
-test("this repository's rules load and its harness command matches build and update", () => {
+test("this repository's rules load and its harness command matches the build", () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
   const { rules, errors } = loadRules(repoRoot, { stops: installedStops(repoRoot) });
   assert.deepEqual(errors, []);
@@ -2439,7 +2439,7 @@ test("this repository's rules load and its harness command matches build and upd
   assert.ok(tools, 'repo-harness-tools.md loads');
   const [pattern] = tools.commands;
   assert.equal(pattern.regex.test('pnpm run build'), true);
-  assert.equal(pattern.regex.test('pnpm harness:update'), true);
+  assert.equal(pattern.regex.test('pnpm build'), true);
   assert.equal(pattern.regex.test('pnpm run build:check'), false);
   const finalize = rules.find((rule: any) => rule.name === 'repo-superspec-finalize.md');
   assert.ok(finalize, 'repo-superspec-finalize.md loads');

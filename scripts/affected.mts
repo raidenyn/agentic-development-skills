@@ -1,15 +1,31 @@
 // Maps a set of changed paths to the checks the verify command should run. Unit tests are
-// selected by their relative imports; integration tests by the built assets they load, read from
-// the generated header in modules/*/skills/*/assets/ and from the ASSETS.<tool> paths in the test source.
-// A change under modules/<m>/skills/<name>/ outside assets/ also selects modules/<m>/tests/unit/<name>.test.mts
-// by name. A module, module map or spec path also selects the boundary check; see selectsModulesCheck.
+// selected by their relative imports; integration tests by the built assets they load, through the
+// ASSETS.<tool> paths in the test source. Which source gives which built file under dist/skills/ comes
+// from the build's own mapping (outputSources), worked out from the manifests and the source tree:
+// nothing under dist/ is read, so a plan is the same whether dist/ is missing, stale or current.
+// A change under modules/<m>/skills/<name>/ also selects modules/<m>/tests/unit/<name>.test.mts by
+// name. A module or spec path also selects the boundary check; see selectsModulesCheck.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
+import { DIST, outputSources, reachable } from './build.mts';
+import { loadModules } from './modules/manifest.mts';
+import type { ModuleSet } from './modules/manifest.types.mts';
+
 export const VALIDATE: string[] = ['node', 'scripts/skills.mts', 'validate'];
 export const BIOME = 'node_modules/.bin/biome';
+// What the lint and format scripts of package.json cover, and the full lint of scripts/verify.mts.
+// biome.json leaves files out below these paths; `linted` follows both.
+export const LINT_PATHS: readonly string[] = [
+  'modules',
+  'scripts',
+  'tests',
+  'contracts',
+  '.agents/hooked-rules',
+  'README.md',
+  'CLAUDE.md',
+];
 export const BUILD: string[] = ['node', 'scripts/build.mts'];
-export const BUILD_CHECK: string[] = ['node', 'scripts/build.mts', '--check'];
 export const CONTRACT_CHECK: string[] = ['node', 'scripts/harness-contract.mts', 'check'];
 export const TYPECHECK: string[] = ['pnpm', 'run', 'typecheck'];
 export const MODULES_CHECK: string[] = ['node', 'scripts/modules.mts', 'check'];
@@ -32,12 +48,10 @@ export const UNIT_RUNNER: string[] = ['node', 'scripts/unit-tests.mts'];
 const PRELOAD_FILE = 'tests/support/unit-preload.mts';
 const ISOLATE_HOME = './tests/support/isolate-home.mts';
 const ISOLATE_HOME_FILE = 'tests/support/isolate-home.mts';
-const BUILD_GUARDS = [
-  'tests/integrations/build/no-tests-shipped.test.mts',
-  'tests/integrations/build/vendored.test.mts',
-];
+const BUILD_GUARDS = ['tests/integrations/build/no-tests-shipped.test.mts'];
+const SHIPPED_RULES_TEST = 'tests/unit/shipped-rules.test.mts';
 const HOOK_RUNTIME_LIB = 'modules/hook-runtime/src/hook-runtime/lib';
-const COMMITS_CLI = 'modules/commits/skills/agent-harness-commits/assets/commits/cli.mjs';
+const COMMITS_CLI = 'dist/skills/agent-harness-commits/assets/commits/cli.mjs';
 // Runtime module loads the static import scanner cannot see. Every module path built at run
 // time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script)
 // must be listed here.
@@ -49,13 +63,14 @@ const RUNTIME_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
     ['modules/hooked-rules/src/hooked-rules/handler.mts', 'modules/verify-gate/src/verify-gate/handler.mts'],
   ],
   // The wrapper loads the installed commits copy through pathToFileURL, and the skills integration
-  // test's fixtures copy and run it; the asset's generated header ties it to modules/commits/src/commits/cli.mts.
+  // test's fixtures copy and run it; the build's mapping ties the built file to modules/commits/src/commits/cli.mts.
   ['scripts/skills/commit-msg.mts', [COMMITS_CLI]],
   ['tests/integrations/scripts/skills.test.mts', [COMMITS_CLI]],
 ];
 
 interface Index {
   root: string;
+  modules: ModuleSet;
   files: Set<string>;
   imports: Map<string, string[]>;
   assets: Map<string, string[]>;
@@ -71,23 +86,12 @@ interface AssetRoots {
   all: Set<string>;
 }
 
-const HEADER = /^\/\/ Generated from (modules\/[^ ]+) by scripts\/build\.mts\./;
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*|import\s*\(\s*)(['"])([^'"\n]+)\1/g;
 const JOIN_ASSET = /join\(\s*ASSETS\.(\w+)\s*((?:,\s*'[^']*'\s*)+)\)/g;
 const TEMPLATE_ASSET = /`\$\{ASSETS\.(\w+)\}\/([^`$]*)`/g;
 
 const camel = (tool: string): string => tool.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
 const sort = (values: Iterable<string>): string[] => [...new Set(values)].sort();
-
-/** Child directories of a repo-relative directory, as repo-relative POSIX paths. */
-function childDirs(root: string, rel: string): string[] {
-  const full = join(root, rel);
-  if (!existsSync(full)) return [];
-  return readdirSync(full, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => posix.join(rel, entry.name))
-    .sort();
-}
 
 /** Every file under a repo-relative directory, as repo-relative POSIX paths. */
 function walk(root: string, rel: string): string[] {
@@ -139,31 +143,30 @@ function importsOf(root: string, file: string): string[] {
   return sort(out);
 }
 
-/** Every modules/<m>/skills/<skill>/assets/<tool> folder. */
-function toolAssetDirs(root: string): string[] {
-  const skills = childDirs(root, 'modules').flatMap((module) => childDirs(root, posix.join(module, 'skills')));
-  return skills.flatMap((skill) => childDirs(root, posix.join(skill, 'assets')));
+/** Every built file the build's mapping names, as the output path to its source. */
+function readOutputs(root: string): Map<string, string> {
+  try {
+    return outputSources(root, { tolerant: true });
+  } catch {
+    // A tree the build rejects outright (a symlink in a skill, a skill name used twice): the build
+    // fails on it, and the plan keeps the edges the source tree alone gives.
+    return new Map();
+  }
 }
 
-/** Tool asset roots and every file under each, keyed by the ASSETS.<camel> name. */
-function assetRoots(root: string): AssetRoots {
+/** Tool asset roots and every built file under each, keyed by the ASSETS.<camel> name. */
+function assetRoots(outputs: Map<string, string>): AssetRoots {
   const roots = new Map<string, string>();
   const files = new Map<string, string[]>();
   const all = new Set<string>();
-  for (const dir of toolAssetDirs(root)) {
+  for (const file of [...outputs.keys()].filter(isAsset).sort()) {
+    const dir = TOOL_ROOT.exec(file)![0].slice(0, -1);
     const key = camel(posix.basename(dir));
-    const toolFiles = walk(root, dir);
     roots.set(key, dir);
-    files.set(key, toolFiles);
-    for (const file of toolFiles) all.add(file);
+    files.set(key, [...(files.get(key) ?? []), file]);
+    all.add(file);
   }
   return { roots, files, all };
-}
-
-/** The generated copy of a source, from the header the build writes. */
-function headerSource(root: string, file: string): string | null {
-  const first = readFileSync(join(root, file), 'utf8').split('\n', 1)[0] ?? '';
-  return HEADER.exec(first)?.[1] ?? null;
 }
 
 function addCopy(sourceCopies: Map<string, string[]>, source: string | null, asset: string): void {
@@ -211,8 +214,8 @@ interface SourceScan {
 function scanSources(root: string): SourceScan {
   const files = new Set<string>();
   const imports = new Map<string, string[]>();
-  const mts = [...walk(root, 'modules'), ...walk(root, 'scripts'), ...walk(root, 'tests')].filter(
-    (file) => file.endsWith('.mts') && !isAsset(file),
+  const mts = [...walk(root, 'modules'), ...walk(root, 'scripts'), ...walk(root, 'tests')].filter((file) =>
+    file.endsWith('.mts'),
   );
   for (const file of mts) {
     files.add(file);
@@ -221,33 +224,44 @@ function scanSources(root: string): SourceScan {
   return { mts, files, imports };
 }
 
-/** Adds the module loads that happen at run time, which the static scanner cannot see. */
-function addRuntimeEdges(root: string, scan: SourceScan): void {
+/**
+ * Adds the module loads that happen at run time, which the static scanner cannot see. A target holds
+ * when it exists or when the build writes it, so an edge to a built file holds without a build.
+ */
+function addRuntimeEdges(root: string, scan: SourceScan, outputs: Map<string, string>): void {
   for (const [from, targets] of RUNTIME_EDGES) {
     if (!scan.files.has(from)) continue;
     const deps = scan.imports.get(from) ?? [];
-    for (const target of targets) if (existsSync(join(root, target))) deps.push(target);
+    for (const target of targets) if (outputs.has(target) || existsSync(join(root, target))) deps.push(target);
     scan.imports.set(from, sort(deps));
   }
 }
 
-function assetSourceOf(root: string, file: string, dir: string): string | null {
-  if (file.endsWith('.mjs')) return headerSource(root, file);
-  if (!file.endsWith('/tool.json')) return null;
-  const source = `modules/${dir.split('/')[1]}/src/${posix.basename(dir)}/tool.json`;
-  return existsSync(join(root, source)) ? source : null;
+/** The built copies of each source: source path to the output paths written from it. */
+function copiesBySource(outputs: Map<string, string>): Map<string, string[]> {
+  const copies = new Map<string, string[]>();
+  for (const [out, source] of outputs) copies.set(source, [...(copies.get(source) ?? []), out]);
+  return copies;
+}
+
+/** A built file's imports: its source's imports, each mapped to the copy built into the same tool. */
+function builtImports(file: string, source: string, scan: SourceScan, copies: Map<string, string[]>): string[] {
+  const tool = TOOL_ROOT.exec(file)?.[0] ?? '';
+  const deps = (scan.imports.get(source) ?? []).flatMap((dep) =>
+    (copies.get(dep) ?? []).filter((copy) => copy.startsWith(tool)),
+  );
+  return sort(deps);
 }
 
 /** Adds the built assets, their imports, and the asset↔source edges to the index. */
-function scanAssets(root: string, assets: AssetRoots, scan: SourceScan): Map<string, string> {
+function scanAssets(assets: AssetRoots, outputs: Map<string, string>, scan: SourceScan): Map<string, string> {
   const assetSource = new Map<string, string>();
-  for (const files of assets.files.values()) for (const file of files) scan.files.add(file);
-  for (const [tool, dir] of assets.roots) {
-    for (const file of assets.files.get(tool) ?? []) {
-      if (file.endsWith('.mjs')) scan.imports.set(file, importsOf(root, file));
-      const source = assetSourceOf(root, file, dir);
-      if (source) assetSource.set(file, source);
-    }
+  const copies = copiesBySource(outputs);
+  for (const file of assets.all) {
+    const source = outputs.get(file)!;
+    scan.files.add(file);
+    assetSource.set(file, source);
+    if (file.endsWith('.mjs')) scan.imports.set(file, builtImports(file, source, scan, copies));
   }
   return assetSource;
 }
@@ -260,9 +274,10 @@ export const isIntegrationPath = (file: string): boolean =>
 
 function readIndex(root: string): Index {
   const scan = scanSources(root);
-  addRuntimeEdges(root, scan);
-  const assets = assetRoots(root);
-  const assetSource = scanAssets(root, assets, scan);
+  const outputs = readOutputs(root);
+  addRuntimeEdges(root, scan, outputs);
+  const assets = assetRoots(outputs);
+  const assetSource = scanAssets(assets, outputs, scan);
   const sourceCopies = new Map<string, string[]>();
   for (const [asset, source] of assetSource) addCopy(sourceCopies, source, asset);
   const unitTests = scan.mts.filter((file) => file.endsWith('.test.mts') && UNIT_ROOT.test(file));
@@ -270,6 +285,7 @@ function readIndex(root: string): Index {
   const fileAssets = new Map(scan.mts.map((file) => [file, assetRefs(root, file, assets)]));
   return {
     root,
+    modules: loadModules(root),
     files: scan.files,
     imports: scan.imports,
     assets: fileAssets,
@@ -320,10 +336,10 @@ function namedIntegration(index: Index, file: string): string[] {
   return [...named, ...buildArea].filter((test) => index.files.has(test));
 }
 
-/** A skill's content test, named after the skill; its built assets are matched by the graph. */
+/** A skill's content test, named after the skill. */
 function skillContentTest(index: Index, file: string): string[] {
   const match = /^modules\/([^/]+)\/skills\/([^/]+)\/(.+)$/.exec(file);
-  if (!match || match[3].startsWith('assets/')) return [];
+  if (!match) return [];
   const test = `modules/${match[1]}/tests/unit/${match[2]}.test.mts`;
   return index.files.has(test) ? [test] : [];
 }
@@ -383,21 +399,25 @@ function addIsolationTests(index: Index, path: string, unit: Set<string>, integr
   for (const test of [...index.unitTests, ...index.integrationTests]) addTest(index, unit, integration, test);
 }
 
-// A module's tool source, its shared api/ code, and its manifest, which lists the tools the build makes.
+// A module's tool source, its shared api/ code, its shipped rules, and its manifest, which lists the
+// tools the build makes.
 const isBuildSource = (file: string): boolean =>
-  /^modules\/[^/]+\/(src|api)\//.test(file) || /^modules\/[^/]+\/module\.json$/.test(file);
+  /^modules\/[^/]+\/(src|api|rules)\//.test(file) || /^modules\/[^/]+\/module\.json$/.test(file);
 const isSkillPath = (file: string): boolean => /^modules\/[^/]+\/skills\//.test(file);
-const isAsset = (file: string): boolean => /^modules\/[^/]+\/skills\/[^/]+\/assets\//.test(file);
-const buildInput = (file: string): boolean => isBuildSource(file) || isAsset(file) || file === 'scripts/build.mts';
+const isDist = (file: string): boolean => file.startsWith('dist/');
+const isAsset = (file: string): boolean => /^dist\/skills\/[^/]+\/assets\//.test(file);
+// The built tool folder a path sits in, with its trailing slash.
+const TOOL_ROOT = /^dist\/skills\/[^/]+\/assets\/[^/]+\//;
+const isRulePath = (file: string): boolean => /^modules\/[^/]+\/rules\//.test(file);
+const buildInput = (file: string): boolean => isBuildSource(file) || isDist(file) || file === 'scripts/build.mts';
 
 /**
- * True when a path can change what the boundary check finds: anything under modules/, the module
- * map, and the specs of openspec/specs/ or of an active (not archived) change.
+ * True when a path can change what the boundary check finds: anything under modules/ and the specs
+ * of openspec/specs/ or of an active (not archived) change.
  */
 export function selectsModulesCheck(file: string): boolean {
   return (
     file.startsWith('modules/') ||
-    file === 'docs/modules.md' ||
     file.startsWith('openspec/specs/') ||
     /^openspec\/changes\/(?!archive\/)[^/]+\/specs\//.test(file)
   );
@@ -435,6 +455,8 @@ interface Graph {
   reverse: Map<string, Set<string>>;
   importers: Map<string, Set<string>>;
   preload: Set<string>;
+  /** The built files each test loads; read on first use by testsLoading. */
+  loads?: Map<string, Set<string>>;
 }
 
 // The unit runner and its reporter run every unit test, like the preload and what it imports.
@@ -444,6 +466,93 @@ function unitRunnerFiles(index: Index): Set<string> {
   const files = index.files.has(PRELOAD_FILE) ? dependencyClosure(index, PRELOAD_FILE) : new Set<string>();
   for (const file of UNIT_RUNNER_FILES) if (index.files.has(file)) files.add(file);
   return files;
+}
+
+/** Every test that loads a built file under one of these tool folders (each ending in a slash). */
+function testsLoading(graph: Graph, toolDirs: readonly string[]): string[] {
+  graph.loads ??= loadedAssets(graph.index);
+  const tests: string[] = [];
+  for (const [test, files] of graph.loads) {
+    if ([...files].some((file) => toolDirs.some((dir) => file.startsWith(dir)))) tests.push(test);
+  }
+  return sort(tests);
+}
+
+/**
+ * The built files each test loads through ASSETS.<tool> or a run-time edge, itself or through a helper
+ * it imports. Unlike the dependency closure it follows no source↔copy edge, so a test of one tool's
+ * source does not count as loading another tool that copies the same file.
+ */
+function loadedAssets(index: Index): Map<string, Set<string>> {
+  const loads = new Map<string, Set<string>>();
+  for (const test of [...index.unitTests, ...index.integrationTests]) {
+    const files = assetsLoadedBy(index, test);
+    if (files.size > 0) loads.set(test, files);
+  }
+  return loads;
+}
+
+/** The built files one test loads, following its imports but no built file's own edges. */
+function assetsLoadedBy(index: Index, test: string): Set<string> {
+  const seen = new Set<string>();
+  const files = new Set<string>();
+  const stack = [test];
+  while (stack.length > 0) {
+    const file = stack.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const asset of index.assets.get(file) ?? []) files.add(asset);
+    const deps = index.imports.get(file) ?? [];
+    for (const dep of deps.filter(isDist)) files.add(dep);
+    stack.push(...deps.filter((dep) => !isDist(dep)));
+  }
+  return files;
+}
+
+/** The built folder of every tool of one module, from its manifest. */
+function moduleToolDirs(set: ModuleSet, module: string): string[] {
+  const tools = set.modules.get(module)?.tools ?? {};
+  return Object.entries(tools).map(([tool, entry]) => `${DIST}/${entry.skill}/assets/${tool}/`);
+}
+
+/** The modules whose tools may hold a copy of a file of `module`'s api/: it and every module reaching it. */
+function modulesReaching(set: ModuleSet, module: string): string[] {
+  return [...set.modules.keys()].filter((name) => reachable(set, name).has(module));
+}
+
+/**
+ * The tests a changed path that no longer exists selects, chosen without the manifests' `copy` lists:
+ * under modules/<m>/src/, every test that loads a tool of <m>; under modules/<m>/api/, every test that
+ * loads a tool of <m> or of a module reaching <m> through `uses`, directly or through others.
+ * `testsOf` gives the tests that load any of the given built tool folders.
+ */
+export function orphanTests(
+  root: string,
+  path: string,
+  set: ModuleSet,
+  testsOf: (toolDirs: string[]) => string[],
+): string[] {
+  if (existsSync(join(root, path))) return [];
+  const match = /^modules\/([^/]+)\/(src|api)\//.exec(path);
+  if (!match) return [];
+  const modules = match[2] === 'src' ? [match[1]!] : modulesReaching(set, match[1]!);
+  return testsOf(modules.flatMap((module) => moduleToolDirs(set, module)));
+}
+
+/** A shipped rule's tests: the shipped-rules unit test and every test that loads the hooked-rules tool. */
+function ruleTests(graph: Graph, path: string): string[] {
+  if (!isRulePath(path)) return [];
+  const hookedRules = [...new Set([...graph.index.assetSource.keys()].map((file) => TOOL_ROOT.exec(file)?.[0]))].filter(
+    (dir): dir is string => dir?.endsWith('/assets/hooked-rules/') === true,
+  );
+  const unit = graph.index.files.has(SHIPPED_RULES_TEST) ? [SHIPPED_RULES_TEST] : [];
+  return [...unit, ...testsLoading(graph, hookedRules)];
+}
+
+/** The tests a deleted tool source or a shipped rule selects beyond the import graph. */
+function toolTests(graph: Graph, path: string): string[] {
+  const orphans = orphanTests(graph.index.root, path, graph.index.modules, (dirs) => testsLoading(graph, dirs));
+  return [...orphans, ...ruleTests(graph, path)];
 }
 
 function readGraph(root: string): Graph {
@@ -460,7 +569,10 @@ function selectTests(graph: Graph, paths: string[]): { unit: string[]; integrati
   const { index, reverse, importers, preload } = graph;
   const unit = new Set<string>();
   const integration = new Set<string>();
-  for (const path of paths) addSelected(index, reverse, importers, preload, path, unit, integration);
+  for (const path of paths) {
+    addSelected(index, reverse, importers, preload, path, unit, integration);
+    for (const test of toolTests(graph, path)) addTest(index, unit, integration, test);
+  }
   return { unit: sort(unit), integration: sort(integration) };
 }
 
@@ -488,14 +600,22 @@ const isKnown = (file: string): boolean =>
     isRuleDoc(file) ||
     file === '.claude-plugin/marketplace.json' ||
     file.startsWith('.agents/') ||
+    isDist(file) ||
     file.startsWith('modules/') ||
     file.startsWith('scripts/') ||
     file.startsWith('tests/'));
 
 const CODE_ROOT = /^(modules|scripts|tests)\//;
-// Biome skips modules/*/skills/ (generated assets included) and fixtures, as biome.json does.
+// The fixture folders biome.json leaves out: those under a tests/ folder. isFixture is wider.
+const isTestFixture = (file: string): boolean => /^(modules\/[^/]+\/)?tests\/(.*\/)?fixtures\//.test(file);
+const isTemplate = (file: string): boolean => /^modules\/[^/]+\/skills\/[^/]+\/templates\//.test(file);
+// The code and Markdown files under LINT_PATHS that biome.json does not leave out. Biome fails when it
+// skips every path it is given, so a file it skips must not become its argument.
 const linted = (file: string): boolean =>
-  /\.m[jt]s$/.test(file) && CODE_ROOT.test(file) && !file.includes('/fixtures/') && !isSkillPath(file);
+  /\.(m[jt]s|md)$/.test(file) &&
+  LINT_PATHS.some((path) => file === path || file.startsWith(`${path}/`)) &&
+  !isTestFixture(file) &&
+  !isTemplate(file);
 
 // Every file the instruction-file lint reads with this repo's settings, so a change that can alter
 // its result selects it. A later `legacy` pattern for another name, or a non-default `rules.dir`,
@@ -532,14 +652,19 @@ function addDocChecks(checks: string[][], paths: string[]): void {
   if (paths.some(isInstructionPath)) add(checks, LINT);
 }
 
-// Validation, Biome, the boundary check, then the build: an edited generated asset fails the build
-// check, and the command stops at the first failure, so the checks that can pass run first.
-function codeChecks(checks: string[][], paths: string[], mode: Mode, root: string): void {
-  if (paths.some((file) => isSkillPath(file) || file === '.claude-plugin/marketplace.json')) add(checks, VALIDATE);
+// Biome on the changed files it covers; a deleted file is never its argument.
+function addLint(checks: string[][], paths: string[], root: string): void {
   const lint = paths.filter(linted).filter((file) => existsSync(join(root, file)));
   if (lint.length > 0) add(checks, [BIOME, 'check', ...sort(lint)]);
+}
+
+// Validation, Biome, the boundary check, then the build, so a failing build still lets the checks
+// that can pass run first.
+function codeChecks(checks: string[][], paths: string[], mode: Mode, root: string): void {
+  if (paths.some((file) => isSkillPath(file) || file === '.claude-plugin/marketplace.json')) add(checks, VALIDATE);
+  addLint(checks, paths, root);
   if (paths.some(selectsModulesCheck)) add(checks, MODULES_CHECK);
-  if (paths.some(buildInput)) add(checks, mode === 'edit' && paths.some(isBuildSource) ? BUILD : BUILD_CHECK);
+  if (paths.some(buildInput)) add(checks, BUILD);
   if (mode === 'full' && paths.some((file) => file.endsWith('.mts') && CODE_ROOT.test(file))) add(checks, TYPECHECK);
 }
 
@@ -575,12 +700,23 @@ export interface Planner {
 const normalize = (files: readonly string[]): string[] =>
   sort(files.map((file) => posix.normalize(file.replaceAll('\\', '/').replace(/^\.\//, ''))).filter(Boolean));
 
+/**
+ * An edit of a global path (a fixture included), which runs every check on a full run: the lint, for
+ * a fixture biome.json does not leave out, and the boundary check, which a module path always selects.
+ */
+function globalEdit(paths: string[], root: string): string[][] {
+  const checks: string[][] = [];
+  addLint(checks, paths, root);
+  if (paths.some(selectsModulesCheck)) add(checks, MODULES_CHECK);
+  return checks;
+}
+
 /** The checks that do not depend on the import graph, or undefined when the graph is needed. */
-function quickPlan(paths: string[], mode: Mode): string[][] | null | undefined {
+function quickPlan(paths: string[], mode: Mode, root: string): string[][] | null | undefined {
   if (paths.length === 0) return mode === 'full' ? null : [];
-  // A global path (a fixture included) runs every check on a full run; an edit keeps only the
-  // boundary check, which a module path selects whatever else it is.
-  if (paths.some(isGlobal)) return mode === 'full' ? null : paths.some(selectsModulesCheck) ? [MODULES_CHECK] : [];
+  // Built files: the build writes them again from their sources, and nothing else reads them here.
+  if (paths.every(isDist)) return [BUILD];
+  if (paths.some(isGlobal)) return mode === 'full' ? null : globalEdit(paths, root);
   if (mode === 'full' && paths.some((file) => !isKnown(file))) return null;
   return undefined;
 }
@@ -603,7 +739,7 @@ export function createPlanner(root = process.cwd()): Planner {
   return {
     plan(files, mode) {
       const paths = normalize(files);
-      const quick = quickPlan(paths, mode);
+      const quick = quickPlan(paths, mode, root);
       return quick === undefined ? graphPlan(load(), paths, mode, root) : quick;
     },
     unitTests: () => [...load().index.unitTests],

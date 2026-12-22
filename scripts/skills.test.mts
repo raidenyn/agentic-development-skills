@@ -3,13 +3,13 @@
 // case calls main() in process with console captured and never starts another program.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { makeRepo } from '../tests/support/skills-repo.mts';
-import { MissingYamlError } from './skills/frontmatter.mts';
+import { MissingYamlError } from './skills/yaml.mts';
 import { commands, DEFAULT_SLUG, main } from './skills.mts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -175,30 +175,28 @@ test('build-pages takes the slug from GITHUB_REPOSITORY', async () => {
 });
 
 test('a missing yaml package prints the hint and exits 1', async () => {
-  const original = commands.validate;
-  commands.validate = async () => {
+  const original = commands.buildPages;
+  commands.buildPages = async () => {
     throw new MissingYamlError();
   };
   try {
-    const result = await capture(['validate']);
+    const result = await capture(['build-pages', '--version', '1.0.0', '--out', 'dist']);
     assert.equal(result.code, 1);
     assert.equal(result.stdout, '');
     assert.equal(result.stderr, 'yaml is required: pnpm install --frozen-lockfile\n');
   } finally {
-    commands.validate = original;
+    commands.buildPages = original;
   }
 });
 
 // -- new: scaffold into a module ----------------------------------------------------------------
 
-/** A temp repo with modules demo and planning, the real template and one skill. */
+/** A temp repo with modules demo and planning and one skill. */
 async function scaffoldRepo(): Promise<{ repo: string; temp: string }> {
   const temp = await mkdtemp(join(tmpdir(), 'skills-new-'));
   const repo = await makeRepo(temp, {
     'planning/beta': { 'SKILL.md': '---\nname: beta\ndescription: Use when testing.\n---\n' },
   });
-  await mkdir(join(repo, 'template'));
-  await writeFile(join(repo, 'template', 'SKILL.md'), await readFile(join(ROOT, 'template', 'SKILL.md')));
   return { repo, temp };
 }
 

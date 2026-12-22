@@ -7,7 +7,7 @@ How the agent-harness tools are published, copied into a repository and kept cur
 ## Requirements
 
 ### Requirement: Skill names and published assets
-The repository SHALL publish the skills `agent-harness-hook-runtime` and `agent-harness-verify-gate`, each with its tool under `modules/<module>/skills/<skill>/assets/<tool>/` (`modules/hook-runtime/skills/agent-harness-hook-runtime/assets/hook-runtime/` and `modules/verify-gate/skills/agent-harness-verify-gate/assets/verify-gate/`), a marketplace entry and a README row. The Pages build SHALL include every file under each skill's `assets/` in the OpenCode catalog and on disk.
+The repository SHALL publish the skills `agent-harness-hook-runtime` and `agent-harness-verify-gate`, each with its tool built to `dist/skills/<skill>/assets/<tool>/` (`dist/skills/agent-harness-hook-runtime/assets/hook-runtime/` and `dist/skills/agent-harness-verify-gate/assets/verify-gate/`), a marketplace entry and a README row. The Pages build SHALL include every file under each built skill's `assets/` in the OpenCode catalog and on disk.
 
 #### Scenario: Catalog carries the assets
 - **WHEN** `node scripts/skills.mts build-pages` runs on this repository
@@ -25,7 +25,7 @@ Copied tool code SHALL be plain `.mjs` (or `.json` data), with no npm dependenci
 - **THEN** it exits non-zero with `Node 24 or newer is required (found 22.0.0)` and copies nothing
 
 #### Scenario: No TypeScript reaches a target repo
-- **WHEN** the files under `modules/hook-runtime/skills/agent-harness-hook-runtime/assets/` and `modules/verify-gate/skills/agent-harness-verify-gate/assets/` are listed
+- **WHEN** the files under `dist/skills/agent-harness-hook-runtime/assets/` and `dist/skills/agent-harness-verify-gate/assets/` are listed
 - **THEN** none has the extension `.mts` or `.ts`
 
 ### Requirement: Vendored layout
@@ -115,13 +115,6 @@ The verify gate skill SHALL guide the agent to make the command fast: the test r
 - **WHEN** the verify gate SKILL.md is read
 - **THEN** it names related-test support first and a hand-built mapping as the fallback
 
-### Requirement: Vendored copy parity
-This repository SHALL fail its tests when its vendored copy of a tool differs from that tool's assets.
-
-#### Scenario: Drifted copy
-- **WHEN** a file under `modules/verify-gate/skills/agent-harness-verify-gate/assets/verify-gate/` changes and `.agents/harness/verify-gate/` is not updated
-- **THEN** the test fails with "run update"
-
 ### Requirement: This repository is onboarded
 This repository SHALL have both tools installed from its own skills, a `verify-gate.command` of `node scripts/verify.mts`, host configs for Claude Code and OpenCode, and CI steps running both tools' `check` and the tool tests on Node 24.0.0.
 
@@ -134,7 +127,7 @@ This repository SHALL have both tools installed from its own skills, a `verify-g
 - **THEN** `verify-gate.command` is `["node", "scripts/verify.mts"]`
 
 ### Requirement: Instruction-file tool published and onboarded
-The repository SHALL publish the skill `agent-harness-instruction-files` with its tool under `modules/instruction-files/skills/agent-harness-instruction-files/assets/instruction-files/`, built from `modules/instruction-files/src/instruction-files/` and listed in the `tools` of `modules/instruction-files/module.json`, with a marketplace entry, a README row and its files in the Pages catalog. This repository SHALL have the tool installed from its own skill, with the section `instruction-files` setting `root.cap` to 60 and `claudeMd` to `import`; `pnpm run harness:update` SHALL update it; `test:tools` SHALL run its tests on Node 24.0.0; the validate workflow SHALL run its `check` and its `lint`; and the verify command SHALL include its `check` and `lint` in its full lists (`fullUnits()` and `FULL_CHECKS`), select `check` when `.agents/harness.json` or `.agents/harness/**` changes, and select `lint` in both modes when a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md`, `.agents/harness.json`, `.agents/harness/instruction-files/**`, `.agents/rules/**` or `.claude/**` changes.
+The repository SHALL publish the skill `agent-harness-instruction-files` with its tool built to `dist/skills/agent-harness-instruction-files/assets/instruction-files/`, built from `modules/instruction-files/src/instruction-files/` and listed in the `tools` of `modules/instruction-files/module.json`, with a marketplace entry, a README row and its files in the Pages catalog. This repository SHALL have the tool installed from its own skill, with the section `instruction-files` setting `root.cap` to 60 and `claudeMd` to `import`; its installed copy SHALL change only through `node scripts/harness-pin.mts` (capability `harness-release-pin`); `test:tools` SHALL run its tests on Node 24.0.0; the validate workflow SHALL run its `check` and its `lint`; and the verify command SHALL include its `check` and `lint` in its full lists (`fullUnits()` and `FULL_CHECKS`), select `check` when `.agents/harness.json` or `.agents/harness/**` changes, and select `lint` in both modes when a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md`, `.agents/harness.json`, `.agents/harness/instruction-files/**`, `.agents/rules/**` or `.claude/**` changes.
 
 #### Scenario: CI runs both commands
 - **WHEN** the validate workflow runs on a pull request
@@ -149,8 +142,8 @@ The repository SHALL publish the skill `agent-harness-instruction-files` with it
 - **THEN** `opencode/index.json` lists `agent-harness-instruction-files` with every file under its `assets/`
 
 #### Scenario: Update leaves no diff
-- **WHEN** `pnpm run harness:update` runs on the merged tree
-- **THEN** `git status` shows no change
+- **WHEN** `node scripts/harness-pin.mts --check --allow-unpinned` runs on the merged tree
+- **THEN** it exits 0
 
 ### Requirement: Host timeout check
 `hook-runtime` `check` SHALL exit non-zero, naming the event, the found and the expected timeout and the fix `node .agents/harness/hook-runtime/cli.mjs update`, when the runtime's entry in `.claude/settings.json` for a mapped Claude Code event is missing or has a timeout other than the mapped value.
@@ -190,7 +183,7 @@ A successful `install` or `update` of any harness tool SHALL create `.config/age
 - **THEN** the command exits 0 and names the path and the reason
 
 ### Requirement: Commits tool published and onboarded
-The repository SHALL publish the skill `agent-harness-commits` with its tool under `modules/commits/skills/agent-harness-commits/assets/commits/`, built from `modules/commits/src/commits/` and listed in the `tools` of `modules/commits/module.json`, with a marketplace entry, a README row and its files in the Pages catalog. This repository SHALL have the tool installed from its own skill with the section `"commits": {}`; `pnpm run harness:update` SHALL update it; `test:tools` SHALL run its tests on Node 24.0.0; the validate workflow SHALL run its `check`; and the verify command SHALL include its `check` with the other install checks, in its full lists (`fullUnits()` and `FULL_CHECKS`) and when `.agents/harness.json` or `.agents/harness/**` changes.
+The repository SHALL publish the skill `agent-harness-commits` with its tool built to `dist/skills/agent-harness-commits/assets/commits/`, built from `modules/commits/src/commits/` and listed in the `tools` of `modules/commits/module.json`, with a marketplace entry, a README row and its files in the Pages catalog. This repository SHALL have the tool installed from its own skill with the section `"commits": {}`; its installed copy SHALL change only through `node scripts/harness-pin.mts` (capability `harness-release-pin`); `test:tools` SHALL run its tests on Node 24.0.0; the validate workflow SHALL run its `check`; and the verify command SHALL include its `check` with the other install checks, in its full lists (`fullUnits()` and `FULL_CHECKS`) and when `.agents/harness.json` or `.agents/harness/**` changes.
 
 #### Scenario: CI runs check
 - **WHEN** the validate workflow runs on a pull request
@@ -205,5 +198,5 @@ The repository SHALL publish the skill `agent-harness-commits` with its tool und
 - **THEN** each behaves as it does for `instruction-files`
 
 #### Scenario: Update leaves no diff
-- **WHEN** `pnpm run harness:update` runs on the merged tree
-- **THEN** `git status` shows no change
+- **WHEN** `node scripts/harness-pin.mts --check --allow-unpinned` runs on the merged tree
+- **THEN** it exits 0

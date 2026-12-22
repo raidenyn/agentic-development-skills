@@ -13,6 +13,7 @@
     "superspec-ship-proof",
     "superspec-migration-proof",
     "module-structure",
-    "module-boundary-checks"
+    "module-boundary-checks",
+    "harness-release-pin"
   ]
 }

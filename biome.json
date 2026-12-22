@@ -9,7 +9,10 @@
     "ignoreUnknown": true,
     "includes": [
       "**",
-      "!modules/*/skills",
+      "!dist",
+      "!AGENTS.md",
+      "!contracts/harness-events/contract.json",
+      "!modules/*/skills/*/templates",
       "!.agents/harness",
       "!openspec",
       "!tests/**/fixtures",
@@ -45,6 +48,10 @@
       "quoteStyle": "single",
       "semicolons": "always"
     }
+  },
+  "markdown": {
+    "parser": { "frontmatter": true },
+    "formatter": { "formatEmbeds": false }
   },
   "assist": {
     "enabled": false

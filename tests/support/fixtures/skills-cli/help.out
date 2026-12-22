@@ -15,9 +15,9 @@ Agent Skills spec (https://agentskills.io/specification) and checks that
 .claude-plugin/marketplace.json lists exactly one plugin entry per skill, with
 the source ./modules/<module>/skills/<name>.
 
-`new` copies template/SKILL.md into modules/<module>/skills/<name>/, where
-<module> must be an existing folder under modules/, and adds the matching
-marketplace entry.
+`new` creates a skill from the skill-authoring template in
+modules/<module>/skills/<name>/, where <module> must be an existing folder
+under modules/, and adds the matching marketplace entry.
 
 `build-pages` validates the repository, then writes the static catalogs for a
 release into DIR: opencode/index.json plus a copy of every skill file, byte for
@@ -35,9 +35,9 @@ header rule.
 `.githooks` directory, so the commit-msg hook runs. It is safe to run again
 and refuses to replace a different value unless `--force` is given.
 
-Requires Node 26 and, for `validate`, `new` and `build-pages`, the `yaml`
-package (`pnpm install --frozen-lockfile`). The YAML import is lazy, so other
-subcommands, `check-commit-msg` and `install-hooks` included, run without it.
+Requires Node 26. Only `build-pages` needs the `yaml` package
+(`pnpm install --frozen-lockfile`); the import is lazy, so every other
+subcommand runs without it.
 
 positional arguments:
   {validate,new,check-commit-msg,install-hooks,build-pages}

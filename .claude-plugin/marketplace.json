@@ -102,6 +102,12 @@
       ]
     },
     {
+      "name": "skill-authoring",
+      "source": "./modules/skill-authoring/skills/skill-authoring",
+      "description": "Use when creating a new Agent Skill, or when checking existing skills against the conventions (name, frontmatter keys, description, size and structure): scaffolding a skill folder from the template, reviewing a skills folder before publishing, or explaining a convention finding.",
+      "category": "development"
+    },
+    {
       "name": "superspec-setup",
       "source": "./modules/onboarding/skills/superspec-setup",
       "description": "Use when onboarding a repository to OpenSpec with the Superspec schema from the raidenyn/superspec fork (install stamp, decision policy file and reminder), updating a stamped copy by a three-way merge, or migrating an unstamped, older or hand-edited Superspec copy onto the fork.",

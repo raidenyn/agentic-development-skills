@@ -5,9 +5,9 @@ skills: ["openspec-apply-change"]
 
 Each module's linter fails a function that is too complex or too long. The limits are set here:
 
-| Path | Linter config |
-|---|---|
-| `modules/`, `scripts/`, `tests/` | `biome.json` |
+| Path                             | Linter config |
+| -------------------------------- | ------------- |
+| `modules/`, `scripts/`, `tests/` | `biome.json`  |
 
 - Write small functions from the start: one responsibility, early returns, at most about three levels of
   nesting, a named helper for a nested branch.

@@ -30,11 +30,11 @@ commit message or PR title is text the model reads.
 
 ### Inputs and modes
 
-| Input | Text source | Comment lines and scissors | Pass patterns | Limit |
-|---|---|---|---|---|
-| `--file PATH` | a commit message file, as git's `commit-msg` hook passes it | removed | applied | `headerMax` (100) |
-| `--title TEXT` | the argument: the first line with trailing newlines removed is the header, later lines the body | kept | not applied | `titleMax` (92) |
-| `--range A..B` | `git log -1 --format=%B <sha>` for each sha of `git rev-list --reverse --no-merges A..B`, oldest first | not removed (stored messages have none) | applied | `headerMax` (100) |
+| Input          | Text source                                                                                            | Comment lines and scissors              | Pass patterns | Limit             |
+| -------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- | ------------- | ----------------- |
+| `--file PATH`  | a commit message file, as git's `commit-msg` hook passes it                                            | removed                                 | applied       | `headerMax` (100) |
+| `--title TEXT` | the argument: the first line with trailing newlines removed is the header, later lines the body        | kept                                    | not applied   | `titleMax` (92)   |
+| `--range A..B` | `git log -1 --format=%B <sha>` for each sha of `git rev-list --reverse --no-merges A..B`, oldest first | not removed (stored messages have none) | applied       | `headerMax` (100) |
 
 `lint` takes exactly one of `--file`, `--title` and `--range`, plus an optional `--repo DIR`:
 
@@ -93,20 +93,20 @@ Two body rules are off by default; veles's rules are built on both.
 The `conventional` setting turns on any of commitlint's config-conventional rules, as an error or a
 warning; each failing rule adds its own line `<message> [<rule>]`.
 
-| Rule | Fails when | Message |
-|---|---|---|
-| `body-leading-blank` | a body exists and the line after the header is not empty | `body must have leading blank line` |
-| `body-max-line-length` | a body line is longer than 100 and contains no `\bhttps?://\S+` | `body's lines must not be longer than 100 characters` |
-| `footer-leading-blank` | a footer exists and the line before it is not empty | `footer must have leading blank line` |
-| `footer-max-line-length` | a footer line is longer than 100 and contains no `\bhttps?://\S+` | `footer's lines must not be longer than 100 characters` |
-| `header-max-length` | the header, after `squashSuffix`, is longer than the mode's limit | `header must not be longer than <limit> characters, current length is <n>` |
-| `header-trim` | the header starts or ends with white space | `header must not start with whitespace`, `... end with whitespace` or `... be surrounded by whitespace` |
-| `subject-case` | the subject starts like sentence, start, pascal or upper case | `subject must not be sentence-case, start-case, pascal-case, upper-case` |
-| `subject-empty` | the subject is empty | `subject may not be empty` |
-| `subject-full-stop` | the header ends in `.` but not `...`, and does not end at its colon | `subject may not end with full stop` |
-| `type-case` | the type is not lower case | `type must be lower-case` |
-| `type-empty` | the type is empty | `type may not be empty` |
-| `type-enum` | the type is not empty and not in `types` | `type must be one of [<types joined by ", ">]` |
+| Rule                     | Fails when                                                          | Message                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `body-leading-blank`     | a body exists and the line after the header is not empty            | `body must have leading blank line`                                                                     |
+| `body-max-line-length`   | a body line is longer than 100 and contains no `\bhttps?://\S+`     | `body's lines must not be longer than 100 characters`                                                   |
+| `footer-leading-blank`   | a footer exists and the line before it is not empty                 | `footer must have leading blank line`                                                                   |
+| `footer-max-line-length` | a footer line is longer than 100 and contains no `\bhttps?://\S+`   | `footer's lines must not be longer than 100 characters`                                                 |
+| `header-max-length`      | the header, after `squashSuffix`, is longer than the mode's limit   | `header must not be longer than <limit> characters, current length is <n>`                              |
+| `header-trim`            | the header starts or ends with white space                          | `header must not start with whitespace`, `... end with whitespace` or `... be surrounded by whitespace` |
+| `subject-case`           | the subject starts like sentence, start, pascal or upper case       | `subject must not be sentence-case, start-case, pascal-case, upper-case`                                |
+| `subject-empty`          | the subject is empty                                                | `subject may not be empty`                                                                              |
+| `subject-full-stop`      | the header ends in `.` but not `...`, and does not end at its colon | `subject may not end with full stop`                                                                    |
+| `type-case`              | the type is not lower case                                          | `type must be lower-case`                                                                               |
+| `type-empty`             | the type is empty                                                   | `type may not be empty`                                                                                 |
+| `type-enum`              | the type is not empty and not in `types`                            | `type must be one of [<types joined by ", ">]`                                                          |
 
 Findings for one message come in this order: the base check, then the body rules, then the conventional
 rules in alphabetical order. The base check still runs, so a header can print both the invalid-header
@@ -166,17 +166,17 @@ Other problems are printed as an `error:` line and exit 1:
 2. **Choose the settings** in `.agents/harness.json`. `{}` keeps the default rules above; every key is
    optional and filled in with its default.
 
-   | Key | Type | Default | Meaning |
-   |---|---|---|---|
-   | `types` | non-empty array of `[a-z]+` strings | `feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `build`, `refactor`, `test`, `style`, `revert` | types the header accepts |
-   | `scope` | regular expression source, compiled with `u` only | `[a-z0-9-]+` | the text inside the parentheses |
-   | `headerMax` | positive integer | `100` | code-point header limit in `--file` and `--range` |
-   | `titleMax` | positive integer | `92` | code-point header limit in `--title` |
-   | `squashSuffix` | boolean | `false` | drop one trailing ` (#<digits>)` before the limit and the pattern; the invalid-header message still shows the original header |
-   | `breakingNeedsBang` | boolean | `false` | require `!` in the header when a `BREAKING CHANGE:` line exists |
-   | `blankSecondLine` | boolean | `false` | require a blank line between the header and the body |
-   | `pass` | array of regular expression sources, each compiled with `u` only | `^Merge `, `^Revert "`, `^Reapply "`, `^fixup! `, `^squash! `, `^amend! ` | headers that pass with no finding in `--file` and `--range`; setting it replaces the list |
-   | `conventional` | object of rule name to `"error"`, `"warning"` or `"off"` | `{}` | the twelve rules above |
+   | Key                 | Type                                                             | Default                                                                                      | Meaning                                                                                                                       |
+   | ------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+   | `types`             | non-empty array of `[a-z]+` strings                              | `feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `build`, `refactor`, `test`, `style`, `revert` | types the header accepts                                                                                                      |
+   | `scope`             | regular expression source, compiled with `u` only                | `[a-z0-9-]+`                                                                                 | the text inside the parentheses                                                                                               |
+   | `headerMax`         | positive integer                                                 | `100`                                                                                        | code-point header limit in `--file` and `--range`                                                                             |
+   | `titleMax`          | positive integer                                                 | `92`                                                                                         | code-point header limit in `--title`                                                                                          |
+   | `squashSuffix`      | boolean                                                          | `false`                                                                                      | drop one trailing ` (#<digits>)` before the limit and the pattern; the invalid-header message still shows the original header |
+   | `breakingNeedsBang` | boolean                                                          | `false`                                                                                      | require `!` in the header when a `BREAKING CHANGE:` line exists                                                               |
+   | `blankSecondLine`   | boolean                                                          | `false`                                                                                      | require a blank line between the header and the body                                                                          |
+   | `pass`              | array of regular expression sources, each compiled with `u` only | `^Merge `, `^Revert "`, `^Reapply "`, `^fixup! `, `^squash! `, `^amend! `                    | headers that pass with no finding in `--file` and `--range`; setting it replaces the list                                     |
+   | `conventional`      | object of rule name to `"error"`, `"warning"` or `"off"`         | `{}`                                                                                         | the twelve rules above                                                                                                        |
 
    An unknown key, a value of the wrong type, an invalid regular expression, an unknown rule name and an
    unknown severity are each one `commits.<key>: <reason>` error; one error means `lint` checks nothing
@@ -313,8 +313,8 @@ Other problems are printed as an `error:` line and exit 1:
 
 In the skill's own source repo, `assets/commits/` is generated from TypeScript under `modules/commits/src/commits/`;
 edit the source, never the assets. When you change the tool, bump `version` in `modules/commits/src/commits/tool.json`
-by hand once per pull request, then `pnpm run harness:update`, which rebuilds the assets and refreshes
-this repository's installed copy and lock.
+by hand once per pull request; `pnpm run build` writes the assets, and the tool's own `update` refreshes an
+installed copy and its lock.
 
 ## Remove
 
@@ -327,10 +327,10 @@ this repository's installed copy and lock.
 3. Delete the PR-title workflow's `lint --title` step, or its `if` branch, and the CI range and `check`
    steps.
 4. Delete local references too: any `commits` `check`, `lint` or `update` call in the repository's own
-   verify command, scripts or `harness:update`-style script. In the skill's source repo that is
-   `scripts/affected.mts` (the install check and the runtime edges), `scripts/skills/commit-msg.mts` (the
-   `check-commit-msg` wrapper that imports the copy) and `package.json` (`harness:update`). Left behind,
-   the first two call a deleted CLI and the last reinstalls the tool.
+   verify command, scripts or update script. In the skill's source repo that is
+   `scripts/affected.mts` (the install check and the runtime edges) and `scripts/skills/commit-msg.mts` (the
+   `check-commit-msg` wrapper that imports the copy). Left behind, they call a deleted CLI, and an update
+   script reinstalls the tool.
 5. Keep the commit messages, PR titles and workflows themselves: the tool owns none of their content, and
    removing it only stops checking them.
 

@@ -127,12 +127,12 @@ cat "$work/plan"
 
 It prints `plan` lines, `<kind><tab><path>`, sorted by path, with these kinds:
 
-| Kind | Meaning |
-|---|---|
-| `unchanged` | the fork did not change it |
-| `replaced` | both have it and it differs; the fork's version wins |
-| `added` | only the fork has it |
-| `removed` | only the copy has it; the replace deletes it |
+| Kind        | Meaning                                              |
+| ----------- | ---------------------------------------------------- |
+| `unchanged` | the fork did not change it                           |
+| `replaced`  | both have it and it differs; the fork's version wins |
+| `added`     | only the fork has it                                 |
+| `removed`   | only the copy has it; the replace deletes it         |
 
 `exact-match` is the newest fork commit whose schema folder equals `HEAD`'s, or `none`. It is an exact tree match,
 not a guess about the nearest version. Show the plan and the dropped diff to the owner; the diff holds the fork's
@@ -160,11 +160,11 @@ puts that copy in the repository.
 
 Each Superspec rule is one of three kinds, and each is asked with a recommendation:
 
-| Kind | The rule | Recommendation |
-|---|---|---|
-| `duplicate` | also stated in the new schema copy, the policy template (`references/decision-policy.md`) or another file | keep one copy and make the other files point to it; name the file that should hold it |
-| `contradiction` | conflicts with the fork's schema copy | the fork's schema wins by default: drop the rule or align it; keep the repository's rule only by an owner-approved edit to the schema copy that says it |
-| `placement` | stated nowhere else, so its home is a choice | a step → the schema copy; decide, ask or stop → `openspec/decision-policy.md`; context that is not a step → stays in `config.yaml`; otherwise stays as the single copy where it is |
+| Kind            | The rule                                                                                                  | Recommendation                                                                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `duplicate`     | also stated in the new schema copy, the policy template (`references/decision-policy.md`) or another file | keep one copy and make the other files point to it; name the file that should hold it                                                                                              |
+| `contradiction` | conflicts with the fork's schema copy                                                                     | the fork's schema wins by default: drop the rule or align it; keep the repository's rule only by an owner-approved edit to the schema copy that says it                            |
+| `placement`     | stated nowhere else, so its home is a choice                                                              | a step → the schema copy; decide, ask or stop → `openspec/decision-policy.md`; context that is not a step → stays in `config.yaml`; otherwise stays as the single copy where it is |
 
 Show the owner each rule with its file and lines, the kind, the options with their consequences and the
 recommendation. **Wait for the owner.** Write nothing for a rule before its answer.
@@ -484,14 +484,14 @@ questions put to the owner (a `kept` rule that stays unchanged needs none, so it
 consistency check is not run because the fork wins: there is no merge result to read. `Change` describes what happened
 in words; `Kind` is one of the values below.
 
-| Plan or rule | `Source file` | `Kind` | `Destination file` |
-|---|---|---|---|
-| plan `replaced` or `added` | the fork's path | `taken from the fork` | the same path under `openspec/schemas/superspec/` |
-| plan `removed` | the copy's path | `taken from the fork` | `deleted` |
-| rule stated twice | the file the rule was found in | `duplicate` | the one file that now states it, or the reminder that is the only file left that points to it |
-| rule that contradicted the fork | the file the rule was found in | `contradiction` | the file that now states it, or `deleted` |
-| rule with a home to choose | the file the rule was found in | `placement` | where it now lives: a schema file, `openspec/decision-policy.md`, `openspec/config.yaml`, or the file it stayed in |
-| repository rule at a Superspec step | the file the rule was found in | `kept` | the same file, unchanged |
+| Plan or rule                        | `Source file`                  | `Kind`                | `Destination file`                                                                                                 |
+| ----------------------------------- | ------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| plan `replaced` or `added`          | the fork's path                | `taken from the fork` | the same path under `openspec/schemas/superspec/`                                                                  |
+| plan `removed`                      | the copy's path                | `taken from the fork` | `deleted`                                                                                                          |
+| rule stated twice                   | the file the rule was found in | `duplicate`           | the one file that now states it, or the reminder that is the only file left that points to it                      |
+| rule that contradicted the fork     | the file the rule was found in | `contradiction`       | the file that now states it, or `deleted`                                                                          |
+| rule with a home to choose          | the file the rule was found in | `placement`           | where it now lives: a schema file, `openspec/decision-policy.md`, `openspec/config.yaml`, or the file it stayed in |
+| repository rule at a Superspec step | the file the rule was found in | `kept`                | the same file, unchanged                                                                                           |
 
 Every plan entry whose kind is not `unchanged` has a row, and so does every rule found. `Owner's answer` is the
 answer for a rule that was asked, and `-` for a plan row and for a `kept` rule that was left alone. `kept` is an

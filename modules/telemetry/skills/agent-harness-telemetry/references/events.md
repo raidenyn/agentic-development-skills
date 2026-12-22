@@ -10,17 +10,17 @@ Both events are one OTLP/HTTP JSON log record. The sender makes a `POST` to `<en
 
 One record is sent when a root session starts, and only on a machine with a usable endpoint.
 
-| Field | Type | Presence | Values | Meaning |
-| --- | --- | --- | --- | --- |
-| `event.name` | string | always | `harness.versions` | The record name, always this event's own name. |
-| `event.version` | int | always | `1` | The wire event version; it equals the contract's `eventVersion` and is sent as a decimal string. |
-| `session.id` | string | always | free | The root session id as the host reports it. |
-| `agent.id` | string | always | free | `main` for a root session, else the subagent id the host reports. A versions record is sent only when this is `main`. |
-| `agent.host` | string | always | `claude-code`, `opencode` | The host that ran the `SessionStart` hook. |
-| `harness.tools` | string | optional | free | The tools in `.agents/harness/lock.json` as `name@version`, sorted by name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, unparseable, malformed, empty, or a tool version is not a non-empty string. |
-| `harness.config` | string | optional | free | The first 12 hex digits of the sha256 over the raw bytes of `.agents/harness.json`. Absent when the file is missing or unreadable. |
-| `harness.skills` | string | optional | free | The release of the installed skill set: on Claude Code, the one valid `major.minor.patch` release of the matching `agentic-development-skills` plugins; on OpenCode, the newest valid release stamped into a cached `SKILL.md`. Absent when the host keeps no readable record or gives no release. |
-| `build.config` | string | optional | free | The first 12 hex digits of sha256 over the sorted, deduplicated `path\nsha256(file)\n` lines of `hook-runtime.buildFiles`. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails. |
+| Field            | Type   | Presence | Values                    | Meaning                                                                                                                                                                                                                                                                                            |
+| ---------------- | ------ | -------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event.name`     | string | always   | `harness.versions`        | The record name, always this event's own name.                                                                                                                                                                                                                                                     |
+| `event.version`  | int    | always   | `1`                       | The wire event version; it equals the contract's `eventVersion` and is sent as a decimal string.                                                                                                                                                                                                   |
+| `session.id`     | string | always   | free                      | The root session id as the host reports it.                                                                                                                                                                                                                                                        |
+| `agent.id`       | string | always   | free                      | `main` for a root session, else the subagent id the host reports. A versions record is sent only when this is `main`.                                                                                                                                                                              |
+| `agent.host`     | string | always   | `claude-code`, `opencode` | The host that ran the `SessionStart` hook.                                                                                                                                                                                                                                                         |
+| `harness.tools`  | string | optional | free                      | The tools in `.agents/harness/lock.json` as `name@version`, sorted by name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, unparseable, malformed, empty, or a tool version is not a non-empty string.                                                         |
+| `harness.config` | string | optional | free                      | The first 12 hex digits of the sha256 over the raw bytes of `.agents/harness.json`. Absent when the file is missing or unreadable.                                                                                                                                                                 |
+| `harness.skills` | string | optional | free                      | The release of the installed skill set: on Claude Code, the one valid `major.minor.patch` release of the matching `agentic-development-skills` plugins; on OpenCode, the newest valid release stamped into a cached `SKILL.md`. Absent when the host keeps no readable record or gives no release. |
+| `build.config`   | string | optional | free                      | The first 12 hex digits of sha256 over the sorted, deduplicated `path\nsha256(file)\n` lines of `hook-runtime.buildFiles`. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails.                                          |
 
 ### Never sent
 
@@ -35,21 +35,21 @@ No `harness.versions` record is sent when:
 
 One record is sent after each hook-started `edit`, `task` or `turn-end` run that ran the verify command, when the machine has a usable endpoint.
 
-| Field | Type | Presence | Values | Meaning |
-| --- | --- | --- | --- | --- |
-| `event.name` | string | always | `harness.verify_run` | The record name, always this event's own name. |
-| `event.version` | int | always | `1` | The wire event version; it equals the contract's `eventVersion` and is sent as a decimal string. |
-| `session.id` | string | always | free | The root session id as the host reports it. |
-| `agent.id` | string | always | free | `main` for a root run, else the subagent id that started the run. |
-| `agent.host` | string | always | `claude-code`, `opencode` | The host that ran the verify hook. |
-| `trigger` | string | always | `edit`, `task`, `turn-end` | What started the gate run: an edit, a ticked task, or a turn end. |
-| `status` | string | always | `passed`, `failed` | `passed` only when `exit_kind` is `exit` and the process exited 0; `failed` for every other attempt, including a command that could not be started. |
-| `exit_kind` | string | always | `exit`, `timeout`, `signal`, `spawn-error` | How the attempt ended: a normal process exit, the run's timeout, a signal, or a command that could not be started. `aborted` is never sent. |
-| `duration_ms` | int | always | free | The command's wall time only, rounded to integer milliseconds and sent as a decimal string; it excludes the lock wait, content-key and changed-file work, phase-file reading and block bookkeeping. An untimed result is never sent. |
-| `block_n` | int | optional | free | Turn end only, when the failure was charged: the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter, or a refused block. |
-| `block_limit` | int | optional | free | Turn end only, when the failure was not charged because a limit was reached: the `maxBlocks` or session backstop that stopped it. Absent for other triggers, a busy counter, or an accepted block. |
-| `phases` | string | optional | free | The valid phase file entries in file order, joined by `,`: at most `maxEntries` entries from at most the first `maxBytes` of a regular file. Absent when the file is missing, unreadable, not a regular file, or has no valid line. |
-| `time_source` | string | always | `host`, `receipt`, `receipt-late` | `host` when the hook context carried a finite, positive `hostCreatedAt`; otherwise `receipt`, or `receipt-late` for an OpenCode turn end without a usable host time. |
+| Field           | Type   | Presence | Values                                     | Meaning                                                                                                                                                                                                                              |
+| --------------- | ------ | -------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `event.name`    | string | always   | `harness.verify_run`                       | The record name, always this event's own name.                                                                                                                                                                                       |
+| `event.version` | int    | always   | `1`                                        | The wire event version; it equals the contract's `eventVersion` and is sent as a decimal string.                                                                                                                                     |
+| `session.id`    | string | always   | free                                       | The root session id as the host reports it.                                                                                                                                                                                          |
+| `agent.id`      | string | always   | free                                       | `main` for a root run, else the subagent id that started the run.                                                                                                                                                                    |
+| `agent.host`    | string | always   | `claude-code`, `opencode`                  | The host that ran the verify hook.                                                                                                                                                                                                   |
+| `trigger`       | string | always   | `edit`, `task`, `turn-end`                 | What started the gate run: an edit, a ticked task, or a turn end.                                                                                                                                                                    |
+| `status`        | string | always   | `passed`, `failed`                         | `passed` only when `exit_kind` is `exit` and the process exited 0; `failed` for every other attempt, including a command that could not be started.                                                                                  |
+| `exit_kind`     | string | always   | `exit`, `timeout`, `signal`, `spawn-error` | How the attempt ended: a normal process exit, the run's timeout, a signal, or a command that could not be started. `aborted` is never sent.                                                                                          |
+| `duration_ms`   | int    | always   | free                                       | The command's wall time only, rounded to integer milliseconds and sent as a decimal string; it excludes the lock wait, content-key and changed-file work, phase-file reading and block bookkeeping. An untimed result is never sent. |
+| `block_n`       | int    | optional | free                                       | Turn end only, when the failure was charged: the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter, or a refused block.                                       |
+| `block_limit`   | int    | optional | free                                       | Turn end only, when the failure was not charged because a limit was reached: the `maxBlocks` or session backstop that stopped it. Absent for other triggers, a busy counter, or an accepted block.                                   |
+| `phases`        | string | optional | free                                       | The valid phase file entries in file order, joined by `,`: at most `maxEntries` entries from at most the first `maxBytes` of a regular file. Absent when the file is missing, unreadable, not a regular file, or has no valid line.  |
+| `time_source`   | string | always   | `host`, `receipt`, `receipt-late`          | `host` when the hook context carried a finite, positive `hostCreatedAt`; otherwise `receipt`, or `receipt-late` for an OpenCode turn end without a usable host time.                                                                 |
 
 ### Never sent
 
@@ -61,10 +61,10 @@ No `harness.verify_run` record is sent when:
 - the machine has no usable endpoint in `~/.config/agent-harness/telemetry.json`;
 - a sender finds its report deadline already passed.
 
-| Field | Never sent values |
-| --- | --- |
-| `status` | `skipped`, `contended` |
-| `exit_kind` | `aborted` |
+| Field       | Never sent values      |
+| ----------- | ---------------------- |
+| `status`    | `skipped`, `contended` |
+| `exit_kind` | `aborted`              |
 
 A run started by hand with `node .agents/harness/verify-gate/cli.mjs run` and the `verify-pass` proof also send nothing, because neither is a hook-started run that the gate reports.
 
@@ -80,12 +80,12 @@ Append one JSON object per line to that file:
 
 `phase` is optional and `ms` and `ok` are required; `cached` is optional. `ms` must be a finite number of at least 0, and `ok` and `cached` must be booleans; a line that does not meet this is rejected and ignored. An unknown or missing phase name counts as `other`. `ms` is rounded and capped at 86,400,000. At most 32 valid lines are kept in file order.
 
-| Phase |
-| --- |
-| `build` |
-| `test` |
-| `lint` |
+| Phase       |
+| ----------- |
+| `build`     |
+| `test`      |
+| `lint`      |
 | `typecheck` |
-| `other` |
+| `other`     |
 
 The gate reads only a regular file, and only its first 1 MiB: a missing, unreadable or non-regular file yields no phases, and valid lines past that limit are ignored. A valid entry is `phase:ms:ok[:cached]`; `ok` and `cached` are `1` for true and `0` for false, the `:cached` part appears only when the line had a boolean `cached`, and entries are joined by `,` in file order. The report is optional and provisional: it changes neither the command's exit code and output nor the gate's result, messages, blocks, pass record or proof.

@@ -11,8 +11,8 @@ import test, { after } from 'node:test';
 
 import { opencodeSkillRelease } from '../../modules/hook-runtime/src/hook-runtime/lib/opencode-release.mts';
 import { MAX_RELEASE_LENGTH } from '../../modules/hook-runtime/src/hook-runtime/lib/release.mts';
-import { makeRepo, skillRel } from '../../tests/support/skills-repo.mts';
-import { loadYaml, readFrontmatter } from './frontmatter.mts';
+import { readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
+import { makeRepo, skillRel, writeDist } from '../../tests/support/skills-repo.mts';
 import {
   BuildError,
   buildPages,
@@ -24,9 +24,8 @@ import {
   stampSkill,
 } from './pages.mts';
 import { pyRepr } from './pyformat.mts';
-import { validate } from './validate.mts';
+import { loadYaml } from './yaml.mts';
 
-const ROOT = resolve(import.meta.dirname, '..', '..');
 const DEMO_SKILL_MD = '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n';
 const yaml = await loadYaml();
 
@@ -38,8 +37,18 @@ after(async () => {
 
 type Built = { code: number; stdout: string; stderr: string; output: string };
 
-/** Runs buildPages with console.log and console.error replaced, then restores them. */
-async function build(version: string, out: string, slug: string, repo: string): Promise<Built> {
+/**
+ * Runs buildPages with console.log and console.error replaced, then restores them. It first writes the
+ * fixture's dist/skills/ from its skill folders, as the build would; `dist: false` leaves dist/ as it is.
+ */
+async function build(
+  version: string,
+  out: string,
+  slug: string,
+  repo: string,
+  { dist = true }: { dist?: boolean } = {},
+): Promise<Built> {
+  if (dist) writeDist(repo);
   const stdout: string[] = [];
   const stderr: string[] = [];
   const originalLog = console.log;
@@ -136,6 +145,38 @@ test('skips hidden files and __pycache__', async () => {
   assert.equal(readdirSync(join(out, 'opencode', 'demo-skill')).includes('__pycache__'), false);
 });
 
+test('publishes the built tool files the fixture dist/ holds', async () => {
+  const repo = await demoRepo();
+  writeDist(repo);
+  const cli = join(repo, 'dist', 'skills', 'demo-skill', 'assets', 'tool', 'cli.mjs');
+  mkdirSync(join(cli, '..'), { recursive: true });
+  writeFileSync(cli, 'export {};\n');
+  const out = await outDir();
+  const result = await build('0.2.0', out, 'o/r', repo, { dist: false });
+  assert.equal(result.code, 0, result.output);
+  assert.deepEqual(readFileSync(join(out, 'opencode', 'demo-skill', 'assets', 'tool', 'cli.mjs')), readFileSync(cli));
+  const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
+  assert.ok(index.skills[0].files.includes('assets/tool/cli.mjs'), JSON.stringify(index));
+});
+
+test('fails naming pnpm run build when the fixture has no dist/', async () => {
+  const repo = await demoRepo();
+  const out = await outDir();
+  const result = await build('0.2.0', out, 'o/r', repo, { dist: false });
+  assert.equal(result.code, 1, result.output);
+  assert.ok(result.stderr.includes('pnpm run build'), result.output);
+  assert.equal(statSync(out, { throwIfNoEntry: false }), undefined);
+});
+
+test('the stamped SKILL.md differs from the built one only by the stamp', async () => {
+  const repo = await demoRepo();
+  const out = await outDir();
+  assert.equal((await build('0.9.0', out, 'o/r', repo)).code, 0);
+  const built = readFileSync(join(repo, 'dist', 'skills', 'demo-skill', 'SKILL.md'), 'utf8');
+  const stamped = readFileSync(join(out, 'opencode', 'demo-skill', 'SKILL.md'), 'utf8');
+  assert.equal(stamped.replace(`metadata:\n  ${STAMP_KEY}: "0.9.0"\n`, ''), built);
+});
+
 // -- the release stamp -----------------------------------------------------------------------
 
 /** Builds a one-skill repo whose SKILL.md is source at 0.9.0, returning the catalog SKILL.md. */
@@ -145,6 +186,26 @@ async function builtSkillMd(source: string): Promise<string> {
   const result = await build('0.9.0', out, 'o/r', repo);
   assert.equal(result.code, 0, result.output);
   return readFileSync(join(out, 'opencode', 'demo-skill', 'SKILL.md'), 'utf8');
+}
+
+/**
+ * Asserts that a build of a one-skill repo whose SKILL.md is source stops in validate with the finding
+ * that names the skill, and leaves neither an output directory nor a temporary one.
+ */
+async function assertBuildRefused(label: string, source: string): Promise<void> {
+  const out = await outDir();
+  const result = await build('0.9.0', out, 'o/r', await demoRepo({ 'SKILL.md': source }));
+  assert.equal(result.code, 1, `${label}: ${result.output}`);
+  const finding = 'error: modules/demo/skills/demo-skill/SKILL.md: frontmatter uses YAML this check does not read\n';
+  assert.ok(result.stdout.startsWith(finding), `${label}: ${result.output}`);
+  assert.equal(result.stderr, '', label);
+  assertNothingLeft(out, label);
+}
+
+/** Asserts that a failed build left neither the output directory nor a temporary one. */
+function assertNothingLeft(out: string, label: string): void {
+  assert.equal(statSync(out, { throwIfNoEntry: false }), undefined, `${label}: left an output directory`);
+  assert.deepEqual(buildLeftovers(out), [], `${label}: left a temporary directory`);
 }
 
 /** Asserts that stampSkill rejects text with a BuildError whose message names where. */
@@ -184,18 +245,6 @@ function metadataKeys(output: string): string[] {
   return Object.keys(metadata);
 }
 
-/** Asserts that every <dir>/<skill>/SKILL.md parses with the release stamp in its metadata. */
-async function assertStampedCatalog(dir: string, version: string): Promise<void> {
-  const skills = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
-  assert.ok(skills.length > 0, `${dir} has no skill directories`);
-  for (const skill of skills) {
-    const frontmatter = await readFrontmatter(join(dir, skill.name, 'SKILL.md'));
-    assert.deepEqual(frontmatter.error, null, skill.name);
-    const { metadata } = frontmatter.data as { metadata?: Record<string, unknown> };
-    assert.equal(metadata?.[STAMP_KEY], version, skill.name);
-  }
-}
-
 test('stamps a skill without metadata', async () => {
   const repo = await demoRepo();
   const out = await outDir();
@@ -207,11 +256,9 @@ test('stamps a skill without metadata', async () => {
     '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n' +
       '  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n',
   );
-  const frontmatter = await readFrontmatter(stamped);
-  assert.deepEqual(frontmatter.error, null);
-  assert.deepEqual((frontmatter.data as { metadata?: unknown }).metadata, {
-    'agentic-development-skills-release': '0.9.0',
-  });
+  const frontmatter = readFrontmatter(readFileSync(stamped, 'utf8'));
+  assert.ok(frontmatter.ok);
+  assert.deepEqual(frontmatter.data.metadata, { 'agentic-development-skills-release': '0.9.0' });
   assert.equal(readFileSync(join(repo, skillRel('demo-skill'), 'SKILL.md'), 'utf8'), DEMO_SKILL_MD);
 });
 
@@ -288,10 +335,11 @@ test('copies other files byte for byte', async () => {
   }
 });
 
-test('stamps a metadata block behind a byte order mark without a duplicate key', async () => {
+test('stampSkill stamps a metadata block behind a byte order mark without a duplicate key', async () => {
   const source =
     '---\n\uFEFFmetadata:\n  owner: team\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n';
-  const output = await builtSkillMd(source);
+  await assertBuildRefused('byte order mark', source);
+  const output = stampText(source);
   assert.equal(output, source.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'));
   // One metadata key: a duplicate would let the later block hide the original owner.
   assert.deepEqual(output.match(/metadata:/g), ['metadata:']);
@@ -569,24 +617,30 @@ test('checkStamps rejects a stamp that does not read back', async () => {
   mkdirSync(join(opencode, 'demo-skill'), { recursive: true });
   const expected = { name: 'BuildError', message: 'demo-skill: the release stamp does not read back' };
   // A read that fails outright is a failed stamp check too.
-  await assert.rejects(checkStamps(opencode, ['demo-skill'], '0.9.0'), expected);
+  assert.throws(() => checkStamps(opencode, ['demo-skill'], '0.9.0'), expected);
   writeFileSync(path, DEMO_SKILL_MD);
-  await assert.rejects(checkStamps(opencode, ['demo-skill'], '0.9.0'), expected);
+  assert.throws(() => checkStamps(opencode, ['demo-skill'], '0.9.0'), expected);
   writeFileSync(path, stampSkill(Buffer.from(DEMO_SKILL_MD), '0.9.0', 'demo-skill', yaml));
-  await assert.rejects(checkStamps(opencode, ['demo-skill'], '1.0.0'), expected);
-  await checkStamps(opencode, ['demo-skill'], '0.9.0');
+  assert.throws(() => checkStamps(opencode, ['demo-skill'], '1.0.0'), expected);
+  checkStamps(opencode, ['demo-skill'], '0.9.0');
 });
 
 test('a stamp failure leaves no catalog', async () => {
+  const source =
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n' +
+    '  agentic-development-skills-release: "0.1.0"\n---\n# Demo\n';
+  const out = await outDir();
+  const result = await build('0.9.0', out, 'o/r', await demoRepo({ 'SKILL.md': source }));
+  assert.equal(result.code, 1, result.output);
+  assert.ok(result.stderr.includes('demo-skill'), result.output);
+  assertNothingLeft(out, 'stamp');
+});
+
+test('metadata that validate does not read never reaches the stamp, which refuses it too', async () => {
   const cases: [string, string][] = [
     [
       'flow',
       '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata: {owner: team}\n---\n# Demo\n',
-    ],
-    [
-      'stamp',
-      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n' +
-        '  agentic-development-skills-release: "0.1.0"\n---\n# Demo\n',
     ],
     ['prefix', '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---junk\n'],
     ['null', '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata: null\n---\n# Demo\n'],
@@ -602,13 +656,8 @@ test('a stamp failure leaves no catalog', async () => {
     ],
   ];
   for (const [label, source] of cases) {
-    const repo = await demoRepo({ 'SKILL.md': source });
-    const out = await outDir();
-    const result = await build('0.9.0', out, 'o/r', repo);
-    assert.equal(result.code, 1, `${label}: ${result.output}`);
-    assert.ok(result.stderr.includes('demo-skill'), `${label}: ${result.output}`);
-    assert.equal(statSync(out, { throwIfNoEntry: false }), undefined, `${label}: left an output directory`);
-    assert.deepEqual(buildLeftovers(out), [], `${label}: left a temporary directory`);
+    await assertBuildRefused(label, source);
+    assertStampFails(source, 'demo-skill');
   }
 });
 
@@ -637,13 +686,12 @@ test('rejects frontmatter layouts the stamp cannot place', async () => {
     ],
   ];
   for (const [label, source, message] of cases) {
-    const repo = await demoRepo({ 'SKILL.md': source });
-    const out = await outDir();
-    const result = await build('0.9.0', out, 'o/r', repo);
-    assert.equal(result.code, 1, `${label}: ${result.output}`);
-    assert.ok(result.stderr.includes(`demo-skill: ${message}`), `${label}: ${result.output}`);
-    assert.equal(statSync(out, { throwIfNoEntry: false }), undefined, `${label}: left an output directory`);
-    assert.deepEqual(buildLeftovers(out), [], `${label}: left a temporary directory`);
+    await assertBuildRefused(label, source);
+    assert.throws(
+      () => stampSkill(Buffer.from(source), '0.9.0', 'demo-skill', yaml),
+      { name: 'BuildError', message: `demo-skill: ${message}` },
+      label,
+    );
   }
 });
 
@@ -683,8 +731,8 @@ test('finds skills in every module and publishes them flat, sorted by name', asy
   const generated = JSON.parse(readFileSync(join(out, 'claude', 'marketplace.json'), 'utf8'));
   const paths = generated.plugins.map((entry: any) => [entry.name, entry.source.path]);
   assert.deepEqual(paths, [
-    ['alpha', 'modules/planning/skills/alpha'],
-    ['beta', 'modules/onboarding/skills/beta'],
+    ['alpha', 'skills/alpha'],
+    ['beta', 'skills/beta'],
   ]);
 });
 
@@ -716,61 +764,9 @@ test('writes the Claude marketplace with every field', async () => {
   assert.deepEqual(entry.source, {
     source: 'git-subdir',
     url: 'https://github.com/o/r.git',
-    path: 'modules/demo/skills/demo-skill',
-    ref: 'v0.2.0',
+    path: 'skills/demo-skill',
+    ref: 'dist-v0.2.0',
   });
-});
-
-test('leaves the committed marketplace unchanged', async () => {
-  const path = join(ROOT, '.claude-plugin', 'marketplace.json');
-  const before = readFileSync(path);
-  const result = await build('0.2.0', await outDir(), 'o/r', ROOT);
-  assert.equal(result.code, 0, result.output);
-  assert.deepEqual(readFileSync(path), before);
-});
-
-test('publishes the harness assets from the real repo', async () => {
-  const version = '0.0.1';
-  const out = await outDir();
-  const result = await build(version, out, 'raidenyn/agentic-development-skills', ROOT);
-  assert.equal(result.code, 0, result.output);
-  const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
-  const files = new Map<string, string[]>(
-    index.skills.map((entry: any): [string, string[]] => [entry.name, entry.files]),
-  );
-  for (const [skill, module] of [
-    ['agent-harness-commits', 'commits'],
-    ['agent-harness-hook-runtime', 'hook-runtime'],
-    ['agent-harness-hooked-rules', 'hooked-rules'],
-    ['agent-harness-instruction-files', 'instruction-files'],
-    ['agent-harness-verify-gate', 'verify-gate'],
-  ]) {
-    const skillDir = join(ROOT, skillRel(skill, module));
-    const assets = relativeFiles(join(skillDir, 'assets')).map((rel) => `assets/${rel}`);
-    assert.ok(assets.length > 0, skill);
-    for (const rel of assets) {
-      assert.ok(files.get(skill)?.includes(rel), `${skill}: ${rel} is missing from the catalog`);
-      assert.ok(statSync(join(out, 'opencode', skill, rel)).isFile(), `${skill}: ${rel} was not copied`);
-    }
-  }
-  await assertStampedCatalog(join(out, 'opencode'), version);
-});
-
-test('stamped catalog skills pass validate', async () => {
-  const version = '0.9.0';
-  const out = await outDir();
-  const result = await build(version, out, 'o/r', ROOT);
-  assert.equal(result.code, 0, result.output);
-  // validate() checks the source before the build; this proves the stamped catalog validates too.
-  const repo = await mkdtemp(join(root, 'validate-'));
-  // The catalog is flat; each copy goes back to the module folder its marketplace source names.
-  const market = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
-  for (const entry of market.plugins) {
-    cpSync(join(out, 'opencode', entry.name), join(repo, entry.source), { recursive: true });
-  }
-  cpSync(join(ROOT, '.claude-plugin', 'marketplace.json'), join(repo, '.claude-plugin', 'marketplace.json'));
-  assert.equal(await validate(repo, () => {}), 0);
-  await assertStampedCatalog(join(out, 'opencode'), version);
 });
 
 test('index lists the skills and the install snippets', async () => {
@@ -999,9 +995,10 @@ test('leaves no catalog after a symlink or hash failure', async () => {
 
 test('leaves no build directory after a chmod 0 failure', { skip: process.getuid?.() === 0 }, async () => {
   const repo = await demoRepo();
-  chmodSync(join(repo, skillRel('demo-skill'), 'references', 'a.md'), 0o000);
+  writeDist(repo);
+  chmodSync(join(repo, 'dist', 'skills', 'demo-skill', 'references', 'a.md'), 0o000);
   const out = await outDir();
-  const result = await build('0.2.0', out, 'o/r', repo);
+  const result = await build('0.2.0', out, 'o/r', repo, { dist: false });
   assert.equal(result.code, 1);
   assert.ok(result.stderr.startsWith('error: '), result.output);
   assert.equal(statSync(out, { throwIfNoEntry: false }), undefined);

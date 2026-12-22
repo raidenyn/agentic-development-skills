@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import type { ExecFileOptions } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -225,4 +225,38 @@ test('a stale clone exits 0 without releasing when remote main has moved on', as
     before.filter(({ ref }) => ref.startsWith('refs/tags/')).length,
     'a stale clone must not add a tag',
   );
+});
+
+test('the ref checker copied out of main runs in a checkout of an old release', async (t) => {
+  const { clone, env } = await createRepositories(t);
+  const directory = path.dirname(clone);
+  const checker = path.join(directory, 'check-refs.mts');
+  await copyFile(path.join(ROOT, 'scripts', 'check-refs.mts'), checker);
+
+  // `main` holds the checker; the old release commit, tagged v0.0.0, does not.
+  await mkdir(path.join(clone, 'scripts'));
+  await copyFile(checker, path.join(clone, 'scripts', 'check-refs.mts'));
+  await git(clone, ['add', 'scripts'], env);
+  await git(clone, ['commit', '-m', 'chore: add the checker'], env);
+  await git(clone, ['push', 'origin', 'main'], env);
+  await git(clone, ['checkout', '--detach', 'refs/tags/v0.0.0'], env);
+  await assert.rejects(readFile(path.join(clone, 'scripts', 'check-refs.mts')), 'the old release has no checker');
+
+  const pinned = (ref: string) => JSON.stringify({ plugins: [{ name: 'a', source: { source: 'git-subdir', ref } }] });
+  const present = path.join(directory, 'present.json');
+  const absent = path.join(directory, 'absent.json');
+  await writeFile(present, pinned('v0.0.0'));
+  await writeFile(absent, pinned('dist-v9.9.9'));
+
+  const ok = await exec('node', [checker, present], { cwd: clone, env });
+  assert.equal(ok.code, 0, ok.stderr);
+  const bad = await exec('node', [checker, absent], { cwd: clone, env });
+  assert.equal(bad.code, 1, bad.stderr);
+  assert.match(bad.stderr, /ref dist-v9\.9\.9 is not on the remote/);
+
+  // A temporary folder can be a symlink (macOS /tmp); the check must still run and not pass silently.
+  const linked = path.join(directory, 'linked');
+  await symlink(directory, linked);
+  const throughLink = await exec('node', [path.join(linked, 'check-refs.mts'), absent], { cwd: clone, env });
+  assert.equal(throughLink.code, 1, 'the check runs through a symlinked folder');
 });

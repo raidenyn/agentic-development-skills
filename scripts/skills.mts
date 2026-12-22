@@ -2,15 +2,14 @@
 // util.parseArgs. Help, usage and error text are hardcoded from the argparse golden files under
 // tests/support/fixtures/skills-cli/, which are the authority for this wording. The repo root is
 // derived from this file, so the CLI works from any directory; unit tests call main() in process.
+// validate, new and build-pages are imported only when one of them runs, so check-commit-msg and
+// install-hooks work in a copy that holds scripts/ and the installed commits tool alone.
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { BuildError, writeBuild } from './build.mts';
 import { checkCommitMsgCli } from './skills/commit-msg.mts';
-import { MissingYamlError } from './skills/frontmatter.mts';
 import { installHooksCli } from './skills/hooks.mts';
-import { newSkill } from './skills/new.mts';
-import { buildPages } from './skills/pages.mts';
-import { validate } from './skills/validate.mts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -41,9 +40,9 @@ const TOP_HELP = [
   '.claude-plugin/marketplace.json lists exactly one plugin entry per skill, with',
   'the source ./modules/<module>/skills/<name>.',
   '',
-  '`new` copies template/SKILL.md into modules/<module>/skills/<name>/, where',
-  '<module> must be an existing folder under modules/, and adds the matching',
-  'marketplace entry.',
+  '`new` creates a skill from the skill-authoring template in',
+  'modules/<module>/skills/<name>/, where <module> must be an existing folder',
+  'under modules/, and adds the matching marketplace entry.',
   '',
   '`build-pages` validates the repository, then writes the static catalogs for a',
   'release into DIR: opencode/index.json plus a copy of every skill file, byte for',
@@ -61,9 +60,9 @@ const TOP_HELP = [
   '`.githooks` directory, so the commit-msg hook runs. It is safe to run again',
   'and refuses to replace a different value unless `--force` is given.',
   '',
-  'Requires Node 26 and, for `validate`, `new` and `build-pages`, the `yaml`',
-  'package (`pnpm install --frozen-lockfile`). The YAML import is lazy, so other',
-  'subcommands, `check-commit-msg` and `install-hooks` included, run without it.',
+  'Requires Node 26. Only `build-pages` needs the `yaml` package',
+  '(`pnpm install --frozen-lockfile`); the import is lazy, so every other',
+  'subcommand runs without it.',
   '',
   'positional arguments:',
   '  {validate,new,check-commit-msg,install-hooks,build-pages}',
@@ -358,13 +357,38 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv, roo
 }
 
 export const commands = {
-  validate: () => validate(ROOT),
-  new: (name: string, description: string, category: string, module: string, root: string) =>
-    newSkill(name, description, category, root, module),
+  validate: async () => (await import('./skills/validate.mts')).validate(ROOT),
+  new: async (name: string, description: string, category: string, module: string, root: string) =>
+    (await import('./skills/new.mts')).newSkill(name, description, category, root, module),
   checkCommitMsg: (path: string | undefined, text: string | undefined) => checkCommitMsgCli(path, text),
   installHooks: (force: boolean) => installHooksCli(force),
-  buildPages: (version: string, out: string, slug: string) => buildPages(version, out, slug, ROOT),
+  buildPages: (version: string, out: string, slug: string) => buildThenPages(version, out, slug, ROOT),
 };
+
+/**
+ * Builds the skills into dist/skills/, then writes the catalogs from that build. yaml is loaded first: the
+ * build needs Biome from the same node_modules and would fail before it with a less helpful message.
+ */
+async function buildThenPages(version: string, out: string, slug: string, root: string): Promise<number> {
+  const { loadYaml } = await import('./skills/yaml.mts');
+  await loadYaml();
+  try {
+    writeBuild(root);
+  } catch (error) {
+    if (!(error instanceof BuildError)) throw error;
+    console.error(`build: ${error.message}`);
+    return 1;
+  }
+  const { buildPages } = await import('./skills/pages.mts');
+  return buildPages(version, out, slug, root);
+}
+
+/** True for the yaml loader's missing-package error; the loader is imported only for an error of that name. */
+async function isMissingYaml(error: unknown): Promise<boolean> {
+  if (!(error instanceof Error) || error.name !== 'MissingYamlError') return false;
+  const { MissingYamlError } = await import('./skills/yaml.mts');
+  return error instanceof MissingYamlError;
+}
 
 /**
  * Runs the CLI, returning the process exit code; help goes to stdout, errors to stderr. `new` writes
@@ -391,8 +415,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
   try {
     return await dispatch(top.cmd, parsed, env, root);
   } catch (error) {
-    if (error instanceof MissingYamlError) {
-      console.error(error.message);
+    if (await isMissingYaml(error)) {
+      console.error((error as Error).message);
       return 1;
     }
     throw error;

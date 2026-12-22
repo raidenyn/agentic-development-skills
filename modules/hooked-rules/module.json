@@ -7,7 +7,12 @@
   "offers": {
     "api": [],
     "contracts": [],
-    "extensionPoints": []
+    "extensionPoints": [
+      {
+        "name": "rules",
+        "description": "Hook-delivered rules a module ships: modules/<module>/rules/<name>.md is collected into the hooked-rules tool."
+      }
+    ]
   },
   "specs": ["hooked-rules-delivery"],
   "tools": {

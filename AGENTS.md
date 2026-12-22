@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This repo publishes Agent Skills, grouped into modules. Each skill lives in `modules/<module>/skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`. A module's `module.json` declares its contract (uses, offers, specs, tools); `pnpm run check:modules` fails on a crossing it does not allow, and `node scripts/modules.mts map` regenerates `docs/modules.md` and each module's `AGENTS.md` block after a manifest changes.
+This repo publishes Agent Skills, grouped into modules. Each skill lives in `modules/<module>/skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`. A module's `module.json` declares its contract (uses, offers, specs, tools); `pnpm run check:modules` fails on a crossing it does not allow, and `node scripts/modules.mts map` regenerates each module's `AGENTS.md` block after a manifest changes. Tools are source under `modules/<module>/src/<tool>/`, and `pnpm run build` writes the installable skills to the gitignored `dist/`; nothing built is committed. A module ships a hook-delivered rule as `modules/<module>/rules/<name>.md`. `.agents/harness/` is an installed release, changed only by `node scripts/harness-pin.mts <version>`.
 
 For any where/why/which question, run `repo-search -- "<the words the code uses>"` first; use `grep` for exact identifiers and strings, YAML/CI workflows, and extensionless files, or when repo-search is missing or prints the weak-query warning.
 
@@ -15,13 +15,14 @@ For any where/why/which question, run `repo-search -- "<the words the code uses>
 - `modules/superspec-guards/` — Guards the Superspec workflow in an agent session: the OpenSpec stop reminder and the writable-child guard.
 - `modules/planning/` — Turns a feature into an RFC, milestones and PR-sized tasks, and publishes those tasks to a tracker.
 - `modules/execution/` — Runs board tasks unattended: the project conductor, its tool and the task-run protocol around OpenSpec.
+- `modules/skill-authoring/` — Creates skills from a template and checks skill folders against the Agent Skills conventions, in any repository.
 - `modules/onboarding/` — Audits a repository's agent harness and sets up Superspec, so it may name and install every other module.
 
 ## Conventions
 
 They keep every skill loadable by any agent, by claude.ai and by the Skills API, and let an agent tell from the description alone when to load it. `node scripts/skills.mts validate` enforces them in CI; the two marked "warns" are reported but do not fail.
 
-- Folder name, frontmatter `name` and marketplace plugin `name` are identical: lowercase `a-z`, `0-9` and single hyphens, at most 64 characters, and not a name Claude Code reserves for plugins (such as a `claude-` or `anthropic-` prefix; `RESERVED_*` in `scripts/skills/validate.mts` has the full list).
+- Folder name, frontmatter `name` and marketplace plugin `name` are identical: lowercase `a-z`, `0-9` and single hyphens, at most 64 characters, and not a name Claude Code reserves for plugins (such as a `claude-` or `anthropic-` prefix; `RESERVED_*` in `modules/skill-authoring/api/lib/conventions.mts` has the full list).
 - Marketplace entry `source` is `./modules/<module>/skills/<name>`. Every skill has exactly one entry, and every entry has a skill.
 - `description` is required, at most 1024 characters, no `<` or `>`. Start it with "Use when" and name the triggers, because it decides when an agent loads the skill.
 - Keep frontmatter to spec keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`). Claude Code-only keys work there but are rejected by claude.ai and the Skills API (warns).
@@ -31,17 +32,16 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 ## Workflow
 
 0. Run `node scripts/skills.mts install-hooks` once per clone; commits and PR titles must follow Conventional Commits (`feat:`, `fix:`, `docs:` …).
-1. `node scripts/skills.mts new --module <module> <name> "<description>"`, then write the skill, run `node scripts/modules.mts map` and add the skill to the Skills table in `README.md`.
+1. `node scripts/skills.mts new --module <module> <name> "<description>"`, then write the skill (the `skill-authoring` skill explains the conventions), run `node scripts/modules.mts map` and add the skill to the Skills table in `README.md`.
 2. `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` must all pass (`pnpm install --frozen-lockfile` first; pnpm is the only package manager). `pnpm run test:unit` is the fast loop; `pnpm run check` runs everything.
 
 ## Node code
 
-- **Shipped tools** are strict TypeScript in `modules/<module>/src/<tool>/`; a module offers shared code in its `api/`, and each tool's entry in `module.json` lists the `api/` files copied into it. `pnpm run build` writes the committed `.mjs` under `modules/<module>/skills/<skill>/assets/<tool>/`. Never edit `modules/*/skills/*/assets/` or `.agents/harness/` by hand.
-- After changing a tool: bump `version` in `modules/<module>/src/<tool>/tool.json` once per pull request, then `pnpm run harness:update`, which rebuilds and refreshes this repo's installed copy and lock.
-- Source uses erasable syntax only. Put type-only declarations in `*.types.mts` or inside a type; a comment above a type ships orphaned.
+- **Shipped tools** are strict TypeScript in `modules/<module>/src/<tool>/`; a module offers shared code in its `api/`, and each tool's entry in `module.json` lists the `api/` files copied into it. `pnpm run build` bundles each tool into `dist/skills/<skill>/assets/<tool>/`, which a release publishes in its built tag. Never edit `dist/` or `.agents/harness/` by hand.
+- After changing a tool: bump `version` in `modules/<module>/src/<tool>/tool.json` once per pull request; `.agents/harness/` picks the change up only when `node scripts/harness-pin.mts <version>` pins a release that has it. Source uses erasable syntax only. Put type-only declarations in `*.types.mts` or inside a type; a comment above a type ships orphaned.
 - **Repo scripts** are `.mts` in `scripts/`, run by Node 26 without a build. Unit tests are `*.test.mts` next to their source (a module's `src/` and `api/`, `scripts/`, `tests/support/`) or in a module's `tests/unit/`; they start no outside program (the `--import` preload blocks it) and run with `pnpm run test:unit`. Integration tests live in `modules/<module>/tests/integration/`, or in `tests/integrations/` when they span modules, and run with `pnpm run test:integration`. Every test is a strict `.mts`; the shipped tools' tests use only Node built-ins and run on Node 24.0.0 in CI.
 - Tests never assert on wall-clock time: inject the clock (`tests/support/clock.mts`), or, for a spawned hook no test can hand one, preload `tests/support/test-clock.mts`; a per-test timeout or `until` is a hang guard only.
-- Biome lints and formats; `noNonNullAssertion` is off because `!` keeps the typed build byte-identical, and `noExplicitAny` is off because `any` marks host and JSON boundaries on purpose (strict `tsc` still rejects implicit `any`). Use `any` only there. Biome fails a function over a cognitive complexity of 15 or 80 lines; a file with a higher limit under `overrides` in `biome.json` is legacy, and its limit only goes down; an override is at most 20, and there is no length override.
+- Biome lints and formats, Markdown included; `pnpm run format` applies it. `noNonNullAssertion` is off because `!` keeps the typed build byte-identical, and `noExplicitAny` is off because `any` marks host and JSON boundaries on purpose (strict `tsc` still rejects implicit `any`). Use `any` only there. Biome fails a function over a cognitive complexity of 15 or 80 lines; a file with a higher limit under `overrides` in `biome.json` is legacy, and its limit only goes down; an override is at most 20, and there is no length override.
 
 Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`.agents/harness/`), so a broken tree is caught while the agent still has the context to fix it. It runs only the checks the changed files can affect and skips what already passed on unchanged content (`VERIFY_NO_CACHE=1` turns that off). It runs no integration test: CI runs them on the pull request, and `pnpm run test:integration` or `pnpm run check` runs them here. Run the gate by hand with `node .agents/harness/verify-gate/cli.mjs run`.
 
@@ -51,7 +51,7 @@ Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`
 - In a conductor run, hand off the phase before you stop; see task-run. — .agents/hooked-rules/repo-conductor-run.md
 - Functions have lint-enforced complexity and length limits: write small single-purpose functions, never suppress or raise a limit — .agents/hooked-rules/repo-function-size.md
 - Harness event contract: tell the user what a change may break before acknowledging; non-additive changes raise event.version — .agents/hooked-rules/repo-harness-event-contract.md
-- Harness tools: bump tool.json, never edit assets, run harness:update — .agents/hooked-rules/repo-harness-tools.md
+- Harness tools: source in modules/, bump tool.json, never edit dist/ or .agents/harness/ — .agents/hooked-rules/repo-harness-tools.md
 - Ready and merge need a Head review line that covers the PR head — .agents/hooked-rules/repo-head-review-ready.md
 - Push only after verify passed for the current tree — .agents/hooked-rules/repo-push-verified.md
 - Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/hooked-rules/repo-search-first.md
