@@ -108,7 +108,7 @@ export interface FieldIds {
 /** The kind of item run a claim belongs to: a planning item, a close run or an outline run. */
 export type ItemKind = 'planning' | 'close' | 'outline';
 
-/** An item run and the skill its item names. */
+/** An item run and the skill the board names for its item. */
 export interface ItemRun {
   kind: ItemKind;
   skill: string;

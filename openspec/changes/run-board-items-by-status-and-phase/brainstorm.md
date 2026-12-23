@@ -61,6 +61,7 @@ Source: criteria
 - Onboarding creates no Phase field: on a board without one that has plan items it reports the owner's step.
 - An invalid value of a `skill.<Phase>` line is a gap of the settings block, like any other invalid value; a missing line holds only the items of that Phase.
 - Onboarding proposes the skill that the old run lines of the board's open items of a Phase name, when they agree, and asks otherwise.
+- Onboarding stops without a write when it cannot read the board's own issues: neither the repositories nor the items that will start are known then.
 - `task-publishing` stops writing run lines. A leftover run line is no edit by someone else, is no difference of its own, and is dropped when the body is next written for another reason. Phase `Close` on an existing plan item is set by onboarding, or as part of a replacement's own update of the plan item. So an unattended publish has nothing new to ask about.
 - The conductor row of the decision policy that names "a run line added to an open item" keeps its wording: it allows something that no longer happens, and a new wording would need a pull request in every repository of every board.
 
