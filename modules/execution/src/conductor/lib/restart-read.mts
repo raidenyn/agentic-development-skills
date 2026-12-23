@@ -5,18 +5,18 @@ import { claimedBranches } from './claim.mts';
 import { freshItem } from './fresh-claim.mts';
 import { type FreeInput, keptWorktree, readLocal } from './free-branch.mts';
 import { CommandError, decodeJson } from './github.mts';
-import { attemptOf, foreignReason, issueName, keyed, launchKeyOf, runThreadOf, threadGone } from './items.mts';
+import { attemptOf, foreignReason, issueName, launchKeyOf, runThreadOf, threadGone } from './items.mts';
 import { resolveCell } from './models.mts';
 import { readProjectEntry } from './projects.mts';
 import { branchName, launchKey } from './run-key.mts';
 import { readThread } from './server.mts';
 import { readTried, stateKey } from './states.mts';
 import { isIdle } from './thread-table.mts';
-import { runLineNeed } from './notices.mts';
-import { runLine } from './run-kind.mts';
+import { holdNotice } from './notices.mts';
 import type {
   BoardItem,
   Deps,
+  ItemKind,
   PullFacts,
   Resolved,
   RestartHint,
@@ -54,7 +54,6 @@ async function readItem(ctx: RestartCtx, hint: RestartHint): Promise<BoardItem> 
   const fresh = await freshItem(ctx.deps, claim);
   if (!fresh.ok) refuse(fresh.reason);
   const { item } = fresh;
-  if (!keyed(item)) refuse('the first line of the issue is no task key and no plan marker');
   const untrusted = trustReason(item, ctx.agent);
   return untrusted === null ? item : refuse(untrusted);
 }
@@ -194,6 +193,12 @@ function factsOf(ctx: RestartCtx, item: BoardItem, attempt: number, place: Omit<
   return facts;
 }
 
+/** What a restart needs when the board names no skill for the item's kind. */
+function skillGap(kind: ItemKind): string {
+  const { reason, need } = holdNotice('no-skill', kind);
+  return `${reason}: ${need}`;
+}
+
 /** The replacement of a thread that is gone, with everything read that can still refuse it. */
 async function planReplace(
   ctx: RestartCtx,
@@ -207,8 +212,8 @@ async function planReplace(
   const { role, branch, head, target } = await resume(deps, item, defaultBranch, named);
   const model = await modelOf(ctx, role);
   const kind = itemKind(item);
-  const skill = kind === null ? null : runLine(item.content.body);
-  if (kind !== null && skill === null) refuse(`the item has no run line: ${runLineNeed(kind)}`);
+  const skill = kind === null ? null : ctx.settings.skill[kind];
+  if (kind !== null && skill === null) refuse(skillGap(kind));
   const free: FreeInput = { project, branch, defaultBranch, pushed: head !== null, item: kind !== null };
   const local = await readLocal(deps, free);
   const facts = factsOf(ctx, item, attempt, { project, branch, defaultBranch });

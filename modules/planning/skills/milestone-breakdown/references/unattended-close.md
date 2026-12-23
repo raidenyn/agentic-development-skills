@@ -40,7 +40,7 @@ The run never closes on its own; no timeout is consent.
 
 ## 4. The close
 
-First record the yes beside the entry it answers in `conductor-questions.md`. Run `task-publishing` › Close a milestone step 1 again; when it fails, ask, and write nothing. Then add the closing entry to `00-plan.md`'s "Changes to the plan" section, unless that section already holds it verbatim; an earlier, different closing entry of this run in that section is replaced, and an entry is this run's when `conductor-questions.md` holds it as shown by this run. The entry's date is the day of the `Close question:` that showed it, and is not changed at the close. Before the body write, compare the plan item's current body with `00-plan.md`, with this run's own closing entry and the follow-up tasks it recorded left out on both sides, so a restarted attempt needs no older copy; the marker line, and a missing run line, are no difference. A difference left is a question, never overwritten. Read the plan item's state (`gh issue view <issue> --json state,stateReason`; a failed read is retried once, then asked, with no write), and when it is closed, [The end](#5-the-end) applies. Then `task-publishing` › Close a milestone by its "Unattended mode" › `### Milestone close`, in this order, each write only after the one before it succeeded: step 2 (the plan item's body), step 4 (the tracker milestone's close), step 3 (the plan item's close as completed, last), step 5 (the report only, with no Status move).
+First record the yes beside the entry it answers in `conductor-questions.md`. Run `task-publishing` › Close a milestone step 1 again; when it fails, ask, and write nothing. Then add the closing entry to `00-plan.md`'s "Changes to the plan" section, unless that section already holds it verbatim; an earlier, different closing entry of this run in that section is replaced, and an entry is this run's when `conductor-questions.md` holds it as shown by this run. The entry's date is the day of the `Close question:` that showed it, and is not changed at the close. Before the body write, compare the plan item's current body with `00-plan.md`, with this run's own closing entry and the follow-up tasks it recorded left out on both sides, so a restarted attempt needs no older copy; the marker line, and a run line (`<!-- run: <skill> -->` as the second line), are no difference. A difference left is a question, never overwritten. Read the plan item's state (`gh issue view <issue> --json state,stateReason`; a failed read is retried once, then asked, with no write), and when it is closed, [The end](#5-the-end) applies. Then `task-publishing` › Close a milestone by its "Unattended mode" › `### Milestone close`, in this order, each write only after the one before it succeeded: step 2 (the plan item's body), step 4 (the tracker milestone's close), step 3 (the plan item's close as completed, last), step 5 (the report only, with no Status move).
 
 ## 5. The end
 
@@ -87,7 +87,7 @@ It prints the issue URL: `<follow-up url>`, number `<follow-up>`. Read it back:
 gh issue view <follow-up> --repo <repo> --json milestone,body --jq '[.milestone.title, (.body | split("\n")[0])]'
 ```
 
-3. **Put it on the board** the runner names, `https://github.com/orgs/<board owner>/projects/<board n>` or `.../users/<board owner>/projects/<board n>`, with Status Backlog. Copy no Phase or Area: the plan item has none.
+3. **Put it on the board** the runner names, `https://github.com/orgs/<board owner>/projects/<board n>` or `.../users/<board owner>/projects/<board n>`. Copy no Phase or Area: the plan item's Phase, Close, would make the follow-up a plan item. Set no Status yet: Ready lets a runner start it at once, so that is the last write (step 6).
 
 ```bash
 # follow-up:board
@@ -96,14 +96,7 @@ gh project field-list <board n> --owner <board owner> --format json --jq '.field
 gh project view <board n> --owner <board owner> --format json --jq .id
 ```
 
-The three outputs are `<follow-up item>`, the Status field's `<field id>` with the `<option id>` of its Backlog option, and `<project id>`. "Content already exists in this project" is no error: take the item id from `item-list`. Then set the Status and read it back:
-
-```bash
-# follow-up:status
-gh project item-edit --project-id <project id> --id <follow-up item> --field-id <field id> --single-select-option-id <option id>
-gh project item-list <board n> --owner <board owner> --limit 1000 --format json \
-  --jq '.items[] | select(.content.number == <follow-up> and .content.repository == "<repo>")'
-```
+The three outputs are `<follow-up item>`, the Status field's `<field id>` with the `<option id>` of its Ready option, and `<project id>`. "Content already exists in this project" is no error: take the item id from `item-list`.
 
 4. **Links.** Only the plan item is linked, and no other issue. The follow-up is a sub-issue of the plan item, and the plan item is blocked by it, never the follow-up by the plan item. Each list read back holds `<follow-up>`:
 
@@ -136,4 +129,13 @@ gh issue edit <follow-up> --repo <repo> --body-file <tmp>/renumbered.md
 
 A second collision is asked through the runner.
 
-6. **Record it** in `00-plan.md` and in the next question, a `Close check:` that says it is in Backlog and starts when the board automation or the owner sets it Ready.
+6. **Release it.** The owner has just asked for it, and it has no blocker, so no board automation would move it. Set Status Ready only when this attempt created it, or when it has no Status or is in Backlog; in any other Status it is already under way (the second command below shows the Status it has). Set it and read it back:
+
+```bash
+# follow-up:status
+gh project item-edit --project-id <project id> --id <follow-up item> --field-id <field id> --single-select-option-id <option id>
+gh project item-list <board n> --owner <board owner> --limit 1000 --format json \
+  --jq '.items[] | select(.content.number == <follow-up> and .content.repository == "<repo>")'
+```
+
+7. **Record it** in `00-plan.md` and in the next question, a `Close check:` that says it is Ready and starts when the board has a free slot.

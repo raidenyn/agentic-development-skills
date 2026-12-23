@@ -2,9 +2,10 @@
 // its own words, so these checks read the shipped texts. Each problem is `<side>: <file>: <value>`.
 
 export interface BoardContract {
+  kinds: { kind: string; phase: string | null; setting: string | null }[];
+  skillPattern: string;
   taskKey: string;
   planMarker: string;
-  runLine: string;
   status: string[];
   startConditions: { label: string; none: string[] };
   questionRecord: string;
@@ -17,13 +18,12 @@ export interface Example {
   phase: string | null;
   body: string;
   kind: string;
-  skill: string | null;
 }
 
-/** The runner's own parser of an item. */
+/** The runner's own parsers: of an item, and of a board's settings block. */
 export interface Runner {
   runKind: (phase: string | null, body: string) => string;
-  runLine: (body: string) => string | null;
+  parseSettings: (readme: string) => { settings: { skill: Readonly<Record<string, string | null>> }; gaps: string[] };
 }
 
 type Read = (path: string) => string;
@@ -51,8 +51,6 @@ function sectionProblems(contract: BoardContract, text: string, needs: string): 
   return [...(ok ? [] : [needs]), ...missing(section, [phrase])];
 }
 
-const runLineOf = (skill: string): string => `<!-- run: ${skill} -->`;
-
 /** A template line with its placeholders filled, as a published item has it. */
 const filled = (line: string): string =>
   line.replaceAll('<rfc-slug>', 'rfc').replaceAll('<milestone-slug>', 'milestone').replaceAll('<number>', '1');
@@ -63,18 +61,23 @@ function templates(text: string): string[][] {
   return lines.flatMap((line, at) => (line.startsWith('<!-- task: ') ? [lines.slice(at, at + 8)] : []));
 }
 
-/** What one item template lacks: a key, the run line of its kind (none for a task), in that order. */
+/** What is wrong in one item template: a key of another form, or a line that names a skill. */
 function templateProblems(contract: BoardContract, lines: string[]): string[] {
   const [key = '', second = ''] = lines;
-  const problems = new RegExp(contract.taskKey).test(filled(key)) ? [] : [key];
-  const phase = lines.find((line) => line.startsWith('**Phase:** ')) ?? '';
-  if (phase.startsWith('**Phase:** Planning ')) {
-    if (second !== runLineOf(contract.runs.planning)) problems.push(runLineOf(contract.runs.planning));
-  } else if (phase.startsWith('**Phase:** Outline ')) {
-    if (second !== runLineOf(contract.runs.outline)) problems.push(runLineOf(contract.runs.outline));
-  } else if (second.startsWith('<!-- run:')) problems.push(second);
-  return problems;
+  return [
+    ...(new RegExp(contract.taskKey).test(filled(key)) ? [] : [key]),
+    ...(second.startsWith('<!-- run:') ? [second] : []),
+  ];
 }
+
+/** The settings lines a board needs for the skills the planning side ships. */
+const settingLines = (contract: BoardContract): string[] =>
+  contract.kinds.flatMap(({ kind, setting }) =>
+    setting === null ? [] : [`${setting}: ${contract.runs[kind as keyof BoardContract['runs']]}`],
+  );
+
+/** The options `github-project.md` creates the Phase field with. */
+const phaseOptions = (text: string): string[] => /--name Phase [^"]*"([^"]*)"/.exec(text)?.[1]?.split(',') ?? [];
 
 /** The option names `github-project.md` sends for the Status field of a new board. */
 function statusOptions(text: string): string[] {
@@ -87,7 +90,6 @@ function statusOptions(text: string): string[] {
 const missing = (text: string, values: string[]): string[] => values.filter((value) => !text.includes(value));
 
 function fileProblems(contract: BoardContract, path: string, text: string): string[] {
-  const runs = Object.values(contract.runs).map(runLineOf);
   if (path === OUTLINE || path === TASK_LIST) {
     const found = templates(text);
     return [
@@ -96,9 +98,11 @@ function fileProblems(contract: BoardContract, path: string, text: string): stri
       ...missing(text, [contract.startConditions.label]),
     ];
   }
-  if (path === PUBLISHING) return missing(text, [...runs, contract.questionRecord]);
+  if (path === PUBLISHING) return missing(text, [...settingLines(contract), contract.questionRecord]);
   const options = statusOptions(text);
+  const phases = phaseOptions(text);
   return [
+    ...contract.kinds.flatMap(({ phase }) => (phase === null || phases.includes(phase) ? [] : [phase])),
     ...contract.status.filter((name) => !options.includes(name)),
     ...missing(text, [`${contract.status.slice(0, 2).join(', ')}, ${contract.status[2]}`]),
     ...['task', 'plan'].flatMap((marker) => {
@@ -130,8 +134,7 @@ const literal = (source: string): string => `/${source.replaceAll('/', '\\/')}/`
 /** The values each of the runner's source files must hold as written. */
 function written(contract: BoardContract): [string, string[]][] {
   return [
-    ['claim.mts', [literal(contract.taskKey), literal(contract.planMarker)]],
-    ['run-kind.mts', [literal(contract.planMarker), literal(contract.runLine)]],
+    ['run-kind.mts', [literal(contract.planMarker)]],
     ['ready.mts', ["'Backlog'", "'Ready'", ...contract.startConditions.none.map((word) => `'${word}'`)]],
     ['board.mts', ["'Ready'", "'In progress'"]],
   ];
@@ -146,19 +149,28 @@ function told(contract: BoardContract): [string, string[]][] {
   ];
 }
 
-/** What a runner's parser, patterns and names say that differs from the contract. */
+/** The settings lines the runner does not read as the contract names them, with the skills the planning side ships. */
+function settingProblems(contract: BoardContract, conductor: Runner): string[] {
+  const named = contract.kinds.flatMap(({ kind, setting }) =>
+    setting === null ? [] : [{ kind, setting, skill: contract.runs[kind as keyof BoardContract['runs']] }],
+  );
+  const block = ['conductor: held', ...settingLines(contract)];
+  const readme = ['<!-- project-conductor -->', '```text', ...block, '```'].join('\n');
+  const { settings, gaps } = conductor.parseSettings(readme);
+  const unread = named.filter(({ kind, skill }) => settings.skill[kind] !== skill).map(({ setting }) => setting);
+  return [...unread, ...gaps];
+}
+
+/** What a runner's parsers, patterns and names say that differs from the contract. */
 export function runnerProblems(
   contract: BoardContract & { examples: Example[] },
   read: Read,
   conductor: Runner,
 ): string[] {
-  const wrong = contract.examples.filter((example) => {
-    const kind = conductor.runKind(example.phase, example.body);
-    const skill = kind === 'task' ? null : conductor.runLine(example.body);
-    return kind !== example.kind || skill !== example.skill;
-  });
+  const wrong = contract.examples.filter((example) => conductor.runKind(example.phase, example.body) !== example.kind);
   return [
     ...wrong.map((example) => `runner: ${CONDUCTOR}/run-kind.mts: ${example.name}`),
+    ...settingProblems(contract, conductor).map((value) => `runner: ${CONDUCTOR}/settings.mts: ${value}`),
     ...written(contract).flatMap(([file, values]) =>
       missing(read(`${CONDUCTOR}/${file}`), values).map((value) => `runner: ${CONDUCTOR}/${file}: ${value}`),
     ),

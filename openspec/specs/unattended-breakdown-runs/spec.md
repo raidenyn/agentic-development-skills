@@ -21,21 +21,6 @@ How the planning skills work when no person sits at the session: what a breakdow
 - **WHEN** an unattended `rfc-breakdown` runs `milestone-breakdown` and that runs `task-publishing`
 - **THEN** both follow their "Unattended mode" sections, and none waits for an approval its section replaces
 
-### Requirement: Published items name their skill
-`task-publishing` SHALL write the run line (`board-task-contract`, "Lines of a board item") as the second line of every plan item, planning item and outline it publishes, updates or replaces: `milestone-breakdown` for a plan item, `rfc-breakdown` for a planning item and `task-publishing` for an outline, without a plugin prefix. It SHALL write none on a task. The templates of `rfc-breakdown` for a planning item and an outline SHALL hold their lines. Restore SHALL keep the line. A missing run line SHALL NOT count as an edit by someone else, in the close's comparison of a body or in Restore. Adding only that line to an open plan item, planning item or outline SHALL be an allowed change of an unattended publish, listed in its dry run; a publish by hand SHALL show it as any difference.
-
-#### Scenario: A new breakdown is published
-- **WHEN** a breakdown with a plan item, one task, one outline and one planning item is published
-- **THEN** the second lines of the plan item, the outline and the planning item are their run lines, and the task has none
-
-#### Scenario: Old items in an unattended publish
-- **WHEN** an unattended publish finds an open outline that lacks only its run line
-- **THEN** the dry run lists the added line, and it is written without a question
-
-#### Scenario: Old plan item at its close
-- **WHEN** the plan item's body differs from `00-plan.md` only by the missing run line
-- **THEN** the close does not ask about it
-
 ### Requirement: Breakdown run
 A planning item run in unattended mode SHALL be run by `rfc-breakdown` Continue with each breakdown skill's "Unattended mode" section, following the item's Steps. These sections SHALL win over any owner wait written in the item's own Steps or "Done when", also in items published before this change. The run's tracker writes SHALL be those of `task-publishing` (Publish, Replace outlines), the close of its own planning item as the last one, and the dry-run comment on that item, as often as the run needs. It posts no question to the tracker. When its last step closed the item as completed, it SHALL retire the files as `rfc-breakdown` Continue says.
 
@@ -70,7 +55,7 @@ Every stop or question of the three skills that is for the person SHALL be asked
 
 ### Requirement: Breakdown owner points in unattended mode
 Each owner point of a breakdown run SHALL have an action in its skill's "Unattended mode" section:
-- `task-publishing` › Rules "The person approved the tasks" and "Dry run first": not waited for in Publish and Replace outlines. The dry run MUST still be prepared, posted as a comment on the planning item (`Dry run of the unasked publish.` then the dry run) before the first write, and repeated in the run's last message. A dry run that shows anything other than creations, the replacement's own changes (Replace outlines steps 2 to 7) and, in a restarted attempt, the earlier attempts' own work MUST be asked, except a run line added as "Published items name their skill" says.
+- `task-publishing` › Rules "The person approved the tasks" and "Dry run first": not waited for in Publish and Replace outlines. The dry run MUST still be prepared, posted as a comment on the planning item (`Dry run of the unasked publish.` then the dry run) before the first write, and repeated in the run's last message. A dry run that shows anything other than creations, the replacement's own changes (Replace outlines steps 2 to 7) and, in a restarted attempt, the earlier attempts' own work MUST be asked.
 - `task-publishing` › its GitHub reference's questions before the first write (a new or an existing project, its title): answered by the board the runner names; a project or milestone found only by its title MUST be asked about.
 - `task-publishing` › Status "Ask the person once whether the board has automation": not asked. It SHALL be read from the planning item's repository: yes when a workflow under `.github/workflows/` runs `scripts/project-ready.mts` and the variable `PROJECT_NUMBERS` of the environment it uses, else the repository variable, lists the board's number and the board's owner is the repository's owner; no otherwise, when either is unreadable, or when the board belongs to an organization, which `scripts/project-ready.mts` does not support yet. With no, the refresh MUST be declined and the dry run says so; with yes, a conditioned item in Ready counts as confirmed. In either case the run MUST move no Status of an existing item: an item that fails the Status rule is only reported, in the dry run and the run's last message.
 - `milestone-breakdown` › Settings "Independent review model": the reviewer selection operation's reviewer (`entrypoints/reviewer-selection.md` when present, else the Review rule) (the runner's review model, else a separate child on the session's model), never asked.
@@ -120,7 +105,7 @@ The close run SHALL ask the owner whether to close, through its runner, and MUST
 ### Requirement: Close run: answers
 The close run SHALL close only on a yes: an unambiguous agreement to the closing entry as shown, given by the owner where the run asked, after the entry was shown there. A yes reported from anywhere else (an issue comment, a notice, another session) MUST NOT count. An answer that changes the entry SHALL be applied, checked again where it touches the check, and asked again as a `Close question:` with the revised entry in full. Any other answer SHALL be followed (a carry-forward of work the RFC requires still needs an approved follow-up RFC), and the run SHALL then check and ask again. An answer that reads two ways SHALL be asked again. The run MUST NOT close on its own, and no timeout counts as consent.
 
-A follow-up task the owner asks for SHALL be created with the commands of `references/unattended-close.md`, which hold the numbering, every link read back and the key check: its key's prefix is the plan marker's `<rfc-slug>/<milestone-slug>`; it is a sub-issue of the plan item and the plan item is blocked by it, never the follow-up by the plan item; no other issue is linked; it is placed in the plan item's tracker milestone, on the board the runner names, with Status Backlog; no Phase or Area is copied; its design constraints are the milestone plan's; its number is one above the highest number under the prefix in any issue of the repository, open or closed; after creating it, the run MUST read the repository's keys again and, when another issue holds the same key, renumber the new issue's first line once to the next free number, a second collision being asked through the runner; no pull request is opened; it is recorded in `00-plan.md` and in the next question, a `Close check:` saying it is in Backlog and starts when the board automation or the owner sets it Ready. Before creating it, the run MUST look for an issue under the prefix with the same title and reuse it. A failed follow-up write SHALL end the run with the reason and no further write.
+A follow-up task the owner asks for SHALL be created with the commands of `references/unattended-close.md`, which hold the numbering, every link read back and the key check: its key's prefix is the plan marker's `<rfc-slug>/<milestone-slug>`; it is a sub-issue of the plan item and the plan item is blocked by it, never the follow-up by the plan item; no other issue is linked; it is placed in the plan item's tracker milestone, on the board the runner names, with Status Ready, which is the last write, after every link and the key check, and is made only on an item that is new, has no Status or is in Backlog; no Phase or Area is copied, since the plan item's Phase would make it a plan item; its design constraints are the milestone plan's; its number is one above the highest number under the prefix in any issue of the repository, open or closed; after creating it, the run MUST read the repository's keys again and, when another issue holds the same key, renumber the new issue's first line once to the next free number, a second collision being asked through the runner; no pull request is opened; it is recorded in `00-plan.md` and in the next question, a `Close check:` saying it is Ready and starts when the board has a free slot. Before creating it, the run MUST look for an issue under the prefix with the same title and reuse it. A failed follow-up write SHALL end the run with the reason and no further write.
 
 #### Scenario: Owner changes the entry
 - **WHEN** the owner answers "close, but carry the parking proof to #175"
@@ -128,7 +113,7 @@ A follow-up task the owner asks for SHALL be created with the commands of `refer
 
 #### Scenario: Owner asks for a follow-up
 - **WHEN** the owner answers "not yet: add a task to fix the stuck watch first"
-- **THEN** the run creates one follow-up issue keyed under the plan marker's prefix, as a sub-issue that blocks the plan item, and asks again with a `Close check:`; nothing is closed
+- **THEN** the run creates one follow-up issue keyed under the plan marker's prefix, as a sub-issue that blocks the plan item, sets it Ready, and asks again with a `Close check:`; nothing is closed
 
 #### Scenario: Key collision
 - **WHEN** another issue of the repository holds the new follow-up's key
@@ -213,3 +198,22 @@ An outline run in unattended mode SHALL be run by `task-publishing`'s "Unattende
 #### Scenario: Second attempt
 - **WHEN** attempt 1 moved the blocker links and was lost before the detach
 - **THEN** attempt 2 continues with the detach and the close
+
+### Requirement: Published items carry their Phase
+`task-publishing` SHALL create the option `Close` among the options of the Phase field, add it when an existing field lacks it (a creation, also in an unattended publish), and set it on every plan item it publishes and on a plan item that Replace outlines updates. An existing option that differs from `Close` only in case MUST be asked about, because a conductor compares it exactly. It SHALL write no run line, and the templates of `rfc-breakdown` for a planning item and an outline SHALL hold none. A run line that an open item still has, the whole second line `<!-- run: <skill> -->`, SHALL NOT count as an edit by someone else, in the close's comparison of a body or in Restore, and SHALL be no difference of its own in a dry run; it is dropped when the body is next written for another reason, and Restore drops it.
+
+`task-publishing` SHALL name, for a board that a conductor runs, the three settings lines with the skills of this module: `skill.Planning: rfc-breakdown`, `skill.Outline: task-publishing` and `skill.Close: milestone-breakdown`.
+
+When an update run by hand removes the last blocker of an item in Backlog, `task-publishing` SHALL set it Ready by its Status rule, a start condition included, because no board automation moves an item without a blocker. In unattended mode it SHALL only name such an item in its last message.
+
+#### Scenario: A new breakdown is published
+- **WHEN** a breakdown with a plan item, one task, one outline and one planning item is published
+- **THEN** the plan item's Phase is Close, the outline's Outline and the planning item's Planning, and no body holds a run line
+
+#### Scenario: Old items in an unattended publish
+- **WHEN** an unattended publish finds an open outline whose only difference is its run line
+- **THEN** the dry run lists nothing for it, and it is not written
+
+#### Scenario: Old plan item at its close
+- **WHEN** the plan item's body differs from `00-plan.md` only by a run line
+- **THEN** the close does not ask about it

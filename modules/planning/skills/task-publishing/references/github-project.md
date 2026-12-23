@@ -39,13 +39,12 @@ In unattended mode, see SKILL.md › Unattended mode instead of asking.
 
 A marker is an HTML comment. It is invisible on GitHub and is how a later run recognizes what this skill created.
 
-| On                                                       | Marker                                                    |
-| -------------------------------------------------------- | --------------------------------------------------------- |
-| Project readme                                           | `<!-- rfc: <rfc-slug> -->`                                |
-| Repository milestone, in its description                 | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`               |
-| Plan issue, first line of the body                       | `<!-- plan: <rfc-slug>/<milestone-slug> -->`              |
-| Task, outline or planning issue, first line of the body  | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`     |
-| Plan, planning or outline issue, second line of the body | `<!-- run: <skill> -->`, see SKILL.md › What is published |
+| On                                                      | Marker                                                |
+| ------------------------------------------------------- | ----------------------------------------------------- |
+| Project readme                                          | `<!-- rfc: <rfc-slug> -->`                            |
+| Repository milestone, in its description                | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`           |
+| Plan issue, first line of the body                      | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          |
+| Task, outline or planning issue, first line of the body | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` |
 
 ## Find what exists
 
@@ -108,7 +107,7 @@ RFC: <full URL of the RFC file in the repository>
 ## How to read the board
 
 - **Status.** Ready: nothing blocks the task, it can be started. Backlog: something still blocks it.
-- **Phase.** The kind of work: Spike, Refactor, Foundation, Feature, Migration, Hardening. Outline marks a placeholder for a milestone that is not broken down yet. Planning marks the one item per such milestone that says "break this milestone down". When it is Ready, the milestones before it are closed and the breakdown is due. An outline is never implemented: an unattended outline run only finishes its part of Replace outlines, or asks the owner.
+- **Phase.** The kind of work: Spike, Refactor, Foundation, Feature, Migration, Hardening. Outline marks a placeholder for a milestone that is not broken down yet. Planning marks the one item per such milestone that says "break this milestone down". When it is Ready, the milestones before it are closed and the breakdown is due. Close marks a milestone's plan issue. An outline is never implemented: an unattended outline run only finishes its part of Replace outlines, or asks the owner.
 - **Plan issues.** Each milestone has one issue named "Plan: <milestone>". Its sub-issues are the milestone's tasks. It becomes Ready when all of them are closed, which means the milestone is due to be checked and closed. It is closed when that check is done, and only then does the next milestone's planning item become Ready.
 ```
 
@@ -143,8 +142,10 @@ Match existing options by name without regard to case, and keep their spelling. 
 
 ```bash
 gh project field-create <n> --owner <owner> --name Phase --data-type SINGLE_SELECT \
-  --single-select-options "Spike,Refactor,Foundation,Feature,Migration,Hardening,Outline,Planning"
+  --single-select-options "Spike,Refactor,Foundation,Feature,Migration,Hardening,Outline,Planning,Close"
 ```
+
+A Phase field that exists needs `Outline`, `Planning` and `Close` in exactly this spelling, because a runner compares them exactly. Add a missing one, also in an unattended publish: that is a creation. An option that differs only in case, such as `close`, is asked about, and none is added beside it.
 
 `--single-select-options` splits its value at every comma, and an Area value may contain one ("Tags, sub-accounts"). So create Area through the API, where the options are a list:
 
@@ -160,7 +161,7 @@ jq -n --arg project <project id> --argjson options '[
 
 Each option needs all three of `name`, `color` and `description`. Read the options back and compare the names with the Area list, character by character.
 
-To add an Area value later, or the Planning option to a Phase field that an earlier run created without it, use the `updateProjectV2Field` call above with the field's id and the complete list, existing ids included.
+To add an Area value later, or a missing option to a Phase field that an earlier run created without it, use the `updateProjectV2Field` call above with the field's id and the complete list, existing ids included.
 
 ### 3. Milestones
 
@@ -176,11 +177,11 @@ There is no `gh milestone` command. An existing milestone is updated with `gh ap
 
 ### 4. Plan issues
 
-One per milestone. The body is the marker line, the run line `<!-- run: milestone-breakdown -->`, then `00-plan.md`. A restored file that already starts with these lines is not given them twice.
+One per milestone. The body is the marker line, then `00-plan.md`. A restored file that already starts with the marker is not given it twice.
 
 ```bash
 gh issue create --repo <repo> --title "Plan: <milestone name>" --milestone "<milestone name>" \
-  --body-file <file with the marker, the run line and the plan>
+  --body-file <file with the marker and the plan>
 gh project item-add <n> --owner <owner> --url <issue URL> --format json --jq .id
 ```
 
@@ -236,7 +237,7 @@ gh project item-edit --project-id <project id> --id <item id> \
   --field-id <field id> --single-select-option-id <option id>
 ```
 
-Set Status, Phase and Area on every task, outline and planning issue. Set only Status on a plan issue: Backlog while any of its sub-issues is open.
+Set Status, Phase and Area on every task, outline and planning issue. On a plan issue set Phase to Close, no Area, and Status to Backlog while any of its sub-issues is open. Set Phase before Status, so that no item is Ready before its Phase says what it is.
 
 For Status, read the blockers, not a count:
 
@@ -298,7 +299,7 @@ gh issue close <outline number> --repo <repo> --reason "not planned" \
   --comment "Replaced by <task URLs> when the milestone was broken down."
 
 # 6. update the plan issue
-gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker, the run line and the new plan>
+gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker and the new plan>
 
 # 7. close the milestone's planning issue, last
 gh issue close <planning issue number> --repo <repo> --reason completed \
@@ -324,7 +325,7 @@ Run this check alone and read its output before anything else. If it prints a li
 ```bash
 # 2. and 3. the plan with its closing entry, then close the plan issue
 #    each write runs only if the one before it succeeded
-gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker, the run line and the plan> &&
+gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker and the plan> &&
 gh issue close <plan issue number> --repo <repo> --reason completed &&
 # 4. close the repository milestone
 gh api -X PATCH repos/<repo>/milestones/<milestone number> -f state=closed --jq .state

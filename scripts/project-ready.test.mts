@@ -10,8 +10,11 @@ const item = (over: Partial<Item>): Item => ({ status: 'Backlog', state: 'OPEN',
 // The cases below all expect a decision; a null fails the property access with a clear error.
 const decided = (i: Item): Decision => decide(i) as Decision;
 
-test('an item with no blockers and no condition becomes Ready', () => {
-  assert.equal(decided(item({})).status, 'Ready');
+test('an item without a blocker stays where a person put it', () => {
+  const held = { status: 'Backlog', reason: 'no blocker: a person sets it Ready' };
+  assert.deepEqual(decide(item({})), held);
+  assert.deepEqual(decide(item({ body: '**Ready to start when:** the owner agrees.' })), held);
+  assert.equal(decided(item({ status: 'Ready' })).status, 'Ready');
 });
 
 test('an item whose blockers are all completed becomes Ready', () => {
@@ -39,7 +42,7 @@ test('a Ready item with a reopened blocker goes back to Backlog', () => {
 
 test('a start condition keeps the item in Backlog until a person sets it Ready', () => {
   const body = '## Prerequisites\n\n**Ready to start when:**\n- The owner agrees.\n\n## Start';
-  assert.equal(decided(item({ body })).status, 'Backlog');
+  assert.equal(decided(item({ body, blockers: [done] })).status, 'Backlog');
   assert.equal(decided(item({ status: 'Ready', body })).status, 'Ready');
   assert.equal(decided(item({ status: 'Ready', body, blockers: [open] })).status, 'Backlog');
 });
@@ -59,7 +62,7 @@ test('items in another Status and closed issues are not managed', () => {
 });
 
 test('applyDecisions logs and updates only an item whose Status changes', () => {
-  const items = [item({ ref: 'o/r#1' }), item({ ref: 'o/r#2', blockers: [open] })];
+  const items = [item({ ref: 'o/r#1', blockers: [done] }), item({ ref: 'o/r#2', blockers: [open] })];
   const lines: string[] = [];
   const updates: [string, string][] = [];
   const changed = applyDecisions(items, {
@@ -73,7 +76,7 @@ test('applyDecisions logs and updates only an item whose Status changes', () => 
 });
 
 test('applyDecisions in a dry run logs would set and never updates', () => {
-  const items = [item({ ref: 'o/r#1' }), item({ ref: 'o/r#2', blockers: [open] })];
+  const items = [item({ ref: 'o/r#1', blockers: [done] }), item({ ref: 'o/r#2', blockers: [open] })];
   const lines: string[] = [];
   let updates = 0;
   const changed = applyDecisions(items, {

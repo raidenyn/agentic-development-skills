@@ -72,6 +72,7 @@ function settings(over: Record<string, unknown> = {}) {
       reconcileMinutes: 30,
       maxAttempts: 2,
       model: { plan: 'a/b#c', review: 'a/b#c', implement: 'a/b#c', switch: 'a/b#c' },
+      skill: { planning: 'my-skill', outline: 'my-outline', close: 'my-close' },
     },
     gaps: [] as string[],
     ...over,
@@ -161,7 +162,6 @@ const failures: [string, LookRead, string | RegExp][] = [
   ['no item on the board', read({ items: [] }), /^item not on the board/],
   ['archived', withItem({ isArchived: true }), 'item archived'],
   ['closed', withItem({}, { state: 'CLOSED' }), 'issue is closed'],
-  ['no task key', withItem({}, { body: 'Goal: greet.' }), 'no task key on the first line'],
   [
     'an open blocker',
     withItem({}, { blockedBy: list([{ number: 3, state: 'OPEN', stateReason: null }]) }),
@@ -283,10 +283,35 @@ for (const [name, r, expected] of failures) {
   });
 }
 
-const NAMED = { body: '<!-- task: o/rfc/1 -->\n<!-- run: my-skill -->' };
+const NAMED = { body: '<!-- task: o/rfc/1 -->\n<!-- run: other -->' };
+const PLAN = { body: '<!-- plan: o/rfc -->\nPlan.' };
 
-test('an item run without a run line is refused after the trust check', () => {
-  assert.equal(reason(withItem({ phase: { name: 'Planning' } })), 'no run line on the second line');
+test('an item run whose board names no skill is refused after the trust check', () => {
+  const r = withItem({ phase: { name: 'Planning' } }, NAMED);
+  r.settings.settings = { ...r.settings.settings, skill: { planning: null, outline: 'x', close: 'x' } };
+  assert.equal(reason(r), 'the board names no skill for the item');
+});
+
+test('an issue without a key is claimed as a task, also with an empty body', () => {
+  for (const body of ['', 'Written by hand.']) {
+    const out = judgeLook(withItem({}, { body }), INPUT);
+    assert.ok(out.ok, out.ok ? '' : out.reason);
+    assert.equal(out.facts.item, undefined);
+  }
+});
+
+test('a plan item in Phase Close is claimed with the skill of its settings', () => {
+  const out = judgeLook(withItem({ phase: { name: 'Close' } }, PLAN), INPUT);
+  assert.ok(out.ok, out.ok ? '' : out.reason);
+  assert.equal(out.facts.item, 'close');
+  assert.equal(out.facts.skill, 'my-close');
+  assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
+});
+
+test('a plan item in any other Phase is refused', () => {
+  for (const phase of [null, { name: 'Planning' }, { name: 'Outline' }, { name: 'Other' }]) {
+    assert.equal(reason(withItem({ phase }, PLAN)), 'the item has a plan marker and its Phase is not Close');
+  }
 });
 
 test('Planning item', () => {
@@ -304,15 +329,6 @@ test('an Outline item is admitted as an outline run on a chore branch', () => {
   assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
 });
 
-test('a plan marker in Phase Outline is a close item', () => {
-  const out = judgeLook(
-    withItem({ phase: { name: 'Outline' } }, { body: '<!-- plan: o/rfc -->\n<!-- run: my-close -->\nPlan.' }),
-    INPUT,
-  );
-  assert.ok(out.ok, out.ok ? '' : out.reason);
-  assert.equal(out.facts.item, 'close');
-});
-
 for (const phase of [{ name: 'Other' }, null]) {
   test(`a task in Phase ${phase?.name ?? 'unset'} is admitted as an ordinary task on a feat branch`, () => {
     const out = judgeLook(withItem({ phase }), INPUT);
@@ -321,25 +337,6 @@ for (const phase of [{ name: 'Other' }, null]) {
     assert.equal(out.facts.branch, 'feat/7-add-a-greet-function');
   });
 }
-
-test('a plan item with no Phase is admitted with item close', () => {
-  const out = judgeLook(
-    withItem({ phase: null }, { body: '<!-- plan: o/rfc -->\n<!-- run: my-close -->\nPlan.' }),
-    INPUT,
-  );
-  assert.ok(out.ok, out.ok ? '' : out.reason);
-  assert.equal(out.facts.item, 'close');
-  assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
-});
-
-test('a plan marker in Phase Planning is a close item', () => {
-  const out = judgeLook(
-    withItem({ phase: { name: 'Planning' } }, { body: '<!-- plan: o/rfc -->\n<!-- run: my-close -->\nPlan.' }),
-    INPUT,
-  );
-  assert.ok(out.ok, out.ok ? '' : out.reason);
-  assert.equal(out.facts.item, 'close');
-});
 
 test('a fork pull request by a stranger does not make the task taken', () => {
   const r = withItem({}, { closedByPullRequestsReferences: list([pr({ isCrossRepository: true })]) });

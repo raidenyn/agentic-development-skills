@@ -90,7 +90,24 @@ test('the follow-up is created and read back, then linked to the plan item only'
   );
 });
 
-test('the follow-up goes on the board with Status Backlog, read back', async () => {
+test('the follow-up is released last, after its links and the key check', () => {
+  const order = ['create', 'board', 'links', 'collision', 'renumber', 'status'];
+  const at = order.map((name) => CLOSE.indexOf(`# follow-up:${name}\n`));
+  assert.ok(at[0]! > 0);
+  assert.deepEqual(
+    at,
+    [...at].sort((a, b) => a - b),
+  );
+  const release = CLOSE.slice(CLOSE.indexOf('**Release it.**'), at.at(-1));
+  assert.match(
+    release,
+    /Set Status Ready only when this attempt created it, or when it has no Status or is in Backlog/,
+  );
+  assert.match(CLOSE, /`<option id>` of its Ready option/);
+  assert.match(CLOSE, /Copy no Phase or Area/);
+});
+
+test('the follow-up goes on the board and gets its Status, read back', async () => {
   const added = await step('board', {}, {});
   assert.match(added.ghCalls[0]!, /^project item-add 3 --owner o --url https:\/\/github.com\/o\/r\/issues\/9 /);
   const set = await step('status', {}, {});

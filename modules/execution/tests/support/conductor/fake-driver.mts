@@ -116,6 +116,9 @@ export const README = [
   'model.review: claudeAgent/claude-opus-5-5#high',
   'model.implement: claudeAgent/claude-opus-5-5#high',
   'model.switch: claudeAgent/claude-haiku-5-5#low',
+  'skill.Planning: my-planning',
+  'skill.Outline: my-outline',
+  'skill.Close: my-close',
   '```',
 ].join('\n');
 
@@ -169,13 +172,8 @@ export function runWorld(): RunWorld {
 /** A world of one Ready item run: a planning or an outline item, or a plan item when `kind` is `close`. */
 export function itemWorld(kind: ItemKind = 'planning'): RunWorld {
   const w = runWorld();
-  const run = `<!-- run: my-${kind} -->`;
-  if (kind === 'close') w.state.item.issue.body = `<!-- plan: o/rfc -->\n${run}\nPlan.`;
-  else {
-    w.state.item.fields.phase = { name: kind === 'planning' ? 'Planning' : 'Outline' };
-    const [key, ...rest] = w.state.item.issue.body.split('\n');
-    w.state.item.issue.body = [key, run, ...rest].join('\n');
-  }
+  w.state.item.fields.phase = { name: { planning: 'Planning', outline: 'Outline', close: 'Close' }[kind] };
+  if (kind === 'close') w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
   return w;
 }
 

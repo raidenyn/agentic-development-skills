@@ -58,27 +58,95 @@ test('Half-made claim: it is released in the release order and is Ready again', 
     if (line.includes('--remove-assignee')) return 'unassign';
     return w.state.fields.find((f) => line.includes(f.id))?.name;
   });
-  assert.deepEqual(order, ['delete branch', 'Run phase', 'Attempt', 'Status', 'unassign']);
+  assert.deepEqual(order, ['delete branch', 'Status', 'Run phase', 'Attempt', 'unassign']);
   assert.equal(fields(w).status?.name, 'Ready');
   assert.deepEqual(notices(w), []);
 });
 
-test('Issue assigned by hand with no thread and no branch: released, and no thread is opened', async () => {
+/** An issue assigned to the agent that shows no claim: no Attempt, no Run phase, no Run thread and no branch. */
+function onlyAssigned(status: string): RunWorld {
   const w = halfMade();
+  w.state.item.issue.body = 'Written by hand.';
   w.state.item.issue.linkedBranches = [];
-  Object.assign(fields(w), { status: { name: 'Backlog', updatedAt: 'x' }, attempt: null, runPhase: null });
-  assert.deepEqual(await lineOf(w), ['released: released']);
-  assert.deepEqual(w.state.item.issue.assignees, []);
-  assert.equal(fields(w).status?.name, 'Backlog');
-  assert.equal(w.t3.calls.filter((c) => c.startsWith('thread start')).length, 0);
+  Object.assign(fields(w), { status: { name: status, updatedAt: 'x' }, attempt: null, runPhase: null });
+  return w;
+}
+const NO_TRACE = ['report-only: the item shows no claim'];
+const TAKEN_OFF = ['released: the agent was taken off the assignees'];
+
+test('Work by hand on an issue assigned to the agent: reported, with no write, no notice and no thread search', async () => {
+  for (const status of ['In progress', 'In review', 'Backlog', 'Blocked']) {
+    const w = onlyAssigned(status);
+    const calls = w.t3.calls.length;
+    assert.deepEqual(await lineOf(w), NO_TRACE, status);
+    assertKept(w);
+    assert.deepEqual(notices(w), []);
+    assert.equal(w.t3.calls.length, calls, status);
+  }
 });
 
-test('Run dies during a release: the next tick finishes it', async () => {
-  const w = halfMade();
-  Object.assign(fields(w), { attempt: null, runPhase: null });
-  w.state.item.issue.linkedBranches = [];
-  assert.deepEqual(await lineOf(w), ['released: released']);
-  assert.equal(fields(w).status?.name, 'Ready');
+test('A Ready issue that is only assigned loses the agent, and nobody else', async () => {
+  const w = onlyAssigned('Ready');
+  w.state.item.issue.assignees = ['agent-bot', 'someone'];
+  assert.deepEqual(await lineOf(w), TAKEN_OFF);
+  assert.deepEqual(w.state.item.issue.assignees, ['someone']);
+  assert.equal(w.gh.writes().length, 1);
+});
+
+test('A Ready issue with a branch, a pull request or a cut list is only reported', async () => {
+  const cases: ((w: RunWorld) => void)[] = [
+    (w) => {
+      w.state.item.issue.linkedBranches = [BRANCH];
+    },
+    (w) => {
+      w.state.prs.push(carePr({ headRefName: 'fix/by-hand' }));
+    },
+    // More pull requests than the read's page holds: one of the hidden ones may be the repository's own.
+    (w) => {
+      for (let n = 0; n < 101; n += 1) {
+        w.state.prs.push(carePr({ number: 100 + n, isCrossRepository: true, headRepository: 'x/r' }));
+      }
+    },
+  ];
+  for (const change of cases) {
+    const w = onlyAssigned('Ready');
+    change(w);
+    assert.deepEqual(await lineOf(w), NO_TRACE);
+    assertKept(w);
+  }
+});
+
+test('An issue that gets a claim between the read and the write keeps its assignee', async () => {
+  const w = onlyAssigned('Ready');
+  competing(w.state, 'reread', () => {
+    fields(w).attempt = { number: 1 };
+  });
+  assert.match((await lineOf(w))[0]!, /^failed: .*no longer needed/);
+  assertKept(w);
+});
+
+test('Run dies during a release: the next tick finishes it, whatever the last write was', async () => {
+  for (let made = 1; made <= 4; made += 1) {
+    const w = halfMade();
+    const gh = w.deps.gh;
+    let writes = 0;
+    let dies = true;
+    w.deps.gh = async (args, opts) => {
+      const before = w.gh.writes().length;
+      if (dies && writes >= made) throw new Error('the server stopped');
+      const answer = await gh(args, opts);
+      writes += w.gh.writes().length - before;
+      return answer;
+    };
+    await lineOf(w);
+    assert.equal(w.gh.writes().length, made);
+    assert.deepEqual(w.state.item.issue.assignees, ['agent-bot'], String(made));
+    dies = false;
+    assert.match((await lineOf(w))[0]!, /^released: /, String(made));
+    assert.deepEqual(w.state.item.issue.assignees, []);
+    assert.equal(fields(w).status?.name, 'Ready');
+    assert.equal(fields(w).attempt, null);
+  }
 });
 
 test('Labelled issue: a half-made claim is judged like any other', async () => {
@@ -87,15 +155,15 @@ test('Labelled issue: a half-made claim is judged like any other', async () => {
   assert.deepEqual(await lineOf(w), ['released: released']);
 });
 
-test('Claimed plan item: it is judged, and an issue without a key or of another account is not touched', async () => {
+test('Claimed plan item: it is judged, and an issue without a claim or of another account is not touched', async () => {
   const w = halfMade();
   w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
   w.state.item.issue.linkedBranches = [ITEM_BRANCH];
   w.state.heads[ITEM_BRANCH] = HEAD;
-  addItem(w, fakeItem(8, { issue: { assignees: ['agent-bot'], body: 'No key.' } }));
+  addItem(w, fakeItem(8, { issue: { assignees: ['agent-bot'], body: 'By hand.' } }));
   addItem(w, fakeItem(9, { issue: { assignees: ['someone'], body: TASK } }));
   addItem(w, fakeItem(10, { issue: { assignees: ['agent-bot'], body: TASK, state: 'CLOSED' } }));
-  assert.deepEqual(await lineOf(w), ['released: released']);
+  assert.deepEqual(await lineOf(w), ['released: released', ...NO_TRACE]);
 });
 
 test('Thread launched, Run thread empty: its id is written and no thread is started', async () => {
@@ -326,7 +394,7 @@ test('a failed write stops that item, not the next one', async () => {
     w,
     fakeItem(8, {
       issue: { assignees: ['agent-bot'], body: TASK },
-      fields: { status: { name: 'In progress', updatedAt: 'x' } },
+      fields: { status: { name: 'In progress', updatedAt: 'x' }, attempt: { number: 1 } },
     }),
   );
   const { gh } = w;

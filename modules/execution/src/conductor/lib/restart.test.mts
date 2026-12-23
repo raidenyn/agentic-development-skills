@@ -39,8 +39,6 @@ function gone(phase = 'plan'): RunWorld {
 function goneItem(): RunWorld {
   const w = gone();
   w.state.item.fields.phase = { name: 'Planning' };
-  const [key, ...rest] = w.state.item.issue.body.split('\n');
-  w.state.item.issue.body = [key, '<!-- run: my-skill -->', ...rest].join('\n');
   w.state.item.issue.linkedBranches = [ITEM_BRANCH];
   w.state.heads[ITEM_BRANCH] = HEAD;
   w.threads.get('mcp:1')!.branch = ITEM_BRANCH;
@@ -181,7 +179,6 @@ describe('refused before any write', () => {
   const ITEMS: [string, (w: RunWorld) => void, RegExp][] = [
     ['closed', (w) => (w.state.item.issue.state = 'CLOSED'), /closed/],
     ['archived', (w) => (w.state.item.isArchived = true), /archived/],
-    ['without a key', (w) => (w.state.item.issue.body = 'No key.'), /task key/],
     ['untrusted', (w) => (w.state.item.issue.author = 'stranger'), /untrusted: stranger/],
     ['not in progress', (w) => (w.state.item.fields.status = { name: 'Backlog', updatedAt: 'x' }), /not In progress/],
     ['taken by the owner', (w) => (w.state.item.issue.assignees = ['o']), /not assigned to agent-bot/],
@@ -454,16 +451,36 @@ describe('restarted', () => {
   });
 });
 
+test('a dead task without a key is restarted', async () => {
+  const w = gone();
+  w.state.item.issue.body = 'Written by hand.';
+  assert.equal((await run(w)).outcome, 'restarted');
+});
+
 describe('restarted: an item run', () => {
   const unnamed = (w: RunWorld): void => {
-    w.state.item.issue.body = w.state.item.issue.body.replace('<!-- run: my-skill -->\n', '');
+    w.state.readme = w.state.readme.replace('skill.Planning: my-planning\n', '');
   };
-  test('Dead item run without a run line: nothing is written, and the report names the line', async () => {
+  test('Dead item run without a skill line: nothing is written, and the report names the line', async () => {
     const w = goneItem();
     unnamed(w);
-    await refused(w, /<!-- run: <skill> -->/);
+    w.state.item.issue.body = '<!-- task: o/rfc/7 -->\n<!-- run: other -->\nText.';
+    await refused(w, /`skill\.Planning: <skill>`/);
   });
-  test('an item run that continues a live thread needs no run line', async () => {
+  test('the skill of the settings runs the item, whatever a line of its body says', async () => {
+    const w = goneItem();
+    w.state.item.issue.body = '<!-- task: o/rfc/7 -->\n<!-- run: other -->\nText.';
+    assert.equal((await run(w)).outcome, 'restarted');
+    assert.match(instruction(w), /^.my-planning within .task-run/);
+  });
+  test('a plan item that runs without Phase Close is restarted with the close skill', async () => {
+    const w = goneItem();
+    w.state.item.fields.phase = null;
+    w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
+    assert.equal((await run(w)).outcome, 'restarted');
+    assert.match(instruction(w), /^.my-close within .task-run/);
+  });
+  test('an item run that continues a live thread needs no skill line', async () => {
     const w = goneItem();
     unnamed(w);
     w.threads.get('mcp:1')!.archived = false;

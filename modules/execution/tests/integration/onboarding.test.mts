@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { fenceStartingWith, runFence } from '../../../../tests/support/doc-fence.mts';
+import { parseSettings } from '../../src/conductor/lib/settings.mts';
 
 const ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
 const SKILL = path.join(ROOT, 'modules', 'execution', 'skills', 'project-conductor', 'SKILL.md');
@@ -45,8 +46,7 @@ const LIST_1: Array<[string, string]> = [
   ['Run fields and their options', 'differs only in case'],
   ['Settings block', '<!-- project-conductor -->'],
   ['Every model line resolves; the owner confirms the implement model', '<T3 home>/caches/<instance>.json'],
-  ['Task keys', '<!-- task: <rfc-slug>/<milestone-slug>/<number> -->'],
-  ['Trust and re-check', 'The issue is trusted only when'],
+  ['Trust and re-check', 'An issue is trusted only when'],
   ['Approval rule', 'approving review'],
   ['T3 project and push per repository', 'repositoryIdentity.canonicalKey'],
   ['Secret', 'cli.mjs secret'],
@@ -82,6 +82,9 @@ const HELD_BLOCK = [
   'model.review: opencode/openai/gpt-6.2-sol#medium',
   'model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high',
   'model.switch: claudeAgent/claude-sonnet-5-5#low',
+  'skill.Planning: my-plugin:plan-it',
+  'skill.Outline: outline-it',
+  'skill.Close: close-it',
 ];
 
 /** The text from `## <heading>` to the next `## ` heading, without the heading line. */
@@ -144,6 +147,24 @@ async function parse(readme: string) {
 function readmeWith(lines: string[]): string {
   return ['# Board', '', '<!-- project-conductor -->', '```text', ...lines, '```', ''].join('\n');
 }
+
+test('the skill says how the item of each Phase is run and what holds it', async () => {
+  const run = section(await readFile(SKILL, 'utf8'), 'How an item is run');
+  const rows = run.split('\n').filter((line) => line.startsWith('|'));
+  for (const [item, kind] of [
+    ['Phase Close', 'close run'],
+    ['Phase Planning', 'item run (planning)'],
+    ['Phase Outline', 'item run (outline)'],
+    ['any other Phase', 'task: plan'],
+  ] as const) {
+    const row = rows.find((line) => line.startsWith(`| ${item}`));
+    assert.ok(row?.includes(kind), `no row "${item}" with ${kind}`);
+  }
+  for (const phrase of ['skill.Planning', 'skill.Outline', 'skill.Close', '`phase-not-close`', '`no-skill`']) {
+    assert.ok(run.includes(phrase), `the section does not name ${phrase}`);
+  }
+  assert.doesNotMatch(run, /no-run-line|<!-- run:/);
+});
 
 test('the steps come in the order of the spec', async () => {
   const { steps } = await onboarding();
@@ -229,6 +250,7 @@ test('the documented parser knows every key', async (t) => {
   assert.equal(settings.conductor, 'held');
   assert.equal(settings.boardThread, '6f1d2c3b-thread');
   assert.equal(settings.model.switch, 'claudeAgent/claude-sonnet-5-5#low');
+  assert.deepEqual(settings.skill, { planning: 'my-plugin:plan-it', outline: 'outline-it', close: 'close-it' });
 
   const typo = await parse(readmeWith([...HELD_BLOCK, 'modle.plan: claudeAgent/claude-opus-5-5#medium']));
   t.after(() => rm(typo.dir, { recursive: true, force: true }));
@@ -239,6 +261,30 @@ test('the documented parser knows every key', async (t) => {
   );
   t.after(() => rm(spaced.dir, { recursive: true, force: true }));
   assert.match(spaced.out, /^gap not-a-token:boardThread$/m);
+});
+
+test('the documented parser refuses a skill line without one skill name, as the conductor does', async () => {
+  const rest = HELD_BLOCK.filter((line) => !line.startsWith('skill.Close'));
+  const run = await parse(readmeWith([...rest, 'skill.Close: A b']));
+  const settings = JSON.parse(await readFile(path.join(run.dir, 'settings.json'), 'utf8'));
+  await rm(run.dir, { recursive: true, force: true });
+  assert.match(run.out, /^gap not-a-skill:skill\.Close$/m);
+  assert.equal(settings.skill.close, null);
+  assert.deepEqual(parseSettings(readmeWith([...rest, 'skill.Close: A b'])).gaps, ['not-a-skill:skill.Close']);
+});
+
+test('a planned block gets the skill lines last, in one order', async () => {
+  const script = fenceStartingWith(await readFile(REFERENCE, 'utf8'), 'cat > <work>/readme-new\\.jq');
+  const program = script.slice(0, script.indexOf('\nEOF\n') + 5);
+  const planned = `${program}jq -j --slurpfile set <work>/set.json --slurpfile add <work>/add.json -f <work>/readme-new.jq <work>/readme.json`;
+  const add = { 'skill.Close': 'close-it', 'skill.Planning': 'plan-it', 'model.switch': 'a/b#low' };
+  const run = await runFence(
+    planned,
+    {},
+    { 'set.json': '{}', 'add.json': JSON.stringify(add), 'readme.json': JSON.stringify({ readme: 'Text' }) },
+  );
+  await rm(run.dir, { recursive: true, force: true });
+  assert.match(run.out, /model\.switch: a\/b#low\nskill\.Planning: plan-it\nskill\.Close: close-it\n```/);
 });
 
 test('the states without a command are documented', async () => {
@@ -313,29 +359,24 @@ test('a row the owner changed is named beside the shipped one, not reworded', as
   assert.match(out[1]!, /^own .*after 3 fix attempts/);
 });
 
-test('the items without a run line are those of the three kinds that lack it', async () => {
-  const script = fenceStartingWith(await readFile(REFERENCE, 'utf8'), '# onboard:run-lines');
-  const item = (number: number, body: string, phase: string | null) =>
-    JSON.stringify({ repo: 'o/r', number, body, phase });
-  const items = [
-    item(1, '<!-- plan: a/b -->\n\ntext', null),
-    item(2, '<!-- plan: a/b -->\r\n<!-- run: x:y -->\r\n', null),
-    item(3, '<!-- task: a/b/1 -->\n\ntext', 'Planning'),
-    item(4, '<!-- task: a/b/2 -->\n<!-- run: x -->', 'Outline'),
-    item(5, '<!-- task: a/b/3 -->\n\ntext', 'Build'),
-    item(6, '', null),
-    item(7, '<!-- task: a/b/4 -->\n\n<!-- run: x -->', 'Outline'),
-  ].join('\n');
-  const run = await runFence(script, {}, { 'items.jsonl': `${items}\n` });
-  await rm(run.dir, { recursive: true, force: true });
-  assert.equal(run.code, 0, run.out);
-  assert.deepEqual(run.out.trim().split('\n'), ['o/r#1\tplan item', 'o/r#3\tplanning item', 'o/r#7\toutline']);
+test('onboarding writes no key and no run line', async () => {
+  const { all } = await onboarding();
+  assert.doesNotMatch(all, /keyless|issue keys|task key|keying|run-lines/i);
+  const prose = all.replace(/^(`{3,})[\s\S]*?^\1$/gm, '');
+  for (const p of paragraphs(prose).filter((text) => text.includes('<!-- run:'))) {
+    assert.match(p, /propos/, `a run line outside the proposal of a skill:\n${p}`);
+  }
+  assert.doesNotMatch(all, /gh issue edit/);
 });
 
-test('the survey checks the conductor rows and lists items without a run line', async () => {
+test('the survey checks the conductor rows and lists what will start', async () => {
   const { steps, all } = await onboarding();
-  assert.match(steps, /5\. \*\*The conductor's rows\*\*/);
+  assert.match(steps, /4\. \*\*The conductor's rows\*\*/);
   assert.match(all, /not set up for Superspec/);
-  assert.match(all, /Onboarding writes no run line/);
   assert.match(all, /rows before "No row fits"/);
+  const reference = await readFile(REFERENCE, 'utf8');
+  for (const heading of ['Items that will start', 'Skills of the item runs', 'Claims of an earlier version']) {
+    assert.ok(reference.includes(`\n### ${heading}\n`), `the report template has no list "${heading}"`);
+  }
+  assert.match(steps, /nothing is installed before the owner answers/);
 });

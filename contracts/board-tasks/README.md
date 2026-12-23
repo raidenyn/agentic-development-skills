@@ -4,19 +4,33 @@ What a planning tool writes to a board and what a runner reads from it. [contrac
 values `tests/unit/board-tasks.test.mts` compares with both sides. A published skill cannot read this folder, so
 each side states the lines, names and duties it writes or reads in its own words.
 
-## Lines of an item
+## Kind and skill of an item
 
-| Line        | Where                                                    | Form                                                  |
-| ----------- | -------------------------------------------------------- | ----------------------------------------------------- |
-| Task key    | the whole first line of a task, outline or planning item | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` |
-| Plan marker | the whole first line of a plan item                      | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          |
-| Run line    | the whole second line                                    | `<!-- run: <skill> -->`                               |
+The kind of an item is told by its **Phase**, compared exactly. The skill that runs it is a line of the board's
+settings block, which the owner of the board writes:
+
+| Phase           | Kind                         | Settings line             |
+| --------------- | ---------------------------- | ------------------------- |
+| `Close`         | the plan item of a milestone | `skill.Close: <skill>`    |
+| `Planning`      | a planning item              | `skill.Planning: <skill>` |
+| `Outline`       | an outline                   | `skill.Outline: <skill>`  |
+| any other, none | a task                       | none                      |
 
 `<skill>` is `[a-z0-9-]+(:[a-z0-9-]+)?`, at most 128 characters.
 
-The kind of an item is told in this order: a plan marker is the plan item, Phase `Planning` a planning item,
-Phase `Outline` an outline, anything else a task. A plan item, a planning item and an outline carry a run line.
-A task carries none, and a second line that looks like one has no effect.
+A runner requires no marker in an item's body. An issue written by hand is a task like any other.
+
+## Lines the planning side writes for itself
+
+It recognises what it published by the whole first line of the body:
+
+| Line        | Where                               | Form                                                  |
+| ----------- | ----------------------------------- | ----------------------------------------------------- |
+| Task key    | a task, an outline, a planning item | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` |
+| Plan marker | a plan item                         | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          |
+
+A planning tool sets Phase `Close` on every item it gives a plan marker. An item with the marker is a plan item
+whatever its Phase, so that it never runs as a task, and a runner does not start one whose Phase is not `Close`.
 
 ## Fields
 
@@ -24,12 +38,12 @@ A task carries none, and a second line that looks like one has no effect.
 - **Start conditions**: the bold label `Ready to start when:`. `no conditions`, `none` and an empty text mean none.
 - **Question record**: `conductor-questions.md` beside the plan of the milestone.
 
-`runs` in `contract.json` names the skills the planning side writes into its items. A runner must not read it:
-it starts whatever skill an item names.
+`runs` in `contract.json` names the skill the planning side ships for each kind. A runner must not read it: it starts
+whatever skill the board's settings name.
 
 ## Unattended mode
 
-A skill that an item can name has a section `## Unattended mode`. Its first line is `Needs: <skill>, <skill>` or
+A skill that a board's settings can name has a section `## Unattended mode`. Its first line is `Needs: <skill>, <skill>` or
 `Needs: none`: the skills it runs in the same mode. The section applies when the instruction that started the
 skill, or the skill that runs it, says `in unattended mode`.
 

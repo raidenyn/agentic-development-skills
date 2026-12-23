@@ -4,22 +4,33 @@ The commands of [Follow-up work](../SKILL.md#follow-up-work), for a GitHub Proje
 
 `<repo>` is the issue's `owner/name`. `<current>` is the current task's issue number and `<current url>` its URL, both from `Issue`. `<board owner>` and `<board n>` come from the `Board` line: `https://github.com/orgs/<board owner>/projects/<board n>` or `https://github.com/users/<board owner>/projects/<board n>`.
 
-Write every file of these steps outside the task's worktree, so that `git add -A` never commits one into the task's pull request. Run `mktemp -d` once, before step 1: the directory it prints is `<tmp>`, used by every later command, since a shell variable does not outlive its command. `<tmp>/keys.tsv` holds the keys, and `<body file>` is `<tmp>/body.md`.
+Write every file of these steps outside the task's worktree, so that `git add -A` never commits one into the task's pull request. Run `mktemp -d` once, before step 1: the directory it prints is `<tmp>`, used by every later command, since a shell variable does not outlive its command. `<tmp>/current.json` holds the current task, `<tmp>/keys.tsv` the keys, and `<body file>` is `<tmp>/body.md`.
 
 ## Order
 
 **Work that does not fit.** When the task's "If it does not fit" rule applies, create the follow-up task before you open the pull request, with the commands below, in this order:
 
-1. Read the keys of the repository, open and closed. The follow-up's key is `<!-- task: <rfc-slug>/<milestone-slug>/<next> -->`, with the current task's prefix and `<next>` one above the highest number under it.
-2. Create the issue in the same repository and milestone. Its body is the task format, written from the remaining work, with the current design constraints.
+1. Read whether the current task has a task key, and its milestone. With a key, read the keys of the repository, open and closed: the follow-up's key is `<!-- task: <rfc-slug>/<milestone-slug>/<next> -->`, with the current task's prefix and `<next>` one above the highest number under it. A task without a key gives a follow-up without one: read and invent no key.
+2. Create the issue in the same repository, and in the current task's milestone when it has one. Its body is the task format, written from the remaining work, with the current design constraints.
 3. Add it to the board of `Board`, with Status Backlog. Copy Phase and Area only when the board has that field and the current item holds a value.
-4. Block it by the current task. Block every issue the current task blocks, the milestone's plan issue included, by it. Read each link back.
-5. Read the keys again. If another issue holds the same key, renumber the new issue once. A second collision is asked about.
+4. Block it by the current task. Block every issue the current task blocks by it, with a key the milestone's plan issue included. Read each link back.
+5. With a key, read the keys again. If another issue holds the same key, renumber the new issue once. A second collision is asked about.
 6. Name the follow-up in the pull request under "Work discovered", and mark each unmet criterion "moved to #<follow-up>".
 
-## 1. Read the keys
+## 1. Read the current task and the keys
 
-The current task's key is the first line of its body, `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`. Its prefix is `<rfc-slug>/<milestone-slug>`. Read the first line of every issue of the repository, open and closed, every page, pull requests skipped:
+```bash
+# follow-up:current
+gh issue view <current> --repo <repo> --json body,milestone > <tmp>/current.json
+jq -r '((.body // "") | (split("\n")[0] // "") | rtrimstr("\r")) as $first
+  | ([$first | match("^<!-- task: ([a-z0-9-]+/[a-z0-9-]+)/[0-9]+ -->$").captures[0].string][0] // "none") as $prefix
+  | "prefix\t\($prefix)", "milestone\t\(.milestone.title // "none")"' <tmp>/current.json
+```
+
+- `prefix <rfc-slug>/<milestone-slug>`: the task has a key, and `<prefix>` is that prefix.
+- `prefix none`: the task has no key, as an issue written by hand. Go on with the issues it blocks below: read no key and look for no plan issue.
+
+With a key, read the first line of every issue of the repository, open and closed, every page, pull requests skipped:
 
 ```bash
 gh api --paginate "repos/<repo>/issues?state=all&per_page=100" \
@@ -30,27 +41,32 @@ gh api --paginate "repos/<repo>/issues?state=all&per_page=100" \
 grep -oE '<!-- task: <prefix>/[0-9]+ -->' <tmp>/keys.tsv | grep -oE '[0-9]+ -->' | grep -oE '[0-9]+' | sort -n | tail -1
 ```
 
-`<next>` is that number plus one. Read the current task's milestone, its plan issue and the issues it blocks:
+`<next>` is that number plus one.
+
+With or without a key, read the issues the current task blocks:
 
 ```bash
-gh issue view <current> --repo <repo> --json milestone --jq '.milestone.title'
 gh api --paginate "repos/<repo>/issues/<current>/dependencies/blocking?per_page=100" --jq '.[] | "\(.number)\t\(.html_url)"'
 ```
 
-The milestone's plan issue (first line `<!-- plan: <rfc-slug>/<milestone-slug> -->`) is among the blocked issues. If it is not, add it: find it in `<tmp>/keys.tsv` by that first line.
+With a key, the milestone's plan issue (first line `<!-- plan: <rfc-slug>/<milestone-slug> -->`) is among them. If it is not, add it: find it in `<tmp>/keys.tsv` by that first line. Without a key, block only the issues the current task already blocks.
 
 ## 2. Create the issue
 
-Write the body to `<body file>`, `<tmp>/body.md`: first line `<!-- task: <prefix>/<next> -->`, then the task format, written from the remaining work, with the current design constraints.
+Write the body to `<body file>`, `<tmp>/body.md`: the task format, written from the remaining work, with the current design constraints. With a key, its first line is `<!-- task: <prefix>/<next> -->`, above the task format; without one, the body starts with the task format.
 
 ```bash
-gh issue create --repo <repo> --title "<title>" --milestone "<milestone title>" --body-file <body file>
+# follow-up:create
+milestone=$(jq -r '.milestone.title // ""' <tmp>/current.json)
+in_milestone=()
+if [ -n "$milestone" ]; then in_milestone=(--milestone "$milestone"); fi
+gh issue create --repo <repo> --title "<title>" "${in_milestone[@]}" --body-file <body file>
 ```
 
 It prints the issue URL: `<follow-up url>`, number `<follow-up>`. Read it back:
 
 ```bash
-gh issue view <follow-up> --repo <repo> --json milestone,body --jq '[.milestone.title, (.body | split("\n")[0])]'
+gh issue view <follow-up> --repo <repo> --json milestone,body --jq '[(.milestone.title // "none"), (.body | split("\n")[0])]'
 ```
 
 ## 3. Put it on the board
@@ -83,7 +99,7 @@ gh issue edit <follow-up> --repo <repo> --add-blocked-by <current url>
 gh api --paginate "repos/<repo>/issues/<follow-up>/dependencies/blocked_by?per_page=100" --jq '.[].number'
 ```
 
-The output must hold `<current>`. Every issue the current task blocks, the plan issue included, is also blocked by the follow-up. One call per issue, each followed by its read-back, which must hold `<follow-up>`:
+The output must hold `<current>`. Every issue of step 1, with a key the plan issue included, is also blocked by the follow-up. One call per issue, each followed by its read-back, which must hold `<follow-up>`:
 
 ```bash
 gh issue edit <blocked number> --repo <repo> --add-blocked-by <follow-up url>
@@ -94,7 +110,7 @@ Read the blocking list of the current task again (step 1). It must still hold ev
 
 ## 5. Check the key
 
-Read the keys again as in step 1. If any issue other than `<follow-up>` now holds the key `<prefix>/<next>`, renumber once: take the new `<next>` (the highest number now, plus one) and rewrite the first line of the follow-up:
+Only for a follow-up with a key. Read the keys again as in step 1. If any issue other than `<follow-up>` now holds the key `<prefix>/<next>`, renumber once: take the new `<next>` (the highest number now, plus one) and rewrite the first line of the follow-up:
 
 ```bash
 gh issue view <follow-up> --repo <repo> --json body --jq .body > <body file>

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Keep the Status of project board items in step with their blockers.
 //
-// An item whose issue is open moves from Backlog to Ready when every issue that
-// blocks it is closed as completed and its body names no start condition. An
-// item with a start condition stays in Backlog until a person sets it Ready. An
+// An item whose issue is open moves from Backlog to Ready when it has blockers,
+// every one is closed as completed and its body names no start condition. An
+// item without a blocker, or with a start condition, stays in Backlog until a
+// person sets it Ready: Ready alone lets a runner start it. An
 // item in Ready moves back to Backlog when one of its blockers is open again or
 // was closed without being completed, or when the token cannot read a blocker
 // (GitHub returns null for an issue in a repository the token cannot see).
@@ -59,6 +60,10 @@ export function decide(item: Item): Decision | null {
   const failed = blockers.filter((b) => b.stateReason !== 'COMPLETED');
   if (failed.length > 0) {
     return { status: 'Backlog', reason: `${failed.length} blocker(s) closed without being completed` };
+  }
+  // Nothing says that an item without a blocker is due, so only a person releases it.
+  if (current === 'backlog' && blockers.length === 0) {
+    return { status: 'Backlog', reason: 'no blocker: a person sets it Ready' };
   }
   // A start condition is confirmed by a person, who then sets Ready by hand. So it only
   // holds an item back in Backlog; it never moves a Ready item back.

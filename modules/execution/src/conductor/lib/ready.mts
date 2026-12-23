@@ -1,4 +1,4 @@
-import { itemKind, overflowNames, takenReasons, trustReason } from './admission.mts';
+import { itemHold, itemKind, overflowNames, takenReasons, trustReason } from './admission.mts';
 import { agentLogin, launchKeyThreads, readBoardItems } from './board.mts';
 import type {
   BoardItem,
@@ -15,10 +15,9 @@ import type {
   StoreFailure,
   TickCtx,
 } from './conductor.types.mts';
-import { inWork, issueName, keyed } from './items.mts';
+import { inWork, issueName } from './items.mts';
 import { leftBranchReason, localBranch } from './launch.mts';
-import { LEFT_BRANCH_NEED, runLineNeed, tellOwner } from './notices.mts';
-import { runLine } from './run-kind.mts';
+import { holdNotice, LEFT_BRANCH_NEED, tellOwner } from './notices.mts';
 import { attempt, isFailure, startRun } from './ops.mts';
 import { stillOurs } from './preflight.mts';
 import { readProjectEntry } from './projects.mts';
@@ -90,7 +89,6 @@ function hasStartCondition(body: string): boolean {
 function notReadyReason(item: BoardItem): string | null {
   if (item.isArchived) return 'not-task';
   if (item.content.state !== 'OPEN') return 'closed';
-  if (!keyed(item)) return 'not-task';
   const blockers = item.content.blockedBy.nodes.filter((blocker) => blocker.state === 'OPEN');
   if (blockers.length > 0) return `blocker-open:${blockers.map((blocker) => `#${blocker.number}`).join(',')}`;
   if (item.status?.name === 'Ready') return null;
@@ -217,22 +215,14 @@ function* localReason(ctx: TickCtx, item: BoardItem, project: string): Generator
   return reason;
 }
 
-/** The report's reason of an item run whose item names no skill. */
-export const NO_RUN_LINE = 'no-run-line';
-
-/** Holds an item run without a run line, which takes no slot, and tells the owner which line to add. */
-function* unnamedReason(ctx: TickCtx, item: BoardItem): Generator<Op, string | null, unknown> {
+/** Holds an item run that may not start, which takes no slot, and tells the owner what it waits for. */
+function* heldReason(ctx: TickCtx, item: BoardItem): Generator<Op, string | null, unknown> {
   const kind = itemKind(item);
-  if (kind === null || runLine(item.content.body) !== null) return null;
-  yield* tellOwner(ctx, 'run-line', item, {
-    attempt: 1,
-    thread: null,
-    key: NO_RUN_LINE,
-    reason: 'the item names no skill to run',
-    need: runLineNeed(kind),
-    text: 'no run line on the second line',
-  });
-  return NO_RUN_LINE;
+  const hold = itemHold(item, ctx.settings);
+  if (kind === null || hold === null) return null;
+  const { reason, need } = holdNotice(hold, kind);
+  yield* tellOwner(ctx, 'hold', item, { attempt: 1, thread: null, key: hold, reason, need, text: hold });
+  return hold;
 }
 
 /** Whether the owner named this very item in the command that started the tick. */
@@ -264,7 +254,7 @@ function* startOne(
         now,
       );
   if (pause !== null) return { kind: 'skipped', reason: pause };
-  const held = (yield* unnamedReason(ctx, item)) ?? (yield* localReason(ctx, item, project));
+  const held = (yield* heldReason(ctx, item)) ?? (yield* localReason(ctx, item, project));
   if (held !== null) return { kind: 'skipped', reason: held };
   return yield* startNow(ctx, item, project, read.value);
 }

@@ -108,7 +108,7 @@ export interface FieldIds {
 /** The kind of item run a claim belongs to: a planning item, a close run or an outline run. */
 export type ItemKind = 'planning' | 'close' | 'outline';
 
-/** An item run and the skill its item names. */
+/** An item run and the skill the board names for its item. */
 export interface ItemRun {
   kind: ItemKind;
   skill: string;
@@ -116,6 +116,8 @@ export interface ItemRun {
 
 /** How an item is run: an ordinary task, or one of the item runs. */
 export type RunKind = 'task' | ItemKind;
+/** Why an item run may not start: its plan marker without Phase `Close`, or no skill in the board's settings. */
+export type ItemHold = 'phase-not-close' | 'no-skill';
 
 /** One row of the run kind table: the run type, the first instruction, its restart paragraph and the branch type. */
 export interface RunKindSpec {
@@ -644,6 +646,8 @@ export interface Settings {
     implement: string | null;
     switch: string | null;
   };
+  /** The skill that runs the items of each kind; null when the block names none. */
+  skill: Readonly<Record<ItemKind, string | null>>;
 }
 export interface ParsedSettings {
   settings: Settings;

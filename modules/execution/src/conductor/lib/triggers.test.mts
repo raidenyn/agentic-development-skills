@@ -56,6 +56,20 @@ test('an open issue In progress holds the board open, whoever works on it', asyn
   assert.equal(boardEnded(await readOf(w), AGENT), false);
 });
 
+test('an open Ready issue holds the board open, also without a milestone', async () => {
+  const w = world();
+  w.state.boards[0]!.items.push(fakeItem(2, { fields: { status: { name: 'Ready', updatedAt: READY } } }));
+  const second = w.state.boards[0]!.items.at(-1)!;
+  second.issue.milestone = null;
+  assert.equal(boardEnded(await readOf(w), AGENT), false);
+  second.fields.status = { name: 'Backlog', updatedAt: READY };
+  assert.equal(boardEnded(await readOf(w), AGENT), true);
+  second.fields.status = { name: 'Ready', updatedAt: READY };
+  second.issue.state = 'CLOSED';
+  second.issue.closedAt = CLOCK;
+  assert.equal(boardEnded(await readOf(w), AGENT), true);
+});
+
 test('an assignment to another account holds no board open', async () => {
   const w = world();
   w.state.item.issue.assignees = ['someone-else'];

@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { runKind, runLine } from '../../modules/execution/src/conductor/lib/run-kind.mts';
+import { runKind } from '../../modules/execution/src/conductor/lib/run-kind.mts';
+import { parseSettings } from '../../modules/execution/src/conductor/lib/settings.mts';
 import { createPlanner } from '../../scripts/affected.mts';
 import { planningProblems, runnerProblems } from '../support/board-tasks.mts';
 
@@ -17,10 +18,28 @@ test('the planning skills write what the contract says', () => {
   assert.deepEqual(planningProblems(contract, read), []);
 });
 
-test('a template with another second line is named, with the run line', () => {
+test('a template with a run line is named', () => {
+  const line = '<!-- run: rfc-breakdown -->';
   const drifted = (path: string): string =>
-    path === OUTLINE ? read(path).replace('<!-- run: rfc-breakdown -->', '<!-- runs: rfc-breakdown -->') : read(path);
-  assert.deepEqual(planningProblems(contract, drifted), [`planning: ${OUTLINE}: <!-- run: rfc-breakdown -->`]);
+    path === OUTLINE ? read(path).replace(/^(<!-- task: .*)$/m, `$1\n${line}`) : read(path);
+  assert.deepEqual(planningProblems(contract, drifted), [`planning: ${OUTLINE}: ${line}`]);
+});
+
+test('the outline template tells no one to keep a skill in the item', () => {
+  assert.doesNotMatch(read(OUTLINE), /names the skill that runs/);
+});
+
+test('a Phase option or a settings line that differs is named with its file', () => {
+  const GITHUB = 'modules/planning/skills/task-publishing/references/github-project.md';
+  const PUBLISHING = 'modules/planning/skills/task-publishing/SKILL.md';
+  const closing = (path: string): string => {
+    if (path === GITHUB) return read(path).replace('Planning,Close"', 'Planning,Closing"');
+    return path === PUBLISHING ? read(path).replace('skill.Outline: task-publishing', 'skill.Outline: x') : read(path);
+  };
+  assert.deepEqual(planningProblems(contract, closing), [
+    `planning: ${PUBLISHING}: skill.Outline: task-publishing`,
+    `planning: ${GITHUB}: Close`,
+  ]);
 });
 
 test('a new board has the Status names of the contract, exactly spelled', () => {
@@ -30,27 +49,35 @@ test('a new board has the Status names of the contract, exactly spelled', () => 
   assert.ok(planningProblems(contract, old).includes(`planning: ${GITHUB}: In progress`));
 });
 
-test('every example has the first and second line its kind asks for', () => {
+test('the conductor tells the kind of every example, and an issue without a marker or a Phase is a task', () => {
   for (const example of contract.examples) {
-    const [first, second] = example.body.split('\n');
     assert.equal(runKind(example.phase, example.body), example.kind, example.name);
-    const marker = example.kind === 'close' ? contract.planMarker : contract.taskKey;
-    assert.match(first, new RegExp(marker), example.name);
-    const kind = contract.kinds.find((entry: any) => entry.kind === example.kind);
-    if (!kind.runLine) {
-      assert.equal(example.skill, null, example.name);
-      continue;
-    }
-    assert.equal(new RegExp(contract.runLine).exec(second)?.[1], example.skill, example.name);
-    assert.equal(example.skill, contract.runs[example.kind], example.name);
-    assert.ok(example.skill.length <= contract.skillMaxLength, example.name);
+  }
+  assert.ok(contract.examples.some((e: any) => e.phase === null && !e.body.includes('<!--') && e.kind === 'task'));
+});
+
+test('every kind but a task has a Phase, a settings line and a skill the planning side ships', () => {
+  for (const { kind, phase, setting } of contract.kinds) {
+    assert.equal(setting, phase === null ? null : `skill.${phase}`, kind);
+    if (phase === null) continue;
+    assert.match(contract.runs[kind], new RegExp(contract.skillPattern), kind);
+    assert.ok(contract.runs[kind].length <= contract.skillMaxLength, kind);
   }
 });
 
+test('a settings line the conductor does not know is named', () => {
+  const kinds = contract.kinds.map((k: any) => (k.kind === 'close' ? { ...k, setting: 'skill.Closing' } : k));
+  const file = 'runner: modules/execution/src/conductor/lib/settings.mts';
+  assert.deepEqual(runnerProblems({ ...contract, kinds }, read, { runKind, parseSettings }), [
+    `${file}: skill.Closing`,
+    `${file}: unknown-key:skill.Closing`,
+  ]);
+});
+
 test("the conductor's parser, patterns and Status names are the contract's", () => {
-  assert.deepEqual(runnerProblems(contract, read, { runKind, runLine }), []);
+  assert.deepEqual(runnerProblems(contract, read, { runKind, parseSettings }), []);
   const renamed = (path: string): string => read(path).replaceAll("'In progress'", "'In Progress'");
-  assert.deepEqual(runnerProblems(contract, renamed, { runKind, runLine }), [
+  assert.deepEqual(runnerProblems(contract, renamed, { runKind, parseSettings }), [
     "runner: modules/execution/src/conductor/lib/board.mts: 'In progress'",
   ]);
 });

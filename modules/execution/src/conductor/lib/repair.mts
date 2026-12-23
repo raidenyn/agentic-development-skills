@@ -15,14 +15,15 @@ import {
   assignedTo,
   attemptOf,
   claimedBranch,
+  hasTraces,
   inWork,
   issueName,
-  keyed,
   runThreadOf,
   searchThread,
   threadGone,
 } from './items.mts';
 import { leftBranchReason, localBranch } from './launch.mts';
+import { linkedNames } from './snapshot.mts';
 import { restartNeed, tellOwner } from './notices.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
@@ -69,9 +70,9 @@ export function* repair(ctx: TickCtx): Generator<Op, RepairResult[], unknown> {
   const results: RepairResult[] = [];
   for (const claim of ctx.claimed) {
     const { item, thread } = claim;
-    if (item.content.state !== 'OPEN' || !keyed(item)) continue;
+    if (item.content.state !== 'OPEN') continue;
     if (thread !== null && !threadGone(item, thread) && thread.kind !== 'unknown') continue;
-    const decided = yield* repairClaim(ctx, claim);
+    const decided = yield* thread === null && !hasTraces(item) ? untraced(ctx, item) : repairClaim(ctx, claim);
     if (decided === null) continue;
     const result = { issue: issueName(item), ...decided };
     results.push(result);
@@ -88,6 +89,33 @@ function* tell(
 ): Generator<Op, Decided, unknown> {
   yield* tellOwner(ctx, 'repair', item, { attempt: attemptOf(item), thread: runThreadOf(item) || null, ...notice });
   return { action: 'notice', detail: notice.text };
+}
+
+/**
+ * Whether the conductor's assignment is all there is: a Ready issue with no claim, no branch and no pull request of its
+ * repository. A list cut at its page counts as holding one.
+ */
+function onlyAssigned(item: BoardItem): boolean {
+  const { linkedBranches, closedByPullRequestsReferences: closing } = item.content;
+  if (item.status?.name !== 'Ready' || hasTraces(item) || runThreadOf(item) !== '') return false;
+  if (overflow(linkedBranches) || overflow(closing)) return false;
+  return linkedNames(item).length === 0 && !closing.nodes.some((pr) => !pr.isCrossRepository);
+}
+
+/**
+ * An issue assigned to the agent that shows no claim. A claim that broke off at its first write, or a release at its
+ * last, leaves it Ready: the agent is taken off. Any other one is a person's, who works on it by hand: nothing is
+ * written, searched or sent for it.
+ */
+function* untraced(ctx: TickCtx, item: BoardItem): Generator<Op, Decided, unknown> {
+  if (!onlyAssigned(item)) return { action: 'report-only', detail: 'the item shows no claim' };
+  const entry = unassignWrite(ctx, item);
+  const write = { ...entry, still: (fresh: BoardItem) => onlyAssigned(fresh) && entry.still(fresh) };
+  const done = yield* attempt(`${repairSubject(ctx, item)} unassign`, () =>
+    guardedRelease(ctx, item, write, null, null),
+  );
+  if (isFailure(done)) return { action: 'failed', detail: `the write unassign failed: ${done.failed}` };
+  return { action: 'released', detail: 'the agent was taken off the assignees' };
 }
 
 /** The claim's launch key decides: its one thread, no thread, or a doubt. */
@@ -243,7 +271,25 @@ interface ReleaseWrite {
   back: () => Promise<unknown>;
 }
 
-/** The release writes of the item's claim, in the spec's order, each skipped when the item already holds its target. */
+/** The last write of a release: the agent leaves the assignees, and nobody else does. */
+function unassignWrite(ctx: TickCtx, item: BoardItem): ReleaseWrite {
+  const repo = item.content.repository.nameWithOwner;
+  const ref = { repo, issue: item.content.number, projectId: ctx.board.ref.id };
+  return {
+    what: 'unassign',
+    needed: assignedTo(item, ctx.agent),
+    // The agent still among the same assignees; someone else's assignment is no target of this release.
+    still: (fresh) =>
+      assignedTo(fresh, ctx.agent) && fresh.content.assignees.nodes.length === item.content.assignees.nodes.length,
+    write: () => removeAgent(ctx.deps.gh, repo, item.content.number, ctx.agent),
+    back: () => readBack(ctx.deps.gh, ref, (shown) => !assignedTo(shown, ctx.agent), 'assignee'),
+  };
+}
+
+/**
+ * The release writes of the item's claim, in the spec's order, each skipped when the item already holds its target.
+ * "Attempt" is cleared after Status, so an item in work that shows no claim is never one of a broken-off release.
+ */
 function releaseWrites(
   ctx: TickCtx,
   item: BoardItem,
@@ -276,6 +322,13 @@ function releaseWrites(
       },
     },
     {
+      what: 'Status Ready',
+      needed: inWork(item),
+      still: (fresh) => fresh.status?.name === item.status?.name && fresh.status?.updatedAt === item.status?.updatedAt,
+      write: () => setOption(ctx.deps.gh, itemRef, fields.status, fields.ready),
+      back: () => readBack(ctx.deps.gh, ref, (shown) => shown.status?.name === 'Ready', 'status'),
+    },
+    {
       what: 'clear Run phase',
       needed: item.runPhase !== null,
       still: (fresh) => fresh.runPhase?.name === item.runPhase?.name,
@@ -289,28 +342,7 @@ function releaseWrites(
       write: () => clearField(ctx.deps.gh, itemRef, fields.attempt),
       back: at('attempt'),
     },
-    {
-      what: 'Status Ready',
-      needed: inWork(item),
-      still: (fresh) => fresh.status?.name === item.status?.name && fresh.status?.updatedAt === item.status?.updatedAt,
-      write: () => setOption(ctx.deps.gh, itemRef, fields.status, fields.ready),
-      back: () => readBack(ctx.deps.gh, ref, (shown) => shown.status?.name === 'Ready', 'status'),
-    },
-    {
-      what: 'unassign',
-      needed: assignedTo(item, ctx.agent),
-      // The agent still among the same assignees; someone else's assignment is no target of this release.
-      still: (fresh) =>
-        assignedTo(fresh, ctx.agent) && fresh.content.assignees.nodes.length === item.content.assignees.nodes.length,
-      write: () => removeAgent(ctx.deps.gh, repo, item.content.number, ctx.agent),
-      back: () =>
-        readBack(
-          ctx.deps.gh,
-          ref,
-          (shown) => !shown.content.assignees.nodes.some((a) => a.login === ctx.agent),
-          'assignee',
-        ),
-    },
+    unassignWrite(ctx, item),
   ];
 }
 

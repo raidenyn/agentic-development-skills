@@ -78,11 +78,8 @@ function gapPassed(w: BoardWorld): void {
   w.store.values.delete(passKey(boardUrl(w)));
 }
 
-/** An item run's Phase with the run line its body holds. */
-const itemOver = (phase: string) => ({
-  fields: { phase: { name: phase } },
-  issue: { body: '<!-- task: o/rfc/1 -->\n<!-- run: my-skill -->' },
-});
+/** An item run is told by its Phase alone. */
+const itemOver = (phase: string) => ({ fields: { phase: { name: phase } }, issue: { body: 'Text.' } });
 
 test('handTickKey names the canonical board and differs with the nonce', () => {
   const now = new Date('2026-12-14T09:30:00.000Z');
@@ -700,11 +697,7 @@ test('a tick after the claim starts nothing new', async () => {
 test('a board with a task, a planning item and a plan item all Ready starts the first by start order', async () => {
   const w = world();
   oneSlot(w);
-  w.state.boards[0]!.items.push(
-    readyItem(2),
-    readyItem(3, itemOver('Planning')),
-    readyItem(4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\n<!-- run: my-close -->\nPlan.' } }),
-  );
+  w.state.boards[0]!.items.push(readyItem(2), readyItem(3, itemOver('Planning')), readyItem(4, itemOver('Close')));
   const results = await driveOne(w, { trigger: 'timer' });
   assert.ok(results[0]?.phases.includes('start'));
   assert.equal(w.runs.size, 1);
@@ -717,9 +710,7 @@ test('a board with a task, a planning item and a plan item all Ready starts the 
 test('Ready plan item starts on the same terms as a task', async () => {
   const w = world();
   oneSlot(w);
-  w.state.boards[0]!.items.push(
-    readyItem(4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\n<!-- run: my-close -->\nPlan.' } }),
-  );
+  w.state.boards[0]!.items.push(readyItem(4, itemOver('Close')));
   const results = await driveOne(w, { trigger: 'timer' });
   assert.equal(w.runs.size, 1);
   assert.match([...w.runs.values()][0]!.key, /#4 attempt 1 ready/);
@@ -805,12 +796,13 @@ test('an unresolved required model refuses every start on the board', async () =
   assert.deepEqual(results[0]?.start, { started: [], report: [] });
 });
 
-test('an ended board skips Start, and a reopened milestone starts its Ready task', async () => {
+test('an ended board skips Start, and a Ready task holds it open again', async () => {
   const w = world();
   oneSlot(w);
   w.state.item.issue.milestone = { number: 1, state: 'CLOSED' };
   w.state.milestones[repo(w)] = [{ number: 1, title: 'M1', state: 'closed' }];
-  const item = readyItem(2, { issue: { milestone: { number: 1, state: 'CLOSED' } } });
+  const item = readyItem(2, { issue: { milestone: null } });
+  item.fields.status = { name: 'Backlog', updatedAt: READY_STAMP };
   w.state.boards[0]!.items.push(item);
   const ended = await driveOne(w, { trigger: 'timer' });
   assert.ok(ended[0]?.phases.includes('end-of-board'));
@@ -818,8 +810,7 @@ test('an ended board skips Start, and a reopened milestone starts its Ready task
   assert.equal(ended[0]?.start, undefined);
   assert.equal(w.runs.size, 0);
 
-  item.issue.milestone = { number: 1, state: 'OPEN' };
-  w.state.milestones[repo(w)] = [{ number: 1, title: 'M1', state: 'open' }];
+  item.fields.status = { name: 'Ready', updatedAt: READY_STAMP };
   gapPassed(w);
   const reopened = await driveOne(w, { trigger: 'timer' });
   assert.ok(reopened[0]?.phases.includes('start'));
@@ -1002,8 +993,13 @@ test('an ended board runs Repair and Settle but no Start, no restart and no trig
   w.state.item.issue.milestone = { number: 1, state: 'CLOSED' };
   w.state.milestones[repo(w)] = [{ number: 1, title: 'M1', state: 'closed' }];
   w.state.item.fields.status = { name: 'Done', updatedAt: READY_STAMP };
-  // A Ready task in the closed milestone; the closed claimed item's live thread would be restarted on a live board.
-  w.state.boards[0]!.items.push(readyItem(3, { issue: { milestone: { number: 1, state: 'CLOSED' } } }));
+  // A Backlog task in the closed milestone; the closed claimed item's live thread would be restarted on a live board.
+  w.state.boards[0]!.items.push(
+    readyItem(3, {
+      issue: { milestone: { number: 1, state: 'CLOSED' } },
+      fields: { status: { name: 'Backlog', updatedAt: READY_STAMP } },
+    }),
+  );
   w.state.item.issue.state = 'CLOSED';
   w.state.item.issue.closedAt = '2026-12-13T05:30:00Z';
   w.state.item.fields.attempt = { number: 1 };
@@ -1172,7 +1168,7 @@ test('Important 2: phases after Settle see the items read again, not the claim R
     attempt: 1,
     ready: READY_STAMP,
     launchKey: `${repo(w)}#2 attempt 1`,
-    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    acquired: ['assign', 'attempt', 'status', 'phase', 'branch'],
     isRestart: false,
     claim: 'complete',
     outcome: 'stopped',

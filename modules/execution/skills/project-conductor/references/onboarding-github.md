@@ -34,7 +34,7 @@ Always pass `--repo <repo>` to `gh issue` and `gh pr`. Without it, `gh` resolves
 Check all of these, and stop the run on the first that fails:
 
 ```bash
-mkdir -p <work>/keys
+mkdir -p <work>
 gh auth status                      # logged in, and the token scopes include "project"
 gh auth refresh -s project          # the fix when the scope is missing; the person runs it
 gh api user --jq .login             # <agent>
@@ -182,9 +182,130 @@ jq '{
 
 Read the field back: every old option keeps its id, and the four names are there.
 
+## Items of the board
+
+Every open, unarchived issue of the board with the facts the conductor judges, page by page until `hasNextPage` is false (`--paginate` follows `endCursor`), one line each in `<work>/items.jsonl`. The repositories, the Phase of the plan items, the skills, the items that will start and the claims of an earlier version all come from this one read. Anchor: `#items-of-the-board`.
+
+```bash
+# onboard:items
+gh api graphql --paginate -f query='
+query($project: ID!, $endCursor: String) {
+  node(id: $project) { ... on ProjectV2 {
+    items(first: 100, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id isArchived
+        status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+        phase: fieldValueByName(name: "Phase") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+        runPhase: fieldValueByName(name: "Run phase") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+        attempt: fieldValueByName(name: "Attempt") { ... on ProjectV2ItemFieldNumberValue { number } }
+        runThread: fieldValueByName(name: "Run thread") { ... on ProjectV2ItemFieldTextValue { text } }
+        content { __typename ... on Issue {
+          number title state body
+          repository { nameWithOwner owner { login } }
+          author { login }
+          assignees(first: 10) { totalCount nodes { login } }
+          labels(first: 20) { totalCount nodes { name } }
+          blockedBy(first: 50) { totalCount nodes { number state } }
+          linkedBranches(first: 10) { totalCount nodes { ref { name } } }
+          closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { totalCount nodes { isCrossRepository authorAssociation } }
+          userContentEdits(first: 100) { totalCount nodes { editor { login } deletedAt } }
+        } } }
+    } } }
+}' -f project=<project id> > <work>/items-pages.json \
+  && jq -c 'def whole(f): if .totalCount > (.nodes | length) then null else [.nodes[] | f] end;
+  .data.node.items.nodes[] | select(. != null and .isArchived != true)
+  | . as $i | .content | select(.__typename == "Issue" and .state == "OPEN")
+  | {repo: .repository.nameWithOwner, owner: .repository.owner.login, number, itemId: $i.id, title, body: (.body // ""),
+     phase: $i.phase.name, status: $i.status.name, attempt: $i.attempt.number, runPhase: $i.runPhase.name, runThread: $i.runThread.text,
+     assignees: (.assignees | whole(.login)), labels: (.labels | whole(.name)),
+     branches: (.linkedBranches | whole(.ref.name)),
+     closing: (.closedByPullRequestsReferences | whole({cross: .isCrossRepository, association: .authorAssociation})),
+     blockers: (.blockedBy | whole({number, state})),
+     author: .author.login, edits: (.userContentEdits | whole({editor: .editor.login, deleted: (.deletedAt != null)}))}' \
+    <work>/items-pages.json > <work>/items.jsonl
+```
+
+Pull requests and draft items drop out here. A list that GitHub cut at a page is `null`, so it is never taken for a short one. When the read fails, stop the run with no write: neither the board's repositories nor the items that will start are known.
+
+### Trust
+
+An issue is trusted only when its author and every editor of its body are the agent account or the owner of the issue's repository, by the rule the conductor uses. A deleted edit, an edit history that was cut, and an author or editor that cannot be identified make it untrusted. The commands below read the file this writes:
+
+```bash
+# onboard:trusted
+jq -c --arg agent <agent> '. as $i
+  | ([.author] + [(.edits // [])[].editor]) as $logins
+  | .trusted = (.edits != null and all(.edits[]; .deleted | not) and all($logins[]; . != null and (. == $agent or . == $i.owner)))' \
+  <work>/items.jsonl > <work>/items-trusted.jsonl
+```
+
+## Phase of plan items
+
+The conductor runs a plan item, whose whole first line is `<!-- plan: <rfc-slug>/<milestone-slug> -->`, as a close run once its Phase is "Close", and holds it before that. (Spec: Phase of plan items.) Anchor: `#phase-of-plan-items`.
+
+```bash
+# onboard:plan-items
+jq -r 'select(((.body | split("\n")[0]) // "" | rtrimstr("\r")) | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$"))
+  | select(.phase != "Close") | "\(.repo)#\(.number)\t\(.itemId)\t\(.phase // "none")"' <work>/items-trusted.jsonl
+```
+
+Nothing printed: this section is done, whatever the field "Phase" looks like. Otherwise plan the option "Close" from the fields of [Fields](#fields):
+
+```bash
+# onboard:phase-options
+jq -s -r '([.[] | select(.name == "Phase")][0]) as $f
+  | ([.[] | select(.name != "Phase" and (.name | ascii_downcase) == "phase")][0].name) as $near
+  | if $f == null and $near != null then "owner step: Rename the field `\($near)` to `Phase` on the board, or remove it, then run the onboarding again."
+    elif $f == null then "owner step: The board has no field `Phase`: add a single-select field `Phase` with the option `Close`, then run the onboarding again."
+    elif $f.dataType != "SINGLE_SELECT" then "owner step: The board'"'"'s `Phase` is a \($f.dataType) field: rename it, add a single-select field `Phase` with the option `Close`, then run the onboarding again."
+    elif any($f.options[]; .name == "Close") then "present"
+    else ([$f.options[] | select((.name | ascii_downcase) == "close")][0].name) as $close
+      | if $close != null then "owner step: Rename the option `\($close)` of the field `Phase` to `Close`, then run the onboarding again."
+        else "add" end end' <work>/fields.json
+jq -c 'select(.name == "Phase" and .dataType == "SINGLE_SELECT")
+  | {field: .id, options: ([.options[] | {id, name, color, description}]
+      + (if any(.options[]; .name | ascii_downcase == "close") then [] else [{name: "Close", color: "GRAY", description: ""}] end))}' \
+  <work>/fields.json > <work>/phase.json
+```
+
+- `present`: the option is there. `add`: the plan shows the new option. An `owner step` is reported with the plan items it holds, and nothing is created beside what is there.
+- The plan shows each plan item with its Phase of now and "Close".
+
+Write. When the option is missing, read the fields again into `<work>/fields.json`, run the command above again, and when it still prints `add`, send the complete list of `<work>/phase.json`: an option sent without its `id` is created anew and its items lose their value, as in [Missing options of "Run phase"](#missing-options-of-run-phase).
+
+```bash
+jq '{
+  query: "mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]) { updateProjectV2Field(input: {fieldId: $field, singleSelectOptions: $options}) { projectV2Field { ... on ProjectV2SingleSelectField { options { id name } } } } }",
+  variables: .
+}' <work>/phase.json | gh api graphql --input -
+```
+
+Read the field back: every old option keeps its id, and `Close` is there once with its `<close option id>`. Then one item at a time, looking first:
+
+```bash
+# onboard:plan-item-now
+gh api graphql -f query='
+query($item: ID!) { node(id: $item) { ... on ProjectV2Item { isArchived
+  phase: fieldValueByName(name: "Phase") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+  content { ... on Issue { state body } } } } }' -f item=<item id> > <work>/item-now.json
+jq -r --slurpfile now <work>/item-now.json 'def first_line: (split("\n")[0] // "") | rtrimstr("\r");
+  select(.itemId == "<item id>") | $now[0].data.node as $n
+  | if $n.isArchived == false and $n.content.state == "OPEN" and $n.phase.name == .phase
+       and (($n.content.body // "") | first_line) == (.body | first_line)
+    then "unchanged" else "changed" end' <work>/items-trusted.jsonl
+```
+
+Only `unchanged` is written; any other output skips the item, listed under Pending as "changed during the run".
+
+```bash
+gh project item-edit --project-id <project id> --id <item id> --field-id <phase field id> --single-select-option-id <close option id>
+```
+
+Read it back with the query above: its Phase is "Close". No issue body is written.
+
 ## Repositories
 
-The board's issues may belong to several repositories. For each repository of an **open** board issue, read its default branch, the agent's permission, its owner and its T3 project into `<work>/repos.json`. The repositories come from the [board read](#read-the-boards-issues). (Spec: Repositories of the board.) Anchor: `#repositories`.
+The board's issues may belong to several repositories. For each repository of an **open** board issue, read its default branch, the agent's permission, its owner and its T3 project into `<work>/repos.json`. The repositories come from the [board read](#items-of-the-board). (Spec: Repositories of the board.) Anchor: `#repositories`.
 
 ```bash
 set -o pipefail
@@ -216,180 +337,13 @@ Each repository then gets its own findings. None of them stops the other reposit
 
 | `<work>/repos.json`                               | Plan, owner step                                                                                                               |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `owner` is null: the repository could not be read | cannot do: "Give the agent account read access to `<repo>`." Its keys and approval rule are not checked                        |
+| `owner` is null: the repository could not be read | cannot do: "Give the agent account read access to `<repo>`." Its approval rule and conductor rows are not checked              |
 | `projectIds` is empty                             | cannot do: "Add a T3 project for a checkout of `<repo>`."                                                                      |
 | `projectIds` has more than one id                 | cannot do: "`<repo>` has several T3 projects: <ids>. Keep one."                                                                |
-| `push` is not `true`                              | cannot do: its keys. "Give the agent account write access to `<repo>`."                                                        |
+| `push` is not `true`                              | cannot do: "Give the agent account write access to `<repo>`." Its tasks cannot push, and its conductor rows are not added      |
 | `admin` is not `true`                             | its classic branch protection cannot be read (approval rule), and its hook is added by the owner by hand (see [Hooks](#hooks)) |
 
-The keys and the approval rule below run once per repository, with that repository's `<repo>`, `<owner>` and `<default>`.
-
-## Keys
-
-Keys are allocated and checked per repository: each repository has its own numbers, and a duplicate key in one repository stops only that repository's keying. (Spec: Missing task keys are added; Which board items are keyed.) Anchor: `#keys`.
-
-The board read and the board's RFC slug are shared. Everything else runs once for each repository of [Repositories](#repositories) that can be read and has `push`, in its own folder: below, `<work>/items.jsonl` and `<work>/readme.json` are the run's, and every other `<work>/…` path stands for `<work>/<owner>-<name>/…` (`mkdir -p <work>/<owner>-<name>/keys` first). "The keying step" is that repository's: when it stops, the other repositories go on. The trust owner `<owner>` is that repository's owner.
-
-### Markers
-
-| On                    | Marker                                                | Form of the whole first line                    |
-| --------------------- | ----------------------------------------------------- | ----------------------------------------------- |
-| Board readme          | `<!-- rfc: <rfc-slug> -->`                            | (anywhere in the readme)                        |
-| Milestone description | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`           | (anywhere in the description)                   |
-| Plan issue            | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          | `^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$`        |
-| Task issue            | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` | `^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$` |
-
-The first line is the body up to the first `\n`, with one `\r` at its end removed. It is matched whole.
-
-### Read the board's issues
-
-Every item, page by page, until `hasNextPage` is false. `--paginate` follows `endCursor`. If it fails, stop the keying step of every repository: the list would be incomplete. This read also gives the repositories of [Repositories](#repositories).
-
-```bash
-gh api graphql --paginate -f query='
-query($project: ID!, $endCursor: String) {
-  node(id: $project) { ... on ProjectV2 {
-    items(first: 100, after: $endCursor) {
-      pageInfo { hasNextPage endCursor }
-      nodes { id type
-        phase: fieldValueByName(name: "Phase") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
-        content { __typename ... on Issue { number state repository { nameWithOwner } body } } }
-    } } }
-}' -f project=<project id> --jq '.data.node.items.nodes[]
-  | .phase.name as $phase
-  | select(.content.__typename == "Issue" and .content.state == "OPEN")
-  | .content | {repo: .repository.nameWithOwner, number, body, phase: $phase}' > <work>/items.jsonl
-```
-
-Pull requests and draft items drop out here. Each issue is keyed only against its own repository's keys. Sort the issues of one repository by their first line:
-
-```bash
-jq -r --arg repo <repo> 'select(.repo == $repo) | ((.body // "") | (split("\n")[0] // "") | rtrimstr("\r")) as $l
-  | (if ($l | test("^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$")) or ($l | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) then "identified"
-     elif ($l | test("^\\s*<!--\\s*(task|plan):")) then "malformed"
-     else "keyless" end) as $class
-  | "\(.number)\t\($class)\t\($l)"' <work>/items.jsonl
-```
-
-Any other first line that matches `^\s*<!--\s*(task|plan):`, such as `  <!-- task: a/b/1 -->` or `<!--task:a/b/1-->`, is malformed, not keyless, so no second key is put above it. A malformed issue is reported with its first line and left unchanged. An identified issue is counted and left unchanged.
-
-### Read every key in the repository
-
-Open and closed, on and off the board, every page; pull requests skipped:
-
-```bash
-gh api --paginate "repos/<repo>/issues?state=all&per_page=100" \
-  --jq '.[] | select(.pull_request | not)
-        | ((.body // "") | (split("\n")[0] // "") | rtrimstr("\r")) as $l
-        | select($l | test("^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$"))
-        | "\(.number)\t\(.state)\t\($l | capture("^<!-- task: (?<key>[^ ]+) -->$").key)"' > <work>/keys.tsv
-cut -f3 <work>/keys.tsv | sort | uniq -d     # any output: a duplicate key, stop the keying step
-```
-
-If the command fails, stop the keying step. The highest number under a prefix is the largest `<number>` among keys `<prefix>/<number>` in `keys.tsv`; 0 when there is none.
-
-### Slugs
-
-```bash
-# the board's RFC slug, once for the run: exactly one, else no issue gets a key
-jq -c '[.readme // "" | match("<!-- rfc: ([a-z0-9-]+) -->"; "g") | .captures[0].string] | unique' <work>/readme.json
-
-# each milestone's marker: exactly one per milestone, else its issues get no key
-gh api --paginate "repos/<repo>/milestones?state=all&per_page=100" \
-  --jq '.[] | "\(.number)\t\([.description // "" | match("<!-- rfc: ([a-z0-9-]+/[a-z0-9-]+) -->"; "g") | .captures[0].string] | unique | join(" "))"' \
-  > <work>/milestones.tsv
-```
-
-Save this milestones read as `<work>/milestones.tsv`: the re-check before each write compares against it.
-
-The issue's milestone number comes from the trust query below. Reasons for no key: "no RFC marker in the board readme", "no milestone", "milestone has no RFC marker", "milestone's RFC slug `<x>` differs from the board's `<y>`".
-
-### Trust
-
-For each keyless issue, save its state and history, and its body bytes:
-
-```bash
-gh api graphql -f query='
-query($owner: String!, $name: String!, $n: Int!) {
-  repository(owner: $owner, name: $name) { issue(number: $n) {
-    number state
-    author { login }
-    milestone { number }
-    projectItems(first: 100) { nodes { project { id } } }
-    userContentEdits(first: 100) {
-      totalCount pageInfo { hasNextPage }
-      nodes { id updatedAt deletedAt editor { login } }
-    }
-  } }
-}' -f owner=<owner> -f name=<name> -F n=<issue> > <work>/keys/<issue>.survey.json
-
-set -o pipefail
-gh api "repos/<repo>/issues/<issue>" | jq -j '.body // ""' > <work>/keys/<issue>.survey.body
-```
-
-`jq -j` writes the body without adding a newline; `gh api --jq` has no such option. With `pipefail`, a failed read is not mistaken for an empty body.
-
-The issue is trusted only when this prints `true`:
-
-```bash
-jq -e --arg agent <agent> --arg owner <owner> '
-  (.errors == null) and (.data.repository.issue as $i
-  | ([$i.author.login] + [$i.userContentEdits.nodes[].editor.login]) as $logins
-  | $i.userContentEdits.pageInfo.hasNextPage == false
-    and ([$i.userContentEdits.nodes[] | select(.deletedAt != null)] | length) == 0
-    and ($logins | all(. != null and (. == $agent or . == $owner))))' <work>/keys/<issue>.survey.json
-```
-
-A failed query is untrusted too. Name the reason in the report: "edited by `<login>`", "author `<login>`", "deleted edit", "edit history has more pages", "editor or author unknown", "history could not be read".
-
-### Allocate
-
-Go through the trusted keyless issues that have both slugs, in ascending issue number. For each prefix `<rfc-slug>/<milestone-slug>`, start from its highest number in `keys.tsv` and give each issue the next number. Keep the counters in one place for the whole run, so two issues never get the same number.
-
-### Re-check and write
-
-For one issue at a time, just before its write:
-
-```bash
-# 1. the same reads as the survey, into .now files
-gh api graphql -f query='<the trust query>' -f owner=<owner> -f name=<name> -F n=<issue> > <work>/keys/<issue>.now.json
-set -o pipefail
-gh api "repos/<repo>/issues/<issue>" | jq -j '.body // ""' > <work>/keys/<issue>.now.body
-
-# 2. nothing changed: both print nothing and succeed
-cmp <work>/keys/<issue>.survey.body <work>/keys/<issue>.now.body
-diff <(jq -S --arg p <project id> '.data.repository.issue | {state, milestone: .milestone.number,
-        onBoard: ([.projectItems.nodes[].project.id] | index($p) != null),
-        edits: [.userContentEdits.nodes[] | {id, updatedAt}]}' <work>/keys/<issue>.survey.json) \
-     <(jq -S --arg p <project id> '.data.repository.issue | {state, milestone: .milestone.number,
-        onBoard: ([.projectItems.nodes[].project.id] | index($p) != null),
-        edits: [.userContentEdits.nodes[] | {id, updatedAt}]}' <work>/keys/<issue>.now.json)
-```
-
-Also check that the issue is still open (the `state` above) and that its milestone's marker is unchanged: run the milestones read of "Slugs" again into `milestones.now.tsv` and compare the issue's milestone line:
-
-```bash
-grep "^<milestone number>"$'\t' <work>/milestones.tsv
-grep "^<milestone number>"$'\t' <work>/milestones.now.tsv    # must print the same line
-```
-
-Any difference: skip the issue, and list it under Pending as "changed during the run".
-
-Then read every key in the repository again, with the command above, into `keys.now.tsv`. A duplicate now stops the keying step. If another issue holds the planned key, skip this issue and report it as "key `<key>` was taken by <repo>#<other> during the run". Do not give it another number in this run.
-
-Write the key line, a newline, then the body exactly as read:
-
-```bash
-{ printf '%s\n' '<!-- task: <rfc-slug>/<milestone-slug>/<number> -->'; cat <work>/keys/<issue>.now.body; } \
-  > <work>/keys/<issue>.new.body
-gh issue edit <issue> --repo <repo> --body-file <work>/keys/<issue>.new.body
-
-set -o pipefail
-gh api "repos/<repo>/issues/<issue>" | jq -j '.body // ""' > <work>/keys/<issue>.after.body
-cmp <work>/keys/<issue>.new.body <work>/keys/<issue>.after.body    # must print nothing
-```
-
-A difference after the write is reported with both files, and the keying step stops.
+The approval rule and the conductor rows below run once per repository, with that repository's `<repo>`, `<owner>` and `<default>`.
 
 ## Approval rule
 
@@ -479,23 +433,6 @@ gh pr create --repo <repo> --head chore/conductor-policy-rows --base <default> \
   --title "docs: add the conductor's decision rows" --body "The decision rows a conductor run needs in openspec/decision-policy.md."
 ```
 
-## Items without a run line
-
-The conductor holds a planning item, an outline or a plan item whose second line names no skill. List every open one of the board, from the [board read](#read-the-boards-issues). (Spec: Items that name no skill.)
-
-```bash
-# onboard:run-lines
-jq -r '((.body // "") | split("\n") | map(rtrimstr("\r"))) as $l
-  | (if (($l[0] // "") | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) then "plan item"
-     elif .phase == "Planning" then "planning item"
-     elif .phase == "Outline" then "outline"
-     else empty end) as $kind
-  | select(($l[1] // "") | test("^<!-- run: [a-z0-9-]+(:[a-z0-9-]+)? -->$") | not)
-  | "\(.repo)#\(.number)\t\($kind)"' <work>/items.jsonl
-```
-
-The report lists each with the line to add, `<!-- run: <skill> -->` as the whole second line, and says that publishing the plan again adds the lines and that the conductor holds the item until then. Onboarding writes no run line, because it does not know the skill.
-
 ## Discovery
 
 The tick conducts only the boards its discovery lists. Before the settings block is written, check that it lists this board. This only reads. (Spec: Board found by the discovery.) Anchor: `#discovery`.
@@ -520,6 +457,113 @@ grep -qxi '<board owner>' <work>/discovery-owners.txt && jq -e '.closed == false
 
 - `listed`: the step is done and writes nothing.
 - `not listed`, or a read that failed: **the run stops** with no further write. Owner step: "Give the agent account access to a repository owned by `<board owner>`, or move the board to an account or organization the discovery covers." A closed board: "Reopen the board." Never offer a link of the board to a repository as the remedy: GitHub links a board only to a repository of the board's own owner, which the discovery already covers.
+
+## Items that will start
+
+From this version on, any trusted issue in "Ready" starts, also one written by hand. The plan names those items before anything is installed or activated. (Spec: Items that will start; Skills of the item runs; Claims of an earlier version.) Anchor: `#items-that-will-start`. It reads `<work>/items-trusted.jsonl` of [Items of the board](#items-of-the-board) and `<work>/settings.json` of [the parser](#the-parser).
+
+### Skills of the item runs
+
+An item run is held until the settings block names the skill of its Phase. For each of the three keys the block lacks:
+
+```bash
+# onboard:skills
+jq -s -r --slurpfile s <work>/settings.json '
+  def line($n): (.body | split("\n")[$n] // "") | rtrimstr("\r");
+  def kind: if .phase == "Close" or (line(0) | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) then "close"
+            elif .phase == "Planning" then "planning" elif .phase == "Outline" then "outline" else null end;
+  . as $items
+  | (["planning", "Planning"], ["outline", "Outline"], ["close", "Close"]) as [$kind, $name]
+  | select($s[0].skill[$kind] == null)
+  | [$items[] | select(kind == $kind)] as $mine
+  | ([$mine[] | select(.trusted) | line(1) | [match("^<!-- run: ([a-z0-9-]+(:[a-z0-9-]+)?) -->$").captures[0].string][0]] | unique) as $named
+  | "skill.\($name)\t\(if ($named | length) == 1 and $named[0] != null then $named[0] else "ask" end)\t\([$mine[] | "\(.repo)#\(.number)"] | join(",") | if . == "" then "none" else . end)"' \
+  <work>/items-trusted.jsonl
+```
+
+| Output                      | Plan                                                                                                                                                                                                                        |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| nothing                     | reuse: the block has all three lines                                                                                                                                                                                        |
+| `<key>`, a skill, the items | propose the line `<key>: <skill>`: an earlier version of the publishing wrote that skill into the items (`<!-- run: <skill> -->`, their second line). The owner agrees to it, also when they said to proceed without asking |
+| `<key>`, `ask`, the items   | ask the owner which skill runs the items of that Phase, also when there are none now. This procedure knows no skill by name                                                                                                 |
+
+A key without the owner's answer is left out of the block and reported with its items, which stay held until the line is there. That holds up neither the activation nor any other step. Write the skills as the plan has them, those of the block and the proposed ones, to `<work>/planned-skill.json` as `{"planning": …, "outline": …, "close": …}` with `null` for a missing one, and the item ids that will get Phase "Close" to `<work>/planned-close.json` as a list.
+
+### The list
+
+```bash
+# onboard:will-start
+[ -f <work>/planned-skill.json ] || jq .skill <work>/settings.json > <work>/planned-skill.json
+[ -f <work>/planned-close.json ] || echo '[]' > <work>/planned-close.json
+jq -r --arg agent <agent> --slurpfile s <work>/settings.json --slurpfile skill <work>/planned-skill.json --slurpfile ids <work>/planned-close.json '
+  def plan_item: (.body | split("\n")[0] // "" | rtrimstr("\r")) | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$");
+  def hold($skills): if plan_item and .phase != "Close" then "phase-not-close"
+    elif {"Close": "close", "Planning": "planning", "Outline": "outline"}[.phase // ""] as $k | $k != null and $skills[$k] == null then "no-skill"
+    else null end;
+  select(.status == "Ready" and .trusted)
+  | select([.assignees, .labels, .branches, .closing, .blockers] | all(. != null))
+  | select(all(.blockers[]; .state != "OPEN"))
+  | select(all(.assignees[]; . == $agent) and .attempt == null and (.runPhase // "") == "" and (.runThread // "") == "" and .branches == [])
+  | select(all(.closing[]; .cross and (.association | IN("OWNER", "MEMBER", "COLLABORATOR") | not)))
+  | hold($s[0].skill) as $now
+  | . as $i | (if any($ids[0][]; . == $i.itemId) then .phase = "Close" else . end | hold($skill[0])) as $then
+  | "\(.repo)#\(.number)\t\(.phase // "none")\t\(if $then != null then "held: \($then)" elif $now != null then "released" else "starts" end)"' \
+  <work>/items-trusted.jsonl
+```
+
+`starts` needs no change of this run, `released` is held now and starts once this run set its Phase or wrote its skill line, and `held: …` stays held, for the reason that SKILL.md explains. The plan shows, with each item's Phase:
+
+- **this board, held or new:** every line. The items start after the activation, as slots become free;
+- **this board, active:** the `released` lines; every line when `cli.mjs check` reports a difference;
+- **every other board this server conducts**, when `cli.mjs check` reports a difference: every line, because one install changes the rules of all of them.
+
+A `released` line that depends on a proposed skill is shown with "if you agree to `skill.<Phase>`". When the owner's answers change the skills, also by naming one for an `ask`, write `planned-skill.json` again, run the command again, and show what it now adds before anything is written.
+
+An owner who does not want an item started moves it out of "Ready" first.
+
+### Boards of this server
+
+Only when `cli.mjs check` reports a difference. The owners come from [Discovery](#discovery), and each board's readme is read by [the parser](#the-parser):
+
+```bash
+# onboard:boards
+while IFS= read -r login; do
+  if ! gh project list --owner "$login" --closed --format json --limit 1000 > <work>/boards-page.json 2> <work>/boards-error.txt < /dev/null; then
+    printf 'unreadable\t%s\t%s\n' "$login" "$(head -n 1 <work>/boards-error.txt)"
+    continue
+  fi
+  jq -r --arg login "$login" 'select(.totalCount > (.projects | length))
+    | "unreadable\t\($login)\tonly \(.projects | length) of \(.totalCount) boards were read"' <work>/boards-page.json
+  jq -r '.projects[] | select(.closed == false) | .id' <work>/boards-page.json | while IFS= read -r id; do
+    jq --arg id "$id" '.projects[] | select(.id == $id) | {readme}' <work>/boards-page.json \
+      | jq -f <work>/settings.jq > <work>/board-settings.json
+    jq -e '.settings.conductor == "server:<env id>"' <work>/board-settings.json > /dev/null || continue
+    [ "$id" != "<project id>" ] || continue
+    mkdir -p "<work>/boards/$id"
+    jq .settings <work>/board-settings.json > "<work>/boards/$id/settings.json"
+    jq -r --arg id "$id" '.projects[] | select(.id == $id) | "board\t\($id)\t\(.url)"' <work>/boards-page.json
+  done
+done < <work>/discovery-owners.txt
+```
+
+`--closed` lists the closed boards too, which `totalCount` counts; the command then drops them.
+
+For each `board` line run the commands of [Items of the board](#items-of-the-board) and [The list](#the-list) again, with that board's id as `<project id>` and `<work>/boards/<its id>` as `<work>`. That folder holds no planned file, so the board is judged by its own settings and Phases as they are now. Nothing else is read or written there; that board gets its Phases and skill lines when the owner onboards it.
+
+An `unreadable` line, or a board whose items cannot be read, is named in the plan with its reason and counts as a list that is not empty. **Before the install** the owner answers every list of another board that is not empty, also when they said to proceed without asking.
+
+### Claims of an earlier version
+
+An earlier version set the Status before it wrote its traces, so a claim that broke off there looks like an issue the owner works on with the agent's account:
+
+```bash
+# onboard:old-claims
+jq -r --arg agent <agent> 'select(.status == "In progress" or ((.status // "") | ascii_downcase) == "in review")
+  | select(any((.assignees // [])[]; . == $agent) and .attempt == null and (.runPhase // "") == "" and (.runThread // "") == "")
+  | "\(.repo)#\(.number)\t\(.status)"' <work>/items-trusted.jsonl
+```
+
+The conductor leaves each of them alone, and so does onboarding. Owner step for each: "Set `<repo>#<n>` to `Ready` to have it started, or remove the agent from its assignees."
 
 ## Workflow files
 
@@ -556,7 +600,7 @@ An earlier version ran a task in a hidden thread, driven by one workflow run tha
 4. **Update the skills** `project-conductor` and `task-run`, and the planning skills where they are used, at account level: a thread loads the installed copy.
 5. **Restart each claimed item** from the board thread: `cli.mjs restart --board <board URL> <repo>#<issue> attempt <n>`, with `<n>` one above the item's "Attempt". Its hidden thread is replaced by a visible one, which goes on from the pushed plan or the open pull request. Remove a label `blocked` the earlier version left by hand; nothing reads it.
 
-To go back, move the claimed items to Backlog by hand and install the earlier release.
+To go back, remove the `skill.` lines from the settings block of every board, which an earlier version takes for unknown keys, move the claimed items to Backlog by hand, and install the earlier release.
 
 ## Settings block
 
@@ -573,6 +617,9 @@ reconcileMinutes: 30
 model.plan: claudeAgent/claude-opus-5-5#medium
 model.review: opencode/openai/gpt-6.2-sol#medium
 model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+skill.Planning: <the skill of the planning items>
+skill.Outline: <the skill of the outlines>
+skill.Close: <the skill of the plan items>
 ```
 ````
 
@@ -582,6 +629,7 @@ model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
 - `model.switch` is optional: the model of the conductor's short helper turns, which run on `model.implement` without it.
 - `maxAttempts`, a key of an earlier version, is kept when it is there and ignored: nothing reads it.
 - `reconcileMinutes` (from 1 to 1440) is the gap between the board's full passes on timer ticks: a timer tick skips the board, with no read beyond its readme and no write, until that many minutes have passed since the board's last full pass, which the store keeps in `project-conductor/pass/<canonical board URL>`. Webhook ticks and `cli.mjs tick` or `start` always conduct the board, and their full pass counts too. The timer fires every 10 minutes, so the gap is rounded up to a multiple of 10 (1 to 10 act like 10, 11 to 20 like 20), and a board is conducted at the first timer tick after its gap ends. A pass due within 5 minutes counts as due, so the varying time a tick takes to reach the board does not move it by a period unless two ticks differ by more than 5 minutes in that time.
+- `skill.Planning`, `skill.Outline` and `skill.Close`, each optional, name the skill that runs the items of that Phase, such as `my-skill` or `my-plugin:my-skill`. Without its line the items of a Phase are held, and every other item runs. How they are chosen: [Skills of the item runs](#skills-of-the-item-runs).
 - `model.<role>` is `<providerInstanceId>/<model id>#<effort>`, resolved as [Model resolution](#model-resolution) says.
 
 ### The parser
@@ -592,7 +640,8 @@ The parser splits the readme on `\n`, with one `\r` at each line's end removed. 
 cat > <work>/settings.jq <<'EOF'
 def strip: gsub("^\\s+|\\s+$"; "");
 def defaults: {"maxParallel": 2, "reviewRounds": 5, "reconcileMinutes": 30, "maxAttempts": 2};
-def known: ["conductor", "boardThread", "model.plan", "model.review", "model.implement", "model.switch"] + (defaults | keys_unsorted);
+def skill_keys: ["skill.Planning", "skill.Outline", "skill.Close"];
+def known: ["conductor", "boardThread", "model.plan", "model.review", "model.implement", "model.switch"] + skill_keys + (defaults | keys_unsorted);
 ((.readme // "") | split("\n") | map(rtrimstr("\r"))) as $lines
 | [range(0; $lines | length) | select($lines[.] | strip == "<!-- project-conductor -->")] as $marks
 | (if ($marks | length) == 1 then $marks[0] else null end) as $m
@@ -606,6 +655,7 @@ def known: ["conductor", "boardThread", "model.plan", "model.review", "model.imp
 | def values($k): [$e[] | select(.key == $k) | .value];
   def one($k): values($k) | if length == 1 and .[0] != "" then .[0] else null end;
   def token($k): one($k) | if . != null and test("\\s") then null else . end;
+  def skill($k): one($k) | if . != null and length <= 128 and test("^[a-z0-9-]+(:[a-z0-9-]+)?$") then . else null end;
   def num($k): values($k)
     | if length == 0 then defaults[$k]
       elif length == 1 and (.[0] | test("^[1-9][0-9]*$"))
@@ -615,7 +665,8 @@ def known: ["conductor", "boardThread", "model.plan", "model.review", "model.imp
                maxParallel: num("maxParallel"), reviewRounds: num("reviewRounds"),
                reconcileMinutes: num("reconcileMinutes"), maxAttempts: num("maxAttempts"),
                model: {plan: one("model.plan"), review: one("model.review"),
-                       implement: one("model.implement"), switch: one("model.switch")}},
+                       implement: one("model.implement"), switch: one("model.switch")},
+               skill: {planning: skill("skill.Planning"), outline: skill("skill.Outline"), close: skill("skill.Close")}},
     gaps: [ (select(($marks | length) == 0) | "missing-marker"),
             (select(($marks | length) > 1) | "two-markers"),
             (select($m != null and $close == null) | "missing-block"),
@@ -626,6 +677,7 @@ def known: ["conductor", "boardThread", "model.plan", "model.review", "model.imp
                 elif .key == "reconcileMinutes" and ($v | tonumber) > 1440 then "out-of-range:reconcileMinutes=\($v) (1 to 1440)"
                 else empty end),
             (select((values("boardThread") | length) == 1 and token("boardThread") == null) | "not-a-token:boardThread"),
+            (skill_keys[] | select((values(.) | length) == 1 and skill(.) == null) | "not-a-skill:\(.)"),
             (select($close != null and one("conductor") == null and (values("conductor") | length) < 2) | "missing-conductor") ] }
 EOF
 jq -f <work>/settings.jq <work>/readme.json > <work>/settings-parsed.json
@@ -633,19 +685,20 @@ jq .settings <work>/settings-parsed.json > <work>/settings.json
 jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line is a gap; no output: the block passes
 ````
 
-`<work>/settings.json` holds `{conductor, boardThread, maxParallel, reviewRounds, reconcileMinutes, maxAttempts, model: {plan, review, implement, switch}}`. A missing number takes its default; a repeated or invalid key is `null`, never its default; a missing model line or `boardThread` is `null`. `conductor` is read whenever it appears exactly once with a value, also when the block has other gaps.
+`<work>/settings.json` holds `{conductor, boardThread, maxParallel, reviewRounds, reconcileMinutes, maxAttempts, model: {plan, review, implement, switch}, skill: {planning, outline, close}}`. A missing number takes its default; a repeated or invalid key is `null`, never its default; a missing model line, skill line or `boardThread` is `null`. `conductor` is read whenever it appears exactly once with a value, also when the block has other gaps.
 
-| Output line                                             | Gap, owner step                                                                                                                                                                                                                                |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gap missing-marker`                                    | "Add the line `<!-- project-conductor -->` and its settings block to the board readme: run the onboarding procedure of project-conductor."                                                                                                     |
-| `gap missing-block`                                     | "Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ` ```text ` and closed with ` ``` `."                                                                                                           |
-| `gap two-markers`                                       | "The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block."                                                                                                                                           |
-| `gap unknown-key:<key>`                                 | "Remove or correct the line `<key>` in the board readme block. The keys are `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement` and `model.switch`." |
-| `gap repeated-key:<key>`                                | "The board readme block holds `<key>` more than once: keep one line."                                                                                                                                                                          |
-| `gap not-a-positive-integer:<key>=<value>`              | "Set `<key>` in the board readme block to a whole number of 1 or more."                                                                                                                                                                        |
-| `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440."                                                                                                                                                           |
-| `gap not-a-token:boardThread`                           | "Write `boardThread` in the board readme block as one thread id without spaces."                                                                                                                                                               |
-| `gap missing-conductor`                                 | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board."                                                                                                              |
+| Output line                                             | Gap, owner step                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `gap missing-marker`                                    | "Add the line `<!-- project-conductor -->` and its settings block to the board readme: run the onboarding procedure of project-conductor."                                                                                                                                                       |
+| `gap missing-block`                                     | "Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ` ```text ` and closed with ` ``` `."                                                                                                                                                             |
+| `gap two-markers`                                       | "The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block."                                                                                                                                                                                             |
+| `gap unknown-key:<key>`                                 | "Remove or correct the line `<key>` in the board readme block. The keys are `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline` and `skill.Close`." |
+| `gap repeated-key:<key>`                                | "The board readme block holds `<key>` more than once: keep one line."                                                                                                                                                                                                                            |
+| `gap not-a-positive-integer:<key>=<value>`              | "Set `<key>` in the board readme block to a whole number of 1 or more."                                                                                                                                                                                                                          |
+| `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440."                                                                                                                                                                                                             |
+| `gap not-a-token:boardThread`                           | "Write `boardThread` in the board readme block as one thread id without spaces."                                                                                                                                                                                                                 |
+| `gap not-a-skill:<key>`                                 | "Write `<key>` in the board readme block as one skill name, such as `my-skill` or `my-plugin:my-skill`, or remove the line."                                                                                                                                                                     |
+| `gap missing-conductor`                                 | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board."                                                                                                                                                                |
 
 ### Plan the block
 
@@ -659,15 +712,15 @@ jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line i
 Build two objects of `<key>: <value>`:
 
 - **`set`**, the lines onboarding writes over what is there: `conductor` = `held` on a board nobody conducts or whose block names a thread of an earlier version (on an active board `conductor` is not in `set`); `boardThread` when the owner names another thread than the block's; and each `model.<role>` for which the owner gave, in the plan, a cell other than the block's.
-- **`add`**, the values of keys the block lacks: `boardThread` = `<this thread>` or the thread the owner names, `maxParallel` 2, `reviewRounds` 5, `reconcileMinutes` 30, and the confirmed cell of each role, `<providerInstanceId>/<model id>#<effort>`. Leave out `model.implement` when its model is not confirmed: neither given by the owner nor in the block. Add `model.switch` only when the owner names one.
+- **`add`**, the values of keys the block lacks: `boardThread` = `<this thread>` or the thread the owner names, `maxParallel` 2, `reviewRounds` 5, `reconcileMinutes` 30, and the confirmed cell of each role, `<providerInstanceId>/<model id>#<effort>`. Leave out `model.implement` when its model is not confirmed: neither given by the owner nor in the block. Add `model.switch` only when the owner names one, and each `skill.` key only with the skill the owner agreed to.
 
-Every line of the block that `set` does not name is kept as written, in its place, with its value: `reconcileMinutes: 2` stays 2, and a `boardThread` already there stays. A model line in the block counts as confirmed and stays unless the owner gives another cell in the plan. Missing keys are added after the existing lines, in the order `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `model.plan`, `model.review`, `model.implement`, `model.switch`. Text before the marker and after the block is kept byte for byte.
+Every line of the block that `set` does not name is kept as written, in its place, with its value: `reconcileMinutes: 2` stays 2, and a `boardThread` already there stays. A model line in the block counts as confirmed and stays unless the owner gives another cell in the plan. Missing keys are added after the existing lines, in the order `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline`, `skill.Close`. Text before the marker and after the block is kept byte for byte.
 
 ````bash
 cat > <work>/readme-new.jq <<'EOF'
 def strip: gsub("^\\s+|\\s+$"; "");
 def keyof: (rtrimstr("\r") | strip + " ") as $l | ($l | index(": ")) as $i | if $i == null then ($l | strip) else ($l[:$i] | strip) end;
-def order: ["conductor", "boardThread", "maxParallel", "reviewRounds", "reconcileMinutes", "model.plan", "model.review", "model.implement", "model.switch"];
+def order: ["conductor", "boardThread", "maxParallel", "reviewRounds", "reconcileMinutes", "model.plan", "model.review", "model.implement", "model.switch", "skill.Planning", "skill.Outline", "skill.Close"];
 def missing($have): [order[] | select(IN($have[]) | not) | . as $k | ($set[0][$k] // $add[0][$k]) | select(. != null) | "\($k): \(.)"];
 (.readme // "") as $r | ($r | split("\n")) as $lines
 | [range(0; $lines | length) | select($lines[.] | rtrimstr("\r") | strip == "<!-- project-conductor -->")] as $marks
@@ -688,7 +741,7 @@ EOF
 jq -n '{conductor: "held"} + <the owner'"'"'s other lines, such as {"boardThread": "…", "model.plan": "…"}>' > <work>/set.json
 jq -n --arg thread '<this thread>' '{boardThread: $thread, maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30,
         "model.plan": "<plan cell>", "model.review": "<review cell>"}
-        + <{"model.implement": "<implement cell>", "model.switch": "<switch cell>"}, each only when confirmed>' > <work>/add.json
+        + <{"model.implement": "<implement cell>", "model.switch": "<switch cell>", "skill.Outline": "<skill>"}, each only when confirmed>' > <work>/add.json
 jq -j --slurpfile set <work>/set.json --slurpfile add <work>/add.json -f <work>/readme-new.jq <work>/readme.json > <work>/readme.new
 cmp -s <work>/readme.survey <work>/readme.new && echo reuse || diff <work>/readme.survey <work>/readme.new
 ````
@@ -892,16 +945,23 @@ Board thread: <the boardThread id>
 - <what>
 
 ### Pending
-- <issues skipped because they changed during the run: keyed by the next run>
+- <plan items skipped because they changed during the run: set by the next run>
 
 ### Could not do (owner step)
 - <what, why, and the owner's exact command or page>
 
 ### Repositories
-- <repo>: T3 project <id | none | several: <ids>>, push <yes | no>, approval rule <yes | no | unknown>, keys <n> identified, <n> keyed in this run, <n> without a key, conductor rows <present | pull request <url> | would add <n>, reword <n> | <n> of the owner's | not set up for Superspec | not read>
+- <repo>: T3 project <id | none | several: <ids>>, push <yes | no>, approval rule <yes | no | unknown>, conductor rows <present | pull request <url> | would add <n>, reword <n> | <n> of the owner's | not set up for Superspec | not read>
 
-### Items without a run line
-- <repo>#<n> (<plan item | planning item | outline>): add `<!-- run: <skill> -->` as its second line by publishing the plan again; held until then
+### Items that will start
+- <board URL>: <repo>#<n> (Phase <phase | none>): <starts | released by this run | held: phase-not-close | held: no-skill>
+- <owner or board that could not be read>: <the reason>
+
+### Skills of the item runs
+- `skill.<Phase>`: <the skill> | not set: held until the owner adds the line: <repo>#<n>, … | none
+
+### Claims of an earlier version
+- <repo>#<n> (<status>): set it to `Ready` to have it started, or remove the agent from its assignees
 
 ### Smoke run
 - <settings: ok>, <store: ok>, <turn: ok>, <same thread: ok>, or the failed line and the command to repeat, or "not run: <why>"
@@ -921,7 +981,7 @@ Board thread: <the boardThread id>
 ```
 
 - Every list is printed, with "none" when it is empty.
-- Under Created, Changed and Reused, name each item: each field and the options added, each key with its issue, the installed workflow files and the keeper folder, the settings block (the keys added and the lines changed), the secret file and the activation.
-- Pending and Could not do are listed on every run, also when nothing changed: a repository without a T3 project or with several, a repository without push, a case-only field collision, a field of the wrong type, a settings block with a gap, an implement model not confirmed, a model line that does not resolve, a refused readme write with the block to paste, the approval rule of each repository when it is not "yes", the secret file, each repository whose hook is an owner step with its command, a restart of the T3 server, every plan item the person dropped, and every open issue without a key with its reason (malformed, untrusted, no marked milestone, RFC slugs differ, changed during the run, key taken meanwhile).
+- Under Created, Changed and Reused, name each item: each field and the options added, each plan item whose Phase was set, the installed workflow files and the keeper folder, the settings block (the keys added and the lines changed), the secret file and the activation.
+- Pending and Could not do are listed on every run, also when nothing changed: a repository without a T3 project or with several, a repository without push, a case-only field collision, a field of the wrong type, a settings block with a gap, an implement model not confirmed, a model line that does not resolve, a refused readme write with the block to paste, the approval rule of each repository when it is not "yes", the secret file, each repository whose hook is an owner step with its command, a restart of the T3 server, a field Phase that cannot take the option `Close`, each `skill.` key without a skill, every item of the plan the person dropped, and every plan item whose Phase changed during the run.
 - In a dry run, the plan's creates and changes are listed under Pending as "would create" and "would change", and every owner step with its exact command.
 - End with the line `Nothing changed.` exactly when the run made no successful write. A dry run always ends with it. A run that wrote anything never does.
