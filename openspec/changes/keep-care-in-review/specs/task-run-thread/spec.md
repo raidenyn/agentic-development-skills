@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Branch behind its base at the pull request stage
-In the last item of "Care turn", once the ready gate holds and the head is covered, and before it arms auto-merge or leaves it on, the thread SHALL compare the pull request's head with the tip of its base. When the base has commits the head lacks and no review is missing (GitHub's review decision is approved or empty), it SHALL turn auto-merge off as before every push, update the branch with GitHub's update-branch call and the expected head, watch the pull request, record `waiting` and end the turn. The turn of the wake judges the new head and arms auto-merge for it. With a review missing it SHALL make no update and go on to arm; the conductor's tick updates the branch after the approval. It SHALL update and arm only the head it judged: when the fresh read shows another head, it starts the care turn's items again. A read that fails SHALL count neither as "not behind" nor as "no review missing": the thread reads once more and then asks the owner, and updates nothing. The thread SHALL NOT make this update while the pull request is a draft or the task is still being implemented.
+In the last item of "Care turn", once the ready gate holds and the head is covered, and before it arms auto-merge or leaves it on, the thread SHALL compare the pull request's head with the tip of its base. When the base has commits the head lacks and no review is missing (GitHub's review decision is approved or empty), it SHALL turn auto-merge off as before every push, update the branch with GitHub's update-branch call and the expected head, watch the pull request, record `waiting` and end the turn. The turn of the wake judges the new head and arms auto-merge for it. With a review missing it SHALL make no update and go on to arm; the conductor's tick updates the branch after the approval. It SHALL update and arm only the head it judged: when the fresh read shows another head, it starts the whole care turn again, with the worktree and the auto-merge check before the items. A read that fails SHALL count neither as "not behind" nor as "no review missing": the thread reads once more and then asks the owner, and updates nothing. The thread SHALL NOT make this update while the pull request is a draft or the task is still being implemented.
 
 #### Scenario: Behind before arming
 - **WHEN** the ready gate holds, the head is covered, auto-merge is off and the base moved
@@ -17,7 +17,7 @@ In the last item of "Care turn", once the ready gate holds and the head is cover
 
 #### Scenario: Head moved since it was judged
 - **WHEN** someone pushes between the check of the covered head and the comparison
-- **THEN** the thread neither updates nor arms, and starts the care turn's items again for the new head
+- **THEN** the thread neither updates nor arms, and starts the whole care turn again, so auto-merge is off before the new head is reviewed
 
 #### Scenario: Review decision cannot be read
 - **WHEN** the read of the pull request fails twice
@@ -28,10 +28,18 @@ In the last item of "Care turn", once the ready gate holds and the head is cover
 - **THEN** the thread makes no update for that reason
 
 ### Requirement: Refused branch update
-When GitHub refuses the thread's branch update, the thread SHALL read the head, the comparison with the base and `mergeable` again, and SHALL NOT take the status code for a conflict. A moved head is judged again from the start of the care turn; a branch that is no longer behind goes on to arming; `CONFLICTING` is handled as a conflict by the schema's monitoring rules. For any other refusal the thread SHALL make the call once more, and after a second refusal ask the owner with GitHub's error.
+When GitHub refuses the thread's branch update, the thread SHALL NOT take the status code for a conflict. It SHALL start the whole care turn again, which reads the head, the conflict state, the comparison and the review decision afresh and handles each by its own rule. When that turn comes to the update again and GitHub refuses it a second time, the thread SHALL ask the owner with GitHub's error.
 
-#### Scenario: Refused without a conflict
-- **WHEN** the update is refused twice, the head did not move, the branch is still behind and `mergeable` is `MERGEABLE`
+#### Scenario: Refused because of a conflict
+- **WHEN** the update is refused and the fresh read shows `CONFLICTING`
+- **THEN** the thread resolves the conflict by the schema's monitoring rules
+
+#### Scenario: Approval withdrawn in between
+- **WHEN** the update is refused and the fresh read shows that a review is missing
+- **THEN** the thread makes no second update call and goes on to arm
+
+#### Scenario: Refused twice without a conflict
+- **WHEN** the update is refused twice, and the pull request is still behind and mergeable
 - **THEN** the thread asks the owner with the error, and merges and pushes nothing
 
 ### Requirement: Checks that marking the pull request ready re-ran
