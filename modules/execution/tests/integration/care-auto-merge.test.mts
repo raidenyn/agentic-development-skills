@@ -131,7 +131,7 @@ const behindSection = async () =>
 /** Compare the judged head with the base by the documented fence. */
 async function compare(answers: Array<string | GhAnswer>) {
   const doc = await behindSection();
-  const values = { '<n>': '5', '<repo>': 'o/r', '<base>': 'main', '<sha>': HEAD };
+  const values = { '<n>': '5', '<repo>': 'o/r', '<sha>': HEAD };
   const run = await runFence(
     fenceStartingWith(doc, "judged='<sha>'"),
     values,
@@ -143,34 +143,41 @@ async function compare(answers: Array<string | GhAnswer>) {
 }
 
 test('the fence compares the judged head with the base', async () => {
-  const run = await compare([`${HEAD} APPROVED\n`, '2\n']);
+  const run = await compare([`${HEAD} main APPROVED\n`, '2\n']);
   assert.equal(run.out, 'behind 2\n');
   assert.equal(run.ghCalls.length, 2);
-  assert.match(run.ghCalls[0], /^pr view 5 --repo o\/r --json headRefOid,reviewDecision /);
+  assert.match(run.ghCalls[0], /^pr view 5 --repo o\/r --json headRefOid,baseRefName,reviewDecision /);
   assert.equal(run.ghCalls[1], `api repos/o/r/compare/${HEAD}...main --jq .ahead_by`);
 });
 
+test('the name of the base branch reaches GitHub as it is, and the shell runs nothing in it', async () => {
+  const base = 'release-$(id)`id`';
+  const run = await compare([`${HEAD} ${base} APPROVED\n`, '1\n']);
+  assert.equal(run.out, 'behind 1\n');
+  assert.equal(run.ghCalls[1], `api repos/o/r/compare/${HEAD}...${base} --jq .ahead_by`);
+});
+
 test('the fence prints current when the base has nothing new, with no review required', async () => {
-  assert.equal((await compare([`${HEAD} \n`, '0\n'])).out, 'current\n');
+  assert.equal((await compare([`${HEAD} main \n`, '0\n'])).out, 'current\n');
 });
 
 test('another head than the judged one is moved, and is not compared', async () => {
-  const run = await compare([`${'b'.repeat(40)} APPROVED\n`]);
+  const run = await compare([`${'b'.repeat(40)} main APPROVED\n`]);
   assert.equal(run.out, 'moved\n');
   assert.equal(run.ghCalls.length, 1);
 });
 
 for (const decision of ['REVIEW_REQUIRED', 'CHANGES_REQUESTED']) {
   test(`${decision} on a branch behind is a missing review`, async () => {
-    assert.equal((await compare([`${HEAD} ${decision}\n`, '2\n'])).out, 'review missing\n');
+    assert.equal((await compare([`${HEAD} main ${decision}\n`, '2\n'])).out, 'review missing\n');
   });
 }
 
 const FAILED: [string, Array<string | GhAnswer>][] = [
   ['the pull request cannot be read', [{ code: 1, err: 'no network' }]],
   ['the pull request read prints nothing', ['']],
-  ['the comparison cannot be read', [`${HEAD} APPROVED\n`, { code: 1, err: 'no network' }]],
-  ['the comparison gives no number', [`${HEAD} APPROVED\n`, 'null\n']],
+  ['the comparison cannot be read', [`${HEAD} main APPROVED\n`, { code: 1, err: 'no network' }]],
+  ['the comparison gives no number', [`${HEAD} main APPROVED\n`, 'null\n']],
 ];
 for (const [what, answers] of FAILED) {
   test(`the fence fails and prints nothing when ${what}`, async () => {
@@ -183,11 +190,11 @@ for (const [what, answers] of FAILED) {
 test('the pull request read prints the head and an empty decision', async () => {
   const filter = /--jq '([^']+)'/.exec(fenceStartingWith(await behindSection(), "judged='<sha>'"))?.[1] ?? '';
   for (const [reviewDecision, printed] of [
-    ['', `${HEAD} \n`],
-    [null, `${HEAD} \n`],
-    ['APPROVED', `${HEAD} APPROVED\n`],
+    ['', `${HEAD} main \n`],
+    [null, `${HEAD} main \n`],
+    ['APPROVED', `${HEAD} main APPROVED\n`],
   ]) {
-    const input = JSON.stringify({ headRefOid: HEAD, reviewDecision });
+    const input = JSON.stringify({ headRefOid: HEAD, baseRefName: 'main', reviewDecision });
     assert.equal(execFileSync('jq', ['-r', filter], { input, encoding: 'utf8' }), printed);
   }
 });
@@ -220,4 +227,15 @@ test('a check that only marking the pull request ready re-ran is not waited for'
   const rule = await beforeHandOff();
   assert.match(rule, /only `gh pr ready` re-ran[^\n]*counts as passed/);
   assert.match(await readFile(SKILL, 'utf8'), /record `pr-armed` or `waiting`, as that file says/);
+});
+
+test('a conductor run looks for a branch behind before the ship flow arms', async () => {
+  const watch = between(await readFile(SKILL, 'utf8'), '## Watch the pull request', '## Wait by ending the turn');
+  assertOrder(watch, 'before the schema requests a review or arms auto-merge', '#before-the-first-hand-off');
+});
+
+test('the owner hears both ways to take a task over', async () => {
+  const stop = between(await readFile(SKILL, 'utf8'), '**"Stop" or "I take this over":**', '**The conductor');
+  assert.match(stop, /"In progress" and "In review" frees the slot/);
+  assert.match(stop, /unassigning the agent/);
 });

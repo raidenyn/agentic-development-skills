@@ -152,22 +152,23 @@ echo "$covered"
 
 ### A branch behind its base
 
-A base that requires branches to be up to date blocks the merge of a branch that is behind, and nothing wakes you for it. So item 4 makes this check once the ready gate holds and the head is covered, on a pull request that is ready: never on a draft or while the task is being implemented, and not while the owner keeps auto-merge off. `<sha>` is the head you judged in this turn and `<base>` the pull request's base branch:
+A base that requires branches to be up to date blocks the merge of a branch that is behind, and nothing wakes you for it. So item 4 makes this check once the ready gate holds and the head is covered, on a pull request that is ready: never on a draft or while the task is being implemented, and not while the owner keeps auto-merge off. `<sha>` is the head you judged in this turn; the commands read the base branch's name themselves:
 
 ```bash
 judged='<sha>'
-pr=$(gh pr view <n> --repo <repo> --json headRefOid,reviewDecision --jq '"\(.headRefOid) \(.reviewDecision // "")"') || exit 1
+pr=$(gh pr view <n> --repo <repo> --json headRefOid,baseRefName,reviewDecision --jq '"\(.headRefOid) \(.baseRefName) \(.reviewDecision // "")"') || exit 1
 [ -n "$pr" ] || exit 1
 if [ "${pr%% *}" != "$judged" ]; then
   echo "moved"
   exit 0
 fi
-behind=$(gh api "repos/<repo>/compare/$judged...<base>" --jq .ahead_by) || exit 1
+rest="${pr#* }"
+behind=$(gh api "repos/<repo>/compare/$judged...${rest%% *}" --jq .ahead_by) || exit 1
 case "$behind" in '' | *[!0-9]*) exit 1 ;; esac
 if [ "$behind" -eq 0 ]; then
   echo "current"
 else
-  case "${pr#* }" in
+  case "${rest#* }" in
     '' | APPROVED) echo "behind $behind" ;;
     *) echo "review missing" ;;
   esac
