@@ -7,7 +7,7 @@
 ## 2. Runs
 
 - [x] 2.1 Use the guard in the single-command run. Outcome: in a real repository a pass after a rewritten test records nothing and has the status `flagged`; the scenarios of "Guarded files", "Guarded settings", "Failure baseline", "Scope and end of a baseline" and "Flagged pass" that are not about tiered mode hold, those about the base branch and a new branch with real git history. (evidence: guard-run.test.mts and the verify-gate integration tests at d20fa5a3)
-- [ ] 2.2 Use the guard in the tiered run. Outcome: a flagged run publishes no success at either level, a deadline opens a baseline, and a fast pass does not end one of `task-end`.
+- [x] 2.2 Use the guard in the tiered run. Outcome: a flagged run publishes no success at either level, a deadline opens a baseline, and a fast pass does not end one of `task-end`. (evidence: guard-tiers.test.mts and the verify-gate integration tests at 81b66a70)
 
 ## 3. Surfaces
 
