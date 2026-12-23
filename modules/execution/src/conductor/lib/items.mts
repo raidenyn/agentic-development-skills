@@ -59,8 +59,6 @@ export function claimedBranch(item: BoardItem, repo: string): string | null {
 
 /** An item closed longer ago than this is no claim any more. */
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-/** The whole first line of a task key or a plan marker. */
-const ITEM_KEY = /^<!-- (?:task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+|plan: [a-z0-9-]+\/[a-z0-9-]+) -->$/;
 
 /** The item's repository and issue, `<repo>#<n>`, as every report names it. */
 export function issueName(item: BoardItem): string {
@@ -77,10 +75,8 @@ export function launchKeyOf(item: BoardItem): string {
   return launchKey(item.content.repository.nameWithOwner, item.content.number, attemptOf(item));
 }
 
-/** Whether the whole first line of the issue is a task key or a plan marker. */
-export function keyed(item: BoardItem): boolean {
-  return ITEM_KEY.test((item.content.body.split('\n')[0] ?? '').replace(/\r$/, ''));
-}
+/** Whether the item shows a claim: every one the conductor makes or releases holds "Attempt" or "Run phase". */
+export const hasTraces = (item: BoardItem): boolean => item.attempt !== null || (item.runPhase?.name ?? '') !== '';
 
 /** The id "Run thread" holds, or an empty string. */
 export const runThreadOf = (item: BoardItem): string => (item.runThread?.text ?? '').trim();

@@ -113,10 +113,6 @@ export function holdNotice(hold: ItemHold, kind: ItemKind): { reason: string; ne
   };
 }
 
-/** What the owner does about an item run whose item names no skill. */
-export const runLineNeed = (kind: ItemKind): string =>
-  `add \`<!-- run: <skill> -->\` as the second line of the ${ITEM_NAMES[kind]}, with the skill that runs it, or publish the plan again; the next tick then starts it`;
-
 /** The step of one phase that sends a notice about an item; a failed one changes nothing about the tick. */
 export function* tellOwner(
   ctx: TickCtx,
