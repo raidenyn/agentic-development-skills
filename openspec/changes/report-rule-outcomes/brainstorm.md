@@ -111,6 +111,9 @@ Batched review: 3 rounds, clean
 - What the contract change may break: stored `harness.versions` and `harness.verify_run` records are unchanged. The
   agent-stats parser does not know `harness.rule`: it counts the record as an unknown shape and stores nothing until
   server-config adds a parser.
+- Apply: the handler reads the clock and reports only when a rule acted, so an event with no outcome reads the clock as before.
+- Apply, whole-branch review: 2 rounds, no critical or high finding. Its three low findings were fixed; one was a spec gap (an expired event could report a `passed` proof).
+- Follow-up created, as approved: https://github.com/raidenyn/server-config/issues/18 (Backlog, blocked by #225).
 
 ## Open Questions
 
