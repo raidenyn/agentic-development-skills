@@ -173,3 +173,20 @@ test('removing trigger from the real reference fails the comparison', () => {
     'missing field harness.verify_run trigger',
   ]);
 });
+
+test('the metrics reference defines the rule metrics and their limits', () => {
+  const metrics = readFileSync(
+    join(ROOT, 'modules', 'telemetry', 'skills', 'agent-harness-telemetry', 'references', 'metrics.md'),
+    'utf8',
+  );
+  const section = metrics.split('\n## ').find((part) => part.startsWith('Rule outcomes\n')) ?? '';
+  for (const name of ['harness.rule', 'skill', 'command', 'gate', 'proof', 'protect', 'stop']) {
+    assert.ok(section.includes(`\`${name}\``), `the section does not name ${name}`);
+  }
+  for (const name of ['delivered', 'denied', 'passed', 'blocked']) {
+    assert.ok(section.includes(`\`${name}\``), `the section does not name ${name}`);
+  }
+  assert.ok(section.includes('denied / (denied + passed)'), 'the proof denial rate');
+  assert.ok(section.includes('--branch'), 'the per pull request reading');
+  assert.ok(section.includes('https://github.com/raidenyn/server-config/issues/18'), 'the follow-up issue');
+});

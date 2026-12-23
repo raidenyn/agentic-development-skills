@@ -8,6 +8,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
+import { outcomeRecords } from '../../modules/rule-engine/src/rule-engine/lib/outcomes.mts';
+import type { RuleOutcome } from '../../modules/rule-engine/src/rule-engine/lib/outcomes.types.mts';
 import { reportSessionStart } from '../../modules/hook-runtime/src/hook-runtime/lib/versions.mts';
 import type { GateResult } from '../../modules/verify-gate/src/verify-gate/lib/gate.mts';
 import {
@@ -108,6 +110,16 @@ interface VersionsCase {
   homeFiles?: Record<string, string>;
 }
 
+interface RuleCase {
+  file: string;
+  event: 'harness.rule';
+  proves: Proves[];
+  outcome: RuleOutcome;
+  ctx?: Partial<HandlerContext>;
+  /** The time the case produces; the default is the receipt time FIXED_MS. */
+  timeMs?: number;
+}
+
 interface WireAttribute {
   key: string;
   value: Record<string, unknown>;
@@ -139,6 +151,8 @@ interface NotSentSpec {
 }
 
 interface EventSpec {
+  /** The event's time source, stated here when `envelope` does not list the event. */
+  timeSource?: string;
   attributes: Record<string, AttributeSpec>;
   notSent: NotSentSpec[];
 }
@@ -308,6 +322,92 @@ async function versionsBody(c: VersionsCase): Promise<Posted> {
     repo.cleanup();
   }
 }
+
+async function ruleBody(c: RuleCase): Promise<Posted> {
+  const [record] = outcomeRecords([c.outcome], ctxOf(c.ctx), FIXED_MS);
+  assert.ok(record, `${c.file} built no record`);
+  const cap = capture();
+  await postRecords(ENDPOINT, [record], cap.send);
+  return { url: cap.url(), body: cap.body(), timeMs: c.timeMs ?? FIXED_MS, source: 'record' };
+}
+
+const ruleOutcome = (moment: RuleOutcome['moment'], outcome: RuleOutcome['outcome']): RuleOutcome => ({
+  rule: 'example-rule.md',
+  moment,
+  outcome,
+});
+
+const ruleCases: RuleCase[] = [
+  {
+    file: 'harness.rule/default.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('gate', 'denied'),
+    proves: [
+      { field: 'event.name', value: 'harness.rule' },
+      { field: 'event.version', value: '1' },
+      { field: 'session.id', value: SESSION },
+      { field: 'agent.id', value: 'main' },
+      { field: 'agent.host', value: 'claude-code' },
+      { field: 'rule', value: 'example-rule' },
+      { field: 'moment', value: 'gate' },
+      { field: 'outcome', value: 'denied' },
+    ],
+  },
+  {
+    file: 'harness.rule/moment-skill.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('skill', 'delivered'),
+    proves: [
+      { field: 'moment', value: 'skill' },
+      { field: 'outcome', value: 'delivered' },
+    ],
+  },
+  {
+    file: 'harness.rule/moment-command.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('command', 'delivered'),
+    proves: [{ field: 'moment', value: 'command' }],
+  },
+  {
+    file: 'harness.rule/moment-proof.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('proof', 'passed'),
+    proves: [
+      { field: 'moment', value: 'proof' },
+      { field: 'outcome', value: 'passed' },
+    ],
+  },
+  {
+    file: 'harness.rule/moment-protect.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('protect', 'denied'),
+    proves: [{ field: 'moment', value: 'protect' }],
+  },
+  {
+    file: 'harness.rule/moment-stop.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('stop', 'blocked'),
+    proves: [
+      { field: 'moment', value: 'stop' },
+      { field: 'outcome', value: 'blocked' },
+    ],
+  },
+  {
+    file: 'harness.rule/agent.host-opencode.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('gate', 'denied'),
+    ctx: { host: 'opencode', hostCreatedAt: FIXED_MS + 37 },
+    timeMs: FIXED_MS + 37,
+    proves: [{ field: 'agent.host', value: 'opencode' }],
+  },
+  {
+    file: 'harness.rule/agent.id-agent-example.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('gate', 'denied'),
+    ctx: { agentId: 'agent-example' },
+    proves: [{ field: 'agent.id', value: 'agent-example' }],
+  },
+];
 
 const versionsCases: VersionsCase[] = [
   {
@@ -532,6 +632,7 @@ const verifyCases: VerifyCase[] = [
 const CASES: Case[] = [
   ...versionsCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => versionsBody(c) })),
   ...verifyCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => verifyBody(c) })),
+  ...ruleCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => ruleBody(c) })),
 ];
 
 async function buildAll(): Promise<Map<string, Posted>> {
@@ -596,7 +697,7 @@ function assertExamples(posted: Map<string, Posted>): void {
   }
 }
 
-const EVENT_DIRS = ['harness.versions', 'harness.verify_run'];
+const EVENT_DIRS = ['harness.versions', 'harness.verify_run', 'harness.rule'];
 
 /** Every file under examples/, as a POSIX path relative to examples/. */
 function exampleFiles(): string[] {
@@ -613,8 +714,8 @@ function exampleFiles(): string[] {
 }
 
 /**
- * The whole examples tree holds exactly the bodies the case table builds, all directly under one
- * of the two event directories: no missing file, no extra file, and no other folder.
+ * The whole examples tree holds exactly the bodies the case table builds, all directly under an
+ * event directory: no missing file, no extra file, and no other folder.
  */
 function assertExampleInventory(posted: Map<string, Posted>): void {
   const bodies = exampleFiles().filter((name) => name !== 'index.json');
@@ -623,7 +724,7 @@ function assertExampleInventory(posted: Map<string, Posted>): void {
     const parts = name.split('/');
     return parts.length !== 2 || !EVENT_DIRS.includes(parts[0] as string);
   });
-  assert.deepEqual(misplaced, [], 'example bodies must sit directly under one of the two event directories');
+  assert.deepEqual(misplaced, [], 'example bodies must sit directly under an event directory');
 }
 
 function assertIndexMatchesCases(rows: IndexRow[], contract: Contract): void {
@@ -749,6 +850,8 @@ function assertEnvelope(posted: Map<string, Posted>, contract: Contract): void {
   assert.equal(time.kind, 'milliseconds-plus-000000', DUTY);
   assert.equal(time.sources['harness.versions'], 'send', DUTY);
   assert.equal(time.sources['harness.verify_run'], 'record', DUTY);
+  assert.deepEqual(Object.keys(time.sources).sort(), ['harness.verify_run', 'harness.versions'], DUTY);
+  assert.equal(contract.events['harness.rule']?.timeSource, 'record', DUTY);
   for (const [file, { url, body, timeMs, source }] of posted) {
     assert.equal(
       new URL(url).pathname,
@@ -767,7 +870,8 @@ function assertEnvelope(posted: Map<string, Posted>, contract: Contract): void {
             { [stringValue]: record.body.stringValue },
             `${file}: body must equal the event.name attribute`,
           );
-          assert.equal(time.sources[record.body.stringValue], source, `${file}: time source declaration`);
+          const declared = contract.events[record.body.stringValue]?.timeSource;
+          assert.equal(declared ?? time.sources[record.body.stringValue], source, `${file}: time source declaration`);
           assert.equal(record.timeUnixNano, `${timeMs}000000`, `${file}: timeUnixNano`);
         }
       }

@@ -312,6 +312,114 @@
     "value": "build:86400000:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1"
   },
   {
+    "file": "harness.rule/default.json",
+    "event": "harness.rule",
+    "field": "event.name",
+    "value": "harness.rule"
+  },
+  {
+    "file": "harness.rule/default.json",
+    "event": "harness.rule",
+    "field": "event.version",
+    "value": "1"
+  },
+  {
+    "file": "harness.rule/default.json",
+    "event": "harness.rule",
+    "field": "session.id",
+    "value": "ses-example"
+  },
+  {
+    "file": "harness.rule/default.json",
+    "event": "harness.rule",
+    "field": "agent.id",
+    "value": "main"
+  },
+  {
+    "file": "harness.rule/default.json",
+    "event": "harness.rule",
+    "field": "agent.host",
+    "value": "claude-code"
+  },
+  {
+    "file": "harness.rule/default.json",
+    "event": "harness.rule",
+    "field": "rule",
+    "value": "example-rule"
+  },
+  {
+    "file": "harness.rule/default.json",
+    "event": "harness.rule",
+    "field": "moment",
+    "value": "gate"
+  },
+  {
+    "file": "harness.rule/default.json",
+    "event": "harness.rule",
+    "field": "outcome",
+    "value": "denied"
+  },
+  {
+    "file": "harness.rule/moment-skill.json",
+    "event": "harness.rule",
+    "field": "moment",
+    "value": "skill"
+  },
+  {
+    "file": "harness.rule/moment-skill.json",
+    "event": "harness.rule",
+    "field": "outcome",
+    "value": "delivered"
+  },
+  {
+    "file": "harness.rule/moment-command.json",
+    "event": "harness.rule",
+    "field": "moment",
+    "value": "command"
+  },
+  {
+    "file": "harness.rule/moment-proof.json",
+    "event": "harness.rule",
+    "field": "moment",
+    "value": "proof"
+  },
+  {
+    "file": "harness.rule/moment-proof.json",
+    "event": "harness.rule",
+    "field": "outcome",
+    "value": "passed"
+  },
+  {
+    "file": "harness.rule/moment-protect.json",
+    "event": "harness.rule",
+    "field": "moment",
+    "value": "protect"
+  },
+  {
+    "file": "harness.rule/moment-stop.json",
+    "event": "harness.rule",
+    "field": "moment",
+    "value": "stop"
+  },
+  {
+    "file": "harness.rule/moment-stop.json",
+    "event": "harness.rule",
+    "field": "outcome",
+    "value": "blocked"
+  },
+  {
+    "file": "harness.rule/agent.host-opencode.json",
+    "event": "harness.rule",
+    "field": "agent.host",
+    "value": "opencode"
+  },
+  {
+    "file": "harness.rule/agent.id-agent-example.json",
+    "event": "harness.rule",
+    "field": "agent.id",
+    "value": "agent-example"
+  },
+  {
     "file": null,
     "event": "harness.verify_run",
     "field": "status",

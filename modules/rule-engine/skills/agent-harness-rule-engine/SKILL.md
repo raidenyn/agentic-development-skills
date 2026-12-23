@@ -341,6 +341,14 @@ An `opsx:` skills entry from OpenSpec 1 is a rule error: replace it with its Ope
 [Upgrade to 2.0](https://openspec.dev/docs/upgrade-to-2) table, which `check` names when it reports the
 entry.
 
+## Telemetry
+
+The engine reports one `harness.rule` record for each rule that acted on a hook event: its text was
+delivered, a gate denied or passed a command, a protected edit was denied, or a turn end was blocked. A
+record holds the rule's name, the moment and the outcome, with the session id, agent id, host and time,
+and never a command, a path, the rule's text or a proof's text. A record that cannot be sent changes no answer. The fields and what the outcomes mean are
+in the skill `agent-harness-telemetry`.
+
 ## Check
 
 ```sh

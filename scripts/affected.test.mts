@@ -781,6 +781,9 @@ test('a full run for the guard or a contract test runs the contract check', () =
     hasCheck(planChecks(['modules/hook-runtime/tests/integration/contract.test.mts'], 'full', root), CONTRACT_CHECK),
   );
   assert.ok(hasCheck(planChecks(['tests/unit/harness-contract.test.mts'], 'full', root), CONTRACT_CHECK));
+  assert.ok(
+    hasCheck(planChecks(['modules/rule-engine/tests/integration/contract.test.mts'], 'full', root), CONTRACT_CHECK),
+  );
 });
 
 test('an edit under contracts/harness-events runs the contract unit test but not the guard', () => {

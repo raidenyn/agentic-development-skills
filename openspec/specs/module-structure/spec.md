@@ -95,7 +95,7 @@ The modules SHALL own the skills, tool source and specs below, and declare these
 | `telemetry` | none | `agent-harness-telemetry` | the telemetry files of today's shared code as `api/`; owns `contracts/harness-events/` | `harness-event-contract`, `telemetry-guidance` |
 | `hook-runtime` | `telemetry` | `agent-harness-hook-runtime` | `hook-runtime`; the rest of today's shared code as `api/` | `agent-hook-runtime`, `harness-tool-install` |
 | `verify-gate` | `hook-runtime`, `telemetry` | `agent-harness-verify-gate` | `verify-gate` | `verify-gate-triggers`, `verify-run-events` |
-| `rule-engine` | `hook-runtime` | `agent-harness-rule-engine` | `rule-engine`; the plug-in types and shared helpers as `api/`; offers the extension point `plugins` | `hooked-rules-delivery`, `rule-plugin-contract` |
+| `rule-engine` | `hook-runtime`, `telemetry` | `agent-harness-rule-engine` | `rule-engine`; the plug-in types and shared helpers as `api/`; offers the extension point `plugins` | `hooked-rules-delivery`, `rule-plugin-contract`, `rule-outcome-events` |
 | `hooked-rules` | `rule-engine`, `hook-runtime` | `agent-harness-hooked-rules` | `hooked-rules` | `generic-rule-set` |
 | `commits` | `rule-engine`, `hook-runtime` | `agent-harness-commits` | `commits` | `commit-validation` |
 | `instruction-files` | `hook-runtime` | `agent-harness-instruction-files` | `instruction-files` | `instruction-file-check` |

@@ -6,18 +6,21 @@
 // call with the manual text (design D6); a gate arms fail-closed, resolves its proofs in parallel
 // under a cutoff 1.5 s before its deadline, and declares a 20 s `tool.before` budget.
 import {
-  blockText,
   decide,
   headReviewSegments,
+  proofOutcomes,
   protectedDenial,
+  protectedRules,
   requiredRules,
   requiresDenial,
+  stopText,
   PROOF_RESERVE_MS,
 } from './lib/deliver.mts';
 import { dirname } from 'node:path';
 import { loadPlugins } from './lib/plugins.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
 import { guardAfter, guardBefore, guardClose, guardUndo } from './lib/plugin-calls.mts';
+import { reportOutcomes } from './lib/outcomes.mts';
 import { offered, offers, setIssues } from './lib/plugin-set.mts';
 import { loadRules, ruleOptions, ruleText } from './lib/rules.mts';
 import {
@@ -32,7 +35,7 @@ import {
   writeSession,
 } from './lib/session.mts';
 import { stopsConfig } from './lib/stops-config.mts';
-import type { Decision, DecisionResult, Ledger } from './lib/deliver.types.mts';
+import type { Decided, Decision, DecisionResult, Ledger } from './lib/deliver.types.mts';
 import type {
   EventPayload,
   Handler,
@@ -42,6 +45,7 @@ import type {
 } from '../../../hook-runtime/api/lib/handler.types.mts';
 import type { Clock } from '../../api/lib/clock.types.mts';
 import type { LedgerOperation, LedgerOptions } from './lib/ledger.types.mts';
+import type { RuleOutcome } from './lib/outcomes.types.mts';
 import type { GuardCall } from './lib/plugin-calls.mts';
 import type { PluginSet } from './lib/plugin-set.types.mts';
 import type { GatedSegment, PluginContext, SessionPart } from '../../api/lib/plugin.types.mts';
@@ -238,6 +242,13 @@ const resultOf = (value: DecisionResult): HandlerResult | null => {
   return 'deny' in value ? { deny: value.deny } : { context: value.context };
 };
 
+// The answer of a decision that was made, with what its rules did kept for the report.
+function settle(env: Env, decided: Decided | null): HandlerResult | null {
+  if (decided === null) return null;
+  env.outcomes.push(...decided.outcomes);
+  return resultOf(decided.result);
+}
+
 /**
  * A moment or a gate: decide on the ledger under its lock, then record what the call decided, and
  * keep the session-wide facts (the apply flag and the change names) that the turn end reads. The
@@ -259,8 +270,7 @@ async function deliver(
 ): Promise<HandlerResult | null> {
   const check = (ledger: Ledger): Decision =>
     decide(rules ?? loadChecked(env.load, ctx, options).rules, ledger, event, proofs);
-  const operation: LedgerOperation<DecisionResult> = (ledger, locked) =>
-    decideLocked(check(ledger), ledger, env, ctx, locked);
+  const operation: LedgerOperation<Decided> = (ledger, locked) => decideLocked(check(ledger), ledger, env, ctx, locked);
   const ledgerOptions: LedgerOptions = {
     live: () => !expired(env, ctx),
     lock: ctx.lock,
@@ -277,13 +287,13 @@ async function deliver(
   const recorded = recordAll(env.plugins, sessionPeek.state, event);
   const ledgerChanges = ledgerPeek.corrupt || decision.ledger !== ledgerPeek.ledger;
   const sessionChanges = sessionPeek.corrupt || recorded.changed;
-  if (!sessionChanges && !ledgerChanges) return resultOf(decision.result);
+  if (!sessionChanges && !ledgerChanges) return settle(env, decision);
   if (expired(env, ctx)) return null;
   // The session holds the facts that cannot be recovered, and a ledger write lost after it only
   // delivers again, so the session is written first. The lock order is therefore session, then
   // ledger, the only order any path takes, so it cannot deadlock with a turn end that takes only the
   // session lock. An event that changes only the ledger keeps the ledger's own lost-lock behaviour.
-  if (!sessionChanges) return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
+  if (!sessionChanges) return settle(env, await withLedger<Decided>(stateDir, operation, ledgerOptions));
   return writeSessionThenLedger(env, session, stateDir, event, ctx, operation, ledgerOptions);
 }
 
@@ -295,16 +305,16 @@ function decideLocked(
   env: Env,
   ctx: Ctx,
   locked: boolean,
-): { ledger: Ledger; value: DecisionResult } | null {
+): { ledger: Ledger; value: Decided } | null {
   if (!locked) {
     // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
     // moment still returns its context, which costs at most a second delivery in that event.
     if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
     if (expired(env, ctx)) return null;
-    return { ledger, value: decision.result };
+    return { ledger, value: decision };
   }
   if (expired(env, ctx)) return null;
-  return { ledger: decision.ledger, value: decision.result };
+  return { ledger: decision.ledger, value: decision };
 }
 
 // The unlocked peek: only an intact ledger that no event would change skips the lock.
@@ -328,7 +338,7 @@ async function writeSessionThenLedger(
   stateDir: string,
   event: EventPayload,
   ctx: Ctx,
-  operation: LedgerOperation<DecisionResult>,
+  operation: LedgerOperation<Decided>,
   ledgerOptions: LedgerOptions,
 ): Promise<HandlerResult | null> {
   const held = await holdLock(session, { live: () => !expired(env, ctx), lock: ctx.lock, clock: env.clock });
@@ -346,7 +356,7 @@ async function writeSessionThenLedger(
     if (!held.owned()) throw new Error(SESSION_LOST);
     if (expired(env, ctx)) return null;
     if (current.corrupt || changed) writeSession(session, next);
-    return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
+    return settle(env, await withLedger<Decided>(stateDir, operation, ledgerOptions));
   } finally {
     await held.release();
   }
@@ -373,6 +383,8 @@ async function gatedCommand(
   const texts = applied.map((rule) => ruleText(rule.body)).join('\n\n');
   ctx.failClosed?.(`${texts}\n\nrule-engine could not check ${names.join(', ')}; retry the command`);
   const proofs = await resolveAll(env, applied, names, command, ctx);
+  // Here and not in `decide`, so that the denial of a lost lock is reported too.
+  env.outcomes.push(...proofOutcomes(applied, proofs));
   const denial = requiresDenial(applied, proofs);
   try {
     const result = await deliver(env, stateDir, event, ctx, options, rules, proofs);
@@ -384,7 +396,14 @@ async function gatedCommand(
     // proof held the 0.2.0 fail-open still applies, and a deny-once rule matched by the same command
     // stays unrecorded, so it denies at its next matching call.
     return denial === null ? null : { deny: denial };
+  } finally {
+    if (expired(env, ctx)) dropPassedProofs(env);
   }
+}
+
+// An event that expired gives no answer that let the command go; a denial it returns still stands.
+function dropPassedProofs(env: Env): void {
+  env.outcomes = env.outcomes.filter((entry) => entry.moment !== 'proof' || entry.outcome !== 'passed');
 }
 
 // OpenCode releases a superseded block after the event has ended, so the release takes its own
@@ -441,14 +460,19 @@ function candidates(env: Env, ctx: Ctx, options: RuleOptions): Candidate[] {
 }
 
 // One candidate's part of the block: the line and rules, and the record the same write adds.
-function partOf(env: Env, candidate: Candidate, file: SessionFile): { text: string; record: StopRecord } | null {
+function partOf(
+  env: Env,
+  candidate: Candidate,
+  file: SessionFile,
+): { text: string; record: StopRecord; rules: string[] } | null {
   const { name, tool, rules, peeked } = candidate;
   const part = env.plugins.plugins.find((entry) => entry.tool === tool)?.plugin?.session;
   const state = part === undefined ? undefined : readSlot(part, file, tool).state;
   const seen = new Set(file.stops.filter((record) => record.stop === name).map((record) => record.key));
   const next = offers(env.plugins).stops.get(name)!.stop.next(candidate.ctx, peeked, state, seen);
   if (next === null) return null;
-  return { text: blockText(rules, next.line), record: { stop: name, key: next.key, id: newStopId() } };
+  const { included, text } = stopText(rules, next.line);
+  return { text, record: { stop: name, key: next.key, id: newStopId() }, rules: included.map((rule) => rule.name) };
 }
 
 // The locked turn-end write: one part per stop in stop-name order, joined with one blank line, every
@@ -468,6 +492,7 @@ function stopWrite(env: Env, session: string, ctx: Ctx, list: Candidate[]): Sess
       value: {
         block: parts.map((part) => part.text).join('\n\n'),
         release: () => releaseStop(env, session, ids, ctx.lock),
+        rules: parts.flatMap((part) => part.rules),
       },
     };
   };
@@ -484,11 +509,14 @@ async function stop(env: Env, event: EventPayload, ctx: Ctx, options: RuleOption
   const list = candidates(env, ctx, options);
   if (list.length === 0) return null;
   const session = sessionOf(ctx);
-  return env.useSession<StopBlock>(session, stopWrite(env, session, ctx, list), {
+  const written = await env.useSession<StopBlock>(session, stopWrite(env, session, ctx, list), {
     live: () => !expired(env, ctx),
     lock: ctx.lock,
     clock: env.clock,
   });
+  if (written === null) return null;
+  env.outcomes.push(...written.rules.map((rule): RuleOutcome => ({ rule, moment: 'stop', outcome: 'blocked' })));
+  return { block: written.block, release: written.release };
 }
 
 // The issues this context has not been told about, as one context text; null when there are none. It
@@ -546,8 +574,13 @@ function withNotice(result: HandlerResult | null, notice: HandlerResult | null):
 function protectedEdit(env: Env, event: EventPayload, ctx: Ctx, options: RuleOptions): HandlerResult | null {
   const files = event.files ?? [];
   if (files.length === 0) return null;
-  const denial = protectedDenial(loadChecked(env.load, ctx, options).rules, files);
-  return denial === null ? null : { deny: denial };
+  const rules = loadChecked(env.load, ctx, options).rules;
+  const denial = protectedDenial(rules, files);
+  if (denial === null) return null;
+  for (const rule of protectedRules(rules, files)) {
+    env.outcomes.push({ rule: rule.name, moment: 'protect', outcome: 'denied' });
+  }
+  return { deny: denial };
 }
 
 // `tool.before`: a denial carries the report of a plug-in that cannot be loaded; an allowed call takes
@@ -678,8 +711,11 @@ export function createRuleEngineHandler({
     timeouts: { 'tool.before': 20000 },
     manual: MANUAL,
     async handle(event: EventPayload, ctx: Ctx) {
-      const env: Env = { load, useSession, ledgerHooks, clock, plugins: await pluginSet(ctx.repoRoot) };
-      return handleEvent(env, event, ctx);
+      const env: Env = { load, useSession, ledgerHooks, clock, plugins: await pluginSet(ctx.repoRoot), outcomes: [] };
+      const result = await handleEvent(env, event, ctx);
+      // The clock is read only when there is something to report.
+      if (env.outcomes.length > 0) reportOutcomes(env.outcomes, ctx, nowOf(env));
+      return result;
     },
   };
 }

@@ -319,6 +319,7 @@ test('checkMessage contains the contract test DUTY sentence verbatim', () => {
 const CONTRACT_TESTS = [
   'modules/verify-gate/tests/integration/contract.test.mts',
   'modules/hook-runtime/tests/integration/contract.test.mts',
+  'modules/rule-engine/tests/integration/contract.test.mts',
 ];
 
 function integrationFixtureNames(): Set<string> {
