@@ -46,12 +46,17 @@ export function capped(items: [Rule, string][], prefix = ''): { included: Rule[]
   return { included, text };
 }
 
-/** A stop block for one predicate: the line, one blank line, then the rule texts that fit. */
-export function blockText(rules: Rule[], line: string): string {
+/** A stop block for one predicate, with the rules whose text fits: the line, one blank line, then those texts. */
+export function stopText(rules: Rule[], line: string): { included: Rule[]; text: string } {
   return capped(
     rules.map((rule) => [rule, ruleText(rule.body)] as [Rule, string]),
     line,
-  ).text;
+  );
+}
+
+/** The text of `stopText`. */
+export function blockText(rules: Rule[], line: string): string {
+  return stopText(rules, line).text;
 }
 
 const byName = (a: Rule, b: Rule): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);

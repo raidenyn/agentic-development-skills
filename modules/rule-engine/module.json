@@ -2,7 +2,7 @@
   "name": "rule-engine",
   "description": "Runs hook-delivered rules and the guards that plug-in tools bring: delivery at a skill or command, command gates, and turn-end stops.",
   "layer": "checks",
-  "uses": ["hook-runtime"],
+  "uses": ["hook-runtime", "telemetry"],
   "external": [],
   "offers": {
     "api": [
@@ -23,7 +23,7 @@
       }
     ]
   },
-  "specs": ["hooked-rules-delivery", "rule-plugin-contract"],
+  "specs": ["hooked-rules-delivery", "rule-plugin-contract", "rule-outcome-events"],
   "tools": {
     "rule-engine": {
       "skill": "harness-setup",
