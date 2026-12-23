@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DEFAULT_BASE } from './guard.mts';
 import { readPhases } from './phases.mts';
 import { runCommand as defaultRunCommand } from './run.mts';
 import { acquireGateLock, writeJsonAtomic } from '../../../../hook-runtime/api/lib/state.mts';
@@ -74,7 +75,7 @@ export const DEFAULTS: Readonly<{
   timeoutSeconds: number;
   maxBlocks: number;
 }> = Object.freeze({
-  base: 'origin/main',
+  base: DEFAULT_BASE,
   taskFiles: Object.freeze(['openspec/changes/*/tasks.md']),
   timeoutSeconds: 900,
   maxBlocks: 3,

@@ -65,6 +65,7 @@ test('edit of a source file lints it, checks the boundaries, builds, and runs th
     UNIT([
       'modules/verify-gate/src/verify-gate/lib/baselines.test.mts',
       'modules/verify-gate/src/verify-gate/lib/gate.test.mts',
+      'modules/verify-gate/src/verify-gate/lib/guard.test.mts',
       'modules/verify-gate/src/verify-gate/lib/levels.test.mts',
       'modules/verify-gate/src/verify-gate/lib/report.test.mts',
       'modules/verify-gate/src/verify-gate/lib/schedule.test.mts',
