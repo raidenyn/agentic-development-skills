@@ -1,6 +1,6 @@
 ## 1. Rule engine outcomes
 
-- [ ] 1.1 `decide` returns the outcome of every delivery, deny-once denial and confirmed retry, and `proofOutcomes` and `protectedRules` name the rules behind a proof gate and a protected edit; the unit tests in `lib/deliver.test.mts` pass and no existing decision test changes its expectation
+- [x] 1.1 `decide` returns the outcome of every delivery, deny-once denial and confirmed retry, and `proofOutcomes` and `protectedRules` name the rules behind a proof gate and a protected edit; the unit tests in `lib/deliver.test.mts` pass and no existing decision test changes its expectation (evidence: lib/deliver.test.mts 16/16 and typecheck at 1083dd43)
 - [ ] 1.2 The handler reports one `harness.rule` record per acting rule through `ctx.report`, once per event, for all six moments, the lost-lock denial included; the handler tests pass, `rule-engine` is version 0.2.0 and `pnpm run check:modules` passes
 
 ## 2. Contract
