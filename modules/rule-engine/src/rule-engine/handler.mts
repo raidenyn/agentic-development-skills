@@ -396,7 +396,14 @@ async function gatedCommand(
     // proof held the 0.2.0 fail-open still applies, and a deny-once rule matched by the same command
     // stays unrecorded, so it denies at its next matching call.
     return denial === null ? null : { deny: denial };
+  } finally {
+    if (expired(env, ctx)) dropPassedProofs(env);
   }
+}
+
+// An event that expired gives no answer that let the command go; a denial it returns still stands.
+function dropPassedProofs(env: Env): void {
+  env.outcomes = env.outcomes.filter((entry) => entry.moment !== 'proof' || entry.outcome !== 'passed');
 }
 
 // OpenCode releases a superseded block after the event has ended, so the release takes its own

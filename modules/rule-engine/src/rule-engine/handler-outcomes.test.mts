@@ -184,3 +184,33 @@ test("a subagent's record holds its agent id", async () => {
   await s.run(shell('git push'));
   assert.equal(s.reported[0]?.[0]?.agentId, 'agent-1');
 });
+
+// A proof that resolves after the event was aborted: the given value is what it answered.
+async function abortedDuringProof(answer: string | null) {
+  const s = await setup([needing]);
+  const controller = new AbortController();
+  s.ctx.signal = controller.signal;
+  s.ctx.proof = async () => {
+    controller.abort();
+    return answer;
+  };
+  return { s, result: await s.run(shell('git push')) };
+}
+
+test('an event aborted while its proofs held reports no passed', async () => {
+  const { s, result } = await abortedDuringProof(null);
+  assert.equal(result, null);
+  assert.deepEqual(s.reported, []);
+});
+
+test('an event aborted while a proof failed still reports the denial it returns', async () => {
+  const { s, result } = await abortedDuringProof('ok: no');
+  assert.ok(result?.deny);
+  assert.deepEqual(s.fields(), [record('r', 'proof', 'denied')]);
+});
+
+test('a runtime without a report function gets the same denial', async () => {
+  const s = await setup([rule({ gates: [gate('git push')] })]);
+  delete s.ctx.report;
+  assert.ok((await s.run(shell('git push')))?.deny);
+});

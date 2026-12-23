@@ -85,6 +85,7 @@ These come from `harness.rule` records and are apart from the seven metrics abov
 - A proof that timed out or is not registered also counts as `denied`.
 - Work an agent never tried, and writes the engine does not see (a shell write past a protected path), are not counted.
 - A block a host superseded is still reported.
+- A retry that could not be recorded because the ledger lock was lost can report `passed` again.
 
 ## See also
 

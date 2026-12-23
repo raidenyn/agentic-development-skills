@@ -41,7 +41,7 @@ The time is per event, and `contract.json` names each event's source:
 `harness.rule` states its source in its own event entry and not in `envelope.timeUnixNano.sources`: a
 changed envelope key needs a raised `eventVersion`, and adding an event must not.
 
-In both cases `postRecords` truncates the record's `timeMs` and substitutes its own send time when the
+In every case `postRecords` truncates the record's `timeMs` and substitutes its own send time when the
 original is not finite and positive or the truncation is not a safe integer.
 
 Several records may share one POST; each record carries its own `body`, time and attributes.
