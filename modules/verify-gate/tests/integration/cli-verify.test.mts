@@ -108,6 +108,8 @@ test('maxBlocks 5 is rejected by check; other bad values too', async () => {
     [{ command: ['x'], editFiles: '**/*.ts' }, /verify-gate\.editFiles/],
     [{ command: ['x'], editFiles: [] }, /verify-gate\.editFiles/],
     [{ command: ['x'], editFiles: [''] }, /verify-gate\.editFiles/],
+    [{ command: ['x'], testFiles: 'x' }, /verify-gate\.testFiles/],
+    [{ command: ['x'], testFiles: [''] }, /verify-gate\.testFiles/],
   ];
   for (const [section, re] of cases) {
     setSection(r, section);

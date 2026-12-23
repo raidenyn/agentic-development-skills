@@ -25,6 +25,7 @@ export interface GateConfig {
   base: string;
   taskFiles: string[];
   editFiles: string[] | null;
+  testFiles: string[] | null;
   timeoutSeconds: number;
   maxBlocks: number;
 }
@@ -58,7 +59,15 @@ export interface GateResult {
   [field: string]: unknown;
 }
 
-export const CONFIG_KEYS = Object.freeze(['command', 'base', 'taskFiles', 'editFiles', 'timeoutSeconds', 'maxBlocks']);
+export const CONFIG_KEYS = Object.freeze([
+  'command',
+  'base',
+  'taskFiles',
+  'editFiles',
+  'testFiles',
+  'timeoutSeconds',
+  'maxBlocks',
+]);
 export const DEFAULTS: Readonly<{
   base: string;
   taskFiles: readonly string[];
@@ -92,6 +101,10 @@ const realClock = (): Clock => ({ now: Date.now, setTimer: setTimeout, clearTime
 const sleep = (ms: number, clock: Clock) => new Promise<void>((r) => clock.setTimer(() => r(), Math.max(0, ms)));
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === 'string' && s !== '');
+// An empty list is a value of its own: it turns the guard off.
+export const isGlobList = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((s) => typeof s === 'string' && s !== '');
+export const TEST_FILES_ERROR = '"verify-gate.testFiles" must be a list of glob strings';
 
 // ---- config -------------------------------------------------------------------------------------
 
@@ -104,6 +117,7 @@ export function normalizeConfig(section: unknown): GateConfig {
     base: typeof s.base === 'string' && s.base ? s.base : DEFAULTS.base,
     taskFiles: strings(s.taskFiles) ? [...s.taskFiles] : [...DEFAULTS.taskFiles],
     editFiles: strings(s.editFiles) ? [...s.editFiles] : null,
+    testFiles: isGlobList(s.testFiles) ? [...s.testFiles] : null,
     timeoutSeconds:
       typeof s.timeoutSeconds === 'number' && s.timeoutSeconds > 0 ? s.timeoutSeconds : DEFAULTS.timeoutSeconds,
     maxBlocks: max,
@@ -133,6 +147,7 @@ export function configErrors(section: unknown): string[] {
     errors.push('"verify-gate.taskFiles" must be a non-empty list of glob strings');
   if (section.editFiles !== undefined && !strings(section.editFiles))
     errors.push('"verify-gate.editFiles" must be a non-empty list of glob strings');
+  if (section.testFiles !== undefined && !isGlobList(section.testFiles)) errors.push(TEST_FILES_ERROR);
   if (
     section.timeoutSeconds !== undefined &&
     !(
@@ -156,6 +171,7 @@ export function configHash(cfg: unknown): string {
   const c = normalizeConfig(cfg);
   const parts: unknown[] = [c.command, c.base, c.taskFiles, c.timeoutSeconds, c.maxBlocks];
   if (c.editFiles) parts.push(c.editFiles);
+  if (c.testFiles) parts.push(['testFiles', c.testFiles]);
   return sha256(JSON.stringify(parts));
 }
 

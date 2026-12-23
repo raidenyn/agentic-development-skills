@@ -18,6 +18,7 @@ export type Policy = {
   base: string;
   taskFiles: string[];
   maxBlocks: number;
+  testFiles: string[] | null;
   gates: Record<Level, Gate>;
 };
 
