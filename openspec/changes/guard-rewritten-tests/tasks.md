@@ -13,7 +13,7 @@
 
 - [x] 3.1 Report a flagged pass from the hooks and deny `accept` to an editing agent. Outcome: turn end, tick, read-only and background cases behave as "Outcome of a flagged pass" says, in both forms, and the denial holds for a root whose subagent edited. (evidence: guard-handler.test.mts and the verify-gate integration tests at 10c932b9)
 - [x] 3.2 Add `accept` to the CLI and make a flagged manual run exit 1. Outcome, in both forms and for `run task-end`: `accept --reason` followed by `run` records the pass; without a reason or a flagged item it exits non-zero; a failed tiered run lists flagged items after its failures. (evidence: cli-verify.test.mts at f3582319)
-- [ ] 3.3 Send `flagged_files` and extend the event contract. Outcome: the contract, an example, the contract tests and the telemetry skill have the attribute, and `node scripts/harness-contract.mts check` passes after the acknowledgement, made last, with its note also under "Decided without you" in `brainstorm.md`.
+- [x] 3.3 Send `flagged_files` and extend the event contract. Outcome: the contract, an example, the contract tests and the telemetry skill have the attribute, and `node scripts/harness-contract.mts check` passes after the acknowledgement, made last, with its note also under "Decided without you" in `brainstorm.md`. (evidence: report.test.mts, harness-contract.test.mts and harness-contract check at 00ab7461)
 
 ## 4. Documentation and release data
 

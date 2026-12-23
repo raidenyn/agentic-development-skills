@@ -1,6 +1,6 @@
 ---
 name: agent-harness-verify-gate
-description: "Use when a repo's checks should run automatically while an agent works, on edits, ticked tasks and every turn end, blocking the agent while they fail; when running the fast turn-end or the pre-PR task-end level (verify-gate.gates); when choosing or speeding up the verify commands (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES, VERIFY_PENDING_FILES); or when a verify block, notice or the verify-pass and verify-task-end-pass proofs need explaining."
+description: "Use when a repo's checks should run automatically while an agent works, on edits, ticked tasks and every turn end, blocking the agent while they fail; when running the fast turn-end or the pre-PR task-end level (verify-gate.gates); when choosing or speeding up the verify commands (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES, VERIFY_PENDING_FILES); or when a verify block, notice, a flagged pass after tests changed or the verify-pass and verify-task-end-pass proofs need explaining."
 ---
 
 # Agent harness verify gate
@@ -39,11 +39,11 @@ Many repos have a `./verify` that forwards to these. Hooks run `turn-end` on a t
 - **Changes during a run.** When the content, HEAD, branch, base or config moves while the commands run, nothing is recorded. The manual run exits 1; a hook gives a notice and never blocks. So do not edit while it runs, and keep commands from writing tracked files.
 - **Blocks.** One turn end is one block, naming the first failed command that has attempts left; all failures follow in the config's order. Each command's failure has its own count of `maxBlocks`, and the session limit counts turns. A command that waited for a failed one costs nothing. A timeout counts as `deadline:turn-end`, and a missing base, an unlistable path or an unusable record as `input:base`, `input:path` and `input:state`.
 - **Telemetry.** One record per hook run: the time from the first start to the last end, the exit kind of the charged failure, else the first one, and at most 32 phases over all commands. An incomplete run sends one only for a timeout after a command started.
-- **Traces.** `timeout`, `input`, `unstable` and `aborted` join the outcomes below.
+- **Traces.** `timeout`, `input`, `unstable`, `aborted` and `flagged` join the outcomes below.
 
 **Before a pull request:** commit, run `task-end` on the clean checkout, push that commit, and check that the remote head and the target are the ones you verified. The proof `verify-task-end-pass` holds only then. On a dirty checkout `task-end` still passes and keeps its results, but prints `PR proof requires a clean checkout.`; after the commit a rerun binds the new HEAD and starts nothing that is still current.
 
-The keys under `verify-gate`, beside `base`, `taskFiles` and `maxBlocks` below:
+The keys under `verify-gate`, beside `base`, `taskFiles`, `testFiles` and `maxBlocks` below:
 
 | Key                                  | Meaning                                                                         |
 | ------------------------------------ | ------------------------------------------------------------------------------- |
@@ -75,7 +75,7 @@ The changed list is the union of three sets: files that differ from `VERIFY_BASE
 - **Timeout.** On timeout the process group gets SIGTERM, then SIGKILL after 5 s.
 - **Leftovers.** Processes the command leaves behind in its group are killed too, so do not start daemons from it.
 
-Run the same command by hand with `node .agents/harness/verify-gate/cli.mjs run`. It is a full run with `VERIFY_TRIGGER=turn-end`. It exits 0 on a pass or when nothing changed since the last full pass, and 1 otherwise, and a pass is recorded like any other full pass.
+Run the same command by hand with `node .agents/harness/verify-gate/cli.mjs run`. It is a full run with `VERIFY_TRIGGER=turn-end`. It exits 0 on a pass or when nothing changed since the last full pass, and 1 otherwise, a [flagged pass](#flagged-passes) included, and a pass is recorded like any other full pass.
 
 ## Triggers
 
@@ -107,6 +107,40 @@ Every trigger that reaches the gate first compares the working-tree content key 
 - **Contention.** A run that finds another run holding the gate lock waits for it until its own deadline, and then usually finds nothing changed. Only if the deadline passes does it report `verify: verification already running; nothing was checked.`.
 - **Gate failures.** If the gate itself fails, for example with no command set or at a hook deadline, the host call goes ahead and the model is told `hook verify-gate failed on <event>: <reason>. Run node .agents/harness/verify-gate/cli.mjs run by hand.`.
 
+## Flagged passes
+
+A failing gate can push an agent to change the tests instead of the code. So when a full run fails (a ticked task, a turn end or `cli.mjs run`; with `gates`, also a level that reaches its limit), the gate remembers the content of what that run was judged by, and a later pass after any of it changed or was deleted does not count. An edit run remembers nothing, so writing a failing test first stays free.
+
+**What is guarded:**
+
+- The files that match `testFiles`. Without the key these globs apply, and a list of your own replaces them; `[]` turns the guard off.
+
+  ```text
+  **/test/**  **/tests/**  **/__tests__/**  **/__snapshots__/**
+  **/*.test.*  **/*.spec.*  **/*_test.*  **/*_spec.*  **/test_*.py  **/conftest.py
+  **/*Test.java  **/*Tests.java  **/*Test.kt  **/*Tests.cs  **/*Tests.swift
+  **/jest.config.*  **/vitest.config.*  **/vitest.workspace.*  **/playwright.config.*
+  **/cypress.config.*  **/karma.conf.*  **/.mocharc.*  **/pytest.ini  **/tox.ini  **/phpunit.xml*
+  ```
+
+- Each repository file a verify command names, the `scripts` of the root `package.json` when a command starts with `npm`, `pnpm`, `yarn` or `bun`, and the root Makefile when one starts with `make`.
+- The `verify-gate` section: the commands, `base` and `testFiles`. A changed limit or `taskFiles` is not flagged.
+
+A new file is not flagged until a failed run has seen it. Neither is content that an update from the base branch brought to a file the branch had not changed. The record follows the branch, and a new branch made from the failing state.
+
+**What happens.** Nothing of a flagged run is recorded, so `verify-pass` and `verify-task-end-pass` do not hold. A turn end is blocked once for the same content and then only gives a notice, so the agent can stop and ask; a ticked task gives a notice; a manual run exits 1. The message names what changed.
+
+**What to do.** Put the files back and fix the code. If the change is right, have it judged by a subagent that edited nothing, or ask the owner, then accept it and run the gate again:
+
+```sh
+node .agents/harness/verify-gate/cli.mjs accept --reason "<why it is right>"
+node .agents/harness/verify-gate/cli.mjs run
+```
+
+The hook denies `accept` to an agent that edited files. Name the change and the reason in the pull request. A later change of an accepted file is flagged again. An unflagged pass of the level that failed ends the record.
+
+**What it does not do.** It is no security boundary: a script can call the command, delete the record in the state folder or start a reviewer only to accept. It does not follow a command through wrappers, nested packages or other task runners; add those files to `testFiles`. On work committed directly to the base branch, a committed rewrite counts as the base branch's own. A test changed on both sides of an update is flagged once. A failed `task-end` keeps the comparison open through passing turn ends; `run task-end` closes it.
+
 ## Limits
 
 - **A→B→A during a run.** Equal keys before and after a run cannot show that the content changed and changed back while the command ran. The guarantee is that the content at the start of the run equals the content at its end.
@@ -137,6 +171,7 @@ For host wiring and what each harness metric means, see the `agent-harness-telem
 
 - **Which runs send.** Each `edit`, `task` and `turn-end` run that started the command sends one record. A run skipped by the no-change shortcut, a contended run, a run started with `cli.mjs run`, the `verify-pass` proof and every run on a machine without a receiver send nothing.
 - **The fields.** `trigger` (`edit`, `task`, `turn-end`), `status` (`passed`, `failed`), `exit_kind` (`exit`, `timeout`, `signal`, `aborted`, `spawn-error`; `aborted` is not sent through a host today: a hook-deadline overrun arrives as `timeout`), `duration_ms` (the command's wall time only: the lock wait, the content key and the changed list are excluded), `time_source` (`host`, `receipt` or `receipt-late`, from the runtime's `hostCreatedAt` and `receivedAt`), and `phases` when the command wrote valid phase lines, as `<phase>:<ms>:<ok>[:<cached>]` entries joined by `,`, with `1` or `0` for the flags. No command, file name or output is sent.
+- **Flagged runs.** A flagged pass is sent with `status` `passed` and `flagged_files`, the number of flagged items, and carries no block field.
 - **Block fields.** On a failing turn end, `block_n` is the number of the block charged for this failure. It marks a charged block, not a delivered one: a later refund, such as a newer turn starting first or the block becoming a notice, is invisible in the record. `block_limit` is the per-failure limit or the session cap that stopped a block. Neither is set when the block counter was busy, when the root turn end had running subagents, when the agent edited no files (the read-only notice), on a pass, on an aborted run, or on another trigger.
 
 ## Making it fast
@@ -181,6 +216,7 @@ The section is `verify-gate` in `.agents/harness.json`. `check` rejects unknown 
 | `base`           | `"origin/main"`                               | the ref `VERIFY_BASE` is taken from                                                                         |
 | `taskFiles`      | `["openspec/changes/*/tasks.md"]`             | globs of the task files; `*` matches within one path segment, `**` across segments, `?` one character       |
 | `editFiles`      | unset (every edit runs)                       | globs of the files the `edit` run checks, same syntax as `taskFiles`; ticks in other files are still caught |
+| `testFiles`      | built-in list                                 | globs of the tests and test configs the [guard](#flagged-passes) watches; `[]` turns it off                 |
 | `timeoutSeconds` | `900`                                         | the command's timeout                                                                                       |
 | `maxBlocks`      | `3`                                           | blocks per failure and session, from 1 to 3                                                                 |
 
@@ -214,4 +250,4 @@ exits 0 on a pass or when nothing changed since the last full pass, and 1 otherw
 like any other full pass.
 
 For timings, set `AGENT_HARNESS_TRACE=1`: `<git dir>/agent-harness/hook-runtime/trace.jsonl` records
-`no-change`, `ran`, `contended` or `edit-skipped` per event.
+`no-change`, `ran`, `contended`, `flagged` or `edit-skipped` per event.

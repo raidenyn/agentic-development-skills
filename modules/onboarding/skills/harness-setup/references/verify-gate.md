@@ -26,6 +26,11 @@ agent meets; read it to choose or speed up the command.
    - **`editFiles`.** Optional speed-up: the globs of the files the edit command checks, so other edits
      start no verify process.
    - **`timeoutSeconds`.** Above the slowest honest full run.
+   - **`testFiles`.** A pass after the tests were changed while verification failed does not count until it
+     is accepted. Compare the built-in globs, which the `agent-harness-verify-gate` skill lists, with where
+     the repository keeps its tests and test runner configs, and set `testFiles` when they do not fit: the
+     list replaces the built-in one. Add the files behind a wrapper script, a nested `package.json` or
+     another task runner. This applies to both forms.
 4. **Ignore build output.** Make sure everything the command and the build write is in `.gitignore`.
 5. **Run it once by hand.** Run `node .agents/harness/verify-gate/cli.mjs run`. It must pass on a clean
    tree, and its pass seeds the no-change shortcut.
@@ -164,8 +169,11 @@ request made through an API or another tool, and it knows only the local checkou
 2. **Review** the diff of `.agents/`. Since 0.2.2, output of a passing edit run reaches the model, so a
    command that printed a progress line now sends it there. Check that it prints nothing on a passing
    edit, unless it means to hand the model a note.
-3. **Check.** Run `node .agents/harness/verify-gate/cli.mjs check`.
-4. **Restart OpenCode sessions**, which load handlers once per process.
+3. **Guarded tests.** Since 0.10.0 a pass after a rewritten test does not count until it is accepted.
+   Check `testFiles` as in step 3 of Onboard; an empty list, `[]`, turns this off. Remove the key before a
+   downgrade, because an older `check` rejects it.
+4. **Check.** Run `node .agents/harness/verify-gate/cli.mjs check`.
+5. **Restart OpenCode sessions**, which load handlers once per process.
 
 ## Remove
 

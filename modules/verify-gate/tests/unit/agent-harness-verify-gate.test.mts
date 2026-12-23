@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { DEFAULT_TEST_FILES } from '../../src/verify-gate/lib/guard.mts';
 
 const SKILL = join(import.meta.dirname, '..', '..', 'skills', 'agent-harness-verify-gate', 'SKILL.md');
 const TEXT = readFileSync(SKILL, 'utf8');
@@ -70,4 +71,11 @@ test('the description loads the skill for levels and pending files', () => {
   );
   const entry = market.plugins.find((p: { name: string }) => p.name === 'agent-harness-verify-gate');
   assert.equal(entry.description, description);
+});
+
+test('the skill explains flagged passes, the built-in globs and how to accept', () => {
+  assert.ok(hasHeading('Flagged passes'), 'missing the "## Flagged passes" section');
+  for (const text of ['testFiles', 'cli.mjs accept --reason', 'flagged_files', ...DEFAULT_TEST_FILES])
+    assert.ok(TEXT.includes(text), `the skill does not mention ${text}`);
+  assert.match(/^description: "(.*)"$/m.exec(TEXT)?.[1] ?? '', /flagged/);
 });
