@@ -1,5 +1,6 @@
 // The delivery ledger of one agent context (design D5): the generation a compaction bumps, one entry
 // per rule file name, and the load-error keys already reported. Type-only: never emitted.
+import type { RuleOutcome } from './outcomes.types.mts';
 import type { Rule } from './rules.types.mts';
 
 export interface Entry {
@@ -25,8 +26,13 @@ export interface Ledger {
 
 export type DecisionResult = { context: string } | { deny: string } | null;
 
-export interface Decision {
+/** A decision's answer and what each rule did for it. */
+export interface Decided {
   result: DecisionResult;
+  outcomes: RuleOutcome[];
+}
+
+export interface Decision extends Decided {
   /** The next ledger; the same object as the argument when nothing was recorded. */
   ledger: Ledger;
 }

@@ -6,6 +6,7 @@ import { promptSkill } from '../../../api/lib/prompt.mts';
 import { ruleText } from './rules.mts';
 import type { Decision, Denied, Entry, Ledger, SegmentText, Span } from './deliver.types.mts';
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
+import type { RuleOutcome } from './outcomes.types.mts';
 import type { Rule } from './rules.types.mts';
 
 export const CONTEXT_CAP = 9000; // UTF-8 bytes of the emitted text
@@ -138,6 +139,15 @@ function cutToCap(text: string): string {
   return `${buffer.subarray(0, end).toString('utf8')}${ellipsis}`;
 }
 
+/** What each requires rule among `applied` did: denied when any of its proofs fails, else passed. */
+export function proofOutcomes(applied: Rule[], proofs: ReadonlyMap<string, string | null>): RuleOutcome[] {
+  return applied.map((rule) => ({
+    rule: rule.name,
+    moment: 'proof',
+    outcome: rule.requires.some((name) => proofFailure(name, proofs) !== null) ? 'denied' : 'passed',
+  }));
+}
+
 /**
  * The capped denial text of the failing requires rules among `applied` (callers pass only rules from
  * `requiredRules`), or null when every proof holds. A denial too large for CONTEXT_CAP is truncated on
@@ -164,15 +174,22 @@ function touchedLine(files: string[]): string {
   return `rule-engine: the edit was not made; it touches the protected ${what} ${named}${rest}.`;
 }
 
+const touchedBy = (rule: Rule, files: readonly string[]): string[] =>
+  files.filter((file) => rule.protects.some((path) => covers(path, file)));
+
+/** The rules that protect one of the files, in rule-name order. */
+export function protectedRules(rules: Rule[], files: readonly string[]): Rule[] {
+  return [...rules].sort(byName).filter((rule) => touchedBy(rule, files).length > 0);
+}
+
 /**
  * The capped denial of an edit that touches a protected path, or null when it touches none: for each
  * rule that protects one, in rule-name order, its text and the files it protects from this edit.
  */
 export function protectedDenial(rules: Rule[], files: readonly string[]): string | null {
-  const parts = [...rules].sort(byName).flatMap((rule) => {
-    const hit = files.filter((file) => rule.protects.some((path) => covers(path, file)));
-    return hit.length === 0 ? [] : [`${ruleText(rule.body)}${RULE_SEPARATOR}${touchedLine(hit)}`];
-  });
+  const parts = protectedRules(rules, files).map(
+    (rule) => `${ruleText(rule.body)}${RULE_SEPARATOR}${touchedLine(touchedBy(rule, files))}`,
+  );
   return parts.length === 0 ? null : cutToCap(parts.join(RULE_SEPARATOR));
 }
 
@@ -264,18 +281,33 @@ function moment(rules: Rule[], ledger: Ledger, event: EventPayload): Decision {
     fresh.push([rule, triggers]);
   }
   const { included, text } = capped(fresh.map(([rule]) => [rule, ruleText(rule.body)] as [Rule, string]));
-  if (included.length === 0) return { result: null, ledger };
+  if (included.length === 0) return { result: null, ledger, outcomes: [] };
   const matched = new Map(fresh);
   let next = ledger;
+  const outcomes: RuleOutcome[] = [];
   for (const rule of included) {
-    next = put(next, rule, 'delivered', liveEntry(next, rule)?.patterns ?? [], matched.get(rule) ?? []);
+    const triggers = matched.get(rule) ?? [];
+    next = put(next, rule, 'delivered', liveEntry(next, rule)?.patterns ?? [], triggers);
+    outcomes.push(delivered(rule, triggers));
   }
-  return { result: { context: text }, ledger: next };
+  return { result: { context: text }, ledger: next, outcomes };
 }
 
-// The deny-once rules the command matched, and the ledger after an already-confirmed rule was recorded.
-function gateRules(rules: Rule[], ledger: Ledger, command: string): { denied: Map<string, Denied>; ledger: Ledger } {
+// A skill match wins over a command match of the same event.
+function delivered(rule: Rule, triggers: string[]): RuleOutcome {
+  const moment = triggers.some((trigger) => trigger.startsWith('skill:')) ? 'skill' : 'command';
+  return { rule: rule.name, moment, outcome: 'delivered' };
+}
+
+// The deny-once rules the command matched, those it confirmed, and the ledger after an already-confirmed
+// rule was recorded.
+function gateRules(
+  rules: Rule[],
+  ledger: Ledger,
+  command: string,
+): { denied: Map<string, Denied>; confirmed: string[]; ledger: Ledger } {
   const denied = new Map<string, Denied>();
+  const confirmed: string[] = [];
   const masked = maskCommand(command);
   let next = ledger;
   for (const rule of rules) {
@@ -290,12 +322,21 @@ function gateRules(rules: Rule[], ledger: Ledger, command: string): { denied: Ma
     } else if (entry.state === 'pending') {
       if (patterns.some((pattern) => entry.patterns.includes(pattern))) {
         next = put(next, rule, 'delivered', entry.patterns, []);
+        confirmed.push(rule.name);
       } else {
         denied.set(rule.name, { rule, patterns: sorted([...patterns, ...entry.patterns]), state: 'pending' });
       }
     }
   }
-  return { denied, ledger: next };
+  return { denied, confirmed, ledger: next };
+}
+
+// What the deny-once rules did: the included denials, then the confirmed retries.
+function gateOutcomes(included: Rule[], confirmed: string[]): RuleOutcome[] {
+  const denials: RuleOutcome[] = included
+    .filter((rule) => rule.requires.length === 0)
+    .map((rule) => ({ rule: rule.name, moment: 'gate', outcome: 'denied' }));
+  return [...denials, ...confirmed.map((rule): RuleOutcome => ({ rule, moment: 'gate', outcome: 'passed' }))];
 }
 
 // The denial text and the rules it records: the failing requires texts, then the deny-once texts
@@ -341,15 +382,16 @@ function gate(
   proofs?: ReadonlyMap<string, string | null>,
 ): Decision {
   const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? event.command : null;
-  if (command === null) return { result: null, ledger };
+  if (command === null) return { result: null, ledger, outcomes: [] };
   const failing = requiresParts(requiredRules(rules, command), proofs);
-  const { denied, ledger: next } = gateRules(rules, ledger, command);
+  const { denied, confirmed, ledger: next } = gateRules(rules, ledger, command);
   const denyOnce = [...denied.values()].map(({ rule }) => [rule, ruleText(rule.body)] as [Rule, string]);
   const { included, text } = gateText(failing, denyOnce);
   let recorded = next;
   for (const rule of included) recorded = recordGateRule(recorded, rule, denied, command);
-  if (included.length === 0) return { result: null, ledger: recorded };
-  return { result: { deny: text }, ledger: recorded };
+  const outcomes = gateOutcomes(included, confirmed);
+  if (included.length === 0) return { result: null, ledger: recorded, outcomes };
+  return { result: { deny: text }, ledger: recorded, outcomes };
 }
 
 /** The result of one event and the ledger to write; records nothing when the event is not a moment or a gate. */
@@ -366,6 +408,6 @@ export function decide(
     case 'tool.before':
       return gate(rules, ledger, event, proofs);
     default:
-      return { result: null, ledger };
+      return { result: null, ledger, outcomes: [] };
   }
 }
