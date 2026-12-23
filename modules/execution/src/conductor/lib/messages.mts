@@ -106,7 +106,7 @@ export function startBrief(
   return firstBrief(t, b, plan, s, null, oldWorktree);
 }
 
-/** The first instruction of an item run: it starts the skill the item names. */
+/** The first instruction of an item run: it starts the skill the board's settings name for the item. */
 export function itemBrief(
   t: TemplateSet,
   b: BriefBase,

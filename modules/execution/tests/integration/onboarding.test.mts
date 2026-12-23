@@ -145,6 +145,24 @@ function readmeWith(lines: string[]): string {
   return ['# Board', '', '<!-- project-conductor -->', '```text', ...lines, '```', ''].join('\n');
 }
 
+test('the skill says how the item of each Phase is run and what holds it', async () => {
+  const run = section(await readFile(SKILL, 'utf8'), 'How an item is run');
+  const rows = run.split('\n').filter((line) => line.startsWith('|'));
+  for (const [item, kind] of [
+    ['Phase Close', 'close run'],
+    ['Phase Planning', 'item run (planning)'],
+    ['Phase Outline', 'item run (outline)'],
+    ['any other Phase', 'task: plan'],
+  ] as const) {
+    const row = rows.find((line) => line.startsWith(`| ${item}`));
+    assert.ok(row?.includes(kind), `no row "${item}" with ${kind}`);
+  }
+  for (const phrase of ['skill.Planning', 'skill.Outline', 'skill.Close', '`phase-not-close`', '`no-skill`']) {
+    assert.ok(run.includes(phrase), `the section does not name ${phrase}`);
+  }
+  assert.doesNotMatch(run, /no-run-line|<!-- run:/);
+});
+
 test('the steps come in the order of the spec', async () => {
   const { steps } = await onboarding();
   const headings = [...steps.matchAll(/^### (\d+)\. (.+)$/gm)];

@@ -1,6 +1,6 @@
 ---
 name: project-conductor
-description: "Use when a GitHub Project board and its repositories must be prepared for unattended runs (\"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\", \"check that the board is ready for the loop\"), when the board's triggers must be checked (\"check the triggers\") or a repository hook registered (\"register the webhook for owner/name\"), or when the board thread is asked by its owner for the board status, to tick it, start a task or restart a claimed one. Onboarding runs in any thread: run fields, issue keys, repositories, workflows, a held settings block, a smoke run, then activation. The server's workflows then conduct the board. Not for publishing tasks."
+description: "Use when a GitHub Project board and its repositories must be prepared for unattended runs (\"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\", \"check that the board is ready for the loop\"), when the board's triggers must be checked (\"check the triggers\") or a repository hook registered (\"register the webhook for owner/name\"), or when the board thread is asked by its owner for the board status, to tick it, start a task or restart a claimed one. Onboarding runs in any thread: run fields, the Phase of plan items, repositories, workflows, a held settings block, a smoke run, then activation. The server's workflows then conduct the board. Not for publishing tasks."
 ---
 
 # Project conductor
@@ -15,16 +15,23 @@ The board thread is the thread named by `boardThread` in the settings block: not
 
 ## How an item is run
 
-A Ready item starts when fewer than `maxParallel` items are "In progress" or "In review"; no Phase value refuses it. The start reads its first line and Phase, picks the first instruction from this one table (`modules/execution/src/conductor/lib/run-kind.mts`), and opens a visible thread with it; a restart that opens a new thread takes the same row, with the restart paragraph from attempt 2. (Spec: conductor-rules, Run kind table.)
+A Ready item starts when fewer than `maxParallel` items are "In progress" or "In review". Its Status decides that, not a marker in its body: an issue written by hand starts like a published one, when the agent or the repository's owner wrote it, no open issue blocks it and nobody has taken it. The start reads its Phase, picks the first instruction from this one table (`modules/execution/src/conductor/lib/run-kind.mts`), and opens a visible thread with it; a restart that opens a new thread takes the same row, with the restart paragraph from attempt 2. (Spec: conductor-rules, Run kind table.)
 
-| Item                                     | Run                             | First instruction    | From attempt 2     | Branch                 |
-| ---------------------------------------- | ------------------------------- | -------------------- | ------------------ | ---------------------- |
-| first line `<!-- plan: … -->`, any Phase | close run                       | `templates/item.md`  | `restart-item.md`  | `chore/`               |
-| Phase Planning                           | item run (planning)             | `templates/item.md`  | `restart-item.md`  | `chore/`               |
-| Phase Outline                            | item run (outline)              | `templates/item.md`  | `restart-item.md`  | `chore/`               |
-| any other Phase, empty or unknown        | task: plan, switch, apply, care | `templates/start.md` | `restart-start.md` | by Phase, else `feat/` |
+| Item                                                                                           | Run                             | First instruction    | From attempt 2     | Branch                 |
+| ---------------------------------------------------------------------------------------------- | ------------------------------- | -------------------- | ------------------ | ---------------------- |
+| Phase Close, or the first line `<!-- plan: <rfc-slug>/<milestone-slug> -->` whatever the Phase | close run                       | `templates/item.md`  | `restart-item.md`  | `chore/`               |
+| Phase Planning                                                                                 | item run (planning)             | `templates/item.md`  | `restart-item.md`  | `chore/`               |
+| Phase Outline                                                                                  | item run (outline)              | `templates/item.md`  | `restart-item.md`  | `chore/`               |
+| any other Phase, empty or unknown                                                              | task: plan, switch, apply, care | `templates/start.md` | `restart-start.md` | by Phase, else `feat/` |
 
-An item run starts the skill its item names on the second line, `<!-- run: <skill> -->`. An item run without that line is not started: it is reported as `no-run-line`, takes no slot, and the board thread is told once which line to add.
+An item run starts the skill that the board's settings name for its Phase: `skill.Planning`, `skill.Outline` or `skill.Close`. The issue body names none. Two things hold an item run; a held item is reported, takes no slot, and the board thread is told once what to do:
+
+| Held as           | Why                                                                                           | The owner's step                                                      |
+| ----------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `phase-not-close` | the first line is a plan marker and the Phase is not "Close", so it is not certain what it is | set the item's Phase to "Close"                                       |
+| `no-skill`        | the settings block has no line for its Phase                                                  | add the line, such as `skill.Outline: <skill>`, to the settings block |
+
+An item "In progress" or "In review" that is assigned to the agent but has no "Attempt", "Run phase" or "Run thread" shows no claim of the conductor: it is reported and left alone. A Ready item that is only assigned to the agent is taken off the agent, and starts.
 
 A task's thread plans on the plan model and asks for the switch when its plan is pushed; the switch checks the plan, sets the same thread to the implement model and sends the apply instruction. An item run is one thread on the plan model with no model switch, no commit and no pull request, done only when a fresh read shows its issue closed. A thread that ends its turn with work left gets one "continue" message per state, then a notice to the board thread; only the owner's `restart` replaces a thread.
 

@@ -1,6 +1,6 @@
 # Item run
 
-A thread that receives the **item instruction** runs its board item as an **item run** by this reference, in place of the rest of [Start](../SKILL.md#start). The instruction's first line invokes the skill the item names; that skill says what the item does, in its section `## Unattended mode`, and this reference is what the runner adds. The run ends when its item is closed. `<issue>` is the item's number and `<repo>` its `owner/name`.
+A thread that receives the **item instruction** runs its board item as an **item run** by this reference, in place of the rest of [Start](../SKILL.md#start). The instruction's first line invokes the skill the board's settings name for the item; that skill says what the item does, in its section `## Unattended mode`, and this reference is what the runner adds. The run ends when its item is closed. `<issue>` is the item's number and `<repo>` its `owner/name`.
 
 1. **Branch.** `git branch --show-current` must print `Branch`; on attempt 2 or more `git status --porcelain` must print nothing. Otherwise stop plainly, before the mark.
 

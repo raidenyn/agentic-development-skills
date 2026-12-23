@@ -1,9 +1,10 @@
 // The protocol text of `task-run`: what its files must say so a task thread runs one item from the plan to the merge,
 // and what of the earlier hidden run must not come back.
 import assert from 'node:assert/strict';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
+import { fenceStartingWith, runFence } from '../../../../tests/support/doc-fence.mts';
 
 const ROOT = path.join(import.meta.dirname, '..', '..', '..', '..');
 const SKILLS = path.join(ROOT, 'modules', 'execution', 'skills');
@@ -253,4 +254,39 @@ test('an item run states whose text it trusts, without a link into another skill
 test('an approval is given only in this thread', async () => {
   const text = await read(REFS, 'item-run.md');
   assert.match(text, /An approval the section asks for is given only by the owner's own answer in this thread/);
+});
+
+/** Runs one follow-up fence on a current task with the given body and milestone; what it printed and called. */
+async function followUp(marker: string, body: string, milestone: string | null) {
+  const script = fenceStartingWith(await read(REFS, 'follow-up-github.md'), marker);
+  const current = JSON.stringify({ body, milestone: milestone === null ? null : { title: milestone } });
+  const fill = { '<tmp>': '.', '<repo>': 'o/r', '<current>': '4', '<title>': 'Rest of it', '<body file>': './body.md' };
+  const run = await runFence(script, fill, { 'current.json': current }, { ghAnswers: [current] });
+  await rm(run.dir, { recursive: true, force: true });
+  assert.equal(run.code, 0, run.out);
+  return run;
+}
+
+test('a follow-up reads whether its task has a key and a milestone', async () => {
+  const keyed = await followUp('# follow-up:current', '<!-- task: a-b/m1-c/4 -->\r\n\r\ntext', 'M1: core');
+  assert.equal(keyed.out, 'prefix\ta-b/m1-c\nmilestone\tM1: core\n');
+  for (const body of ['## Why\n\ntext', '', '<!-- plan: a-b/m1-c -->\n', 'x <!-- task: a/b/1 -->']) {
+    assert.equal((await followUp('# follow-up:current', body, null)).out, 'prefix\tnone\nmilestone\tnone\n');
+  }
+});
+
+test('a follow-up is created in the milestone of its task, and in none when the task has none', async () => {
+  const inside = await followUp('# follow-up:create', 'text', 'M1: core');
+  assert.deepEqual(inside.ghCalls, [
+    'issue create --repo o/r --title Rest of it --milestone M1: core --body-file ./body.md',
+  ]);
+  const outside = await followUp('# follow-up:create', 'text', null);
+  assert.deepEqual(outside.ghCalls, ['issue create --repo o/r --title Rest of it --body-file ./body.md']);
+});
+
+test('without a key the follow-up reads no key, checks none and looks for no plan issue', async () => {
+  const text = await read(REFS, 'follow-up-github.md');
+  assert.match(text, /`prefix none`[^\n]*read no key/);
+  assert.match(text, /## 5\. Check the key\n\nOnly for a follow-up with a key/);
+  assert.match(text, /Without a key, block only the issues the current task already blocks/);
 });
