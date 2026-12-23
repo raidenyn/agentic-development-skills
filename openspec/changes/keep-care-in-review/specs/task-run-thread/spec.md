@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Branch behind its base at the pull request stage
-In the last item of "Care turn", once the ready gate holds and the head is covered, and before it arms auto-merge or leaves it on, the thread SHALL compare the pull request's head with the tip of its base. When the base has commits the head lacks and no review is missing (GitHub's review decision is approved or empty), it SHALL turn auto-merge off as before every push, update the branch with GitHub's update-branch call and the expected head, watch the pull request, record `waiting` and end the turn. The turn of the wake judges the new head and arms auto-merge for it. With a review missing it SHALL make no update and go on to arm; the conductor's tick updates the branch after the approval. The thread SHALL NOT make this update while the pull request is a draft or the task is still being implemented.
+In the last item of "Care turn", once the ready gate holds and the head is covered, and before it arms auto-merge or leaves it on, the thread SHALL compare the pull request's head with the tip of its base. When the base has commits the head lacks and no review is missing (GitHub's review decision is approved or empty), it SHALL turn auto-merge off as before every push, update the branch with GitHub's update-branch call and the expected head, watch the pull request, record `waiting` and end the turn. The turn of the wake judges the new head and arms auto-merge for it. With a review missing it SHALL make no update and go on to arm; the conductor's tick updates the branch after the approval. It SHALL update and arm only the head it judged: when the fresh read shows another head, it starts the care turn's items again. A read that fails SHALL count neither as "not behind" nor as "no review missing": the thread reads once more and then asks the owner, and updates nothing. The thread SHALL NOT make this update while the pull request is a draft or the task is still being implemented.
 
 #### Scenario: Behind before arming
 - **WHEN** the ready gate holds, the head is covered, auto-merge is off and the base moved
@@ -14,6 +14,14 @@ In the last item of "Care turn", once the ready gate holds and the head is cover
 #### Scenario: Behind with the approval missing
 - **WHEN** the branch is behind and the review decision asks for a review
 - **THEN** the thread updates nothing and arms auto-merge
+
+#### Scenario: Head moved since it was judged
+- **WHEN** someone pushes between the check of the covered head and the comparison
+- **THEN** the thread neither updates nor arms, and starts the care turn's items again for the new head
+
+#### Scenario: Review decision cannot be read
+- **WHEN** the read of the pull request fails twice
+- **THEN** the thread asks the owner and updates nothing
 
 #### Scenario: Behind during the implementation
 - **WHEN** the base moves while the pull request is a draft or does not exist

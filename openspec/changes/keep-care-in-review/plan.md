@@ -24,7 +24,8 @@ Planning: detailed
 - The option is spelled "In Review" (Task 1, predicate).
 - A Status that only resembles it, or none: not in work (Task 1, predicate).
 - A draft pull request on an item "In review": the branch is not updated (Task 1, thread table).
-- The compare read fails: the agent does not take that for "not behind" (Task 2).
+- A read fails: the agent does not take that for "not behind" or "no review missing" (Task 2).
+- Someone pushes between the coverage check and the update: the new head is judged first (Task 2).
 - The update is refused for another reason than a conflict: no local merge (Task 2).
 
 ---
@@ -70,7 +71,7 @@ Planning: detailed
 
 - [ ] **Step 1: Write the failing tests** in `care-auto-merge.test.mts`
   - Item 4 links `#a-branch-behind-its-base` before it names the arming.
-  - The section's compare fence, run with `runFence`, calls `pr view 5 --repo o/r --json headRefOid …` and then `api repos/o/r/compare/<head>...main --jq .ahead_by`, and prints the head and the count; a failed read exits non-zero and prints no count.
+  - The section's fence, run with `runFence` for the judged head `<sha>`, calls `pr view 5 --repo o/r --json headRefOid,reviewDecision …` and then `api repos/o/r/compare/<sha>...main --jq .ahead_by`. It prints one line: `moved` for another head (and makes no compare call), `behind <count>`, `current` for a count of 0, or `review missing` for a decision other than empty or `APPROVED`. When either read fails, prints nothing or gives no number, it exits non-zero and prints nothing on stdout.
   - The section turns auto-merge off before the update call with `expected_head_sha`, says to record `waiting`, that a draft pull request is not updated, and that a missing review means no update.
   - The section reads the head, the compare and `mergeable` again after a refusal, and names `CONFLICTING` as the only way to the conflict rule.
   - "Before the first hand-off" says that a check re-run by marking the pull request ready is not waited for.
@@ -79,7 +80,7 @@ Planning: detailed
   Run: `node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test modules/execution/tests/integration/care-auto-merge.test.mts`
 - [ ] **Step 3: Write the text**
   - Item 4: before arming auto-merge or leaving it on, make the check of the new section.
-  - The new section, after "A covered head": when it applies (ready gate holds, head covered, pull request ready; never on a draft or during the implementation), the compare fence, what the count means (0: go on; more: update; a failed read: read once more, then ask), and `gh pr view <n> --repo <repo> --json reviewDecision --jq .reviewDecision`: anything but empty or `APPROVED` means no update, go on to arming, the tick updates after the approval. The update: auto-merge off and read back as before every push, then `gh api -X PUT repos/<repo>/pulls/<n>/update-branch -f expected_head_sha=<sha>`, watch, `waiting`, end the turn. A refusal, as the spec's "Refused branch update" says.
+  - The new section, after "A covered head": when it applies (ready gate holds, head covered, pull request ready; never on a draft or during the implementation), the fence, and what each printed line means: `current` and `review missing` go on to arming (the tick updates after the approval), `moved` starts again at item 1, `behind` updates, and a failed fence is run once more, then asked. The update: auto-merge off and read back as before every push, then `gh api -X PUT repos/<repo>/pulls/<n>/update-branch -f expected_head_sha=<sha>`, watch, `waiting`, end the turn. A refusal, as the spec's "Refused branch update" says.
   - Step 4 of "Before the first hand-off": `waiting` also after such an update; a required check that the base branch enforces, that had passed on this head and that `gh pr ready` alone re-ran counts as passed, so go on with item 4 in the same turn.
   - `SKILL.md`, "Watch the pull request": record `pr-armed` or `waiting`, as `care-github.md` says.
 - [ ] **Step 4: Run the test file again.** Expected: pass.

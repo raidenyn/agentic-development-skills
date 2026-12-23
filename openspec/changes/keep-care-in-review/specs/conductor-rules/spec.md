@@ -14,5 +14,5 @@ An item is the owner's when its Status is neither of the two or it is not assign
 - **THEN** its items count the same
 
 #### Scenario: Owner takes a task over
-- **WHEN** the owner moves an item from "In review" to Backlog, or unassigns the agent
-- **THEN** the conductor writes nothing for it, its thread and its pull request
+- **WHEN** the owner moves an open item with a recorded thread from "In review" to Backlog, or unassigns the agent
+- **THEN** the conductor writes nothing for it, its thread and its pull request while the issue is open; Settle handles it after it closed, as for any item
