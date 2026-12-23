@@ -48,14 +48,16 @@ Source: criteria
 - No staged review required: holds — the policy marks none of the planned work Ask or Stop once the owner's two answers are given, and the owner asked for no staged review.
 
 Re-check: holds
+Re-check: holds (apply)
 Batched review: 2 rounds, clean
 
 ## Decided without you
 
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review mode: batch, by the criteria.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Pending checks are not open work: nothing is left for the agent to do. When they finish, the pull request merges or becomes `needs`. River Pilot nudges for them.
 - "Any wake clears the nudge" needs no code: a turn moves the thread's last activity, and the wait counts from it.
 - "The next idle re-arms it" is bounded by progress: the state holds the kind of open work and the worktree's commit, so each new commit allows one more message, and a thread that ends its turn again without a commit gets the owner's notice instead. River Pilot allows three nudges per request.
