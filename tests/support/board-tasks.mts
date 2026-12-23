@@ -51,8 +51,6 @@ function sectionProblems(contract: BoardContract, text: string, needs: string): 
   return [...(ok ? [] : [needs]), ...missing(section, [phrase])];
 }
 
-const runLineOf = (skill: string): string => `<!-- run: ${skill} -->`;
-
 /** A template line with its placeholders filled, as a published item has it. */
 const filled = (line: string): string =>
   line.replaceAll('<rfc-slug>', 'rfc').replaceAll('<milestone-slug>', 'milestone').replaceAll('<number>', '1');
@@ -63,18 +61,23 @@ function templates(text: string): string[][] {
   return lines.flatMap((line, at) => (line.startsWith('<!-- task: ') ? [lines.slice(at, at + 8)] : []));
 }
 
-/** What one item template lacks: a key, the run line of its kind (none for a task), in that order. */
+/** What is wrong in one item template: a key of another form, or a line that names a skill. */
 function templateProblems(contract: BoardContract, lines: string[]): string[] {
   const [key = '', second = ''] = lines;
-  const problems = new RegExp(contract.taskKey).test(filled(key)) ? [] : [key];
-  const phase = lines.find((line) => line.startsWith('**Phase:** ')) ?? '';
-  if (phase.startsWith('**Phase:** Planning ')) {
-    if (second !== runLineOf(contract.runs.planning)) problems.push(runLineOf(contract.runs.planning));
-  } else if (phase.startsWith('**Phase:** Outline ')) {
-    if (second !== runLineOf(contract.runs.outline)) problems.push(runLineOf(contract.runs.outline));
-  } else if (second.startsWith('<!-- run:')) problems.push(second);
-  return problems;
+  return [
+    ...(new RegExp(contract.taskKey).test(filled(key)) ? [] : [key]),
+    ...(second.startsWith('<!-- run:') ? [second] : []),
+  ];
 }
+
+/** The settings lines a board needs for the skills the planning side ships. */
+const settingLines = (contract: BoardContract): string[] =>
+  contract.kinds.flatMap(({ kind, setting }) =>
+    setting === null ? [] : [`${setting}: ${contract.runs[kind as keyof BoardContract['runs']]}`],
+  );
+
+/** The options `github-project.md` creates the Phase field with. */
+const phaseOptions = (text: string): string[] => /--name Phase [^"]*"([^"]*)"/.exec(text)?.[1]?.split(',') ?? [];
 
 /** The option names `github-project.md` sends for the Status field of a new board. */
 function statusOptions(text: string): string[] {
@@ -87,7 +90,6 @@ function statusOptions(text: string): string[] {
 const missing = (text: string, values: string[]): string[] => values.filter((value) => !text.includes(value));
 
 function fileProblems(contract: BoardContract, path: string, text: string): string[] {
-  const runs = Object.values(contract.runs).map(runLineOf);
   if (path === OUTLINE || path === TASK_LIST) {
     const found = templates(text);
     return [
@@ -96,9 +98,11 @@ function fileProblems(contract: BoardContract, path: string, text: string): stri
       ...missing(text, [contract.startConditions.label]),
     ];
   }
-  if (path === PUBLISHING) return missing(text, [...runs, contract.questionRecord]);
+  if (path === PUBLISHING) return missing(text, [...settingLines(contract), contract.questionRecord]);
   const options = statusOptions(text);
+  const phases = phaseOptions(text);
   return [
+    ...contract.kinds.flatMap(({ phase }) => (phase === null || phases.includes(phase) ? [] : [phase])),
     ...contract.status.filter((name) => !options.includes(name)),
     ...missing(text, [`${contract.status.slice(0, 2).join(', ')}, ${contract.status[2]}`]),
     ...['task', 'plan'].flatMap((marker) => {
@@ -150,8 +154,8 @@ function settingProblems(contract: BoardContract, conductor: Runner): string[] {
   const named = contract.kinds.flatMap(({ kind, setting }) =>
     setting === null ? [] : [{ kind, setting, skill: contract.runs[kind as keyof BoardContract['runs']] }],
   );
-  const lines = named.map(({ setting, skill }) => `${setting}: ${skill}`);
-  const readme = ['<!-- project-conductor -->', '```text', 'conductor: held', ...lines, '```'].join('\n');
+  const block = ['conductor: held', ...settingLines(contract)];
+  const readme = ['<!-- project-conductor -->', '```text', ...block, '```'].join('\n');
   const { settings, gaps } = conductor.parseSettings(readme);
   const unread = named.filter(({ kind, skill }) => settings.skill[kind] !== skill).map(({ setting }) => setting);
   return [...unread, ...gaps];

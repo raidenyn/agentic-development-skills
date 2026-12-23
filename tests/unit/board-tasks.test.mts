@@ -18,10 +18,24 @@ test('the planning skills write what the contract says', () => {
   assert.deepEqual(planningProblems(contract, read), []);
 });
 
-test('a template with another second line is named, with the run line', () => {
+test('a template with a run line is named', () => {
+  const line = '<!-- run: rfc-breakdown -->';
   const drifted = (path: string): string =>
-    path === OUTLINE ? read(path).replace('<!-- run: rfc-breakdown -->', '<!-- runs: rfc-breakdown -->') : read(path);
-  assert.deepEqual(planningProblems(contract, drifted), [`planning: ${OUTLINE}: <!-- run: rfc-breakdown -->`]);
+    path === OUTLINE ? read(path).replace(/^(<!-- task: .*)$/m, `$1\n${line}`) : read(path);
+  assert.deepEqual(planningProblems(contract, drifted), [`planning: ${OUTLINE}: ${line}`]);
+});
+
+test('a Phase option or a settings line that differs is named with its file', () => {
+  const GITHUB = 'modules/planning/skills/task-publishing/references/github-project.md';
+  const PUBLISHING = 'modules/planning/skills/task-publishing/SKILL.md';
+  const closing = (path: string): string => {
+    if (path === GITHUB) return read(path).replace('Planning,Close"', 'Planning,Closing"');
+    return path === PUBLISHING ? read(path).replace('skill.Outline: task-publishing', 'skill.Outline: x') : read(path);
+  };
+  assert.deepEqual(planningProblems(contract, closing), [
+    `planning: ${PUBLISHING}: skill.Outline: task-publishing`,
+    `planning: ${GITHUB}: Close`,
+  ]);
 });
 
 test('a new board has the Status names of the contract, exactly spelled', () => {

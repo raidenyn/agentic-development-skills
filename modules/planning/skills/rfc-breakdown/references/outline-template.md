@@ -38,7 +38,6 @@ One file per outline, `NN-<name>.md`:
 
 ```markdown
 <!-- task: <rfc-slug>/<milestone-slug>/<number> -->
-<!-- run: task-publishing -->
 
 ## <Title: the deliverable, phrased as a goal>
 
@@ -68,7 +67,6 @@ One file per outlined milestone, `NN-break-down-<milestone-slug>.md`, numbered a
 
 ```markdown
 <!-- task: <rfc-slug>/<milestone-slug>/<number> -->
-<!-- run: rfc-breakdown -->
 
 ## Break down <milestone name> into tasks
 
