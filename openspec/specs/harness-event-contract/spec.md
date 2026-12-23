@@ -11,8 +11,8 @@ example bodies, the producer contract tests and the guard that makes a change to
 
 ### Requirement: Written wire contract
 
-The repository SHALL state the wire contract of `harness.versions`, `harness.verify_run` and the Verify
-phase report in `contracts/harness-events/contract.json`, written from what the code on `main` sends: the
+The repository SHALL state the wire contract of `harness.versions`, `harness.verify_run`, `harness.rule` and the
+Verify phase report in `contracts/harness-events/contract.json`, written from what the code on `main` sends: the
 OTLP envelope, every attribute of each event with its OTLP type, its allowed values or value rule and its
 presence rule, the records that are never sent, and the phase file line and `phases` entry formats.
 
@@ -40,7 +40,7 @@ For every field and every allowed value, a test SHALL assert the raw JSON body t
 builders and `postRecords` post, never an object built by hand. This includes `exit_kind` `signal`,
 `spawn-error` and `timeout`; `time_source` `host`, `receipt` and `receipt-late` as literals; the `task`
 trigger; a subagent `agent.id`; `build.config`; the phase names `build`, `test`, `lint`, `typecheck` and
-`other`; and `cached` `0` and `1`.
+`other`; `cached` `0` and `1`; and every `moment` and `outcome` of `harness.rule`.
 
 #### Scenario: A body differs from its example
 
@@ -61,6 +61,11 @@ trigger; a subagent `agent.id`; `build.config`; the phase names `build`, `test`,
 
 - **WHEN** a verify run is cut off at the hook deadline
 - **THEN** the receiver gets no `harness.verify_run` record for it
+
+#### Scenario: A rule's denial through the built hook
+
+- **WHEN** the built Claude Code hook gets a gated command that a rule denies
+- **THEN** the recording receiver gets one `harness.rule` record naming the rule, `gate` and `denied`
 
 ### Requirement: Shared example records
 
@@ -175,3 +180,14 @@ to acknowledge when a full verify run blocks, not after each edit. It SHALL say 
 - **WHEN** the contract changes again after an acknowledgement in a conductor run
 - **THEN** the rule says to acknowledge again and replace the earlier "Decided without you" entry, and
   says a change needing a raised `eventVersion` stops by the decision policy
+
+### Requirement: Time source of the rule event
+
+The contract SHALL state the time source of `harness.rule` in that event's own entry, as `record`, and SHALL
+leave `envelope`, which declares the time sources of the other two events, unchanged.
+
+#### Scenario: The new event leaves the envelope alone
+
+- **WHEN** `check` compares the contract holding `harness.rule` with the contract before it, both with
+  `eventVersion` 1, after `acknowledge`
+- **THEN** it exits zero, and `envelope` is equal in both
