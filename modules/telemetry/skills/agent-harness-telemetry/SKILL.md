@@ -1,16 +1,16 @@
 ---
 name: agent-harness-telemetry
-description: "Use when wiring a machine for harness telemetry or checking it: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions or harness.verify_run record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn or blocked turn ends means and where agent-stats shows it."
+description: "Use when wiring a machine for harness telemetry or checking it: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions, harness.verify_run or harness.rule record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn, blocked turn ends or rule denials means and where agent-stats shows it."
 ---
 
 # Agent harness telemetry
 
-Each host sends its own OTLP records: Claude Code and OpenCode export session, prompt, tool and API records, and the agent harness adds two events to the same receiver — `harness.versions` at a root session start and `harness.verify_run` after a verify run. `agent-stats` joins its session records to those events by `session.id`, so the harness events say which tool and skill versions ran a session and how often and how long verification ran. This skill wires a machine, checks that records arrive and names the metrics; the event fields and the metric definitions are in the two references.
+Each host sends its own OTLP records: Claude Code and OpenCode export session, prompt, tool and API records, and the agent harness adds three events to the same receiver — `harness.versions` at a root session start, `harness.verify_run` after a verify run and `harness.rule` when a hooked rule acts. `agent-stats` joins its session records to those events by `session.id`, so the harness events say which tool and skill versions ran a session, how often and how long verification ran, and which rules stepped in. This skill wires a machine, checks that records arrive and names the metrics; the event fields and the metric definitions are in the two references.
 
 ## When to use
 
 - A machine should send harness telemetry and you need the host keys and the settings file.
-- A `harness.versions` or `harness.verify_run` record is missing, or records should be confirmed.
+- A `harness.versions`, `harness.verify_run` or `harness.rule` record is missing, or records should be confirmed.
 - A verify command should report how long its phases take.
 - You need to know what a harness metric means and where `agent-stats` shows it.
 
@@ -100,6 +100,7 @@ A record that is still missing after a new session is one of the cases under **W
 
 ## When nothing is sent
 
+- a rule did not act (it matched nothing, was already delivered or did not fit), or a plug-in guard denied: no `harness.rule`;
 - the machine has no usable `endpoint` in `~/.config/agent-harness/telemetry.json` (the rule above);
 - a session start is a subagent or follows a compaction;
 - preparing a `harness.versions` record uses up the 900 ms send budget, so no time is left before the request;
@@ -113,5 +114,5 @@ A record that is still missing after a new session is one of the cases under **W
 
 ## Reference
 
-- [Harness events](references/events.md): both events, every attribute, the values never sent and the Verify phase report. `contracts/harness-events/contract.json` is authoritative.
-- [Harness metrics](references/metrics.md): the seven metrics, the cohorts and run placement, and the `agent-stats` section that shows each.
+- [Harness events](references/events.md): the three events, every attribute, the values never sent and the Verify phase report. `contracts/harness-events/contract.json` is authoritative.
+- [Harness metrics](references/metrics.md): the seven metrics, the cohorts and run placement, the `agent-stats` section that shows each, and what `harness.rule` records show.

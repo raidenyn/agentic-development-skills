@@ -1,6 +1,6 @@
 # Harness metrics
 
-`agent-stats` joins its own session records to the two harness events by `session.id`: `harness.versions` says which harness a session ran, and `harness.verify_run` records a verify run. Each report is per repository and over a `--days` window, so a metric can be read over time; the `check` share is not a window, it is the store's current count. The event fields are defined in [Harness events](events.md), which follows `contracts/harness-events/contract.json`; this page does not repeat them.
+`agent-stats` joins its own session records to the harness events by `session.id`: `harness.versions` says which harness a session ran, `harness.verify_run` records a verify run and `harness.rule` records a rule that acted (see [Rule outcomes](#rule-outcomes); `agent-stats` does not read it yet). Each report is per repository and over a `--days` window, so a metric can be read over time; the `check` share is not a window, it is the store's current count. The event fields are defined in [Harness events](events.md), which follows `contracts/harness-events/contract.json`; this page does not repeat them.
 
 The `report` command takes `--repo <owner/name>` for one repository and `--days <n>` for the window; `check` takes `--repo` but no `--days`. `report` also takes `--agent {claude,opencode}` to keep one host and `--branch <branch>` for sessions whose latest reported branch it is. Both take the version filters, which keep sessions that ran a value: `--tool <name@version>` (one entry of a tool set, or a whole set), `--skills <release>` and `--config <hash>`.
 
@@ -65,6 +65,26 @@ Runs that are not on a settled turn summary are counted apart on the same line: 
 **Counts.** The `phases` entries of the runs that ran the command, summed by phase: `build`, `test`, `lint`, `typecheck` and `other` (the gate puts an unknown or missing phase name there). A phase may appear more than once in one run: each entry adds its `ms` to the phase's total, while the run counts once in the phase's `runs`. Phases may overlap, so a phase's total, and the whole table's, is not `duration_ms`. `runs with cached part` is the share of a phase's runs with at least one entry whose `cached` flag is true. A run whose command wrote no valid phase line has no `phases` attribute; it is counted in `runs without phases` and adds to no phase.
 
 **Shows in.** `--section verify`: phase table (runs, total s, runs with cached part), "runs without phases". The table is headed `phase`, `runs`, `total s` and `runs with cached part`, with one row per phase seen; after it the report prints `runs without phases: 322`.
+
+## Rule outcomes
+
+These come from `harness.rule` records and are apart from the seven metrics above. **No `agent-stats` section shows them yet:** the receiver does not store the event until [server-config#18](https://github.com/raidenyn/server-config/issues/18) is done.
+
+**Attempts caught.** `denied` at `protect` and `proof`, per rule: an agent tried something the rule forbids and the harness stopped it. For `proof` the rate is `denied / (denied + passed)`. `protect` has no rate, because an edit that touches no protected path is not an event of the rule.
+
+**Repeated denials.** More than one `denied` of one rule in one session and agent.
+
+**Reach.** `delivered` (at `skill` or `command`), and `denied` at `gate`: the rule's text reached the model. `blocked` at `stop` counts the turn ends a rule held up.
+
+**Per pull request.** Take the branch of the pull request (`gh pr view <n> --json headRefName`), then the records of the sessions whose latest reported branch it is, as `report --branch` selects sessions. **Per harness version.** Join by `session.id` to `harness.versions`.
+
+**Limits.**
+
+- A `gate` denial is no sign of a broken rule: a deny-once gate denies the first matching command whatever it holds, so 20 `denied` records of a commit rule do not mean 20 broken commits. A retry that passes is `passed`.
+- A delivery does not show that the agent followed the rule.
+- A proof that timed out or is not registered also counts as `denied`.
+- Work an agent never tried, and writes the engine does not see (a shell write past a protected path), are not counted.
+- A block a host superseded is still reported.
 
 ## See also
 
