@@ -1,12 +1,13 @@
 import { readReadmeById } from './board.mts';
 import { boardKey } from './run-key.mts';
 import { parseSettings } from './settings.mts';
-import type { BoardRef, Deps, Store, StoreFailure } from './conductor.types.mts';
+import type { BoardRef, Deps, Settings, Store, StoreFailure } from './conductor.types.mts';
 
 /** The store entries of the last full pass per board: `project-conductor/pass/<canonical board URL>`, `{ at }`. */
 export const PASS_PREFIX = 'project-conductor/pass/';
 
 const MINUTE = 60_000;
+const DEFAULT_NUDGE_MINUTES = 30;
 /** The tick timer's period, as `conductor.mts` registers it. */
 export const TIMER_PERIOD_MS = 10 * MINUTE;
 /**
@@ -24,6 +25,15 @@ export const PACE_SLACK_MS = TIMER_PERIOD_MS / 2;
 export function paceThresholdMs(minutes: number): number {
   const periods = Math.max(1, Math.ceil((minutes * MINUTE) / TIMER_PERIOD_MS));
   return periods * TIMER_PERIOD_MS - PACE_SLACK_MS;
+}
+
+/**
+ * How long a thread that has something to do is left idle before a message: `nudgeMinutes` less the slack, but never
+ * under half of it, so a tick a whole period later counts as due although it reaches the item a little sooner.
+ */
+export function nudgeMs(settings: Pick<Settings, 'nudgeMinutes'>): number {
+  const wait = (settings.nudgeMinutes ?? DEFAULT_NUDGE_MINUTES) * MINUTE;
+  return Math.max(wait / 2, wait - PACE_SLACK_MS);
 }
 
 /** The store key of a board's last full pass. */

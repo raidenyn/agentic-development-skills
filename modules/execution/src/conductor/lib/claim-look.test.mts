@@ -70,6 +70,7 @@ function settings(over: Record<string, unknown> = {}) {
       maxParallel: 2,
       reviewRounds: 5,
       reconcileMinutes: 30,
+      nudgeMinutes: 30,
       maxAttempts: 2,
       model: { plan: 'a/b#c', review: 'a/b#c', implement: 'a/b#c', switch: 'a/b#c' },
       skill: { planning: 'my-skill', outline: 'my-outline', close: 'my-close' },

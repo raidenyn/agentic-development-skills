@@ -637,6 +637,8 @@ export interface Settings {
   reviewRounds: number | null;
   /** Minutes between reconciles, or null when unset. */
   reconcileMinutes: number | null;
+  /** Minutes a thread that has something to do is left idle before a message, or null when unset. */
+  nudgeMinutes: number | null;
   /** Limit of attempts per issue, or null when unset. */
   maxAttempts: number | null;
   /** Model cells per role; null when the role has no cell. */

@@ -2,7 +2,15 @@ import type { Entry, ItemKind, ParsedSettings, Settings, SettingsBlock } from '.
 
 const MARKER = '<!-- project-conductor -->';
 const FENCE = '```';
-const DEFAULTS: Record<string, number> = { maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30, maxAttempts: 2 };
+const DEFAULTS: Record<string, number> = {
+  maxParallel: 2,
+  reviewRounds: 5,
+  reconcileMinutes: 30,
+  nudgeMinutes: 30,
+  maxAttempts: 2,
+};
+/** The keys counted in minutes, from 1 to `MAX_MINUTES`. */
+const RANGED = new Set(['reconcileMinutes', 'nudgeMinutes']);
 /** The settings key that names the skill of each kind of item run: `skill.` and the Phase of the kind. */
 export const SKILL_KEYS: Readonly<Record<ItemKind, string>> = {
   planning: 'skill.Planning',
@@ -22,7 +30,7 @@ const KNOWN = [
 const SKILL = /^[a-z0-9-]+(?::[a-z0-9-]+)?$/;
 const SKILL_MAX = 128;
 const POSITIVE_INTEGER = /^[1-9][0-9]*$/;
-const MAX_RECONCILE_MINUTES = 1440;
+const MAX_MINUTES = 1440;
 
 function blockLines(readme: string): SettingsBlock {
   const lines = readme.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
@@ -53,7 +61,7 @@ function one(es: Entry[], key: string): string | null {
 }
 
 function inRange(key: string, v: string): boolean {
-  return key !== 'reconcileMinutes' || Number(v) <= MAX_RECONCILE_MINUTES;
+  return !RANGED.has(key) || Number(v) <= MAX_MINUTES;
 }
 
 function numberValue(es: Entry[], key: string): number | null {
@@ -83,7 +91,7 @@ function skillGaps(es: Entry[]): string[] {
 function numberGap(e: Entry): string | null {
   const v = e.value ?? '';
   if (!POSITIVE_INTEGER.test(v)) return `not-a-positive-integer:${e.key}=${v}`;
-  return inRange(e.key, v) ? null : `out-of-range:reconcileMinutes=${v} (1 to ${MAX_RECONCILE_MINUTES})`;
+  return inRange(e.key, v) ? null : `out-of-range:${e.key}=${v} (1 to ${MAX_MINUTES})`;
 }
 
 function entryGaps(es: Entry[]): string[] {
@@ -116,6 +124,7 @@ export function parseSettings(readme: string): ParsedSettings {
     maxParallel: numberValue(es, 'maxParallel'),
     reviewRounds: numberValue(es, 'reviewRounds'),
     reconcileMinutes: numberValue(es, 'reconcileMinutes'),
+    nudgeMinutes: numberValue(es, 'nudgeMinutes'),
     maxAttempts: numberValue(es, 'maxAttempts'),
     model: {
       plan: one(es, 'model.plan'),
@@ -133,7 +142,7 @@ export function parseSettings(readme: string): ParsedSettings {
 }
 
 const KEYS_LIST =
-  '`conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline` and `skill.Close`';
+  '`conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `nudgeMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline` and `skill.Close`';
 
 const FIXED: Record<string, string> = {
   'missing-marker':
@@ -157,7 +166,7 @@ export function gapMessage(gap: string): string {
   if (code === 'not-a-positive-integer')
     return `Set \`${key}\` in the board readme block to a whole number of 1 or more.`;
   if (code === 'out-of-range')
-    return `Set \`${key}\` in the board readme block to a whole number from 1 to ${MAX_RECONCILE_MINUTES}.`;
+    return `Set \`${key}\` in the board readme block to a whole number from 1 to ${MAX_MINUTES}.`;
   if (code === 'not-a-skill')
     return `Write \`${key}\` in the board readme block as one skill name, such as \`my-skill\` or \`my-plugin:my-skill\`, or remove the line.`;
   return gap;
