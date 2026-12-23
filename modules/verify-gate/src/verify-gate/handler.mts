@@ -1,7 +1,8 @@
 // The verify gate handler (design D5): one configured command on an edit, on a ticked task and at
-// every turn end, or the fast level of `gates` on a tick and at a turn end, with the no-change shortcut, bounded blocks and the verify-pass proof. It runs in a
-// hook-runtime worker; `context.spawn` and `context.lock` go through the supervisor. In process
-// (tests) it falls back to a local spawn and the local gate lock.
+// every turn end, or the fast level of `gates` on a tick and at a turn end, with the no-change
+// shortcut, bounded blocks and the proofs of a pass. It runs in a hook-runtime worker;
+// `context.spawn` and `context.lock` go through the supervisor. In process (tests) it falls back to
+// a local spawn and the local gate lock.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

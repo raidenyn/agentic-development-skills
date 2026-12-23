@@ -1,8 +1,9 @@
 // Generated from modules/verify-gate/src/verify-gate/handler.mts by scripts/build.mts. Do not edit.
 // The verify gate handler (design D5): one configured command on an edit, on a ticked task and at
-// every turn end, with the no-change shortcut, bounded blocks and the verify-pass proof. It runs in a
-// hook-runtime worker; `context.spawn` and `context.lock` go through the supervisor. In process
-// (tests) it falls back to a local spawn and the local gate lock.
+// every turn end, or the fast level of `gates` on a tick and at a turn end, with the no-change
+// shortcut, bounded blocks and the proofs of a pass. It runs in a hook-runtime worker;
+// `context.spawn` and `context.lock` go through the supervisor. In process (tests) it falls back to
+// a local spawn and the local gate lock.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,7 @@ import { readHarnessConfig } from './lib/config.mjs';
 import {
   chargeBlock,
   confirmCharge,
-  CONFIG_KEYS,
+  CONFIG_KEYS as COMMAND_KEYS,
   CONTENDED,
   DEFAULTS,
   failureKey,
@@ -20,7 +21,6 @@ import {
   normalizeConfig,
   readJson,
   refundCharge,
-  REQUIRED_KEYS,
   resolveConfig,
   runGate,
   verifyPass,
@@ -36,9 +36,24 @@ import {
   sessionEdited,
   worktreeFingerprint,
 } from './lib/edits.mjs';
-import { runRecord, withRecords } from './lib/report.mjs';
+import { hookTimeoutSeconds, isTiered, parseLevels } from './lib/levels.mjs';
+import {
+  chargedResult as chargedTier,
+  chargeFailures,
+  failingOf,
+  neutralNotice,
+  tickNotice,
+  traceOf,
+  unchargedNotice,
+} from './lib/tier-blocks.mjs';
+import { NEEDS_TIERS, runTier, tierProof } from './lib/tiers.mjs';
+import { aggregate, runRecord, withRecords } from './lib/report.mjs';
 
-export { CONFIG_KEYS, failureKey, REQUIRED_KEYS, runGate };
+/** Every key of either form; `check` says which ones go together. */
+export const CONFIG_KEYS = Object.freeze([...COMMAND_KEYS, 'gates']);
+/** Neither form's own key is required alone: a section has `command` or `gates`. */
+export const REQUIRED_KEYS = Object.freeze([]);
+export { failureKey, runGate };
 export { normalizeTail } from './lib/gate.mjs';
 
 const EVENTS = ['session.start', 'tool.before', 'tool.after', 'turn.end'];
@@ -64,7 +79,7 @@ function installedTimeoutSeconds() {
   if (basename(dirname(HERE)) !== 'harness' || basename(resolve(HERE, '..', '..')) !== '.agents')
     return DEFAULTS.timeoutSeconds;
   try {
-    return normalizeConfig(readHarnessConfig(resolve(HERE, '..', '..', '..'))['verify-gate']).timeoutSeconds;
+    return hookTimeoutSeconds(readHarnessConfig(resolve(HERE, '..', '..', '..'))['verify-gate']);
   } catch {
     return DEFAULTS.timeoutSeconds;
   }
@@ -319,6 +334,87 @@ function gateOptions(ctx, deps) {
   };
 }
 
+const realClock = () => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+
+function tierContext(ctx, deps) {
+  return {
+    repoRoot: ctx.repoRoot,
+    stateDir: toolDirOf(ctx),
+    trigger: 'turn-end',
+    hook: true,
+    clock: deps.clock ?? realClock(),
+    signal: ctx.signal,
+    deadline: ctx.deadline,
+    ...(deps.runCommand ? { runCommand: deps.runCommand } : {}),
+    ...services(ctx),
+  };
+}
+
+const levelProof = (level, ctx, deps) => tierProof(ctx.config, level, tierContext(ctx, deps));
+
+// Runs the fast level for a hook. `failing` is what the result is about: the failed commands, or the
+// synthetic key of a run its budget or its input ended. `onFailing` is called under the gate lock.
+async function fastTier(ctx, deps, trigger, onFailing = async () => {}) {
+  let failing = [];
+  const settle = (found) => {
+    failing = found;
+    return onFailing(found);
+  };
+  const r = await runTier(parseLevels(ctx.config), 'turn-end', {
+    ...tierContext(ctx, deps),
+    trigger,
+    deadline: ctx.deadline - RUN_MARGIN_MS,
+    cleanupDeadline: ctx.deadline + CLEANUP_MS,
+    onStableFailure: (outcomes) => settle(failingOf(outcomes, ctx.repoRoot)),
+    onIncomplete: (key) => settle([{ key, label: key }]),
+  });
+  return { r, failing };
+}
+
+async function tierTick(ticks, ctx, deps, trace, records) {
+  const { r, failing } = await fastTier(ctx, deps, 'task');
+  note(records, runRecord(aggregate(r, new Set()), 'task', ctx));
+  trace(traceOf(r));
+  const [first] = failing;
+  return first ? tickNotice(tickedItems(ticks), first.label, r) : neutralNotice(r);
+}
+
+// The group's charge as the block fields of its record: those of the first charged failure.
+function recordCharge(failing, charge) {
+  if (!charge) return undefined;
+  const first = failing.find((f) => charge.charged.includes(f.key));
+  if (first) return { charged: true, n: charge.counts[first.key] };
+  return { charged: false, limit: charge.limit, busy: charge.busy };
+}
+
+async function tierTurnEnd(event, ctx, deps, trace, records) {
+  const { maxBlocks } = parseLevels(ctx.config);
+  const { lock } = services(ctx);
+  const { charging, background } = await attribution(event, ctx);
+  let ledger;
+  const sessionDir = () => (ledger ??= ledgerDirOf(ctx));
+  let charge;
+  const { r, failing } = await fastTier(ctx, deps, 'turn-end', async (found) => {
+    if (charging)
+      charge = await chargeFailures(
+        found.map((f) => f.key),
+        sessionDir(),
+        lock,
+        maxBlocks,
+      );
+  });
+  const charged = new Set(failing.filter((f) => charge?.charged.includes(f.key)).map((f) => f.label));
+  note(records, runRecord(aggregate(r, charged), 'turn-end', ctx, recordCharge(failing, charge)));
+  trace(traceOf(r));
+  const [first] = failing;
+  if (!first) return neutralNotice(r);
+  if (!charge) return unchargedNotice(first.label, background, r);
+  return chargedTier(r, failing, charge, maxBlocks, {
+    ack: (id) => confirmCharge({ lock, sessionDir: sessionDir(), id }),
+    release: (id) => refundCharge({ lock, sessionDir: sessionDir(), id }),
+  });
+}
+
 const body = (r) => `${r.detail}.${r.tail ? `\n\n${r.tail}` : ''}`;
 
 // Push the record of a gate run that started the command; skipped and contended runs add none.
@@ -326,15 +422,16 @@ function note(records, record) {
   if (record) records.push(record);
 }
 
+const tickedItems = (ticks) => ticks.map((t) => `"${t.key}" in ${t.path}`).join(', ');
+
 async function taskTickResult(ticks, ctx, deps, trace, records, cmd) {
   const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'task' });
   note(records, runRecord(r, 'task', ctx));
   trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
   if (r.status === 'contended') return { context: CONTENDED };
   if (r.status !== 'failed') return null;
-  const items = ticks.map((t) => `"${t.key}" in ${t.path}`).join(', ');
   return {
-    context: `verify: a task was ticked while verification fails. Ticked: ${items}. ${cmd} failed: ${body(r)}`,
+    context: `verify: a task was ticked while verification fails. Ticked: ${tickedItems(ticks)}. ${cmd} failed: ${body(r)}`,
   };
 }
 
@@ -374,8 +471,7 @@ async function editResult(event, ctx, deps, trace, records, cmd, cfg) {
 async function afterTool(event, ctx, deps, trace, records) {
   const kind = event.tool?.kind;
   if (kind !== 'shell' && kind !== 'edit') return null;
-  const cfg = resolveConfig(ctx.config);
-  const cmd = cfg.command.join(' ');
+  const cfg = isTiered(ctx.config) ? null : resolveConfig(ctx.config);
   if (kind === 'edit' && event.files?.length) markEdited(ctx.stateDir);
   if (kind === 'shell') await settleShellAfter(event, ctx);
   const found = await detect(event, ctx, ctx.deadline - RUN_MARGIN_MS, deps.clock);
@@ -383,6 +479,8 @@ async function afterTool(event, ctx, deps, trace, records) {
     trace('contended');
     return { context: CONTENDED };
   }
+  if (!cfg) return found.ticks.length ? tierTick(found.ticks, ctx, deps, trace, records) : null;
+  const cmd = cfg.command.join(' ');
   if (found.ticks.length) return await taskTickResult(found.ticks, ctx, deps, trace, records, cmd);
   if (kind !== 'edit') return null;
   return await editResult(event, ctx, deps, trace, records, cmd, cfg);
@@ -421,20 +519,25 @@ function chargedResult(r, { cmd, max, stale, lock, sessionDir }) {
   };
 }
 
+// A root turn end with running subagents, or an agent that edited nothing, is a notice and is never
+// charged. `background` counts the subagents only where they are the reason.
+async function attribution(event, ctx) {
+  const root = (ctx.agentId ?? 'main') === 'main';
+  const background = root && Number.isInteger(event.background) ? Math.max(0, event.background) : 0;
+  await settlePending(ctx);
+  return { charging: !background && countsAsEditing(ctx), background };
+}
+
 async function turnEnd(event, ctx, deps, trace, records) {
+  if (isTiered(ctx.config)) return tierTurnEnd(event, ctx, deps, trace, records);
   const cfg = resolveConfig(ctx.config);
   const cmd = cfg.command.join(' ');
-  const root = (ctx.agentId ?? 'main') === 'main';
-  const background = Number.isInteger(event.background) ? event.background : 0;
   const { lock } = services(ctx);
   // Looked up only when a charge is made or settled: it costs a git call.
   let ledger;
   const sessionDir = () => (ledger ??= ledgerDirOf(ctx));
   const max = cfg.maxBlocks;
-  const bgNotice = root && background > 0;
-  await settlePending(ctx);
-  // A root turn end with running subagents, or an agent that edited nothing, is a notice and is never charged.
-  const charging = !bgNotice && countsAsEditing(ctx);
+  const { charging, background } = await attribution(event, ctx);
   const onFailure = charging
     ? async (failure) => ({
         charge: await chargeBlock({ lock, sessionDir: sessionDir(), key: failureKey(failure, ctx.repoRoot), max }),
@@ -447,7 +550,7 @@ async function turnEnd(event, ctx, deps, trace, records) {
   if (r.status !== 'failed' || r.aborted) return null;
   // Shown if a newer turn supersedes this result; it names no attempt and asks for no fix.
   const stale = `verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ${cmd} failed: ${body(r)}`;
-  if (!charging) return uncharged(cmd, bgNotice ? background : 0, r);
+  if (!charging) return uncharged(cmd, background, r);
   return chargedResult(r, { cmd, max, stale, lock, sessionDir });
 }
 
@@ -468,16 +571,19 @@ export function createVerifyHandler({ runCommand, contentKey, changedFiles, time
     manual: MANUAL,
     proofs: {
       'verify-pass': (ctx) =>
-        verifyPass({
-          repoRoot: ctx.repoRoot,
-          config: ctx.config,
-          stateDir: toolDirOf(ctx),
-          signal: ctx.signal,
-          deadline: ctx.deadline,
-          ...services(ctx),
-          ...(deps.contentKey ? { contentKey: deps.contentKey } : {}),
-          clock: deps.clock,
-        }),
+        isTiered(ctx.config)
+          ? levelProof('turn-end', ctx, deps)
+          : verifyPass({
+              repoRoot: ctx.repoRoot,
+              config: ctx.config,
+              stateDir: toolDirOf(ctx),
+              signal: ctx.signal,
+              deadline: ctx.deadline,
+              ...services(ctx),
+              ...(deps.contentKey ? { contentKey: deps.contentKey } : {}),
+              clock: deps.clock,
+            }),
+      'verify-task-end-pass': (ctx) => (isTiered(ctx.config) ? levelProof('task-end', ctx, deps) : NEEDS_TIERS),
     },
     async handle(event, ctx) {
       const trace = (o) => ctx.trace?.(o);

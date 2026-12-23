@@ -7,7 +7,7 @@ description: "Use when a repo's checks should run automatically while an agent w
 
 A handler for the agent harness hook runtime (skill `agent-harness-hook-runtime`). It runs one command, the repo's verify command, when an agent edits a file, when it ticks a task, and at every turn end. A failing turn end blocks the agent until the command passes, at most three times for the same failure. When nothing changed since the last full pass, nothing runs.
 
-A repo can configure two levels instead of the one command; `.agents/harness.json` then has `verify-gate.gates`, and [Two levels](#two-levels) says what differs. Everything else here holds for both forms unless it says otherwise.
+A repo can configure two levels instead of the one command; `.agents/harness.json` then has `verify-gate.gates`, and [Two levels](#two-levels) says what differs. Everything else here holds for both forms, except what is marked "With one command" and what that section replaces.
 
 Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
 once it is installed.
@@ -25,10 +25,10 @@ The gate is a handler of the hook runtime: it does nothing until the runtime is 
 
 ## Two levels
 
-| Command                                                 | When                                | What runs                                       | Default limit |
-| ------------------------------------------------------- | ----------------------------------- | ----------------------------------------------- | ------------- |
-| `node .agents/harness/verify-gate/cli.mjs run`          | after each logical step             | the `turn-end` commands                         | 10 s          |
-| `node .agents/harness/verify-gate/cli.mjs run task-end` | before a pull request, also a draft | the `turn-end` and then the `task-end` commands | 180 s         |
+| Command                                                 | When                                | What runs                               | Default limit |
+| ------------------------------------------------------- | ----------------------------------- | --------------------------------------- | ------------- |
+| `node .agents/harness/verify-gate/cli.mjs run`          | after each logical step             | the `turn-end` commands                 | 10 s          |
+| `node .agents/harness/verify-gate/cli.mjs run task-end` | before a pull request, also a draft | the commands of both levels, in one run | 180 s         |
 
 Many repos have a `./verify` that forwards to these. Hooks run `turn-end` on a ticked task and at every turn end; an edit alone starts nothing, and no hook runs `task-end`. A host sees only ticks and turn ends, so run the fast level yourself when a step ends without one.
 
@@ -98,12 +98,12 @@ Every trigger that reaches the gate first compares the working-tree content key 
     - For a root agent whose subagents still run, the background notice takes precedence over this one.
     - On Claude Code, a root agent's notice is a `systemMessage`, which the user sees and the model does not, as for the background notice.
     - A shell call that never reached `tool.after` (interrupted or denied) is settled at the agent's turn end. It counts as an edit only when the worktree changed since it started.
-  - **The limit.** At most `maxBlocks` blocks (3 at most) are given per failure and per session. The count is shared by the root agent and its subagents. A failure is identified by the exact argv, the exit status and the output tail, with paths, times, durations and hex ids normalized. A different failure gets its own count. The count is kept per session in `<git common dir>/agent-harness/verify-gate/`, so it carries over when the agent moves into another worktree of the same repository.
+  - **The limit.** At most `maxBlocks` blocks (3 at most) are given per failure and per session. The count is shared by the root agent and its subagents. A failure is identified by the exact argv (with `gates`, also the command's `id`), the exit status and the output tail, with paths, times, durations and hex ids normalized. A different failure gets its own count. The count is kept per session in `<git common dir>/agent-harness/verify-gate/`, so it carries over when the agent moves into another worktree of the same repository.
   - **The backstop.** No session gets more than 10 turn-end blocks in total.
   - **After a limit.** Each later turn end passes with `verify: still failing after <n> blocks; continuing. Run node .agents/harness/verify-gate/cli.mjs run by hand.` and the tail. `<n>` is the limit that was reached: `maxBlocks` for one failure, or 10 at the backstop.
   - **Where notices go.** On Claude Code, a notice at the root `Stop` is a `systemMessage`, which the user sees and the model does not. On OpenCode it is a message that does not resume the agent.
   - **The stale notice.** On OpenCode, a superseded failing turn-end result is shown with the fixed `stale` text (`verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ...`) as a message that does not resume the agent, and it is not counted. It is shown only when no later turn end is queued; that turn end reports instead.
-- **Full-run pass.** A pass of a task or turn-end run records `pass.json`, but only if the content key is the same before and after the run. A failed full run deletes it.
+- **Full-run pass.** With one command, a pass of a task or turn-end run records `pass.json`, but only if the content key is the same before and after the run. A failed full run deletes it.
 - **Contention.** A run that finds another run holding the gate lock waits for it until its own deadline, and then usually finds nothing changed. Only if the deadline passes does it report `verify: verification already running; nothing was checked.`.
 - **Gate failures.** If the gate itself fails, for example with no command set or at a hook deadline, the host call goes ahead and the model is told `hook verify-gate failed on <event>: <reason>. Run node .agents/harness/verify-gate/cli.mjs run by hand.`.
 
@@ -192,7 +192,7 @@ A change to the section's effective settings counts as a change, so the next tri
 
 ## `verify-pass`
 
-The gate registers the proof `verify-pass`. Another handler calls `context.proof("verify-pass")`, for example before it allows a commit or a pull request. The proof waits up to 2 s for the gate lock and compares the current content key and config with `pass.json`.
+The gate registers the proof `verify-pass`. Another handler calls `context.proof("verify-pass")`, for example before it allows a commit or a pull request. The proof waits up to 2 s for the gate lock. With one command it compares the current content key and config with `pass.json`.
 
 - It returns null when they match.
 - With one command it otherwise returns one of: `verify-pass: no full pass yet`, `verify-pass: the content changed since the last pass`, `verify-pass: the verify-gate config changed since the last pass`, or `verify-pass: verification is running`.
