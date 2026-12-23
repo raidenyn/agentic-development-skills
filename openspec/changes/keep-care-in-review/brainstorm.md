@@ -49,11 +49,13 @@ Source: criteria
 - Reversible: holds — no removed or renamed requirement, no migration
 - No staged review required: holds — no Ask or Stop row covers the planned work
 - Re-check: holds
+- Batched review: 3 rounds, capped
 
 ## Decided without you
 
 - Review mode: batch
 - Re-check: holds
+- Batched review: 3 rounds, capped
 - Reviewer: openai/gpt-6.3-astra for all reviews (owner instruction: "review with Astra"). The newest Astra and the favorite one in T3, at its default effort
 - Review cap: 3 for all reviews (owner instruction: "Max 3 times")
 - "In review" is compared without case, because `task-publishing` creates the option as `In Review` and the boards hold `In review`
