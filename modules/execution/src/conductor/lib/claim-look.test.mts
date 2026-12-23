@@ -72,6 +72,7 @@ function settings(over: Record<string, unknown> = {}) {
       reconcileMinutes: 30,
       maxAttempts: 2,
       model: { plan: 'a/b#c', review: 'a/b#c', implement: 'a/b#c', switch: 'a/b#c' },
+      skill: { planning: null, outline: null, close: null },
     },
     gaps: [] as string[],
     ...over,

@@ -16,6 +16,13 @@ test('runKind maps the plan marker, Planning, Outline and every other Phase', ()
   assert.equal(runKind('Feature', 'text\n<!-- plan: rfc/m1 -->'), 'task');
 });
 
+test('Phase Close is a close item without a marker, spelled exactly', () => {
+  assert.equal(runKind('Close', ''), 'close');
+  assert.equal(runKind('Close', '<!-- task: rfc/m1/1 -->'), 'close');
+  assert.equal(runKind('Planning', '<!-- plan: rfc/m1 -->'), 'close');
+  for (const phase of ['close', 'CLOSE', 'Close ']) assert.equal(runKind(phase, ''), 'task', phase);
+});
+
 test('RUN_KINDS names one first template and one restart paragraph per kind, all shipped', () => {
   assert.deepEqual(RUN_KINDS, {
     task: { run: 'task', template: 'start', restart: 'restart-start', branch: 'by-phase' },

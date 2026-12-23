@@ -1,8 +1,14 @@
-import type { Entry, ParsedSettings, Settings, SettingsBlock } from './conductor.types.mts';
+import type { Entry, ItemKind, ParsedSettings, Settings, SettingsBlock } from './conductor.types.mts';
 
 const MARKER = '<!-- project-conductor -->';
 const FENCE = '```';
 const DEFAULTS: Record<string, number> = { maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30, maxAttempts: 2 };
+/** The settings key that names the skill of each kind of item run: `skill.` and the Phase of the kind. */
+export const SKILL_KEYS: Readonly<Record<ItemKind, string>> = {
+  planning: 'skill.Planning',
+  outline: 'skill.Outline',
+  close: 'skill.Close',
+};
 const KNOWN = [
   'conductor',
   'boardThread',
@@ -10,8 +16,11 @@ const KNOWN = [
   'model.review',
   'model.implement',
   'model.switch',
+  ...Object.values(SKILL_KEYS),
   ...Object.keys(DEFAULTS),
 ];
+const SKILL = /^[a-z0-9-]+(?::[a-z0-9-]+)?$/;
+const SKILL_MAX = 128;
 const POSITIVE_INTEGER = /^[1-9][0-9]*$/;
 const MAX_RECONCILE_MINUTES = 1440;
 
@@ -59,6 +68,18 @@ function token(es: Entry[], key: string): string | null {
   return v !== null && !/\s/.test(v) ? v : null;
 }
 
+function skill(es: Entry[], key: string): string | null {
+  const v = one(es, key);
+  return v !== null && v.length <= SKILL_MAX && SKILL.test(v) ? v : null;
+}
+
+/** The skill lines that appear once and hold no skill name. */
+function skillGaps(es: Entry[]): string[] {
+  return Object.values(SKILL_KEYS)
+    .filter((key) => values(es, key).length === 1 && skill(es, key) === null)
+    .map((key) => `not-a-skill:${key}`);
+}
+
 function numberGap(e: Entry): string | null {
   const v = e.value ?? '';
   if (!POSITIVE_INTEGER.test(v)) return `not-a-positive-integer:${e.key}=${v}`;
@@ -75,6 +96,7 @@ function entryGaps(es: Entry[]): string[] {
     ...repeated.map((k) => `repeated-key:${k}`),
     ...numbers.filter((g): g is string => g !== null),
     ...(thread ? ['not-a-token:boardThread'] : []),
+    ...skillGaps(es),
     ...(one(es, 'conductor') === null && values(es, 'conductor').length < 2 ? ['missing-conductor'] : []),
   ];
 }
@@ -101,12 +123,17 @@ export function parseSettings(readme: string): ParsedSettings {
       implement: one(es, 'model.implement'),
       switch: one(es, 'model.switch'),
     },
+    skill: {
+      planning: skill(es, SKILL_KEYS.planning),
+      outline: skill(es, SKILL_KEYS.outline),
+      close: skill(es, SKILL_KEYS.close),
+    },
   };
   return { settings, gaps: gaps(block, es) };
 }
 
 const KEYS_LIST =
-  '`conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement` and `model.switch`';
+  '`conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline` and `skill.Close`';
 
 const FIXED: Record<string, string> = {
   'missing-marker':
@@ -131,6 +158,8 @@ export function gapMessage(gap: string): string {
     return `Set \`${key}\` in the board readme block to a whole number of 1 or more.`;
   if (code === 'out-of-range')
     return `Set \`${key}\` in the board readme block to a whole number from 1 to ${MAX_RECONCILE_MINUTES}.`;
+  if (code === 'not-a-skill')
+    return `Write \`${key}\` in the board readme block as one skill name, such as \`my-skill\` or \`my-plugin:my-skill\`, or remove the line.`;
   return gap;
 }
 

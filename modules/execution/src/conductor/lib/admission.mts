@@ -1,5 +1,5 @@
 import { runKind } from './run-kind.mts';
-import type { BoardItem, ItemKind } from './conductor.types.mts';
+import type { BoardItem, ItemHold, ItemKind, Settings } from './conductor.types.mts';
 
 /** The models a task start needs resolved: `model.review` and `model.switch` may be absent. */
 export const ADMISSION_ROLES = ['plan', 'implement'] as const;
@@ -23,6 +23,17 @@ export const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 export function itemKind(item: BoardItem): ItemKind | null {
   const kind = runKind(item.phase?.name ?? null, item.content.body);
   return kind === 'task' ? null : kind;
+}
+
+/**
+ * Why an item run may not start, or null: a plan marker needs Phase `Close`, and the board's settings must name the
+ * skill of its kind. Start, the look before the claim and the notices all ask here, so they cannot disagree.
+ */
+export function itemHold(item: BoardItem, settings: Settings): ItemHold | null {
+  const kind = itemKind(item);
+  if (kind === null) return null;
+  if (kind === 'close' && item.phase?.name !== 'Close') return 'phase-not-close';
+  return settings.skill[kind] === null ? 'no-skill' : null;
 }
 
 /** Why a restart of an item run is refused, or null: an item run resumes only in plan or an empty Run phase. */

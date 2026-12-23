@@ -24,11 +24,12 @@ export function runLine(body: string): string | null {
 }
 
 /**
- * The kind of an item, from its Phase and body: a plan marker on the first line is a close run whatever its Phase,
- * Phase Planning a planning item, Phase Outline an outline run, and every other Phase, empty or unknown, a task.
+ * The kind of an item, from its Phase and body: Phase Close is a close run, Phase Planning a planning item, Phase
+ * Outline an outline run, and every other Phase, empty or unknown, a task. A plan marker on the first line is a close
+ * run whatever its Phase, so such an item is never run as a task.
  */
 export function runKind(phase: string | null, body: string): RunKind {
-  if (PLAN_KEY.test(firstLine(body))) return 'close';
+  if (phase === 'Close' || PLAN_KEY.test(firstLine(body))) return 'close';
   if (phase === 'Planning') return 'planning';
   if (phase === 'Outline') return 'outline';
   return 'task';

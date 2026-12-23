@@ -34,6 +34,7 @@ const SETTINGS: Settings = {
   reconcileMinutes: 30,
   maxAttempts: 2,
   model: { plan: 'p', review: 'r', implement: 'i', switch: 's' },
+  skill: { planning: null, outline: null, close: null },
 };
 const README_ONE = [
   '<!-- project-conductor -->',
