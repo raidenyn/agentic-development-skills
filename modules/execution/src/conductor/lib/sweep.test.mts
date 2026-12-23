@@ -25,6 +25,15 @@ test('a state entry goes with "In progress", a notice entry with "In progress" a
   ]);
 });
 
+test('the entries of an item in review stay', async () => {
+  const w = tickWorld();
+  w.state.item.fields.status = { name: 'In review', updatedAt: 'x' };
+  const kept = [`${STATE}o/r#7`, `${NOTICE}o/r#7`];
+  for (const key of kept) w.store.values.set(key, []);
+  await drivePhase(w, sweepRecords);
+  for (const key of kept) assert.ok(w.store.values.has(key), key);
+});
+
 test('an entry of an issue the board does not hold stays, and so does every other entry', async () => {
   const w = tickWorld();
   w.state.item.fields.status = { name: 'Backlog', updatedAt: 'x' };

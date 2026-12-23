@@ -362,6 +362,15 @@ test('Item the owner works on takes a slot', async () => {
   assert.deepEqual(await started(w), []);
 });
 
+test('an item in review takes a slot', async () => {
+  const w = readyWorld();
+  addItem(w, 2, { issue: { assignees: ['agent-bot'] } }, 'In review');
+  addItem(w, 3);
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(reasonFor(result, 3), 'no free slot');
+});
+
 test('Merged task not moved takes no slot, and neither does an archived item', async () => {
   const w = readyWorld();
   inProgress(w, 2, { issue: { state: 'CLOSED' } });

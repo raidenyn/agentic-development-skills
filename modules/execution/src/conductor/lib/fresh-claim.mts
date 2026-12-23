@@ -1,5 +1,5 @@
 import { readReadmeById, rereadIssue } from './board.mts';
-import { attemptOf } from './items.mts';
+import { attemptOf, inWork } from './items.mts';
 import { environmentId } from './server.mts';
 import { namesServer, parseSettings } from './settings.mts';
 import type { BoardItem, ClaimFacts, Deps } from './conductor.types.mts';
@@ -7,14 +7,14 @@ import type { BoardItem, ClaimFacts, Deps } from './conductor.types.mts';
 type Claim = Pick<ClaimFacts, 'projectId' | 'repo' | 'issue' | 'agent'>;
 type Fresh = { ok: true; item: BoardItem } | { ok: false; reason: string };
 
-/** Why the item is not the agent's claim in progress; null when it is. */
+/** Why the item is not the agent's claim in work; null when it is. */
 function itemReason(item: BoardItem, claim: Claim): string | null {
   if (item.isArchived) return 'the item is archived';
   if (item.content.state !== 'OPEN') return 'the issue is closed';
   if (!item.content.assignees.nodes.some((node) => node.login === claim.agent)) {
     return `the issue is not assigned to ${claim.agent}`;
   }
-  return item.status?.name === 'In progress' ? null : 'the item is not In progress';
+  return inWork(item) ? null : 'the item is not In progress or In review';
 }
 
 /** The agent's item read fresh, at whatever attempt, or why nothing may be written for it. A failed read throws. */

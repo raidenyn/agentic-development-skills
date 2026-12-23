@@ -143,7 +143,7 @@ export function isHeld(s: Settings): boolean {
   return s.conductor === 'held';
 }
 
-/** How many items may be "In progress" at the same time when the settings block does not say. */
+/** How many items may be in work at the same time when the settings block does not say. */
 const DEFAULT_MAX_PARALLEL = 2;
 
 export function maxParallelOf(settings: Settings): number {

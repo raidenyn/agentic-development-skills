@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { BRANCH, type FakeThread, type RunWorld } from '../../../tests/support/conductor/fake-driver.mts';
 import { addThread, tickCtx, tickWorld } from '../../../tests/support/conductor/tick-ctx.mts';
-import { itemThread, ownThread, projectIdOf } from './items.mts';
-import type { ThreadShow } from './conductor.types.mts';
+import { freshItem } from './fresh-claim.mts';
+import { inWork, itemThread, ownThread, projectIdOf } from './items.mts';
+import type { BoardItem, ThreadShow } from './conductor.types.mts';
 
 const KEY = 'o/r#7 attempt 2';
 const WANT = { projectId: 'p1', branch: 'feat/7-greet', launchKey: KEY };
@@ -139,4 +140,25 @@ test('readClaimed reads the thread of a claim in progress and of a recent close,
   assert.deepEqual(await ids(), ['7 undefined']);
   w.state.item.isArchived = true;
   assert.deepEqual(await ids(), []);
+});
+
+test('an item is in work while it is In progress or In review', () => {
+  const inStatus = (name: string | null) => inWork({ status: name === null ? null : { name } } as BoardItem);
+  for (const name of ['In progress', 'In review', 'In Review']) assert.equal(inStatus(name), true, name);
+  for (const name of ['in progress', 'Ready', 'Backlog', 'Done', 'In reviews', null]) {
+    assert.equal(inStatus(name), false, String(name));
+  }
+});
+
+test('the check before a write accepts an item in review', async () => {
+  const w = tickWorld();
+  const { board } = await tickCtx(w);
+  const claim = { projectId: board.ref.id, repo: 'o/r', issue: 7, agent: 'agent-bot' };
+  w.state.item.fields.status = { name: 'In review', updatedAt: 'x' };
+  assert.equal((await freshItem(w.deps, claim)).ok, true);
+  w.state.item.fields.status = { name: 'Backlog', updatedAt: 'x' };
+  assert.deepEqual(await freshItem(w.deps, claim), {
+    ok: false,
+    reason: 'the item is not In progress or In review',
+  });
 });

@@ -18,12 +18,12 @@ The mark is a JSON object:
 
 Set `handoff` just before you end a turn, to one of these and nothing else:
 
-| Value           | When                                                                                                                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plan-reported` | The switch was requested, or its command failed and the tick makes it.                                                                                                    |
-| `waiting`       | You wait for the owner after a plain-text question or a plain stop, for background work whose end the host reports, or for the required checks of a watched pull request. |
-| `pr-armed`      | The pull request is ready and watched, with auto-merge settled.                                                                                                           |
-| `item-closed`   | An item run ended.                                                                                                                                                        |
+| Value           | When                                                                                                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `plan-reported` | The switch was requested, or its command failed and the tick makes it.                                                                                                                                                   |
+| `waiting`       | You wait for the owner after a plain-text question or a plain stop, for background work whose end the host reports, or for a watched pull request whose required checks are unfinished or whose branch you just updated. |
+| `pr-armed`      | The pull request is ready and watched, with auto-merge settled.                                                                                                                                                          |
+| `item-closed`   | An item run ended.                                                                                                                                                                                                       |
 
 A question asked with the question tool ends no turn and records nothing. A turn that goes on with task work first sets `handoff` and `question` back to `null`.
 

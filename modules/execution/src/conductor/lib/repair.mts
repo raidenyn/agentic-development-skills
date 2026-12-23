@@ -15,7 +15,7 @@ import {
   assignedTo,
   attemptOf,
   claimedBranch,
-  inProgress,
+  inWork,
   issueName,
   keyed,
   runThreadOf,
@@ -122,9 +122,9 @@ function* unclear(ctx: TickCtx, item: BoardItem, why: string): Generator<Op, Dec
   });
 }
 
-/** The one match is written to "Run thread" and read back, while the item is still In progress. */
+/** The one match is written to "Run thread" and read back, while the item is still in work. */
 function* recordThread(ctx: TickCtx, item: BoardItem, threadId: string): Generator<Op, Decided, unknown> {
-  if (!inProgress(item)) return { action: 'report-only', detail: `its thread ${threadId} is not recorded` };
+  if (!inWork(item)) return { action: 'report-only', detail: `its thread ${threadId} is not recorded` };
   const fields = ctx.board.fields;
   if ('gap' in fields) return { action: 'unknown', detail: fields.gap };
   const ref = { repo: item.content.repository.nameWithOwner, issue: item.content.number, projectId: ctx.board.ref.id };
@@ -132,7 +132,7 @@ function* recordThread(ctx: TickCtx, item: BoardItem, threadId: string): Generat
     if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
     // The write's own check: a "Run thread" someone else wrote stays theirs, and so does an item the owner moved.
     const fresh = await rereadOne(ctx, item);
-    if (fresh === null || runThreadOf(fresh) !== runThreadOf(item) || !inProgress(fresh)) {
+    if (fresh === null || runThreadOf(fresh) !== runThreadOf(item) || !inWork(fresh)) {
       throw new Error(NO_LONGER_NEEDED);
     }
     await setText(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, fields.runThread, threadId);
@@ -172,7 +172,7 @@ function* noThread(ctx: TickCtx, item: BoardItem, branch: string | null): Genera
 
 /** Work that no thread owns is kept; only an item in progress is the agent's to ask about. */
 function* work(ctx: TickCtx, item: BoardItem): Generator<Op, Decided, unknown> {
-  if (!inProgress(item)) return { action: 'report-only', detail: WORK };
+  if (!inWork(item)) return { action: 'report-only', detail: WORK };
   const { repository, number } = item.content;
   return yield* tell(ctx, item, {
     key: WORK,
@@ -291,7 +291,7 @@ function releaseWrites(
     },
     {
       what: 'Status Ready',
-      needed: inProgress(item),
+      needed: inWork(item),
       still: (fresh) => fresh.status?.name === item.status?.name && fresh.status?.updatedAt === item.status?.updatedAt,
       write: () => setOption(ctx.deps.gh, itemRef, fields.status, fields.ready),
       back: () => readBack(ctx.deps.gh, ref, (shown) => shown.status?.name === 'Ready', 'status'),

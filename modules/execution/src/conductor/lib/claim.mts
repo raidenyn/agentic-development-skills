@@ -18,7 +18,7 @@ import {
 import { fail } from './github.mts';
 import { leftBranchReason, localBranch } from './launch.mts';
 import { resolveCell } from './models.mts';
-import { countInProgress } from './ready.mts';
+import { countInWork } from './ready.mts';
 import { branchName, launchKey } from './run-key.mts';
 import { runLine } from './run-kind.mts';
 import { environmentId } from './server.mts';
@@ -355,7 +355,7 @@ async function writeClaim(deps: Deps, facts: ClaimFacts): Promise<string | null>
 /** Whether every slot of the board is in use, on a fresh read. */
 async function boardFull(deps: Deps, board: string, settings: Settings): Promise<boolean> {
   const { items } = await readBoardItems(deps, board);
-  return countInProgress(items) >= maxParallelOf(settings);
+  return countInWork(items) >= maxParallelOf(settings);
 }
 
 /**
