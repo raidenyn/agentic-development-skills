@@ -2,7 +2,7 @@ import { CommandError } from './github.mts';
 import { isFailure } from './ops.mts';
 import type { DueAction, StateEntry, Store, ThreadRow } from './conductor.types.mts';
 
-/** How long a thread and its state must be unchanged before a row that waits acts. */
+/** How long a thread and its state must be unchanged before a quiet thread is told; `needs` and `open` wait as set. */
 export const WAIT_MS = 60 * 60 * 1000;
 
 export const stateKey = (repo: string, issue: number): string => `project-conductor/state/${repo}#${issue}`;
@@ -81,19 +81,25 @@ export async function markDone(
   return first;
 }
 
-/** Whether WAIT_MS passed since the latest of the times; one that is missing does not count. */
-function waited(now: Date, ...times: (string | null | undefined)[]): boolean {
+/** Whether `wait` passed since the latest of the times; one that is missing does not count. */
+function waited(wait: number, now: Date, ...times: (string | null | undefined)[]): boolean {
   const known = times.map((time) => Date.parse(time ?? '')).filter((time) => !Number.isNaN(time));
-  return now.getTime() - Math.max(...known) >= WAIT_MS;
+  return now.getTime() - Math.max(...known) >= wait;
 }
 
-function needsAction(entry: StateEntry, last: string | null, now: Date): DueAction | null {
-  if (entry.done.continue === undefined) return waited(now, entry.since, last) ? 'continue' : null;
-  return waited(now, entry.done.continue, last) ? 'notice' : null;
+function needsAction(entry: StateEntry, last: string | null, now: Date, wait: number): DueAction | null {
+  if (entry.done.continue === undefined) return waited(wait, now, entry.since, last) ? 'continue' : null;
+  return waited(wait, now, entry.done.continue, last) ? 'notice' : null;
 }
 
 /** The action of a row that is due now: each once per state, and the switch on every tick that finds its row. */
-export function dueAction(row: ThreadRow, entry: StateEntry, last: string | null, now: Date): DueAction | null {
+export function dueAction(
+  row: ThreadRow,
+  entry: StateEntry,
+  last: string | null,
+  now: Date,
+  nudge: number,
+): DueAction | null {
   if (row === 'switch') return 'switch';
   if (entry.done.notice !== undefined) return null;
   switch (row) {
@@ -101,11 +107,12 @@ export function dueAction(row: ThreadRow, entry: StateEntry, last: string | null
     case 'foreign':
       return 'notice';
     case 'needs':
-      return needsAction(entry, last, now);
+    case 'open':
+      return needsAction(entry, last, now, nudge);
     case 'failed':
       return entry.done.continue === undefined ? 'continue' : 'notice';
     case 'quiet':
-      return waited(now, entry.since, last) ? 'notice' : null;
+      return waited(WAIT_MS, now, entry.since, last) ? 'notice' : null;
     default:
       return null;
   }

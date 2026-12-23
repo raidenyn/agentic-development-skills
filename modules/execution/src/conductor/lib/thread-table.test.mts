@@ -164,3 +164,17 @@ test('a need’s text names what to look at', () => {
   assert.match(needOf(pull({ checks: FAILED }))!.text, /ci.*https:\/\/ci\/ci/);
   assert.match(needOf(pull({ remarks: [{ key: 'inline/9', url: 'https://github.com/x' }] }))!.text, /github\.com\/x/);
 });
+
+test('open: open work of a thread without an open pull request, also of an item run', () => {
+  const need = { key: 'phase:c1', text: 't' };
+  assert.deepEqual(judgeThread(facts({ pull: 'none', open: need })), { row: 'open', need });
+  assert.deepEqual(judgeThread(facts({ item: 'planning', pull: undefined, open: need })), { row: 'open', need });
+  assert.equal(row({ pull: 'none', open: null }), 'quiet');
+});
+
+test('open: a failed turn, a waiting pull request and a due switch come first', () => {
+  const open = { key: 'phase:c1', text: 't' };
+  assert.equal(row({ pull: 'none', open, thread: live({ newestTurn: 'failed' }) }), 'failed');
+  assert.equal(row({ open }), 'waits');
+  assert.equal(row({ pull: 'none', open, runPhase: 'plan', plan: PLAN }), 'switch');
+});

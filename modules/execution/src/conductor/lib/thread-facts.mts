@@ -3,6 +3,7 @@ import { readRepo, remoteHead } from './board.mts';
 import { CommandError } from './github.mts';
 import { attemptOf, claimedBranch, foreignReason, launchKeyOf, runThreadOf, threadGone } from './items.mts';
 import { applyIn } from './messages.mts';
+import { openWork } from './open-work.mts';
 import { checkPlan } from './plan-check.mts';
 import { readCare } from './pr.mts';
 import { readProjectEntry } from './projects.mts';
@@ -70,8 +71,8 @@ async function addPlan(deps: Deps, facts: ThreadFacts, work: PullFacts, key: str
 const shownOf = ({ thread }: ClaimedItem): ThreadShow | null =>
   thread !== null && 'thread' in thread ? thread.thread : null;
 
-/** Everything the thread table and the pull request steps read about one claim. A failed read throws. */
-export async function readFacts(ctx: TickCtx, store: Store, claim: ClaimedItem): Promise<ItemFacts> {
+/** The facts without the open work of the worktree, which is read only once these are known. */
+async function readClaim(ctx: TickCtx, store: Store, claim: ClaimedItem): Promise<ItemFacts> {
   const { deps } = ctx;
   const { item } = claim;
   const thread = claim.thread!;
@@ -97,4 +98,21 @@ export async function readFacts(ctx: TickCtx, store: Store, claim: ClaimedItem):
   facts.pull = await pullOf(deps, work, pulls);
   if (live && facts.runPhase === 'plan' && isIdle(shown!)) await addPlan(deps, facts, work, launchKeyOf(item));
   return { ...read, work, pulls };
+}
+
+/** Whether the worktree of the thread may hold the work: an own, idle thread that was not stopped and has no pull request. */
+function mayHoldWork({ facts }: ItemFacts, shown: ThreadShow | null): shown is ThreadShow {
+  const { thread, foreign, pull } = facts;
+  if (shown === null || thread.kind !== 'live' || foreign !== null) return false;
+  return isIdle(shown) && shown.newestTurn !== 'stopped' && (pull === 'none' || pull === undefined);
+}
+
+/** Everything the thread table and the pull request steps read about one claim. A failed read throws. */
+export async function readFacts(ctx: TickCtx, store: Store, claim: ClaimedItem): Promise<ItemFacts> {
+  const read = await readClaim(ctx, store, claim);
+  const shown = shownOf(claim);
+  if (mayHoldWork(read, shown)) {
+    read.facts.open = await openWork(ctx.deps, shown.worktreePath, launchKeyOf(claim.item));
+  }
+  return read;
 }

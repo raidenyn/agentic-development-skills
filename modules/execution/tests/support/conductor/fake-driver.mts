@@ -354,6 +354,12 @@ export interface BoardWorld {
   dirty: Set<string>;
   /** The remote refs that do not hold every commit of the local branch, such as `origin/main`. */
   unpushed: Set<string>;
+  /** The run mark's text by worktree path; a worktree without one is no checkout. */
+  marks: Map<string, string>;
+  /** The checked-out commit by worktree path; `HEAD` without an entry. */
+  commits: Map<string, string>;
+  /** The worktrees with an unfinished merge. */
+  merging: Set<string>;
 }
 
 export interface BoardDriven {
@@ -544,7 +550,7 @@ function boardT3(world: ThreadWorld) {
 }
 
 /** The state of a project folder as its `git` caller answers from it. */
-type GitWorld = Pick<BoardWorld, 'localBranches' | 'dirty' | 'unpushed' | 'state'>;
+type GitWorld = Pick<BoardWorld, 'localBranches' | 'dirty' | 'unpushed' | 'state' | 'marks' | 'commits' | 'merging'>;
 
 /** The branch whose worktree is `path`; undefined when no worktree is there. */
 const branchAt = (world: GitWorld, path: string): string | undefined =>
@@ -581,12 +587,25 @@ function fetchBranch({ state }: GitWorld, branch: string) {
   return { code: 128, stderr: `fatal: couldn't find remote ref ${branch}` };
 }
 
+function checkoutAt({ marks, commits }: GitWorld, path: string) {
+  if (!marks.has(path)) return { code: 128, stderr: `fatal: cannot change to '${path}': No such file or directory` };
+  return { stdout: `/git${path}\n${commits.get(path) ?? HEAD}\n` };
+}
+
+/** `readFile` of a world with worktrees: the run mark below `/git<path>`, every other file as `serveFile` has it. */
+const serveMarks = (marks: Map<string, string>) => async (path: string) => {
+  const mark = /^\/git(.+)\/agent-harness\/conductor-run\.json$/.exec(path);
+  return (mark === null ? undefined : marks.get(mark[1]!)) ?? serveFile(path);
+};
+
 /** The `git` caller of a project folder: its origin, its local branches and their worktrees. */
 function projectGit(world: GitWorld) {
   const { localBranches, dirty, unpushed, state } = world;
   return fakeCaller([
     [/rev-parse --show-toplevel/, { stdout: '/work/r\n' }],
     [/rev-parse --verify refs\/heads\//, { stdout: `${HEAD}\n` }],
+    [/rev-parse --absolute-git-dir HEAD$/, (args) => checkoutAt(world, args[1]!)],
+    [/rev-parse --quiet --verify MERGE_HEAD$/, (args) => ({ code: world.merging.has(args[1]!) ? 0 : 1 })],
     [/remote get-url origin/, { stdout: `https://github.com/${state.repo.nameWithOwner}.git\n` }],
     [
       /show-ref --verify --quiet/,
@@ -617,14 +636,17 @@ export function boardWorld(state: FakeBoardState = boardState()): BoardWorld {
   const gh = fakeGitHub(state);
   const dirty = new Set<string>();
   const unpushed = new Set<string>();
-  const git = projectGit({ localBranches, dirty, unpushed, state });
+  const marks = new Map<string, string>();
+  const commits = new Map<string, string>();
+  const merging = new Set<string>();
+  const git = projectGit({ localBranches, dirty, unpushed, marks, commits, merging, state });
   const t3 = boardT3({ threads, runs, hookPaths, sent, localBranches });
   let nonce = 0;
   const deps: Deps = {
     gh,
     git,
     t3,
-    readFile: serveFile,
+    readFile: serveMarks(marks),
     now: fakeClock(STAMP),
     nonce: () => `nonce-${++nonce}`,
     open: missingFile,
@@ -653,6 +675,9 @@ export function boardWorld(state: FakeBoardState = boardState()): BoardWorld {
     localBranches,
     dirty,
     unpushed,
+    marks,
+    commits,
+    merging,
   };
 }
 
