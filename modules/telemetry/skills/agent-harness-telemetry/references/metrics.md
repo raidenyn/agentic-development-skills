@@ -1,10 +1,10 @@
 # Harness metrics
 
-`agent-stats` joins its own session records to the harness events by `session.id`: `harness.versions` says which harness a session ran, `harness.verify_run` records a verify run and `harness.rule` records a rule that acted (see [Rule outcomes](#rule-outcomes); `agent-stats` does not read it yet). Each report is per repository and over a `--days` window, so a metric can be read over time; the `check` share is not a window, it is the store's current count. The event fields are defined in [Harness events](events.md), which follows `contracts/harness-events/contract.json`; this page does not repeat them.
+`agent-stats` joins its own session records to the harness events by `session.id`: `harness.versions` says which harness a session ran, `harness.verify_run` records a verify run and `harness.rule` records a rule that acted (see [Rule outcomes](#rule-outcomes)). Each report is per repository and over a `--days` window, so a metric can be read over time; the `check` share is not a window, it is the store's current count. The event fields are defined in [Harness events](events.md), which follows `contracts/harness-events/contract.json`; this page does not repeat them.
 
 The `report` command takes `--repo <owner/name>` for one repository and `--days <n>` for the window; `check` takes `--repo` but no `--days`. `report` also takes `--agent {claude,opencode}` to keep one host and `--branch <branch>` for sessions whose latest reported branch it is. Both take the version filters, which keep sessions that ran a value: `--tool <name@version>` (one entry of a tool set, or a whole set), `--skills <release>` and `--config <hash>`.
 
-The labels quoted under **Shows in** below, and the figures beside them, were seen in `agent-stats` on the dev server on 2026-12-06, over the last 7 days of `raidenyn/agentic-development-skills`. A label is output and may be reworded in server-config; the definition still holds.
+The labels quoted under **Shows in** below, and the figures beside them, were seen in `agent-stats` on the dev server on 2026-12-06, over the last 7 days of `raidenyn/agentic-development-skills`. The labels of [Rule outcomes](#rule-outcomes) are newer and come from the code of server-config#20. A label is output and may be reworded in server-config; the definition still holds.
 
 ## Cohorts
 
@@ -68,7 +68,9 @@ Runs that are not on a settled turn summary are counted apart on the same line: 
 
 ## Rule outcomes
 
-These come from `harness.rule` records and are apart from the seven metrics above. **No `agent-stats` section shows them yet:** the receiver does not store the event until [server-config#18](https://github.com/raidenyn/server-config/issues/18) is done.
+These come from `harness.rule` records and are apart from the seven metrics above.
+
+**Shows in.** `agent-stats report --section rules`, headed `== 8 Rules (...) ==`. The first table has one row per rule and moment with the columns `delivered`, `denied`, `passed`, `blocked` and `denial rate`, which is filled only on `proof` rows. A second table, `repeated denials`, lists only the rules denied more than once in one session and agent: the number of such `session-agent pairs` and their `denials`; without any, the line is `repeated denials: none`. The section takes `--days`, `--agent`, `--repo`, `--branch` and the version filters. It needs an `agent-stats` with [server-config#20](https://github.com/raidenyn/server-config/pull/20); an older one stores no rule record, and records sent to it are not recovered.
 
 **Attempts caught.** `denied` at `protect` and `proof`, per rule: an agent tried something the rule forbids and the harness stopped it. For `proof` the rate is `denied / (denied + passed)`. `protect` has no rate, because an edit that touches no protected path is not an event of the rule.
 

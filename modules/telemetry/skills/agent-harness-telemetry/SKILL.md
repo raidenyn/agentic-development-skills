@@ -95,6 +95,7 @@ Start a new session on each host: a `harness.versions` record is sent only at a 
 - `agent-stats check --repo <owner/name>` prints its `Harness versions` block: `with versions`, `of` and `share` per agent. This is the share of the repository's sessions that reported harness versions.
 - `agent-stats report --repo <owner/name> --section versions` prints the tool versions, skill release and config hash tables. A session with no record is grouped under `(none)`: its turns appear but carry no harness version.
 - With the verify gate, `agent-stats report --repo <owner/name> --section verify` adds the runs, first-run pass rate, blocks, timings and phases. [Harness metrics](references/metrics.md) names each figure.
+- With hook-delivered rules, `agent-stats report --repo <owner/name> --section rules` shows what each rule delivered, denied, passed or blocked.
 
 A record that is still missing after a new session is one of the cases under **When nothing is sent**; check the machine's `endpoint` and start another new session. A dropped record is not retried.
 

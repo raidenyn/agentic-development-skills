@@ -188,5 +188,7 @@ test('the metrics reference defines the rule metrics and their limits', () => {
   }
   assert.ok(section.includes('denied / (denied + passed)'), 'the proof denial rate');
   assert.ok(section.includes('--branch'), 'the per pull request reading');
-  assert.ok(section.includes('https://github.com/raidenyn/server-config/issues/18'), 'the follow-up issue');
+  assert.ok(section.includes('--section rules'), 'the agent-stats section that shows them');
+  assert.ok(section.includes('https://github.com/raidenyn/server-config/pull/20'), 'the receiver version it needs');
+  assert.ok(!/not read it yet|shows them yet/.test(metrics), 'no statement that agent-stats does not read the event');
 });
