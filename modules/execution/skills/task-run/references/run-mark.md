@@ -1,6 +1,6 @@
 # Run mark
 
-The run mark is `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. It tells a session that the worktree is a conductor run, and the stop hook whether a turn may end. The conductor never reads it. Only `task-run` writes it: at the first instruction, once the checks pass, and at the apply instruction. The session that writes it owns the run, so reviewers and fixers it starts in that worktree are not held.
+The run mark is `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. It tells a session that the worktree is a conductor run, and the stop hook whether a turn may end. The conductor's tick reads it, and never writes it: a thread that ended its turn with `handoff` `null` gets a message to go on, one with `waiting` does not. Only `task-run` writes it: at the first instruction, once the checks pass, and at the apply instruction. The session that writes it owns the run, so reviewers and fixers it starts in that worktree are not held.
 
 **An older mark.** A mark of the same repository and issue with a smaller attempt is replaced. A mark of another issue or of a later attempt stops the thread and stays unchanged: say so and end the turn.
 
@@ -18,12 +18,12 @@ The mark is a JSON object:
 
 Set `handoff` just before you end a turn, to one of these and nothing else:
 
-| Value           | When                                                                                                                                                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `plan-reported` | The switch was requested, or its command failed and the tick makes it.                                                                                                                                                   |
-| `waiting`       | You wait for the owner after a plain-text question or a plain stop, for background work whose end the host reports, or for a watched pull request whose required checks are unfinished or whose branch you just updated. |
-| `pr-armed`      | The pull request is ready and watched, with auto-merge settled.                                                                                                                                                          |
-| `item-closed`   | An item run ended.                                                                                                                                                                                                       |
+| Value           | When                                                                                                                                                                                                                                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan-reported` | The switch was requested, or its command failed and the tick makes it.                                                                                                                                                                                                                                          |
+| `waiting`       | You wait for the owner after a plain-text question or a plain stop, for background work whose end the host reports, or for a watched pull request whose required checks are unfinished or whose branch you just updated. The owner said "stop" or took the task over, or the pull request merged or was closed. |
+| `pr-armed`      | The pull request is ready and watched, with auto-merge settled.                                                                                                                                                                                                                                                 |
+| `item-closed`   | An item run ended.                                                                                                                                                                                                                                                                                              |
 
 A question asked with the question tool ends no turn and records nothing. A turn that goes on with task work first sets `handoff` and `question` back to `null`.
 
