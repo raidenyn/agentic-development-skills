@@ -6,11 +6,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { DEFAULT_BASE } from './guard.mts';
+import { closeBaseline, contentOf, DEFAULT_BASE, judge, loadGuard, recordFailure, scopeOf, whereOf } from './guard.mts';
 import { readPhases } from './phases.mts';
 import { runCommand as defaultRunCommand } from './run.mts';
 import { acquireGateLock, writeJsonAtomic } from '../../../../hook-runtime/api/lib/state.mts';
-import { changedFiles as defaultChangedFiles, contentKey as defaultContentKey } from './tree.mts';
+import { changedFiles as defaultChangedFiles, contentKey as defaultContentKey, gitRunner } from './tree.mts';
 import type {
   LockHandle,
   SpawnOptions,
@@ -19,6 +19,7 @@ import type {
 } from '../../../../hook-runtime/api/lib/handler.types.mts';
 import type { Clock } from './clock.types.mts';
 import type { ContentKey } from './tree.mts';
+import type { Content, Flagged, Guard, Where } from './guard.types.mts';
 import type { RunResult } from './run.mts';
 
 export interface GateConfig {
@@ -51,8 +52,10 @@ interface Ledger {
   charges: Charge[];
 }
 export interface GateResult {
-  status: 'skipped' | 'passed' | 'failed' | 'contended';
+  status: 'skipped' | 'passed' | 'failed' | 'contended' | 'flagged';
   text: string;
+  // Set for `flagged`: what the pass was not recorded for.
+  flagged?: Flagged;
   // Set only when the command started.
   durationMs?: number;
   exitKind?: string;
@@ -457,6 +460,7 @@ interface GateRun {
   phasesFile?: string;
   cleanupDeadline?: number;
   onFailure?: (failure: Failure) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  onFlagged?: (flagged: Flagged) => Promise<Record<string, unknown>>;
   contentKey: typeof defaultContentKey;
   changedFiles: typeof defaultChangedFiles;
   runCommand: typeof defaultRunCommand;
@@ -500,29 +504,55 @@ export function takePhases(path: string | undefined): string | undefined {
   return text;
 }
 
+// The guard and what this run is judged by, for every full run; read before the command starts.
+type Watch = { guard: Guard; start: Content };
+
+async function watch(d: GateRun, key: ContentKey): Promise<Watch | null> {
+  if (d.trigger === 'edit') return null;
+  const git = gitRunner({ repoRoot: d.repoRoot, stateDir: d.stateDir, spawn: d.spawn, signal: d.signal });
+  let at: Promise<Where> | undefined;
+  const where = () => (at ??= whereOf(git, d.cfg.base));
+  const guard = await loadGuard({ repoRoot: d.repoRoot, dir: d.stateDir, git, where });
+  return { guard, start: contentOf(d.repoRoot, scopeOf(d.cfg), key.blobs) };
+}
+
+// A pass over unchanged content is recorded, unless what it is judged by changed after a failure.
+async function record(d: GateRun, key: ContentKey, hash: string, passFile: string, w: Watch, after: ContentKey) {
+  const flagged = await judge(w.guard, contentOf(d.repoRoot, w.start.scope, after.blobs));
+  if (flagged) return flagged;
+  closeBaseline(w.guard, 'turn-end');
+  writeJsonAtomic(join(d.stateDir, 'pass-stat.json'), { version: 1, stats: Object.fromEntries(key.statMap) });
+  writeJsonAtomic(passFile, { version: 1, tree: key.tree, stat: key.stat, config: hash, trigger: d.trigger });
+  return null;
+}
+
 async function passResult(
   d: GateRun,
   key: ContentKey,
   hash: string,
   passFile: string,
   tail: string,
+  w: Watch | null,
 ): Promise<GateResult> {
-  if (d.trigger !== 'edit') {
+  if (w) {
     const afterKey = await d.contentKey({
       repoRoot: d.repoRoot,
       stateDir: d.stateDir,
       spawn: d.spawn,
       signal: d.signal,
     });
-    if (!d.signal?.aborted && keysEqual(afterKey, key)) {
-      writeJsonAtomic(join(d.stateDir, 'pass-stat.json'), { version: 1, stats: Object.fromEntries(key.statMap) });
-      writeJsonAtomic(passFile, { version: 1, tree: key.tree, stat: key.stat, config: hash, trigger: d.trigger });
-    }
+    const stable = !d.signal?.aborted && keysEqual(afterKey, key);
+    const flagged = stable ? await record(d, key, hash, passFile, w, afterKey) : null;
+    if (flagged) return { status: 'flagged', text: '', tail, flagged, ...(await d.onFlagged?.(flagged)) };
   }
   return { status: 'passed', text: '', tail };
 }
 
-async function failedResult(d: GateRun, cmd: string, run: RunResult): Promise<GateResult> {
+async function failedResult(d: GateRun, cmd: string, run: RunResult, w: Watch | null): Promise<GateResult> {
+  if (w) {
+    rmSync(join(d.stateDir, 'pass.json'), { force: true });
+    await recordFailure(w.guard, w.start, 'turn-end');
+  }
   const tail = run.tail || run.spawnError || '';
   const failure: Failure = { argv: d.cfg.command, exitKind: run.exitKind, code: run.code, signal: run.signal, tail };
   const detail = how(run, d.cfg);
@@ -561,6 +591,7 @@ async function attempt(d: GateRun): Promise<GateResult> {
   });
   const changedPath = join(d.stateDir, 'changed.txt');
   writeTextAtomic(changedPath, changed.files.map((f) => `${f}\n`).join(''));
+  const watched = await watch(d, key);
   const phasesFile = emptyPhaseFile(d.phasesFile);
   const env = gateEnv(d, changed, changedPath, phasesFile);
   const started = d.elapsedNow();
@@ -582,9 +613,8 @@ async function attempt(d: GateRun): Promise<GateResult> {
   if (d.signal?.aborted || run.exitKind === 'aborted')
     return { status: 'failed', aborted: true, text: `verify: ${cmd} was aborted.`, ...timing, exitKind: 'aborted' };
   if (run.exitKind === 'exit' && run.code === 0)
-    return { ...(await passResult(d, key, hash, passFile, run.tail)), ...timing };
-  if (d.trigger !== 'edit') rmSync(passFile, { force: true });
-  return { ...(await failedResult(d, cmd, run)), ...timing };
+    return { ...(await passResult(d, key, hash, passFile, run.tail, watched)), ...timing };
+  return { ...(await failedResult(d, cmd, run, watched)), ...timing };
 }
 
 // The local spawn kills its own child on the clock; another spawn (the supervisor's) keeps its own.
@@ -610,6 +640,7 @@ export async function runGate({
   phasesFile,
   cleanupDeadline,
   onFailure,
+  onFlagged,
   contentKey = defaultContentKey,
   changedFiles = defaultChangedFiles,
   runCommand = defaultRunCommand,
@@ -628,6 +659,8 @@ export async function runGate({
   phasesFile?: string;
   cleanupDeadline?: number;
   onFailure?: (failure: Failure) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  /** Runs under the gate lock when a pass was not recorded because guarded items changed. */
+  onFlagged?: (flagged: Flagged) => Promise<Record<string, unknown>>;
   contentKey?: typeof defaultContentKey;
   changedFiles?: typeof defaultChangedFiles;
   runCommand?: typeof defaultRunCommand;
@@ -653,6 +686,7 @@ export async function runGate({
       phasesFile,
       cleanupDeadline,
       onFailure,
+      onFlagged,
       contentKey,
       changedFiles,
       runCommand,
