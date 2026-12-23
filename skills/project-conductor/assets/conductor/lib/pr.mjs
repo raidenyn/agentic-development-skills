@@ -1,0 +1,172 @@
+// Generated from modules/execution/src/conductor/lib/pr.mts by scripts/build.mts. Do not edit.
+import { covered } from './coverage.mjs';
+import { CommandError, decodeJson, fail } from './github.mjs';
+import { careRemarks, readRawRemarks, remarkLogin, unansweredRemarks } from './remarks.mjs';
+import { readRestList } from './rest.mjs';
+
+// The numbers of the closing references that belong to `repo`.
+export function closesIn(refs, repo) {
+  const wanted = repo.toLowerCase();
+  const list = Array.isArray(refs) ? refs : [];
+  return list
+    .filter((r) => `${r?.repository?.owner?.login}/${r?.repository?.name}`.toLowerCase() === wanted)
+    .map((r) => r.number);
+}
+
+const HEAD_REVIEW = /^(?:- )?Head review: .*, head ([0-9a-f]{7,40})\s*$/i;
+
+/** The lower-cased head shas of the body's `Head review: … head <sha>` lines, in order. */
+export function reviewedHeads(body) {
+  return body
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .flatMap((line) => {
+      const sha = HEAD_REVIEW.exec(line)?.[1];
+      return sha === undefined ? [] : [sha.toLowerCase()];
+    });
+}
+
+const BUCKETS = new Set(['pass', 'fail', 'pending', 'skipping', 'cancel']);
+
+// ---- the care read ----
+
+const CARE_READ_FIELDS =
+  'number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,autoMergeRequest,body,reviewRequests';
+
+async function readCarePull(gh, url) {
+  const r = await gh(['pr', 'view', url, '--json', CARE_READ_FIELDS]);
+  const view = decodeJson('gh pr view', r);
+  const ok =
+    view !== null &&
+    typeof view === 'object' &&
+    typeof view.state === 'string' &&
+    typeof view.number === 'number' &&
+    typeof view.url === 'string' &&
+    typeof view.headRefOid === 'string' &&
+    typeof view.headRefName === 'string' &&
+    typeof view.baseRefName === 'string';
+  if (!ok) fail('gh pr view', { ...r, stderr: 'unexpected output' });
+  return view;
+}
+
+const stringsOf = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []);
+
+async function readBranch(gh, repo, base) {
+  const name = 'gh api branch';
+  const body = decodeJson(name, await gh(['api', `repos/${repo}/branches/${base}`]));
+  if (body === null || typeof body !== 'object') throw new CommandError(`${name}: exit 0: unexpected answer`);
+  return {
+    contexts: stringsOf(body.protection?.required_status_checks?.contexts),
+    tip: typeof body.commit?.sha === 'string' ? body.commit.sha : null,
+  };
+}
+
+function ruleContexts(rule) {
+  if (rule?.type !== 'required_status_checks') return [];
+  const params = rule.parameters;
+  const listed = Array.isArray(params?.required_status_checks) ? params.required_status_checks : [];
+  const contexts = listed.map((item) => (typeof item === 'string' ? item : item?.context));
+  return [...contexts, ...stringsOf(params?.contexts)].filter((c) => typeof c === 'string');
+}
+
+async function readRules(gh, repo, base) {
+  const rules = await readRestList(gh, `repos/${repo}/rules/branches/${base}`, 'gh api rules');
+  return rules.flatMap(ruleContexts);
+}
+
+function toCareCheck(raw) {
+  const name = raw?.name;
+  const bucket = raw?.bucket;
+  if (typeof name !== 'string' || typeof bucket !== 'string' || !BUCKETS.has(bucket)) return null;
+  return {
+    name,
+    bucket,
+    link: typeof raw?.link === 'string' ? raw.link : '',
+    completedAt: typeof raw?.completedAt === 'string' ? raw.completedAt : null,
+  };
+}
+
+async function readCareChecks(gh, url) {
+  const r = await gh(['pr', 'checks', url, '--required', '--json', 'name,state,bucket,link,completedAt']);
+  if (r.code === 1 && /no (required )?checks reported/.test(r.stderr)) return [];
+  if (r.code !== 0) fail('gh pr checks', r);
+  const list = decodeJson('gh pr checks', r);
+  if (!Array.isArray(list)) fail('gh pr checks', { ...r, stderr: 'unexpected output' });
+  const checks = list.map(toCareCheck);
+  if (checks.some((c) => c === null)) fail('gh pr checks', { ...r, stderr: 'unexpected output' });
+  return checks;
+}
+
+function reviewerAsked(view, reviews, agent) {
+  const requests = Array.isArray(view.reviewRequests) ? view.reviewRequests : [];
+  if (requests.length > 0) return true;
+  const self = agent.toLowerCase();
+  return reviews.some((raw) => {
+    const login = remarkLogin(raw);
+    return login === null || login.toLowerCase() !== self;
+  });
+}
+
+async function readCompare(gh, repo, head, base) {
+  const name = 'gh api compare';
+  const body = decodeJson(name, await gh(['api', `repos/${repo}/compare/${head}...${base}`]));
+  if (typeof body?.ahead_by !== 'number') throw new CommandError(`${name}: exit 0: no ahead_by`);
+  const commits = Array.isArray(body.commits) ? body.commits : [];
+  const last = commits.at(-1);
+  return { behindBy: body.ahead_by, tip: typeof last?.sha === 'string' ? last.sha : null };
+}
+
+/**
+ * The full read of a pull request: merged and closed first; an open one with every field a decision needs. Its remarks
+ * are the unanswered ones, or, with a `cutoff`, those that came after it.
+ */
+export async function readCare(deps, v) {
+  const { facts, url } = v;
+  const view = await readCarePull(deps.gh, url);
+  if (view.state === 'MERGED') return { state: 'merged' };
+  if (view.state === 'CLOSED') return { state: 'closed' };
+  if (view.state !== 'OPEN') throw new CommandError(`gh pr view: exit 0: unexpected state ${String(view.state)}`);
+  const head = view.headRefOid;
+  const base = view.baseRefName;
+  const branch = view.headRefName;
+  const branchRead = await readBranch(deps.gh, facts.repo, base);
+  const rules = await readRules(deps.gh, facts.repo, base);
+  const required = [...new Set([...branchRead.contexts, ...rules])];
+  const checks = await readCareChecks(deps.gh, url);
+  const lists = await readRawRemarks(deps.gh, facts.repo, view.number, v.cutoff !== undefined);
+  const remarks =
+    v.cutoff === undefined
+      ? await unansweredRemarks(deps.gh, facts.repo, view.number, lists.comments, lists.reviews, facts.agent)
+      : await careRemarks(deps.gh, facts.repo, lists, v.cutoff, facts.agent);
+  const compared = await readCompare(deps.gh, facts.repo, head, base);
+  const baseTip = compared.tip ?? branchRead.tip;
+  if (baseTip === null) throw new CommandError('gh api branch: exit 0: no base commit sha');
+  const body = typeof view.body === 'string' ? view.body : '';
+  const isCovered = await covered(deps.git, {
+    project: facts.project,
+    branch,
+    base,
+    head,
+    body,
+    runId: v.runId,
+  });
+  const mergeable = view.mergeable === 'MERGEABLE' || view.mergeable === 'CONFLICTING' ? view.mergeable : 'UNKNOWN';
+  return {
+    state: 'open',
+    number: view.number,
+    url: view.url,
+    head,
+    baseTip,
+    behindBy: compared.behindBy,
+    draft: view.isDraft === true,
+    mergeable,
+    mergeState: typeof view.mergeStateStatus === 'string' ? view.mergeStateStatus : '',
+    review: typeof view.reviewDecision === 'string' ? view.reviewDecision : '',
+    autoMerge: view.autoMergeRequest !== null && view.autoMergeRequest !== undefined,
+    covered: isCovered,
+    reviewerAsked: reviewerAsked(view, lists.reviews, facts.agent),
+    required,
+    checks,
+    remarks,
+  };
+}

@@ -1,0 +1,8 @@
+{
+  "name": "harness-onboarding",
+  "dependencies": [
+    "harness-audit",
+    "harness-setup",
+    "superspec-setup"
+  ]
+}
