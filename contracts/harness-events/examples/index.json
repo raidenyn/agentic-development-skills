@@ -182,6 +182,12 @@
   {
     "file": "harness.verify_run/default.json",
     "event": "harness.verify_run",
+    "field": "flagged_files",
+    "absent": true
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
     "field": "phases",
     "absent": true
   },
@@ -256,6 +262,12 @@
     "event": "harness.verify_run",
     "field": "block_limit",
     "value": "10"
+  },
+  {
+    "file": "harness.verify_run/flagged_files-present.json",
+    "event": "harness.verify_run",
+    "field": "flagged_files",
+    "value": "2"
   },
   {
     "file": "harness.verify_run/phases-absent.json",

@@ -14,6 +14,7 @@ import {
   editBefore,
   fire,
   markAgentEdited,
+  proofCtx,
   shellBefore,
   turnEnd,
   verifyRepo,
@@ -90,6 +91,17 @@ for (const [name, make] of Object.entries(forms)) {
 
     await rewrite(f, '3\n');
     assert.equal((await end(f)).result.block, said(f));
+  });
+
+  test(`${name}: a flagged turn end reports flagged_files`, async () => {
+    const f = await make();
+    await rewritten(f);
+    const records: any[] = [];
+    const ctx = { ...proofCtx(f.r), trace: () => {}, report: (batch: any[]) => records.push(...batch) } as any;
+    await handler.handle(turnEnd(), ctx);
+    assert.equal(records.length, 1);
+    const { status, flagged_files, block_n } = records[0].fields;
+    assert.deepEqual({ status, flagged_files, block_n }, { status: 'passed', flagged_files: 1, block_n: undefined });
   });
 
   test(`${name}: a released flagged block is charged again`, async () => {

@@ -67,6 +67,7 @@ Source: criteria
 - The owner was told that files matching the base branch are not flagged. This holds only for content the base branch changed since the failure: putting the old base version back would drop a failing expectation the branch had added.
 - A changed limit (`timeoutSeconds`, `maxBlocks`) or `taskFiles` is not flagged, because the gate itself advises to raise a limit after a timeout.
 - An acceptance made with the CLI sends no telemetry, as no manual command does; only flagged hook runs are reported.
+- Harness event contract: Adds the optional int attribute flagged_files to harness.verify_run. Stored events stay valid and event.version stays 1. A run with this attribute has status passed but was not recorded as a pass, so a pass rate in agent-stats that ignores it counts such runs as passes, as it does today.
 
 ## Questions to the owner
 

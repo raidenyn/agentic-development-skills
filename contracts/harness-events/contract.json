@@ -188,6 +188,12 @@
           "values": null,
           "rule": "Turn end only, when the failure was not charged because a limit was reached (charged === false): the limit, either maxBlocks or the session backstop, encoded as intValue, a decimal string. Absent for other triggers, a busy counter (busy true), or an accepted block (charged === true)."
         },
+        "flagged_files": {
+          "type": "int",
+          "presence": "optional",
+          "values": null,
+          "rule": "Only on a passed run that does not count, because guarded items changed after verification failed: their number, encoded as intValue, a decimal string. Such a run carries no block field, also when it blocked the turn end."
+        },
         "phases": {
           "type": "string",
           "presence": "optional",
