@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/224-guard-the-verify-gate-against-rewritten`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/231`
+- **Archive**: `openspec/changes/archive/2026-12-23-guard-rewritten-tests/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/feat-224-guard-the-veri-92a1d392c50e9565`
