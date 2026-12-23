@@ -442,3 +442,94 @@ test('a related-test command selects a shared test again for each new input and 
   await r.write('src/b.js', 'b\n');
   assert.deepEqual(await selected(), ['shared.test']);
 });
+
+// ---- accept and flagged manual runs -------------------------------------------------------------
+
+const { flaggedText } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'guard.mjs')).href);
+const cli = (r: any, ...args: string[]) => runNode(VG_CLI, [...args, '--repo', r.dir], { cwd: r.dir });
+const GUARDED = { 'src/a.js': 'a\n', 'a.test.js': '1\n' };
+
+async function manual(tiered: boolean, level: 'turn-end' | 'task-end') {
+  const r = tiered ? await tieredRepo(GUARDED) : await verifyRepo({ files: GUARDED });
+  cleanups.push(r.cleanup);
+  if (!tiered) r.git('checkout', '-q', '-b', 'work');
+  const id = level === 'task-end' ? 'integration' : 'unit';
+  const set = (broken: boolean) => {
+    if ('on' in r) (r as any).on(id, broken ? 'exit 1' : '');
+    else if (broken) r.fail();
+    else r.pass();
+  };
+  const run = () => cli(r, 'run', ...(tiered ? [level] : []));
+  const what = tiered ? level : `sh ${r.script}`;
+  const proof = () =>
+    createVerifyHandler().proofs[level === 'task-end' ? 'verify-task-end-pass' : 'verify-pass'](proofCtx(r));
+  const guardFile = () => readFileSync(join(r.toolDir, 'guard.json'), 'utf8');
+  return { r, set, run, what, proof, guardFile };
+}
+
+for (const [name, tiered, level] of [
+  ['single-command', false, 'turn-end'],
+  ['tiered turn-end', true, 'turn-end'],
+  ['tiered task-end', true, 'task-end'],
+] as const) {
+  test(`${name}: a flagged manual run exits 1 until the change is accepted`, async () => {
+    const f = await manual(tiered, level);
+    f.set(true);
+    assert.equal((await f.run()).code, 1);
+    f.set(false);
+    await f.r.write('a.test.js', '2\n');
+    f.r.git('commit', '-q', '-am', 'rewrite');
+    const flagged = await f.run();
+    assert.equal(flagged.code, 1);
+    const said = `${flagged.stdout}${flagged.stderr}`;
+    assert.ok(said.includes(flaggedText(f.what, { labels: ['a.test.js'], values: {}, key: '' })), said);
+    assert.doesNotMatch(said, /^verify: (\S+ )?passed in/m);
+    if (tiered) assert.match(said, /^lint: passed in/m);
+
+    const saved = f.guardFile();
+    for (const args of [[], ['--reason', ''], ['--reason', '  ']]) {
+      const refused = await cli(f.r, 'accept', ...args);
+      assert.equal(refused.code, 1, JSON.stringify(args));
+      assert.match(refused.stderr, /--reason/);
+    }
+    assert.equal(f.guardFile(), saved);
+
+    const accepted = await cli(f.r, 'accept', '--reason', 'the old value was wrong');
+    assert.equal(accepted.code, 0, accepted.stderr);
+    assert.match(accepted.stdout, /a\.test\.js. Reason: the old value was wrong/);
+    assert.match(accepted.stdout, /node \.agents\/harness\/verify-gate\/cli\.mjs run/);
+    const nothing = await cli(f.r, 'accept', '--reason', 'x');
+    assert.equal(nothing.code, 1);
+    assert.match(nothing.stderr, /verify: nothing to accept\./);
+
+    await f.r.write('a.test.js', '3\n');
+    f.r.git('commit', '-q', '-am', 'again');
+    assert.equal((await f.run()).code, 1, 'a later change is flagged again');
+    assert.equal((await cli(f.r, 'accept', '--reason', 'x')).code, 0);
+    const passed = await f.run();
+    assert.equal(passed.code, 0, passed.stderr);
+    assert.equal(await f.proof(), null);
+    assert.equal((await cli(f.r, 'accept', '--reason', 'x')).code, 1, 'no baseline is left');
+  });
+}
+
+test('a failed tiered run lists the flagged items after its failures', async () => {
+  const f = await manual(true, 'task-end');
+  f.set(true);
+  assert.equal((await f.run()).code, 1);
+  await f.r.write('a.test.js', '2\n');
+  const failed = await f.run();
+  assert.equal(failed.code, 1);
+  assert.match(
+    failed.stdout,
+    /integration: failed[\s\S]*verify: nothing was recorded, because what it is judged by changed after verification failed: a\.test\.js\.\nverify: task-end failed\./,
+  );
+});
+
+test('run takes no --reason', async () => {
+  const r = await verifyRepo();
+  cleanups.push(r.cleanup);
+  const out = await cli(r, 'run', '--reason', 'x');
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /unknown argument --reason/);
+});
