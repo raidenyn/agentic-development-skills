@@ -2487,7 +2487,7 @@ test("this repository's rules load and its harness command matches the build", (
   assert.match(conductor.body, /this stop comes once per phase/);
   assert.match(conductor.body, /does not hold a turn while host subagents run/);
   for (const poll of ['`sleep`', '`git log`', '`gh pr checks`']) assert.ok(conductor.body.includes(poll), poll);
-  assert.match(conductor.body, /say what you wait for and end the turn again/);
+  assert.match(conductor.body, /say what you wait for, record `waiting` as `task-run` says and end the turn again/);
   const taskRun = readFileSync(join(repoRoot, 'modules/execution/skills/task-run/SKILL.md'), 'utf8');
   const waiting = [
     '## Wait by ending the turn',

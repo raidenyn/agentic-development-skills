@@ -68,7 +68,7 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
 - **Block and release.** The conductor part is a line naming the `launchKey` and phase, one blank line,
   then the texts of the rules that list the predicate in rule-name order, capped at 9000 UTF-8 bytes with
   the line counted against the cap. The line asks the agent to go on by the schema's steps, to record the
-  hand-off in the run mark when the phase is done, and otherwise to say it is waiting and end the turn.
+  hand-off in the run mark when the phase is done, and otherwise to say it is waiting, record `waiting` and end the turn.
   When another predicate blocks the same turn end, the parts are joined by one blank line in
   predicate-name order, and one `release` removes every record that block
   wrote. The release keeps its own 1 s window from the moment it is called; a lost lock keeps the
@@ -97,7 +97,7 @@ stops: ["conductor-phase-open"]
 
 This worktree is a conductor run. Before you end the turn, finish the phase by the schema, or record the hand-off in the run mark as `task-run` says.
 
-On Claude Code, start host subagents in the foreground (`Agent` with `run_in_background: false`), so the turn waits on the call and T3 shows the work. Ending the turn is the correct way to wait for work whose end the host reports to this thread and that does not block the turn: a subagent still running after its call (an OpenCode subagent, or a Claude Code subagent continued with `SendMessage` or started in the background before this rule) or a background command on Claude Code. The stop hook does not hold a turn while host subagents run; for other waits this stop comes once per phase, so say what you wait for and end the turn again. Do not poll in a loop with `sleep`, `git log` or `gh pr checks`; the schema's own waits are not polling.
+On Claude Code, start host subagents in the foreground (`Agent` with `run_in_background: false`), so the turn waits on the call and T3 shows the work. Ending the turn is the correct way to wait for work whose end the host reports to this thread and that does not block the turn: a subagent still running after its call (an OpenCode subagent, or a Claude Code subagent continued with `SendMessage` or started in the background before this rule) or a background command on Claude Code. The stop hook does not hold a turn while host subagents run; for other waits this stop comes once per phase, so say what you wait for, record `waiting` as `task-run` says and end the turn again. Do not poll in a loop with `sleep`, `git log` or `gh pr checks`; the schema's own waits are not polling.
 ```
 
 ## Head review gate

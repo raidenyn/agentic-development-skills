@@ -31,7 +31,7 @@ const CONDUCTOR_RULE = RULE('stops: ["conductor-phase-open"]', `${CONDUCTOR_TEXT
 const APPLY = '# Apply\n\n**Iteration**: 1\n';
 const changePath = (...parts: string[]): string => join('openspec', 'changes', ...parts);
 const conductorLine = (launchKey: string, phase: string): string =>
-  `Conductor run \`${launchKey}\` is in phase \`${phase}\` and has not handed it off. Go on by the schema's steps (\`openspec instructions <step> --change <name>\`) and \`openspec/decision-policy.md\`. If the phase is done, record the hand-off in the run mark as \`task-run\` says; if you are waiting for the owner, say so and end the turn. The next stop in this phase is not blocked.`;
+  `Conductor run \`${launchKey}\` is in phase \`${phase}\` and has not handed it off. Go on by the schema's steps (\`openspec instructions <step> --change <name>\`) and \`openspec/decision-policy.md\`. If the phase is done, record the hand-off in the run mark as \`task-run\` says; if you are waiting for the owner, say so, record \`waiting\` there and end the turn. The next stop in this phase is not blocked.`;
 const openMark = (phase: string): any => ({ launchKey: LAUNCH, phase, handoff: null });
 const gitDirOf = (root: string, git: (...args: string[]) => string): string =>
   resolve(root, git('rev-parse', '--git-dir').trim());
