@@ -6,10 +6,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { closeBaseline, contentOf, DEFAULT_BASE, judge, loadGuard, recordFailure, scopeOf, whereOf } from './guard.mts';
 import { readPhases } from './phases.mts';
 import { runCommand as defaultRunCommand } from './run.mts';
 import { acquireGateLock, writeJsonAtomic } from '../../../../hook-runtime/api/lib/state.mts';
-import { changedFiles as defaultChangedFiles, contentKey as defaultContentKey } from './tree.mts';
+import { changedFiles as defaultChangedFiles, contentKey as defaultContentKey, gitRunner } from './tree.mts';
 import type {
   LockHandle,
   SpawnOptions,
@@ -18,6 +19,7 @@ import type {
 } from '../../../../hook-runtime/api/lib/handler.types.mts';
 import type { Clock } from './clock.types.mts';
 import type { ContentKey } from './tree.mts';
+import type { Content, Flagged, Guard, Where } from './guard.types.mts';
 import type { RunResult } from './run.mts';
 
 export interface GateConfig {
@@ -25,6 +27,7 @@ export interface GateConfig {
   base: string;
   taskFiles: string[];
   editFiles: string[] | null;
+  testFiles: string[] | null;
   timeoutSeconds: number;
   maxBlocks: number;
 }
@@ -49,8 +52,10 @@ interface Ledger {
   charges: Charge[];
 }
 export interface GateResult {
-  status: 'skipped' | 'passed' | 'failed' | 'contended';
+  status: 'skipped' | 'passed' | 'failed' | 'contended' | 'flagged';
   text: string;
+  // Set for `flagged`: what the pass was not recorded for.
+  flagged?: Flagged;
   // Set only when the command started.
   durationMs?: number;
   exitKind?: string;
@@ -58,14 +63,22 @@ export interface GateResult {
   [field: string]: unknown;
 }
 
-export const CONFIG_KEYS = Object.freeze(['command', 'base', 'taskFiles', 'editFiles', 'timeoutSeconds', 'maxBlocks']);
+export const CONFIG_KEYS = Object.freeze([
+  'command',
+  'base',
+  'taskFiles',
+  'editFiles',
+  'testFiles',
+  'timeoutSeconds',
+  'maxBlocks',
+]);
 export const DEFAULTS: Readonly<{
   base: string;
   taskFiles: readonly string[];
   timeoutSeconds: number;
   maxBlocks: number;
 }> = Object.freeze({
-  base: 'origin/main',
+  base: DEFAULT_BASE,
   taskFiles: Object.freeze(['openspec/changes/*/tasks.md']),
   timeoutSeconds: 900,
   maxBlocks: 3,
@@ -92,6 +105,10 @@ const realClock = (): Clock => ({ now: Date.now, setTimer: setTimeout, clearTime
 const sleep = (ms: number, clock: Clock) => new Promise<void>((r) => clock.setTimer(() => r(), Math.max(0, ms)));
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === 'string' && s !== '');
+// An empty list is a value of its own: it turns the guard off.
+export const isGlobList = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((s) => typeof s === 'string' && s !== '');
+export const TEST_FILES_ERROR = '"verify-gate.testFiles" must be a list of glob strings';
 
 // ---- config -------------------------------------------------------------------------------------
 
@@ -104,6 +121,7 @@ export function normalizeConfig(section: unknown): GateConfig {
     base: typeof s.base === 'string' && s.base ? s.base : DEFAULTS.base,
     taskFiles: strings(s.taskFiles) ? [...s.taskFiles] : [...DEFAULTS.taskFiles],
     editFiles: strings(s.editFiles) ? [...s.editFiles] : null,
+    testFiles: isGlobList(s.testFiles) ? [...s.testFiles] : null,
     timeoutSeconds:
       typeof s.timeoutSeconds === 'number' && s.timeoutSeconds > 0 ? s.timeoutSeconds : DEFAULTS.timeoutSeconds,
     maxBlocks: max,
@@ -117,6 +135,19 @@ export function resolveConfig(section: unknown): GateConfig {
   return cfg;
 }
 
+const isPositive = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const isMaxBlocks = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 3;
+
+// The optional keys of the section: what each accepts and what `check` says otherwise.
+const OPTIONAL_KEYS: [string, (v: unknown) => boolean, string][] = [
+  ['base', (v) => typeof v === 'string' && v !== '', '"verify-gate.base" must be a non-empty string'],
+  ['taskFiles', strings, '"verify-gate.taskFiles" must be a non-empty list of glob strings'],
+  ['editFiles', strings, '"verify-gate.editFiles" must be a non-empty list of glob strings'],
+  ['testFiles', isGlobList, TEST_FILES_ERROR],
+  ['timeoutSeconds', isPositive, '"verify-gate.timeoutSeconds" must be a positive number'],
+  ['maxBlocks', isMaxBlocks, '"verify-gate.maxBlocks" must be an integer from 1 to 3'],
+];
+
 // Problems in the section for `check` and install (unknown keys, the command, value ranges).
 export function configErrors(section: unknown): string[] {
   if (section === undefined) return [`missing "verify-gate" section; ${UNSET}`];
@@ -127,28 +158,8 @@ export function configErrors(section: unknown): string[] {
       errors.push(`unknown key "${k}" in "verify-gate" (allowed: ${CONFIG_KEYS.join(', ')})`);
   }
   if (!strings(section.command)) errors.push(UNSET);
-  if (section.base !== undefined && (typeof section.base !== 'string' || !section.base))
-    errors.push('"verify-gate.base" must be a non-empty string');
-  if (section.taskFiles !== undefined && !strings(section.taskFiles))
-    errors.push('"verify-gate.taskFiles" must be a non-empty list of glob strings');
-  if (section.editFiles !== undefined && !strings(section.editFiles))
-    errors.push('"verify-gate.editFiles" must be a non-empty list of glob strings');
-  if (
-    section.timeoutSeconds !== undefined &&
-    !(
-      typeof section.timeoutSeconds === 'number' &&
-      Number.isFinite(section.timeoutSeconds) &&
-      section.timeoutSeconds > 0
-    )
-  ) {
-    errors.push('"verify-gate.timeoutSeconds" must be a positive number');
-  }
-  if (
-    section.maxBlocks !== undefined &&
-    !(Number.isInteger(section.maxBlocks) && section.maxBlocks >= 1 && section.maxBlocks <= 3)
-  ) {
-    errors.push('"verify-gate.maxBlocks" must be an integer from 1 to 3');
-  }
+  for (const [key, valid, message] of OPTIONAL_KEYS)
+    if (section[key] !== undefined && !valid(section[key])) errors.push(message);
   return errors;
 }
 
@@ -156,6 +167,7 @@ export function configHash(cfg: unknown): string {
   const c = normalizeConfig(cfg);
   const parts: unknown[] = [c.command, c.base, c.taskFiles, c.timeoutSeconds, c.maxBlocks];
   if (c.editFiles) parts.push(c.editFiles);
+  if (c.testFiles) parts.push(['testFiles', c.testFiles]);
   return sha256(JSON.stringify(parts));
 }
 
@@ -448,6 +460,7 @@ interface GateRun {
   phasesFile?: string;
   cleanupDeadline?: number;
   onFailure?: (failure: Failure) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  onFlagged?: (flagged: Flagged) => Promise<Record<string, unknown>>;
   contentKey: typeof defaultContentKey;
   changedFiles: typeof defaultChangedFiles;
   runCommand: typeof defaultRunCommand;
@@ -491,29 +504,55 @@ export function takePhases(path: string | undefined): string | undefined {
   return text;
 }
 
+// The guard and what this run is judged by, for every full run; read before the command starts.
+type Watch = { guard: Guard; start: Content };
+
+async function watch(d: GateRun, key: ContentKey): Promise<Watch | null> {
+  if (d.trigger === 'edit') return null;
+  const git = gitRunner({ repoRoot: d.repoRoot, stateDir: d.stateDir, spawn: d.spawn, signal: d.signal });
+  let at: Promise<Where> | undefined;
+  const where = () => (at ??= whereOf(git, d.cfg.base));
+  const guard = await loadGuard({ repoRoot: d.repoRoot, dir: d.stateDir, git, where });
+  return { guard, start: contentOf(d.repoRoot, scopeOf(d.cfg), key.blobs) };
+}
+
+// A pass over unchanged content is recorded, unless what it is judged by changed after a failure.
+async function record(d: GateRun, key: ContentKey, hash: string, passFile: string, w: Watch, after: ContentKey) {
+  const flagged = await judge(w.guard, contentOf(d.repoRoot, w.start.scope, after.blobs));
+  if (flagged) return flagged;
+  closeBaseline(w.guard, 'turn-end');
+  writeJsonAtomic(join(d.stateDir, 'pass-stat.json'), { version: 1, stats: Object.fromEntries(key.statMap) });
+  writeJsonAtomic(passFile, { version: 1, tree: key.tree, stat: key.stat, config: hash, trigger: d.trigger });
+  return null;
+}
+
 async function passResult(
   d: GateRun,
   key: ContentKey,
   hash: string,
   passFile: string,
   tail: string,
+  w: Watch | null,
 ): Promise<GateResult> {
-  if (d.trigger !== 'edit') {
+  if (w) {
     const afterKey = await d.contentKey({
       repoRoot: d.repoRoot,
       stateDir: d.stateDir,
       spawn: d.spawn,
       signal: d.signal,
     });
-    if (!d.signal?.aborted && keysEqual(afterKey, key)) {
-      writeJsonAtomic(join(d.stateDir, 'pass-stat.json'), { version: 1, stats: Object.fromEntries(key.statMap) });
-      writeJsonAtomic(passFile, { version: 1, tree: key.tree, stat: key.stat, config: hash, trigger: d.trigger });
-    }
+    const stable = !d.signal?.aborted && keysEqual(afterKey, key);
+    const flagged = stable ? await record(d, key, hash, passFile, w, afterKey) : null;
+    if (flagged) return { status: 'flagged', text: '', tail, flagged, ...(await d.onFlagged?.(flagged)) };
   }
   return { status: 'passed', text: '', tail };
 }
 
-async function failedResult(d: GateRun, cmd: string, run: RunResult): Promise<GateResult> {
+async function failedResult(d: GateRun, cmd: string, run: RunResult, w: Watch | null): Promise<GateResult> {
+  if (w) {
+    rmSync(join(d.stateDir, 'pass.json'), { force: true });
+    await recordFailure(w.guard, w.start, 'turn-end');
+  }
   const tail = run.tail || run.spawnError || '';
   const failure: Failure = { argv: d.cfg.command, exitKind: run.exitKind, code: run.code, signal: run.signal, tail };
   const detail = how(run, d.cfg);
@@ -552,6 +591,7 @@ async function attempt(d: GateRun): Promise<GateResult> {
   });
   const changedPath = join(d.stateDir, 'changed.txt');
   writeTextAtomic(changedPath, changed.files.map((f) => `${f}\n`).join(''));
+  const watched = await watch(d, key);
   const phasesFile = emptyPhaseFile(d.phasesFile);
   const env = gateEnv(d, changed, changedPath, phasesFile);
   const started = d.elapsedNow();
@@ -573,9 +613,8 @@ async function attempt(d: GateRun): Promise<GateResult> {
   if (d.signal?.aborted || run.exitKind === 'aborted')
     return { status: 'failed', aborted: true, text: `verify: ${cmd} was aborted.`, ...timing, exitKind: 'aborted' };
   if (run.exitKind === 'exit' && run.code === 0)
-    return { ...(await passResult(d, key, hash, passFile, run.tail)), ...timing };
-  if (d.trigger !== 'edit') rmSync(passFile, { force: true });
-  return { ...(await failedResult(d, cmd, run)), ...timing };
+    return { ...(await passResult(d, key, hash, passFile, run.tail, watched)), ...timing };
+  return { ...(await failedResult(d, cmd, run, watched)), ...timing };
 }
 
 // The local spawn kills its own child on the clock; another spawn (the supervisor's) keeps its own.
@@ -601,6 +640,7 @@ export async function runGate({
   phasesFile,
   cleanupDeadline,
   onFailure,
+  onFlagged,
   contentKey = defaultContentKey,
   changedFiles = defaultChangedFiles,
   runCommand = defaultRunCommand,
@@ -619,6 +659,8 @@ export async function runGate({
   phasesFile?: string;
   cleanupDeadline?: number;
   onFailure?: (failure: Failure) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  /** Runs under the gate lock when a pass was not recorded because guarded items changed. */
+  onFlagged?: (flagged: Flagged) => Promise<Record<string, unknown>>;
   contentKey?: typeof defaultContentKey;
   changedFiles?: typeof defaultChangedFiles;
   runCommand?: typeof defaultRunCommand;
@@ -644,6 +686,7 @@ export async function runGate({
       phasesFile,
       cleanupDeadline,
       onFailure,
+      onFlagged,
       contentKey,
       changedFiles,
       runCommand,

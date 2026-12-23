@@ -28,6 +28,7 @@ const inputs = (files: Record<string, string>, branchPaths: string[], extra: Par
   stat: 's',
   branchPaths,
   fingerprints: new Map(Object.entries(files)),
+  blobs: new Map(),
   ...extra,
 });
 const run = (dir: string, input: Inputs, passed: string[], level: Level = 'turn-end', clean = false) => {

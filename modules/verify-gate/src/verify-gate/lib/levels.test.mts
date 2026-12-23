@@ -136,6 +136,7 @@ test('the single-command form keeps its defaults, its hash and its errors', () =
     base: 'origin/main',
     taskFiles: ['openspec/changes/*/tasks.md'],
     editFiles: null,
+    testFiles: null,
     timeoutSeconds: 900,
     maxBlocks: 3,
   });
@@ -156,4 +157,40 @@ test('hooks budget for the fast level only, and for the one command in the singl
   assert.equal(hookTimeoutSeconds({ gates: 'broken' }), 10);
   assert.equal(hookTimeoutSeconds({ command: ['x'], timeoutSeconds: 40 }), 40);
   assert.equal(hookTimeoutSeconds(undefined), 900);
+});
+
+const TINY = {
+  gates: {
+    'turn-end': { commands: [{ id: 'a', command: ['x'] }] },
+    'task-end': { commands: [{ id: 'b', command: ['y'] }] },
+  },
+};
+
+test('testFiles: hash and errors', () => {
+  const forms: [(extra: object) => string, string][] = [
+    [
+      (extra) => configHash({ command: ['x'], ...extra }),
+      '4af7534d293897869cc73e3c84170b91d8bd2d6adc2d27f4d3a80b755b2d530e',
+    ],
+    [
+      (extra) => policyHash(parseLevels({ ...TINY, ...extra })),
+      '18c4c49496b8ef06ab0367970bfb57252ebe067456f153268474dfc3884caa11',
+    ],
+  ];
+  for (const [hash, before] of forms) {
+    assert.equal(hash({}), before, 'a section without the key keeps its hash');
+    assert.equal(new Set([before, hash({ testFiles: [] }), hash({ testFiles: ['a/**'] })]).size, 3);
+  }
+  const message = '"verify-gate.testFiles" must be a list of glob strings';
+  for (const testFiles of [[], ['a/**']]) {
+    assert.deepEqual(configErrors({ command: ['x'], testFiles }), []);
+    assert.deepEqual(levelErrors({ ...TINY, testFiles }), []);
+  }
+  for (const testFiles of ['x', ['']]) {
+    assert.deepEqual(configErrors({ command: ['x'], testFiles }), [message]);
+    assert.deepEqual(levelErrors({ ...TINY, testFiles }), [message]);
+  }
+  assert.deepEqual(normalizeConfig({ command: ['x'], testFiles: [] }).testFiles, []);
+  assert.deepEqual(parseLevels({ ...TINY, testFiles: [] }).testFiles, []);
+  assert.equal(parseLevels(TINY).testFiles, null);
 });

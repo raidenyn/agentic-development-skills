@@ -1,12 +1,12 @@
 // The tiered form of the config: `gates` with the levels turn-end and task-end. The raw section is
 // validated before any default applies, so a mistake never falls through to the single-command form.
 import { createHash } from 'node:crypto';
-import { DEFAULTS, normalizeConfig } from './gate.mts';
+import { DEFAULTS, isGlobList, normalizeConfig, TEST_FILES_ERROR } from './gate.mts';
 import type { Check, Gate, Level, Policy } from './tier.types.mts';
 
 export const LEVELS: readonly Level[] = Object.freeze(['turn-end', 'task-end'] as const);
 export const LEVEL_TIMEOUTS: Readonly<Record<Level, number>> = Object.freeze({ 'turn-end': 10, 'task-end': 180 });
-export const TIERED_KEYS: readonly string[] = Object.freeze(['gates', 'base', 'taskFiles', 'maxBlocks']);
+export const TIERED_KEYS: readonly string[] = Object.freeze(['gates', 'base', 'taskFiles', 'testFiles', 'maxBlocks']);
 const LEGACY_ONLY = ['command', 'editFiles', 'timeoutSeconds'];
 const GATE_KEYS = ['timeoutSeconds', 'commands'];
 const CHECK_KEYS = ['id', 'command', 'dependsOn'];
@@ -37,6 +37,7 @@ function sectionErrors(section: Obj): string[] {
   if (section.base !== undefined && !isText(section.base)) errors.push('"verify-gate.base" must be a non-empty string');
   if (section.taskFiles !== undefined && !isArgv(section.taskFiles))
     errors.push('"verify-gate.taskFiles" must be a non-empty list of glob strings');
+  if (section.testFiles !== undefined && !isGlobList(section.testFiles)) errors.push(TEST_FILES_ERROR);
   const max = section.maxBlocks;
   if (max !== undefined && !(Number.isInteger(max) && (max as number) >= 1 && (max as number) <= 3))
     errors.push('"verify-gate.maxBlocks" must be an integer from 1 to 3');
@@ -136,6 +137,7 @@ export function parseLevels(section: unknown): Policy {
     base: s.base ?? DEFAULTS.base,
     taskFiles: [...(s.taskFiles ?? DEFAULTS.taskFiles)],
     maxBlocks: s.maxBlocks ?? DEFAULTS.maxBlocks,
+    testFiles: s.testFiles ? [...s.testFiles] : null,
     gates: { 'turn-end': gate('turn-end'), 'task-end': gate('task-end') },
   };
 }
@@ -151,11 +153,9 @@ export const policyHash = (policy: Policy): string => {
     policy.gates[level].timeoutSeconds,
     policy.gates[level].commands.map((c) => [c.id, c.command, c.dependsOn]),
   ];
-  return createHash('sha256')
-    .update(
-      JSON.stringify([policy.base, policy.taskFiles, policy.maxBlocks, ...LEVELS.map((level: Level) => gate(level))]),
-    )
-    .digest('hex');
+  const parts: unknown[] = [policy.base, policy.taskFiles, policy.maxBlocks, ...LEVELS.map(gate)];
+  if (policy.testFiles) parts.push(['testFiles', policy.testFiles]);
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
 /** The seconds a hook may spend on checks: hooks run the fast level or the one command. */

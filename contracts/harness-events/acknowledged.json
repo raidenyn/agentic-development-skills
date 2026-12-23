@@ -1,8 +1,8 @@
 {
-  "fingerprint": "5ce22d73cf9a23f36e74c4b48fdeb6251a56547648ebca03ba876d51505aabe5",
+  "fingerprint": "cb5629485d6e1649a17febe9e207a1ae76a015c7fe0d53c9bb072c8dacc87910",
   "files": {
-    "contracts/harness-events/contract.json": "7db33ae33027d7fe3b44517dafb787b595ca5de8f83a6a77017058d08b76a2b1",
-    "tests/unit/harness-contract.test.mts": "3ea77225e8835c88134fed690de3bdf8048cc0265fbd8b2d81d8ede282ffbf61",
+    "contracts/harness-events/contract.json": "2657e56fac2b4c0ef7ebe8fe1f5842b114675e0667d6f725a221af523877955f",
+    "tests/unit/harness-contract.test.mts": "8aa190ed308d480574eaad0de7834a623a25565462cc19249e9d86e92c0dffae",
     "modules/verify-gate/tests/integration/contract.test.mts": "24f921ff73888e66f8a5741ac3a2b90fa1409a1f4d3ce8da03a842c7dac949c1",
     "modules/hook-runtime/tests/integration/contract.test.mts": "03eb79e992cc945788114feda9b3d6e5d228bc5b345676f8f1097b914a74f49d",
     "scripts/harness-contract.mts": "d644e8583101536ae42a7f43768a627a7eec93db6f817c353cb9e52f788d0e71",
@@ -21,6 +21,7 @@
     "contracts/harness-events/examples/harness.verify_run/exit_kind-signal.json": "65b09a4718c5efec06792073d5c1c27d2918bc650f88af8c22330e31e1e3f81e",
     "contracts/harness-events/examples/harness.verify_run/exit_kind-spawn-error.json": "4d9ba14f3347fc60fa452390db5b0b0e58763ad13b1f8c77fe87b6bcc031f120",
     "contracts/harness-events/examples/harness.verify_run/exit_kind-timeout.json": "3bc6c1d6d2692e67918f4b76ffd3f6065ee528cb521b9fda665a33165b19bbe0",
+    "contracts/harness-events/examples/harness.verify_run/flagged_files-present.json": "434b97ec350f29e53b4f1785484d5fdf6af8d70a6689653ef3888c3e44f65a58",
     "contracts/harness-events/examples/harness.verify_run/phases-absent.json": "04cf154771fa3556bf7b4d44ab78758d1b526a9660bce4ebb1021d389cf98fc0",
     "contracts/harness-events/examples/harness.verify_run/phases-build.json": "920ee997e78a844b002da67f6da81053ab5150283b603a51d9bfbe26d4c468ed",
     "contracts/harness-events/examples/harness.verify_run/phases-capped.json": "8919a89f9adae319df45c55c3a3092cf9bffeb666ca88aee537fdbc888e6c500",
@@ -35,7 +36,7 @@
     "contracts/harness-events/examples/harness.verify_run/trigger-turn-end.json": "71bb63fd1bb1a007de2598c4c65a42bd98ab8fe7d82bfad4e1b3aae979fe6437",
     "contracts/harness-events/examples/harness.versions/all-fields.json": "43e0d1aa5be7088e93468cab346108a9e1b60c0b68d50dd65428917743f170b8",
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
-    "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
+    "contracts/harness-events/examples/index.json": "a48233e975074de6ed2dcea5e094018c8002c7ee013422cff8e1ed55b83a8a0e"
   },
-  "note": "The module move changes the test path named in the harness.tools rule (src/hook-runtime/lib/versions.test.mts to modules/hook-runtime/src/hook-runtime/lib/versions.test.mts); prose only, no event, attribute, type or value changes, so stored events and the agent-stats parser are unaffected. Covered by the user's agreement of 2026-12-21 to acknowledge the move's path changes."
+  "note": "Adds the optional int attribute flagged_files to harness.verify_run. Stored events stay valid and event.version stays 1. A run with this attribute has status passed but was not recorded as a pass, so a pass rate in agent-stats that ignores it counts such runs as passes, as it does today."
 }

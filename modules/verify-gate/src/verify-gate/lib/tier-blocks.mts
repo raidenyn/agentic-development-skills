@@ -119,5 +119,6 @@ const CAUSE_TRACES: Record<IncompleteCause, string> = {
 /** The local trace name of a result. */
 export const traceOf = (r: TierResult): string => {
   if (r.cause) return CAUSE_TRACES[r.cause];
+  if (r.status === 'flagged') return 'flagged';
   return r.status === 'skipped' ? 'no-change' : 'ran';
 };

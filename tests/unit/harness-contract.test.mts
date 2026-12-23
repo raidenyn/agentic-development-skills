@@ -369,6 +369,7 @@ const verifyCases: VerifyCase[] = [
       { field: 'time_source', value: 'receipt' },
       { field: 'block_n', absent: true },
       { field: 'block_limit', absent: true },
+      { field: 'flagged_files', absent: true },
       { field: 'phases', absent: true },
     ],
   },
@@ -462,6 +463,13 @@ const verifyCases: VerifyCase[] = [
     gate: gate({ status: 'failed' }),
     charge: { charged: false, limit: 10 },
     proves: [{ field: 'block_limit', value: '10' }],
+  },
+  {
+    file: 'harness.verify_run/flagged_files-present.json',
+    event: 'harness.verify_run',
+    trigger: 'turn-end',
+    gate: gate({ status: 'flagged', flagged: { labels: ['a', 'b'], values: {}, key: 'k' } }),
+    proves: [{ field: 'flagged_files', value: '2' }],
   },
   {
     file: 'harness.verify_run/phases-absent.json',

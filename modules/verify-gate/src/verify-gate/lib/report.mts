@@ -29,6 +29,10 @@ export function timeOf(
   return { timeMs, source: trigger === 'turn-end' && ctx.host === 'opencode' ? 'receipt-late' : 'receipt' };
 }
 
+// A flagged run passed its command but does not count: the number of items, and no block field.
+const verdictFields = (r: GateResult, trigger: string, charge: Charge | undefined) =>
+  r.status === 'flagged' ? { flagged_files: r.flagged?.labels.length ?? 0 } : blockFields(trigger, charge);
+
 /** One `harness.verify_run` record for a run that started the command, else null (design D3, D4). */
 export function runRecord(
   r: GateResult,
@@ -36,7 +40,7 @@ export function runRecord(
   ctx: HandlerContext,
   charge?: Charge,
 ): HarnessEventRecord | null {
-  if (r.status !== 'passed' && r.status !== 'failed') return null;
+  if (r.status !== 'passed' && r.status !== 'failed' && r.status !== 'flagged') return null;
   if (typeof r.durationMs !== 'number' || !Number.isFinite(r.durationMs)) return null;
   const time = timeOf(ctx, trigger, Date.now());
   return {
@@ -47,15 +51,20 @@ export function runRecord(
     timeMs: time.timeMs,
     fields: {
       trigger,
-      status: r.status,
+      status: r.status === 'flagged' ? 'passed' : r.status,
       exit_kind: String(r.exitKind ?? 'exit'),
       duration_ms: Math.trunc(r.durationMs),
-      ...blockFields(trigger, charge),
+      ...verdictFields(r, trigger, charge),
       ...(typeof r.phases === 'string' && r.phases ? { phases: r.phases } : {}),
       time_source: time.source,
     },
   };
 }
+
+const tierStatus = (r: TierResult, failed: boolean): GateResult['status'] => {
+  if (failed) return 'failed';
+  return r.status === 'flagged' ? 'flagged' : 'passed';
+};
 
 /**
  * A tiered run as the one gate result its record is built from. `charged` holds the ids of the charged
@@ -67,8 +76,10 @@ export function aggregate(r: TierResult, charged: ReadonlySet<string>): GateResu
   if (r.elapsedMs === undefined || (r.status === 'incomplete' && !timedOut)) return { status: 'skipped', text: '' };
   const failed = r.outcomes.filter((o) => o.state === 'failed');
   const shown = failed.find((o) => charged.has(o.id)) ?? failed[0];
+  const flagged = r.status === 'flagged' ? { flagged: r.flagged } : {};
   return {
-    status: timedOut || failed.length ? 'failed' : 'passed',
+    status: tierStatus(r, timedOut || failed.length > 0),
+    ...flagged,
     text: '',
     durationMs: r.elapsedMs,
     exitKind: timedOut ? 'timeout' : (shown?.exitKind ?? 'exit'),

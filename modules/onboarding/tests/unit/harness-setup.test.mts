@@ -152,3 +152,11 @@ test('the verify gate reference sets up both levels, their budgets and the pre-P
   ])
     assert.ok(setup.includes(text), `the reference does not mention ${text}`);
 });
+
+test('the verify gate reference covers testFiles at onboarding and on update', () => {
+  const setup = read('verify-gate');
+  assert.match(section(setup, 'Onboard'), /testFiles/);
+  const update = section(setup, 'Update');
+  assert.match(update, /testFiles/);
+  assert.ok(update.includes('`[]`'), 'the update does not say how to turn the guard off');
+});

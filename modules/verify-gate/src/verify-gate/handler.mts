@@ -45,6 +45,9 @@ import {
   traceOf,
   unchargedNotice,
 } from './lib/tier-blocks.mts';
+import { ACCEPT_DENIED, flaggedTurnEnd, isAcceptCall } from './lib/flagged.mts';
+import { flaggedText } from './lib/guard.mts';
+import type { Flagged } from './lib/guard.types.mts';
 import { NEEDS_TIERS, runTier, tierProof } from './lib/tiers.mts';
 import { aggregate, runRecord, withRecords } from './lib/report.mts';
 import type { Charge } from './lib/report.mts';
@@ -387,6 +390,7 @@ async function fastTier(
   deps: Deps,
   trigger: 'task' | 'turn-end',
   onFailing: (failing: Failing[]) => Promise<void> = async () => {},
+  onFlagged?: TierContext['onFlagged'],
 ): Promise<{ r: TierResult; failing: Failing[] }> {
   let failing: Failing[] = [];
   const settle = (found: Failing[]) => {
@@ -400,6 +404,7 @@ async function fastTier(
     cleanupDeadline: ctx.deadline + CLEANUP_MS,
     onStableFailure: (outcomes) => settle(failingOf(outcomes, ctx.repoRoot)),
     onIncomplete: (key) => settle([{ key, label: key }]),
+    onFlagged,
   });
   return { r, failing };
 }
@@ -414,6 +419,7 @@ async function tierTick(
   const { r, failing } = await fastTier(ctx, deps, 'task');
   note(records, runRecord(aggregate(r, new Set()), 'task', ctx));
   trace(traceOf(r));
+  if (r.status === 'flagged') return flaggedTick(ticks, 'turn-end', r.flagged!);
   const [first] = failing;
   return first ? tickNotice(tickedItems(ticks), first.label, r) : neutralNotice(r);
 }
@@ -439,25 +445,25 @@ async function tierTurnEnd(
   let ledger: string | undefined;
   const sessionDir = () => (ledger ??= ledgerDirOf(ctx));
   let charge: GroupCharge | undefined;
-  const { r, failing } = await fastTier(ctx, deps, 'turn-end', async (found) => {
-    if (charging)
-      charge = await chargeFailures(
-        found.map((f) => f.key),
-        sessionDir(),
-        lock,
-        maxBlocks,
-      );
-  });
+  let flaggedCharge: Charge | undefined;
+  const onFailing = async (found: Failing[]) => {
+    if (!charging) return;
+    const keys = found.map((f) => f.key);
+    charge = await chargeFailures(keys, sessionDir(), lock, maxBlocks);
+  };
+  const onFlagged = async (flagged: Flagged) => {
+    if (charging) flaggedCharge = await chargeFlagged(flagged, sessionDir(), lock);
+  };
+  const { r, failing } = await fastTier(ctx, deps, 'turn-end', onFailing, onFlagged);
+  const settle = settlement(lock, sessionDir);
   const charged = new Set(failing.filter((f) => charge?.charged.includes(f.key)).map((f) => f.label));
   note(records, runRecord(aggregate(r, charged), 'turn-end', ctx, recordCharge(failing, charge)));
   trace(traceOf(r));
+  if (r.status === 'flagged') return flaggedTurnEnd('turn-end', r.flagged!, flaggedCharge, settle);
   const [first] = failing;
   if (!first) return neutralNotice(r);
   if (!charge) return unchargedNotice(first.label, background, r);
-  return chargedTier(r, failing, charge, maxBlocks, {
-    ack: (id) => confirmCharge({ lock, sessionDir: sessionDir(), id }),
-    release: (id) => refundCharge({ lock, sessionDir: sessionDir(), id }),
-  });
+  return chargedTier(r, failing, charge, maxBlocks, settle);
 }
 
 const body = (r: GateResult) => `${r.detail}.${r.tail ? `\n\n${r.tail}` : ''}`;
@@ -469,6 +475,24 @@ function note(records: HarnessEventRecord[], record: HarnessEventRecord | null):
 
 const tickedItems = (ticks: Tick[]): string => ticks.map((t) => `"${t.key}" in ${t.path}`).join(', ');
 
+const flaggedTick = (ticks: Tick[], what: string, flagged: Flagged): HandlerResult => ({
+  context: flaggedText(what, flagged, `a task was ticked. Ticked: ${tickedItems(ticks)}. `),
+});
+
+// Same content blocks once per session; it counts toward the session's cap.
+const chargeFlagged = (flagged: Flagged, sessionDir: string, lock: ReturnType<typeof services>['lock']) =>
+  chargeBlock({ lock, sessionDir, key: flagged.key, max: 1 });
+
+const settlement = (lock: ReturnType<typeof services>['lock'], sessionDir: () => string) => ({
+  ack: (id: string) => confirmCharge({ lock, sessionDir: sessionDir(), id }),
+  release: (id: string) => refundCharge({ lock, sessionDir: sessionDir(), id }),
+});
+
+const gateTrace = (r: GateResult): string => {
+  if (r.status === 'skipped') return 'no-change';
+  return r.status === 'contended' || r.status === 'flagged' ? r.status : 'ran';
+};
+
 async function taskTickResult(
   ticks: Tick[],
   ctx: Ctx,
@@ -479,8 +503,9 @@ async function taskTickResult(
 ): Promise<HandlerResult | null> {
   const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'task' });
   note(records, runRecord(r, 'task', ctx));
-  trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
+  trace(gateTrace(r));
   if (r.status === 'contended') return { context: CONTENDED };
+  if (r.status === 'flagged') return flaggedTick(ticks, cmd, r.flagged!);
   if (r.status !== 'failed') return null;
   return {
     context: `verify: a task was ticked while verification fails. Ticked: ${tickedItems(ticks)}. ${cmd} failed: ${body(r)}`,
@@ -625,10 +650,15 @@ async function turnEnd(
         charge: await chargeBlock({ lock, sessionDir: sessionDir(), key: failureKey(failure, ctx.repoRoot), max }),
       })
     : undefined;
-  const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'turn-end', onFailure });
+  const onFlagged = charging
+    ? async (flagged: Flagged) => ({ charge: await chargeFlagged(flagged, sessionDir(), lock) })
+    : undefined;
+  const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'turn-end', onFailure, onFlagged });
   note(records, runRecord(r, 'turn-end', ctx, r.charge as Charge | undefined));
-  trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
+  trace(gateTrace(r));
   if (r.status === 'contended') return { context: CONTENDED };
+  if (r.status === 'flagged')
+    return flaggedTurnEnd(cmd, r.flagged!, r.charge as Charge | undefined, settlement(lock, sessionDir));
   if (r.status !== 'failed' || r.aborted) return null;
   // Shown if a newer turn supersedes this result; it names no attempt and asks for no fix.
   const stale = `verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ${cmd} failed: ${body(r)}`;
@@ -688,6 +718,8 @@ export function createVerifyHandler({
           await ensureSnapshot(ctx);
           return null;
         case 'tool.before':
+          if (event.tool?.kind === 'shell' && isAcceptCall(event.command) && countsAsEditing(ctx))
+            return { deny: ACCEPT_DENIED };
           if ((event.tool?.kind === 'shell' || event.tool?.kind === 'edit') && event.tool.callId != null) {
             writeBeforeImage(event, ctx);
             if (event.tool.kind === 'shell') await recordShellBefore(event, ctx);
