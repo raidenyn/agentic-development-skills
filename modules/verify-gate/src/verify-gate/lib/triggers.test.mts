@@ -4,7 +4,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, parseItem, suppressSeen } from './triggers.mts';
+import {
+  compilePathGlob,
+  detectTicks,
+  itemCounts,
+  matchesGlob,
+  matchesPathGlob,
+  parseItem,
+  suppressSeen,
+} from './triggers.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', '..', '..', '..', 'tests', 'support', 'fixtures');
 const fixture = (p: string): any => JSON.parse(readFileSync(join(FIXTURES, p), 'utf8'));
@@ -41,8 +49,15 @@ test('matchesPathGlob: segment by segment, like the task-file walker', () => {
     ['src/a?.ts', 'src/a/b.ts', false],
     ['src/a?.ts', 'src/a😀.ts', true],
   ];
-  for (const [pattern, path, want] of rows)
+  for (const [pattern, path, want] of rows) {
     assert.equal(matchesPathGlob(pattern, path), want, `${pattern} ~ ${JSON.stringify(path)}`);
+    assert.equal(compilePathGlob(pattern)(path), want, `compiled ${pattern} ~ ${JSON.stringify(path)}`);
+  }
+});
+
+test('compilePathGlob: one compiled matcher serves many paths', () => {
+  const match = compilePathGlob('**/*.ts');
+  assert.deepEqual([match('a.ts'), match('b/c.md'), match('b/c.ts')], [true, false, true]);
 });
 
 // The memo bounds the work at one state per (pattern segment, path segment) pair, so a matcher that
