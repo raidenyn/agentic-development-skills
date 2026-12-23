@@ -71,7 +71,7 @@ Planning: detailed
 
 - [x] **Step 1: Write the failing tests** in `care-auto-merge.test.mts`
   - Item 4 links `#a-branch-behind-its-base` before it names the arming.
-  - The section's fence, run with `runFence` for the judged head `<sha>`, calls `pr view 5 --repo o/r --json headRefOid,reviewDecision …` and then `api repos/o/r/compare/<sha>...main --jq .ahead_by`. It prints one line: `moved` for another head (and makes no compare call), `behind <count>`, `current` for a count of 0, or `review missing` for a decision other than empty or `APPROVED`. When either read fails, prints nothing or gives no number, it exits non-zero and prints nothing on stdout.
+  - The section's fence, run with `runFence` for the judged head `<sha>`, calls `pr view 5 --repo o/r --json headRefOid,baseRefName,reviewDecision …` and then `api repos/o/r/compare/<sha>...main --jq .ahead_by`, with the base's name taken from the first answer and never filled into the script. It prints one line: `moved` for another head (and makes no compare call), `behind <count>`, `current` for a count of 0, or `review missing` for a decision other than empty or `APPROVED`. When either read fails, prints nothing or gives no number, it exits non-zero and prints nothing on stdout.
   - The section turns auto-merge off before the update call with `expected_head_sha`, says to record `waiting`, that a draft pull request is not updated, and that a missing review means no update.
   - The section says for `moved` and for a refused update to start the whole care turn again, with the worktree and the auto-merge check, not at item 1; and to ask after a second refusal.
   - "Before the first hand-off" says that a check re-run by marking the pull request ready is not waited for.
