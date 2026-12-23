@@ -5,6 +5,7 @@ import { CommandError } from './github.mts';
 import { continueMessage, loadTemplates } from './messages.mts';
 import { notifyItem, restartNeed, tellOwner } from './notices.mts';
 import { attempt, isFailure, startRun } from './ops.mts';
+import { nudgeMs } from './pace.mts';
 import { linkPull, upkeep } from './pulls.mts';
 import { SWITCH_WORKFLOW, sendMessage, threadShow } from './server.mts';
 import { dueAction, markDone, sameOrNew, stateKey, stateOf } from './states.mts';
@@ -14,7 +15,6 @@ import type {
   BoardItem,
   CareRead,
   ClaimedItem,
-  Deps,
   ItemFacts,
   Op,
   PrRef,
@@ -109,7 +109,7 @@ function* keepUp(ctx: TickCtx, item: BoardItem, read: ItemFacts, pull: CareRead)
 
 /** What the message to a thread asks it to look at. */
 const lookOf = (verdict: ThreadVerdict): string =>
-  verdict.row === 'needs' ? verdict.need.text : 'your last turn failed before it was done';
+  'need' in verdict ? verdict.need.text : 'your last turn failed before it was done';
 
 /** Wakes the thread, unless anything about it or its item changed since it was judged. */
 async function sendContinue(ctx: TickCtx, store: Store, judged: Judged): Promise<'sent' | 'changed'> {
@@ -147,6 +147,8 @@ function wordsOf(
       };
     case 'needs':
       return { reason: 'the pull request still needs its agent after a message', need: look, text: verdict.need.text };
+    case 'open':
+      return { reason: 'the thread stopped with open work after a message', need: look, text: verdict.need.text };
     case 'failed':
       return { reason: 'the thread failed again after a message', need: look, text: 'the newest turn failed' };
     default:
@@ -206,18 +208,19 @@ function* startSwitch(ctx: TickCtx, { item, read }: Judged): Generator<Op, void,
 }
 
 /** Records the state and answers the action that is due now. */
-async function enterState(deps: Deps, store: Store, judged: Judged) {
+async function enterState({ deps, settings }: TickCtx, store: Store, judged: Judged) {
   const { item, read, verdict, state } = judged;
   const now = deps.now();
+  const nudge = nudgeMs(settings);
   const key = stateKey(item.content.repository.nameWithOwner, item.content.number);
   const entry = await store.update(key, (prev) => sameOrNew(prev, state, now));
   if (isFailure(entry)) throw new CommandError(entry.failed);
-  return { action: dueAction(verdict.row, entry as StateEntry, read.lastActivityAt, now) };
+  return { action: dueAction(verdict.row, entry as StateEntry, read.lastActivityAt, now, nudge) };
 }
 
 function* act(ctx: TickCtx, judged: Judged): Generator<Op, void, unknown> {
   const { item, verdict } = judged;
-  const due = yield* attempt(stepName(ctx, 'state', item), (io) => enterState(ctx.deps, io.store, judged));
+  const due = yield* attempt(stepName(ctx, 'state', item), (io) => enterState(ctx, io.store, judged));
   if (isFailure(due)) return note(ctx, item, `${verdict.row}: ${due.failed}`);
   const { action } = due;
   if (action === null) return;
@@ -238,7 +241,7 @@ function* oneItem(ctx: TickCtx, claim: ClaimedItem): Generator<Op, void, unknown
   const verdict = judgeThread(facts);
   if (verdict.row === 'unknown') return note(ctx, item, `unknown: ${verdict.detail}`);
   if (verdict.row === 'busy') return;
-  const need = verdict.row === 'needs' ? verdict.need.key : undefined;
+  const need = 'need' in verdict ? verdict.need.key : undefined;
   yield* act(ctx, { item, read, verdict, state: stateOf(attemptOf(item), head, verdict.row, need) });
 }
 

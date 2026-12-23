@@ -600,7 +600,7 @@ An earlier version ran a task in a hidden thread, driven by one workflow run tha
 4. **Update the skills** `project-conductor` and `task-run`, and the planning skills where they are used, at account level: a thread loads the installed copy.
 5. **Restart each claimed item** from the board thread: `cli.mjs restart --board <board URL> <repo>#<issue> attempt <n>`, with `<n>` one above the item's "Attempt". Its hidden thread is replaced by a visible one, which goes on from the pushed plan or the open pull request. Remove a label `blocked` the earlier version left by hand; nothing reads it.
 
-To go back, remove the `skill.` lines from the settings block of every board, which an earlier version takes for unknown keys, move the claimed items to Backlog by hand, and install the earlier release.
+To go back, remove any `nudgeMinutes` line and the `skill.` lines from the settings block of every board, which an earlier version takes for unknown keys, move the claimed items to Backlog by hand, and install the earlier release.
 
 ## Settings block
 
@@ -630,6 +630,7 @@ skill.Close: <the skill of the plan items>
 - `maxAttempts`, a key of an earlier version, is kept when it is there and ignored: nothing reads it.
 - `reconcileMinutes` (from 1 to 1440) is the gap between the board's full passes on timer ticks: a timer tick skips the board, with no read beyond its readme and no write, until that many minutes have passed since the board's last full pass, which the store keeps in `project-conductor/pass/<canonical board URL>`. Webhook ticks and `cli.mjs tick` or `start` always conduct the board, and their full pass counts too. The timer fires every 10 minutes, so the gap is rounded up to a multiple of 10 (1 to 10 act like 10, 11 to 20 like 20), and a board is conducted at the first timer tick after its gap ends. A pass due within 5 minutes counts as due, so the varying time a tick takes to reach the board does not move it by a period unless two ticks differ by more than 5 minutes in that time.
 - `skill.Planning`, `skill.Outline` and `skill.Close`, each optional, name the skill that runs the items of that Phase, such as `my-skill` or `my-plugin:my-skill`. Without its line the items of a Phase are held, and every other item runs. How they are chosen: [Skills of the item runs](#skills-of-the-item-runs).
+- `nudgeMinutes`, optional (from 1 to 1440, default 30), is how long a thread that has something to do is left idle before the conductor sends it a message, in effect rounded up to the next tick that conducts the board. Onboarding does not add it unless the owner names a value.
 - `model.<role>` is `<providerInstanceId>/<model id>#<effort>`, resolved as [Model resolution](#model-resolution) says.
 
 ### The parser
@@ -639,7 +640,8 @@ The parser splits the readme on `\n`, with one `\r` at each line's end removed. 
 ````bash
 cat > <work>/settings.jq <<'EOF'
 def strip: gsub("^\\s+|\\s+$"; "");
-def defaults: {"maxParallel": 2, "reviewRounds": 5, "reconcileMinutes": 30, "maxAttempts": 2};
+def defaults: {"maxParallel": 2, "reviewRounds": 5, "reconcileMinutes": 30, "nudgeMinutes": 30, "maxAttempts": 2};
+def ranged($k): $k == "reconcileMinutes" or $k == "nudgeMinutes";
 def skill_keys: ["skill.Planning", "skill.Outline", "skill.Close"];
 def known: ["conductor", "boardThread", "model.plan", "model.review", "model.implement", "model.switch"] + skill_keys + (defaults | keys_unsorted);
 ((.readme // "") | split("\n") | map(rtrimstr("\r"))) as $lines
@@ -659,11 +661,11 @@ def known: ["conductor", "boardThread", "model.plan", "model.review", "model.imp
   def num($k): values($k)
     | if length == 0 then defaults[$k]
       elif length == 1 and (.[0] | test("^[1-9][0-9]*$"))
-           and ($k != "reconcileMinutes" or (.[0] | tonumber) <= 1440) then .[0] | tonumber
+           and ((ranged($k) | not) or (.[0] | tonumber) <= 1440) then .[0] | tonumber
       else null end;
   { settings: {conductor: one("conductor"), boardThread: token("boardThread"),
                maxParallel: num("maxParallel"), reviewRounds: num("reviewRounds"),
-               reconcileMinutes: num("reconcileMinutes"), maxAttempts: num("maxAttempts"),
+               reconcileMinutes: num("reconcileMinutes"), nudgeMinutes: num("nudgeMinutes"), maxAttempts: num("maxAttempts"),
                model: {plan: one("model.plan"), review: one("model.review"),
                        implement: one("model.implement"), switch: one("model.switch")},
                skill: {planning: skill("skill.Planning"), outline: skill("skill.Outline"), close: skill("skill.Close")}},
@@ -674,7 +676,7 @@ def known: ["conductor", "boardThread", "model.plan", "model.review", "model.imp
             ($e | group_by(.key)[] | select(length > 1 and (.[0].key | IN(known[]))) | "repeated-key:\(.[0].key)"),
             ($e[] | select(.key | IN(defaults | keys_unsorted[])) | (.value // "") as $v
               | if ($v | test("^[1-9][0-9]*$") | not) then "not-a-positive-integer:\(.key)=\($v)"
-                elif .key == "reconcileMinutes" and ($v | tonumber) > 1440 then "out-of-range:reconcileMinutes=\($v) (1 to 1440)"
+                elif ranged(.key) and ($v | tonumber) > 1440 then "out-of-range:\(.key)=\($v) (1 to 1440)"
                 else empty end),
             (select((values("boardThread") | length) == 1 and token("boardThread") == null) | "not-a-token:boardThread"),
             (skill_keys[] | select((values(.) | length) == 1 and skill(.) == null) | "not-a-skill:\(.)"),
@@ -685,20 +687,21 @@ jq .settings <work>/settings-parsed.json > <work>/settings.json
 jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line is a gap; no output: the block passes
 ````
 
-`<work>/settings.json` holds `{conductor, boardThread, maxParallel, reviewRounds, reconcileMinutes, maxAttempts, model: {plan, review, implement, switch}, skill: {planning, outline, close}}`. A missing number takes its default; a repeated or invalid key is `null`, never its default; a missing model line, skill line or `boardThread` is `null`. `conductor` is read whenever it appears exactly once with a value, also when the block has other gaps.
+`<work>/settings.json` holds `{conductor, boardThread, maxParallel, reviewRounds, reconcileMinutes, nudgeMinutes, maxAttempts, model: {plan, review, implement, switch}, skill: {planning, outline, close}}`. A missing number takes its default; a repeated or invalid key is `null`, never its default; a missing model line, skill line or `boardThread` is `null`. `conductor` is read whenever it appears exactly once with a value, also when the block has other gaps.
 
-| Output line                                             | Gap, owner step                                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `gap missing-marker`                                    | "Add the line `<!-- project-conductor -->` and its settings block to the board readme: run the onboarding procedure of project-conductor."                                                                                                                                                       |
-| `gap missing-block`                                     | "Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ` ```text ` and closed with ` ``` `."                                                                                                                                                             |
-| `gap two-markers`                                       | "The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block."                                                                                                                                                                                             |
-| `gap unknown-key:<key>`                                 | "Remove or correct the line `<key>` in the board readme block. The keys are `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline` and `skill.Close`." |
-| `gap repeated-key:<key>`                                | "The board readme block holds `<key>` more than once: keep one line."                                                                                                                                                                                                                            |
-| `gap not-a-positive-integer:<key>=<value>`              | "Set `<key>` in the board readme block to a whole number of 1 or more."                                                                                                                                                                                                                          |
-| `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440."                                                                                                                                                                                                             |
-| `gap not-a-token:boardThread`                           | "Write `boardThread` in the board readme block as one thread id without spaces."                                                                                                                                                                                                                 |
-| `gap not-a-skill:<key>`                                 | "Write `<key>` in the board readme block as one skill name, such as `my-skill` or `my-plugin:my-skill`, or remove the line."                                                                                                                                                                     |
-| `gap missing-conductor`                                 | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board."                                                                                                                                                                |
+| Output line                                             | Gap, owner step                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gap missing-marker`                                    | "Add the line `<!-- project-conductor -->` and its settings block to the board readme: run the onboarding procedure of project-conductor."                                                                                                                                                                       |
+| `gap missing-block`                                     | "Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ` ```text ` and closed with ` ``` `."                                                                                                                                                                             |
+| `gap two-markers`                                       | "The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block."                                                                                                                                                                                                             |
+| `gap unknown-key:<key>`                                 | "Remove or correct the line `<key>` in the board readme block. The keys are `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `nudgeMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline` and `skill.Close`." |
+| `gap repeated-key:<key>`                                | "The board readme block holds `<key>` more than once: keep one line."                                                                                                                                                                                                                                            |
+| `gap not-a-positive-integer:<key>=<value>`              | "Set `<key>` in the board readme block to a whole number of 1 or more."                                                                                                                                                                                                                                          |
+| `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440."                                                                                                                                                                                                                             |
+| `gap out-of-range:nudgeMinutes=<value> (1 to 1440)`     | "Set `nudgeMinutes` in the board readme block to a whole number from 1 to 1440."                                                                                                                                                                                                                                 |
+| `gap not-a-token:boardThread`                           | "Write `boardThread` in the board readme block as one thread id without spaces."                                                                                                                                                                                                                                 |
+| `gap not-a-skill:<key>`                                 | "Write `<key>` in the board readme block as one skill name, such as `my-skill` or `my-plugin:my-skill`, or remove the line."                                                                                                                                                                                     |
+| `gap missing-conductor`                                 | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board."                                                                                                                                                                                |
 
 ### Plan the block
 
@@ -712,15 +715,15 @@ jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line i
 Build two objects of `<key>: <value>`:
 
 - **`set`**, the lines onboarding writes over what is there: `conductor` = `held` on a board nobody conducts or whose block names a thread of an earlier version (on an active board `conductor` is not in `set`); `boardThread` when the owner names another thread than the block's; and each `model.<role>` for which the owner gave, in the plan, a cell other than the block's.
-- **`add`**, the values of keys the block lacks: `boardThread` = `<this thread>` or the thread the owner names, `maxParallel` 2, `reviewRounds` 5, `reconcileMinutes` 30, and the confirmed cell of each role, `<providerInstanceId>/<model id>#<effort>`. Leave out `model.implement` when its model is not confirmed: neither given by the owner nor in the block. Add `model.switch` only when the owner names one, and each `skill.` key only with the skill the owner agreed to.
+- **`add`**, the values of keys the block lacks: `boardThread` = `<this thread>` or the thread the owner names, `maxParallel` 2, `reviewRounds` 5, `reconcileMinutes` 30, and the confirmed cell of each role, `<providerInstanceId>/<model id>#<effort>`. Leave out `model.implement` when its model is not confirmed: neither given by the owner nor in the block. Add `model.switch` and `nudgeMinutes` only when the owner names one, and each `skill.` key only with the skill the owner agreed to.
 
-Every line of the block that `set` does not name is kept as written, in its place, with its value: `reconcileMinutes: 2` stays 2, and a `boardThread` already there stays. A model line in the block counts as confirmed and stays unless the owner gives another cell in the plan. Missing keys are added after the existing lines, in the order `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline`, `skill.Close`. Text before the marker and after the block is kept byte for byte.
+Every line of the block that `set` does not name is kept as written, in its place, with its value: `reconcileMinutes: 2` stays 2, and a `boardThread` already there stays. A model line in the block counts as confirmed and stays unless the owner gives another cell in the plan. Missing keys are added after the existing lines, in the order `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `nudgeMinutes`, `model.plan`, `model.review`, `model.implement`, `model.switch`, `skill.Planning`, `skill.Outline`, `skill.Close`. Text before the marker and after the block is kept byte for byte.
 
 ````bash
 cat > <work>/readme-new.jq <<'EOF'
 def strip: gsub("^\\s+|\\s+$"; "");
 def keyof: (rtrimstr("\r") | strip + " ") as $l | ($l | index(": ")) as $i | if $i == null then ($l | strip) else ($l[:$i] | strip) end;
-def order: ["conductor", "boardThread", "maxParallel", "reviewRounds", "reconcileMinutes", "model.plan", "model.review", "model.implement", "model.switch", "skill.Planning", "skill.Outline", "skill.Close"];
+def order: ["conductor", "boardThread", "maxParallel", "reviewRounds", "reconcileMinutes", "nudgeMinutes", "model.plan", "model.review", "model.implement", "model.switch", "skill.Planning", "skill.Outline", "skill.Close"];
 def missing($have): [order[] | select(IN($have[]) | not) | . as $k | ($set[0][$k] // $add[0][$k]) | select(. != null) | "\($k): \(.)"];
 (.readme // "") as $r | ($r | split("\n")) as $lines
 | [range(0; $lines | length) | select($lines[.] | rtrimstr("\r") | strip == "<!-- project-conductor -->")] as $marks

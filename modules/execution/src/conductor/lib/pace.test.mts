@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PASS_PREFIX, paceReason, paceThresholdMs, passKey } from './pace.mts';
+import { nudgeMs, PASS_PREFIX, paceReason, paceThresholdMs, passKey } from './pace.mts';
 
 const NOW = new Date('2026-12-13T07:00:00.000Z');
 const ago = (minutes: number): { at: string } => ({ at: new Date(NOW.getTime() - minutes * 60_000).toISOString() });
@@ -57,4 +57,12 @@ test('paceReason conducts on no record, an unreadable record, a record in the fu
   assert.equal(paceReason({ at: 7 }, 30, NOW), null);
   assert.equal(paceReason(ago(-5), 30, NOW), null);
   assert.equal(paceReason(ago(1), null, NOW), null);
+});
+
+test('nudgeMs: the minutes less 5, at least half', () => {
+  const ms = (nudgeMinutes: number | null): number => nudgeMs({ nudgeMinutes });
+  assert.deepEqual(
+    [ms(30), ms(90), ms(10), ms(1), ms(null)],
+    [25, 85, 5, 0.5, 25].map((m) => m * 60_000),
+  );
 });

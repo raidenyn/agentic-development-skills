@@ -14,7 +14,7 @@ Keep the pull requests that are not cross-repository and whose `closingIssuesRef
 
 ### Merged or closed
 
-When the task's pull request merged or closed, write nothing more on GitHub, end the watch (`unwatch_pull_request`), say in the thread that the task merged or that the pull request was closed, and end the turn.
+When the task's pull request merged or closed, write nothing more on GitHub, end the watch (`unwatch_pull_request`), say in the thread that the task merged or that the pull request was closed, record `waiting` and end the turn.
 
 ## Before the first hand-off
 
@@ -22,7 +22,7 @@ When the task's pull request merged or closed, write nothing more on GitHub, end
 
 1. Make the auto-merge check of [A care turn](#a-care-turn) first, before the `Head review stopped` guard.
 2. Run items 1 to 4 of [A care turn](#a-care-turn), also when auto-merge is on for a covered head ([A covered head](#a-covered-head)): then only the head review and the arming are already done, and a failed check, a conflict or an unanswered comment is handled all the same.
-3. Watch the pull request, record `pr-armed` and end the turn only when the pull request reads back as armed for a covered head, or when the Auto-merge rule says that it cannot be armed. When this turn's arming merged it at once, record `pr-armed` and end as [Merged or closed](#merged-or-closed) says.
+3. Watch the pull request, record `pr-armed` and end the turn only when the pull request reads back as armed for a covered head, or when the Auto-merge rule says that it cannot be armed. When this turn's arming merged it at once, record `pr-armed` and end as [Merged or closed](#merged-or-closed) says; this record stands.
 4. When nothing is left to fix and a required check is unfinished, or the owner turned auto-merge off, or this turn updated the branch ([A branch behind its base](#a-branch-behind-its-base)), watch the pull request, record `waiting` and end the turn; the wake starts again at 1.
 
    One unfinished check is not waited for: a required check that the base branch enforces, that had passed on this head before you marked the pull request ready, and that only `gh pr ready` re-ran on the same head, counts as passed for the ready gate. Go on with item 4 in the same turn: GitHub merges only once the check passed again, and a second wake for the same head may never come.

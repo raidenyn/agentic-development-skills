@@ -199,6 +199,20 @@ test('Skill text: waiting ends the turn, and nothing polls', async () => {
   assert.match(text, /Run no `gh pr checks --watch`/);
 });
 
+test('the tick reads the mark, and a stopped thread is left alone', async () => {
+  const mark = await read(REFS, 'run-mark.md');
+  assert.doesNotMatch(mark, /conductor never reads it/);
+  assert.match(mark, /conductor's tick reads it, and never writes it/);
+  const waiting = mark.split('\n').find((line) => line.startsWith('| `waiting`'))!;
+  assert.match(waiting, /"stop" or took the task over/);
+  assert.match(waiting, /merged or was closed/);
+  const care = await read(REFS, 'care-github.md');
+  const closed = care.slice(care.indexOf('### Merged or closed'), care.indexOf('## Before the first hand-off'));
+  assert.match(closed, /record `waiting`/);
+  const stop = (await skill()).split('\n').find((line) => line.startsWith('- **"Stop"'))!;
+  assert.match(stop, /Record `waiting` before that turn ends/);
+});
+
 test('one pull request is reused, and the follow-up comes before it', async () => {
   const text = await section('Implement');
   assert.match(text, /open exactly one pull request, its body holding `Closes <owner>\/<repo>#<n>`/);

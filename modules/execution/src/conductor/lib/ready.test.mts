@@ -32,6 +32,7 @@ const SETTINGS: Settings = {
   maxParallel: 1,
   reviewRounds: 5,
   reconcileMinutes: 30,
+  nudgeMinutes: 30,
   maxAttempts: 2,
   model: { plan: 'p', review: 'r', implement: 'i', switch: 's' },
   skill: { planning: null, outline: null, close: null },

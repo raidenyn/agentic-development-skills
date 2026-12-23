@@ -77,6 +77,7 @@ const HELD_BLOCK = [
   'maxParallel: 2',
   'reviewRounds: 5',
   'reconcileMinutes: 30',
+  'nudgeMinutes: 15',
   'maxAttempts: 2',
   'model.plan: claudeAgent/claude-opus-5-5#medium',
   'model.review: opencode/openai/gpt-6.2-sol#medium',
@@ -248,6 +249,7 @@ test('the documented parser knows every key', async (t) => {
   assert.doesNotMatch(held.out, /^gap /m);
   const settings = JSON.parse(await readFile(path.join(held.dir, 'settings.json'), 'utf8'));
   assert.equal(settings.conductor, 'held');
+  assert.equal(settings.nudgeMinutes, 15);
   assert.equal(settings.boardThread, '6f1d2c3b-thread');
   assert.equal(settings.model.switch, 'claudeAgent/claude-sonnet-5-5#low');
   assert.deepEqual(settings.skill, { planning: 'my-plugin:plan-it', outline: 'outline-it', close: 'close-it' });
@@ -273,6 +275,14 @@ test('the documented parser refuses a skill line without one skill name, as the 
   assert.deepEqual(parseSettings(readmeWith([...rest, 'skill.Close: A b'])).gaps, ['not-a-skill:skill.Close']);
 });
 
+test('the documented parser reads nudgeMinutes and its range as the conductor does', async (t) => {
+  const readme = readmeWith(['conductor: held', 'nudgeMinutes: 1441']);
+  const run = await parse(readme);
+  t.after(() => rm(run.dir, { recursive: true, force: true }));
+  assert.match(run.out, /^gap out-of-range:nudgeMinutes=1441 \(1 to 1440\)$/m);
+  assert.deepEqual(parseSettings(readme).gaps, ['out-of-range:nudgeMinutes=1441 (1 to 1440)']);
+});
+
 test('a planned block gets the skill lines last, in one order', async () => {
   const script = fenceStartingWith(await readFile(REFERENCE, 'utf8'), 'cat > <work>/readme-new\\.jq');
   const program = script.slice(0, script.indexOf('\nEOF\n') + 5);
@@ -285,6 +295,7 @@ test('a planned block gets the skill lines last, in one order', async () => {
   );
   await rm(run.dir, { recursive: true, force: true });
   assert.match(run.out, /model\.switch: a\/b#low\nskill\.Planning: plan-it\nskill\.Close: close-it\n```/);
+  assert.doesNotMatch(run.out, /nudgeMinutes/);
 });
 
 test('the states without a command are documented', async () => {

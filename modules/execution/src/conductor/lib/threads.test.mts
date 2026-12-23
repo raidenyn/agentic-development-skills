@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { BRANCH, carePr, fakeThread, HEAD, type RunWorld } from '../../../tests/support/conductor/fake-driver.mts';
-import type { FakePr } from '../../../tests/support/conductor/fake-github.mts';
+import { fakeItem, type FakePr } from '../../../tests/support/conductor/fake-github.mts';
 import {
+  addItem,
   addThread,
   drivePhase,
   notices,
@@ -193,20 +194,20 @@ describe('the switch', () => {
 });
 
 describe('the pull request that needs its agent', () => {
-  test('Lost watch: found, 60 minutes later one message, 60 minutes later one notice, then silence', async () => {
+  test('Lost watch: found, the wait later one message, the wait later one notice, then silence', async () => {
     const w = world('care');
     open(w);
     check(w, 'fail');
     await tick(w);
-    await tick(w, 59);
+    await tick(w, 24);
     assert.deepEqual(w.sent, []);
-    await tick(w, 60);
+    await tick(w, 25);
     assert.equal(messages(w).length, 1);
     assert.match(messages(w)[0]!, /required check test/);
-    own(w).turns!.push({ status: 'done', endedAt: '2026-12-13T08:30:00.000Z' });
-    await tick(w, 120);
+    own(w).turns!.push({ status: 'done', endedAt: '2026-12-13T07:40:00.000Z' });
+    await tick(w, 64);
     assert.deepEqual(notices(w), []);
-    await tick(w, 150);
+    await tick(w, 65);
     assert.equal(notices(w).length, 1);
     assert.match(notices(w)[0]!, /required check test/);
     assert.match(notices(w)[0]!, /mcp:1/);
@@ -218,14 +219,14 @@ describe('the pull request that needs its agent', () => {
     open(w);
     check(w, 'fail');
     await tick(w);
-    await tick(w, 60);
+    await tick(w, 25);
     const head = 'b'.repeat(40);
     w.state.heads[BRANCH] = head;
     Object.assign(w.state.prs[0]!, { headRefOid: head });
-    await tick(w, 90);
-    await tick(w, 120);
+    await tick(w, 30);
+    await tick(w, 54);
     assert.equal(messages(w).length, 1);
-    await tick(w, 150);
+    await tick(w, 55);
     assert.equal(messages(w).length, 2);
   });
 
@@ -246,7 +247,7 @@ describe('the pull request that needs its agent', () => {
       { id: 5, user: { login: 'o' }, body: 'Rename it.', created_at: '2026-12-13T04:00:00Z', html_url: url },
     ];
     await tick(w);
-    await tick(w, 60);
+    await tick(w, 25);
     assert.equal(messages(w).length, 1);
     assert.ok(messages(w)[0]!.includes(url));
   });
@@ -325,6 +326,115 @@ test('a notice held back by an open question of the board thread follows once it
   board.pendingRequestCount = 0;
   await tick(w, 5);
   assert.equal(notices(w).length, 1);
+});
+
+const WT = '/w/7';
+const mark = (w: RunWorld, over: object = {}): void => {
+  w.marks.set(WT, JSON.stringify({ launchKey: LAUNCH, phase: 'implement', handoff: null, ...over }));
+};
+/** A task whose thread ended its turn in a worktree with a run mark, and no pull request. */
+function halfway(over: object = {}, phase = 'implement'): RunWorld {
+  const w = world(phase);
+  own(w).worktreePath = WT;
+  mark(w, over);
+  return w;
+}
+
+describe('open work', () => {
+  /** No message at any time, and one notice at the wait of a quiet thread. */
+  async function assertOnlyQuiet(w: RunWorld): Promise<void> {
+    await tick(w);
+    await tick(w, 25);
+    await tick(w, 59);
+    assert.deepEqual(w.sent, []);
+    await tick(w, 60);
+    assert.deepEqual([messages(w).length, notices(w).length], [0, 1]);
+  }
+
+  test('Turn ended halfway: one message after the wait, one notice after another, then silence', async () => {
+    const w = halfway();
+    await tick(w);
+    await tick(w, 24);
+    assert.deepEqual(w.sent, []);
+    await tick(w, 25);
+    assert.equal(messages(w).length, 1);
+    assert.match(messages(w)[0]!, /phase `implement`/);
+    own(w).turns!.push({ status: 'done', endedAt: '2026-12-13T07:40:00.000Z' });
+    await tick(w, 64);
+    assert.deepEqual(notices(w), []);
+    await tick(w, 65);
+    assert.equal(notices(w).length, 1);
+    assert.match(notices(w)[0]!, /mcp:1/);
+    await assertSilent(w, 90, 600);
+  });
+
+  test('Stopped again after progress: a new commit starts a new state and earns a second message', async () => {
+    const w = halfway();
+    await tick(w);
+    await tick(w, 25);
+    w.commits.set(WT, 'd'.repeat(40));
+    await tick(w, 30);
+    await tick(w, 54);
+    assert.equal(messages(w).length, 1);
+    await tick(w, 55);
+    assert.equal(messages(w).length, 2);
+  });
+
+  test('Plain-text question: a waiting hand-off gets no message, only the quiet notice', async () => {
+    await assertOnlyQuiet(halfway({ handoff: 'waiting' }));
+  });
+
+  test('Turn interrupted: a stopped turn gets no message, only the quiet notice', async () => {
+    const w = halfway();
+    own(w).turns = [{ status: 'stopped', endedAt: '2026-12-13T05:00:00.000Z' }];
+    await assertOnlyQuiet(w);
+  });
+
+  test('Item run stopped halfway: a planning item gets the message too', async () => {
+    const w = halfway({ phase: 'plan' }, 'plan');
+    fields(w).phase = { name: 'Planning' };
+    await tick(w);
+    await tick(w, 25);
+    assert.equal(messages(w).length, 1);
+    assert.match(messages(w)[0]!, /phase `plan`/);
+  });
+});
+
+describe('where open work is not read or acted on', () => {
+  test('Worktree removed: no message, the quiet notice, and another item is still judged', async () => {
+    const w = halfway();
+    w.marks.delete(WT);
+    const issue = { repository: 'o/r', assignees: ['agent-bot'] };
+    const status = { name: 'In progress', updatedAt: 'x' };
+    addItem(w, fakeItem(8, { issue, fields: { status, runThread: { text: 'mcp:8' } } }));
+    await tick(w);
+    assert.equal(notices(w).length, 1);
+    await tick(w, 60);
+    assert.deepEqual([messages(w).length, notices(w).length], [0, 2]);
+  });
+
+  test('Owner writes in between: nothing is sent and no action is recorded', async () => {
+    const w = halfway();
+    await tick(w);
+    const ctx = await tickCtx(w);
+    const { update } = w.store;
+    w.store.update = async (key, fn) => {
+      const value = await update(key, fn);
+      if (key === STATE) own(w).turns!.push({ status: 'done', endedAt: '2026-12-13T07:25:00.000Z' });
+      return value;
+    };
+    await tick(w, 25, ctx);
+    assert.deepEqual(w.sent, []);
+    assert.deepEqual((w.store.values.get(STATE) as { done: object }).done, {});
+  });
+
+  test('An open pull request is read by its own rows: the mark is not read', async () => {
+    const w = halfway({}, 'care');
+    open(w, { reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' });
+    await tick(w);
+    await assertSilent(w, 25, 90);
+    assert.equal(w.git.calls.filter((call) => call.includes('--absolute-git-dir')).length, 0);
+  });
 });
 
 describe('the guards of a message', () => {
@@ -534,16 +644,22 @@ describe('an item in review', () => {
     });
   }
 
-  test('auto-merge is off on a reviewed, green head: one message after 60 minutes', async () => {
-    const w = review();
-    open(w, { autoMergeRequest: null });
-    await tick(w);
-    await tick(w, 59);
-    assert.deepEqual(w.sent, []);
-    await tick(w, 60);
-    assert.equal(messages(w).length, 1);
-    assert.match(messages(w)[0]!, /auto-merge/);
-  });
+  for (const [what, line, due] of [
+    ['the default wait', '', 25],
+    ['the wait of nudgeMinutes: 90', 'nudgeMinutes: 90\n', 85],
+  ] as const) {
+    test(`auto-merge is off on a reviewed, green head: one message after ${what}`, async () => {
+      const w = review();
+      w.state.readme = w.state.readme.replace('model.plan:', `${line}model.plan:`);
+      open(w, { autoMergeRequest: null });
+      await tick(w);
+      await tick(w, due - 1);
+      assert.deepEqual(w.sent, []);
+      await tick(w, due);
+      assert.equal(messages(w).length, 1);
+      assert.match(messages(w)[0]!, /auto-merge/);
+    });
+  }
 
   test('moved to Backlog: no message and no write', async () => {
     const w = review();

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { gapMessage, isHeld, namesServer, parseSettings } from './settings.mts';
+import { nudgeMs } from './pace.mts';
 
 const FENCE = '```';
 const block = (lines: string[], eol = '\n') =>
@@ -23,6 +24,7 @@ describe('parseSettings', () => {
         maxParallel: 3,
         reviewRounds: 5,
         reconcileMinutes: 30,
+        nudgeMinutes: 30,
         maxAttempts: 2,
         model: {
           plan: 'claudeAgent/claude-opus-5-5#medium',
@@ -80,13 +82,6 @@ describe('parseSettings', () => {
     ]);
   });
 
-  test('out of range', () => {
-    const p = parseSettings(block(['conductor: s', 'reconcileMinutes: 1441']));
-    assert.deepEqual(p.gaps, ['out-of-range:reconcileMinutes=1441 (1 to 1440)']);
-    assert.equal(p.settings.reconcileMinutes, null);
-    assert.equal(parseSettings(block(['conductor: s', 'reconcileMinutes: 1440'])).settings.reconcileMinutes, 1440);
-  });
-
   test('missing conductor', () => {
     assert.deepEqual(parseSettings(block(['maxParallel: 1'])).gaps, ['missing-conductor']);
     assert.deepEqual(parseSettings(block(['conductor:'])).gaps, ['missing-conductor']);
@@ -111,6 +106,23 @@ describe('parseSettings', () => {
     assert.equal(p.settings.maxParallel, 3);
     assert.deepEqual(p.gaps, []);
   });
+});
+
+test('nudgeMinutes: default, range and gap', () => {
+  const read = (value: string) => parseSettings(block(['conductor: s', `nudgeMinutes: ${value}`]));
+  assert.deepEqual([read('1').settings.nudgeMinutes, read('1440').settings.nudgeMinutes], [1, 1440]);
+  assert.deepEqual(read('1441').gaps, ['out-of-range:nudgeMinutes=1441 (1 to 1440)']);
+  assert.deepEqual(read('0').gaps, ['not-a-positive-integer:nudgeMinutes=0']);
+  assert.equal(read('1441').settings.nudgeMinutes, null);
+  assert.equal(nudgeMs(read('90').settings), 85 * 60_000);
+  assert.ok(gapMessage('unknown-key:x').includes('`nudgeMinutes`'));
+});
+
+test('out of range', () => {
+  const p = parseSettings(block(['conductor: s', 'reconcileMinutes: 1441']));
+  assert.deepEqual(p.gaps, ['out-of-range:reconcileMinutes=1441 (1 to 1440)']);
+  assert.equal(p.settings.reconcileMinutes, null);
+  assert.equal(parseSettings(block(['conductor: s', 'reconcileMinutes: 1440'])).settings.reconcileMinutes, 1440);
 });
 
 describe('the skill lines', () => {

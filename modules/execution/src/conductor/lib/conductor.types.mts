@@ -637,6 +637,8 @@ export interface Settings {
   reviewRounds: number | null;
   /** Minutes between reconciles, or null when unset. */
   reconcileMinutes: number | null;
+  /** Minutes a thread that has something to do is left idle before a message, or null when unset. */
+  nudgeMinutes: number | null;
   /** Limit of attempts per issue, or null when unset. */
   maxAttempts: number | null;
   /** Model cells per role; null when the role has no cell. */
@@ -1294,7 +1296,17 @@ export type ThreadRead =
   | { kind: 'unknown'; detail: string };
 
 /** The rows of the thread table, in the order they are judged. */
-export type ThreadRow = 'gone' | 'unknown' | 'foreign' | 'busy' | 'switch' | 'needs' | 'failed' | 'waits' | 'quiet';
+export type ThreadRow =
+  | 'gone'
+  | 'unknown'
+  | 'foreign'
+  | 'busy'
+  | 'switch'
+  | 'needs'
+  | 'failed'
+  | 'waits'
+  | 'open'
+  | 'quiet';
 
 export interface ThreadFacts {
   /** Null for a task. */
@@ -1311,6 +1323,8 @@ export interface ThreadFacts {
   applySent: boolean;
   /** Why the live thread is not the item's own; null when it is. */
   foreign: string | null;
+  /** What the worktree shows is still open; read only for an idle, own thread without an open pull request. */
+  open?: Need | null;
 }
 
 /** What one step of the tick reads about a claim: the facts of its row and those of its pull request writes. */
@@ -1332,7 +1346,7 @@ export interface Need {
 
 export type ThreadVerdict =
   | { row: 'gone' | 'unknown' | 'foreign'; detail: string }
-  | { row: 'needs'; need: Need }
+  | { row: 'needs' | 'open'; need: Need }
   | { row: 'busy' | 'switch' | 'failed' | 'waits' | 'quiet' };
 
 /** The claim whose pull requests a tick keeps up, as the tick read it. */

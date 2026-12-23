@@ -67,5 +67,6 @@ export function judgeThread(facts: ThreadFacts): ThreadVerdict {
   const need = pull === null ? null : needOf(pull);
   if (need !== null) return { row: 'needs', need };
   if (facts.thread.kind === 'live' && facts.thread.thread.newestTurn === 'failed') return { row: 'failed' };
-  return { row: pull === null ? 'quiet' : 'waits' };
+  if (pull !== null) return { row: 'waits' };
+  return facts.open ? { row: 'open', need: facts.open } : { row: 'quiet' };
 }
