@@ -30,7 +30,7 @@ A start run SHALL be started with the key `<owner>/<repo>#<issue> attempt 1 read
 - **THEN** each is a hand tick; no start run is started for a restart
 
 ### Requirement: Board registration
-The start run, the switch run and the tick SHALL read their settings from the board readme's settings block (`board-onboarding`, "Settings block in the board readme"; what makes it invalid: conductor-rules, "Settings and board preflight: invalid settings block"). Its keys are `conductor`, `boardThread` (optional), `maxParallel`, `maxAttempts`, `reconcileMinutes`, `reviewRounds`, `model.plan`, `model.implement`, `model.review` and `model.switch`. `maxAttempts` is accepted and ignored, and `model.switch` is optional ("Helper model"). The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it names the thread that gets the board's notices. A board is held when its `conductor` value is exactly `held`: no run and no tick conducts it, and for every check that asks whether the board names this server it is a board of another server. Only `register-hook` accepts it beside a board that names this server. `reconcileMinutes` SHALL set the gap between a board's full passes on timer ticks (`conductor-tick`, "Timer pace by reconcileMinutes"); webhook and hand ticks ignore it. Nothing that registers a board, sets it up or decides who conducts it SHALL be stored on the server; the server keeps only its own records (`conductor-tick`, "Server records only").
+The start run, the switch run and the tick SHALL read their settings from the board readme's settings block (`board-onboarding`, "Settings block in the board readme"; what makes it invalid: conductor-rules, "Settings and board preflight: invalid settings block"). Its keys are `conductor`, `boardThread` (optional), `maxParallel`, `maxAttempts`, `reconcileMinutes`, `reviewRounds`, `model.plan`, `model.implement`, `model.review`, `model.switch`, `skill.Planning`, `skill.Outline` and `skill.Close`. The three `skill.` keys are optional (conductor-rules, "The skill of an item run"). `maxAttempts` is accepted and ignored, and `model.switch` is optional ("Helper model"). The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it names the thread that gets the board's notices. A board is held when its `conductor` value is exactly `held`: no run and no tick conducts it, and for every check that asks whether the board names this server it is a board of another server. Only `register-hook` accepts it beside a board that names this server. `reconcileMinutes` SHALL set the gap between a board's full passes on timer ticks (`conductor-tick`, "Timer pace by reconcileMinutes"); webhook and hand ticks ignore it. Nothing that registers a board, sets it up or decides who conducts it SHALL be stored on the server; the server keeps only its own records (`conductor-tick`, "Server records only").
 
 #### Scenario: Board names another server
 - **WHEN** the settings block reads `conductor: server:other` or a thread id
@@ -71,7 +71,7 @@ Before its first write, the run SHALL re-read the issue, its board item with the
 - the plan and implement models resolve;
 - the claimed branch exists neither locally nor in a worktree of the project ("Open a task thread");
 - no thread of the project is titled exactly with the launch key;
-- an item run names its skill (conductor-rules, "The skill an item names").
+- the item is not held by conductor-rules' "The skill of an item run".
 
 The `origin` comparison SHALL ignore case. A failed read or search SHALL count as not passing.
 
@@ -82,8 +82,8 @@ On success, the run SHALL use these claim facts for its writes:
 - the branch name;
 - the issue revision;
 - every claim field's value before the claim;
-- the kind of item run by conductor-rules' "Run kind table", `planning` for Phase Planning, `outline` for Phase Outline and `close` for a plan item; none for an ordinary task, and facts without a kind are an ordinary task's;
-- for an item run, the skill the item names, which the first instruction starts.
+- the kind of item run by conductor-rules' "Run kind table", `planning` for Phase Planning, `outline` for Phase Outline and `close` for Phase Close; none for an ordinary task, and facts without a kind are an ordinary task's;
+- for an item run, the skill the settings read in this look name for its Phase, which the first instruction starts.
 
 #### Scenario: Untrusted edit
 - **WHEN** the issue body was edited by an account that is neither the agent nor the repository's owner
@@ -94,12 +94,12 @@ On success, the run SHALL use these claim facts for its writes:
 - **THEN** the run makes no write and ends stopped as taken
 
 #### Scenario: Planning item
-- **WHEN** the Ready item has Phase Planning and a run line, and every other check passes
-- **THEN** the run claims it like a task, on a `chore/` branch, and its facts hold the kind `planning` and the skill of the run line
+- **WHEN** the Ready item has Phase Planning, the settings name its skill, and every other check passes
+- **THEN** the run claims it like a task, on a `chore/` branch, and its facts hold the kind `planning` and that skill
 
 #### Scenario: Outline
-- **WHEN** the Ready item has Phase Outline and a run line, and every other check passes
-- **THEN** the run claims it like a task, on a `chore/` branch, and its facts hold the kind `outline` and the skill of the run line
+- **WHEN** the Ready item has Phase Outline, the settings name its skill, and every other check passes
+- **THEN** the run claims it like a task, on a `chore/` branch, and its facts hold the kind `outline` and that skill
 
 #### Scenario: Switch model missing
 - **WHEN** the settings block has no `model.switch` and every other check passes
@@ -110,14 +110,22 @@ On success, the run SHALL use these claim facts for its writes:
 - **THEN** the run makes no write and ends stopped with the gap, before any thread is opened
 
 #### Scenario: Item without a run line
-- **WHEN** the Ready item has Phase Planning and its body has no run line
-- **THEN** the run makes no write and ends stopped, naming the missing line
+- **WHEN** the Ready item has Phase Planning, its body has no run line, the settings hold `skill.Planning`, and every other check passes
+- **THEN** the run claims the item
+
+#### Scenario: Item run without a skill
+- **WHEN** the Ready item has Phase Planning and the settings have no `skill.Planning`
+- **THEN** the run makes no write and ends stopped, naming the missing settings line
+
+#### Scenario: Plan marker without the Phase
+- **WHEN** the Ready item's first line is a plan marker and its Phase is Feature
+- **THEN** the run makes no write and ends stopped, naming the Phase to set
 
 ### Requirement: Claim writes
 The run SHALL make the claim writes of conductor-rules' "Claim order", in that order, in the same step as its look:
 1. assign the agent;
-2. set Status "In progress";
-3. set Attempt `1`;
+2. set Attempt `1`;
+3. set Status "In progress";
 4. set Run phase `plan`;
 5. create the facts' branch from the default branch and link it.
 
@@ -134,7 +142,7 @@ The run SHALL then open the thread ("Open a task thread") and write Run thread, 
 - **THEN** the run writes nothing more and ends stopped
 
 #### Scenario: Run dies during its claim
-- **WHEN** the server stops after the run assigned the agent and set "In progress", and no thread exists
+- **WHEN** the server stops after the run assigned the agent, set Attempt and set "In progress", and no thread exists
 - **THEN** the run ends stopped when it goes on, and the next tick's Repair releases the claim
 
 #### Scenario: Plan thread on another branch

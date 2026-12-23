@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The format in which a planning tool writes tasks to a board and a runner reads them: the marker lines of an item, the line that names the skill that runs it, the fields and Status names, and what a runner and a skill owe each other in an unattended run.
+The format in which a planning tool writes tasks to a board and a runner reads them: the marker lines of an item, the Phase that tells its kind, the settings that name the skill of each kind, the fields and Status names, and what a runner and a skill owe each other in an unattended run.
 
 ## Requirements
 
@@ -14,26 +14,15 @@ The repository SHALL hold the contract between the skills that publish board ite
 - **THEN** it finds no crossing between `planning` and `execution` in either direction
 
 #### Scenario: One side drifts
-- **WHEN** a planning template writes `<!-- runs: rfc-breakdown -->` as the second line
-- **THEN** the contract test fails and names the template and the run line
+- **WHEN** `task-publishing` creates the Phase option "Closing" instead of "Close"
+- **THEN** the contract test fails and names the file and the option
 
 #### Scenario: Status names
 - **WHEN** the conductor's Status names and the ones `task-publishing` creates on a new board are compared with the contract
 - **THEN** both are `Backlog`, `Ready`, `In progress` and `Done`, spelled the same, and `task-publishing` MAY create more
 
-### Requirement: Lines of a board item
-The contract SHALL define: the task key, the whole first line `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`; the plan marker, the whole first line `<!-- plan: <rfc-slug>/<milestone-slug> -->`; and the run line, the whole second line `<!-- run: <skill> -->`, `<skill>` matching `[a-z0-9-]+(:[a-z0-9-]+)?` with at most 128 characters. It SHALL say how the kind of an item is told: a plan marker is the plan item, Phase `Planning` a planning item, Phase `Outline` an outline, anything else a task. A plan item, a planning item and an outline SHALL carry a run line, and a task SHALL carry none. It SHALL also define the bold label `Ready to start when:` with the words that mean no condition, and the question record `conductor-questions.md`.
-
-#### Scenario: The three kinds
-- **WHEN** the examples of `contract.json` are read by the conductor's own parser
-- **THEN** each example's kind and skill are the ones the contract gives
-
-#### Scenario: A task with a second comment line
-- **WHEN** an ordinary task's second line is a run line
-- **THEN** it is run as a task and the line has no effect
-
 ### Requirement: Unattended mode
-A skill that a board item can name SHALL have a section `## Unattended mode` whose first line is `Needs: <skill>, <skill>` or `Needs: none`, naming the skills it runs in the same mode. The section SHALL name each point at which the skill waits for a person when run by hand and what happens instead, the tracker writes it makes, the file its questions are recorded in, when the item is done, and how a later attempt continues. In this mode the skill SHALL ask only through its runner, make no commit, close its own item last, and close before that only what its section lists. Where the section asks for the owner's yes, nothing else SHALL replace it.
+A skill that the settings of a board can name for an item SHALL have a section `## Unattended mode` whose first line is `Needs: <skill>, <skill>` or `Needs: none`, naming the skills it runs in the same mode. The section SHALL name each point at which the skill waits for a person when run by hand and what happens instead, the tracker writes it makes, the file its questions are recorded in, when the item is done, and how a later attempt continues. In this mode the skill SHALL ask only through its runner, make no commit, close its own item last, and close before that only what its section lists. Where the section asks for the owner's yes, nothing else SHALL replace it.
 
 The runner SHALL give: the words `in unattended mode` in the instruction that starts the skill; the item and the board; the attempt and, from attempt 2, the earlier worktree; the review model and the number of review rounds; a way to ask the owner that waits for the answer; which accounts' text it trusts; and a worktree at the default branch's head.
 
@@ -42,5 +31,22 @@ The runner SHALL give: the words `in unattended mode` in the instruction that st
 - **THEN** the contract test fails and names the skill
 
 #### Scenario: A skill of another owner
-- **WHEN** a board item names a skill that no module here ships and that has the section
+- **WHEN** a board's settings name a skill that no module here ships and that has the section
 - **THEN** the runner starts it with no change to the runner
+
+### Requirement: Kind and skill of a board item
+The contract SHALL say how the kind of an item is told, by its Phase: `Close` is the plan item of a milestone, `Planning` a planning item, `Outline` an outline, anything else, an empty Phase included, a task. The one exception is an item that the planning side gave a plan marker (below): it is a plan item whatever its Phase. It SHALL name the settings line that holds the skill of each of the first three: `skill.Close`, `skill.Planning` and `skill.Outline`, a skill matching `[a-z0-9-]+(:[a-z0-9-]+)?` with at most 128 characters. A task has none.
+
+A runner SHALL require no marker in an item's body. The contract SHALL define two lines for the planning side's own use, by which it recognises what it published: the task key, the whole first line `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`, and the plan marker, the whole first line `<!-- plan: <rfc-slug>/<milestone-slug> -->`. A planning tool SHALL set Phase `Close` on every item it gives a plan marker, and a runner SHALL NOT start an item that has the marker and another Phase. The contract SHALL also define the bold label `Ready to start when:` with the words that mean no condition, and the question record `conductor-questions.md`.
+
+#### Scenario: The kinds
+- **WHEN** the examples of `contract.json` are read by the conductor's own code
+- **THEN** each example's kind is the one the contract gives
+
+#### Scenario: An issue without a marker
+- **WHEN** an example has no marker and no Phase
+- **THEN** it is a task
+
+#### Scenario: Settings lines
+- **WHEN** a settings block holds the three lines of the contract with the skills the planning side ships
+- **THEN** the conductor's parser reads each skill and finds no gap
