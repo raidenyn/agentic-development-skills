@@ -362,13 +362,17 @@ Every Ready task SHALL have a branch type: a Phase the branch rule of conductor-
 - **THEN** a run is started for it as an item run on a `chore/<n>-<slug>` branch
 
 ### Requirement: Parallel limit and Start
-The tick and the start run SHALL apply conductor-rules' "Ready rule", "Items that are not tasks", "Waiting for Ready is reported", "Trusted issues only", "Taken items are left alone" (with "fork pull requests") and "Parallel limit: start order" as written there. The slots in use SHALL be the number of open, unarchived issues on the board whose Status is "In progress", and nothing else: assignees, labels, threads, runs and whether a task waits for an answer SHALL NOT change the count. While it is below `maxParallel`, the tick SHALL start one start run per Ready item with the Run key, counting each started run at once. The start run counts again inside the lock ("Admission inside the board's lock" of `conductor-workflow`), so a run that is queued when another tick counts cannot exceed the limit.
+The tick and the start run SHALL apply conductor-rules' "Ready rule", "Items that are not tasks", "Waiting for Ready is reported", "Trusted issues only", "Taken items are left alone" (with "fork pull requests") and "Parallel limit: start order" as written there. The slots in use SHALL be the number of open, unarchived issues on the board whose Status is "In progress" or "In review" (conductor-rules, "An item in review counts as in progress"), and nothing else: assignees, labels, threads, runs and whether a task waits for an answer SHALL NOT change the count. While it is below `maxParallel`, the tick SHALL start one start run per Ready item with the Run key, counting each started run at once. The start run counts again inside the lock ("Admission inside the board's lock" of `conductor-workflow`), so a run that is queued when another tick counts cannot exceed the limit.
 
 A run key that has an unfinished run, or a run a person cancelled, SHALL start nothing; when all its runs ended otherwise, the next `try` is started. After a cancel the task is started again only on a new Ready stamp. A failed run lookup SHALL start nothing on this tick. A Ready item whose claimed branch exists locally or in a worktree on this machine SHALL be refused by the tick itself, before it takes a slot: it is one notice, and the next item in the order is judged. A Ready, trusted item run without a run line SHALL be refused in the same way, reported as `no-run-line` (conductor-rules, "The skill an item names"). A Ready item whose start runs ended `stopped` two times or more in the last 24 hours, under whatever Ready stamp, SHALL NOT be started before a pause after the last of them has passed: 10 minutes after two, doubled with each further one, at most an hour. It takes no slot, the next item in the order is judged, and the result names the time of the next try. A tick started by hand for that very item does not wait. An issue hint of a tick started by hand SHALL NOT change the start order; it only selects what the tick's result reports first: whether that issue was started and, when not, why.
 
 #### Scenario: Limit reached
 - **WHEN** `maxParallel` is 2, two open items are "In progress" and a third is Ready
 - **THEN** nothing is started
+
+#### Scenario: Task in review
+- **WHEN** `maxParallel` is 1 and the one task in work is "In review" with an open pull request
+- **THEN** nothing is started until it is merged, closed or moved to another Status
 
 #### Scenario: Task that waits for an answer
 - **WHEN** `maxParallel` is 1 and the one item "In progress" has a thread that waits for the owner's answer
@@ -465,7 +469,7 @@ A thread SHALL NOT be settled while it is running, has a pending request or has 
 - **THEN** nothing is settled and the item is reported
 
 ### Requirement: Thread table
-For every open board item with Status "In progress" that is assigned to the agent and has a "Run thread", the tick SHALL read the thread with `t3` and, for a task, the branch and its pull request with `gh`, and act by the first row that holds. The decision SHALL be one pure function of these facts and the time.
+For every open board item with Status "In progress" or "In review" that is assigned to the agent and has a "Run thread", the tick SHALL read the thread with `t3` and, for a task, the branch and its pull request with `gh`, and act by the first row that holds. The decision SHALL be one pure function of these facts and the time.
 
 | Row | The tick finds | It does |
 |---|---|---|
@@ -485,7 +489,7 @@ Whether a comment is unanswered SHALL be read from GitHub alone, never from the 
 
 For a `foreign` thread the tick SHALL send nothing and write nothing else: no "continue", no switch, no link and no upkeep.
 
-An item that is not "In progress", or not assigned to the agent, is the owner's: the tick SHALL do nothing for its thread, branch and pull request. No thread SHALL be replaced or interrupted by a tick on its own.
+An item that is neither "In progress" nor "In review", or not assigned to the agent, is the owner's: the tick SHALL do nothing for its thread, branch and pull request. No thread SHALL be replaced or interrupted by a tick on its own.
 
 The thread's facts come from one `t3 thread show --json`. T3 leaves out the background tasks and the pull requests when there are none, so a missing list is an empty one; it lists merged and closed pull requests too: linking, upkeep and this table use only those with the state `open`, while Settle looks for the merged one in the whole list. "Runs" is an active run; "the newest turn failed" is the thread's status `failed`; a cancelled or interrupted turn is no failure. The thread's last activity is its `updatedAt`, which can only be later than its last turn, so an action may come late and never early. It serves only the waits of "Thread table: once per state".
 
@@ -593,7 +597,7 @@ On every tick, for each item of "Thread table" that is a task, the tick SHALL se
 For the open pull request of a task's claimed branch, the tick SHALL make these writes itself, each after its own fresh read:
 - write Run phase `care` when it is `plan` or `implement` and the pull request is no draft, and `implement` when it is `plan` and the pull request is a draft;
 - turn auto-merge off when it is on and the head is not covered (`conductor-workflow`, "Covered head"), and read it back; auto-merge that is still on after a second try is one notice;
-- update the branch with GitHub's update-branch call and the expected head when it is behind its base and otherwise ready to merge: no draft, mergeable, its merge state none of `BLOCKED`, `DIRTY` and `DRAFT`, its required checks passed, approved or with no review decision, its head covered, nothing in it that needs the agent but auto-merge, and the thread idle; once per head and base tip;
+- at the pull request stage only, never while the task is being implemented, update the branch with GitHub's update-branch call and the expected head when it is behind its base and otherwise ready to merge: no draft, mergeable, its merge state none of `BLOCKED`, `DIRTY` and `DRAFT`, its required checks passed, approved or with no review decision, its head covered, nothing in it that needs the agent but auto-merge, and the thread idle; once per head and base tip;
 - request the repository's owner as reviewer when the pull request is no draft, no reviewer was requested and no review exists; once per pull request, whatever the outcome. The tick alone makes this request; the thread makes none.
 
 It SHALL NOT turn auto-merge on, merge, comment or push. When the fresh read shows another head, or a condition no longer holds, nothing SHALL be written.
@@ -601,6 +605,14 @@ It SHALL NOT turn auto-merge on, merge, comment or push. When the fresh read sho
 #### Scenario: Behind and ready
 - **WHEN** the branch is behind, the head is covered, the checks passed, the pull request is approved and the thread is idle
 - **THEN** the branch is updated once for this head and base tip
+
+#### Scenario: Behind and in review
+- **WHEN** the same holds and the item's Status is "In review"
+- **THEN** the branch is updated the same way
+
+#### Scenario: Behind during the implementation
+- **WHEN** the branch is behind and its pull request is a draft, or it has none
+- **THEN** the branch is not updated
 
 #### Scenario: Behind without an approval
 - **WHEN** the branch is behind and the review decision is `REVIEW_REQUIRED`
