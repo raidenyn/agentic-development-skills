@@ -681,6 +681,7 @@ const CONTRACT_FILES = [
   CONTRACT_TEST,
   'modules/verify-gate/tests/integration/contract.test.mts',
   'modules/hook-runtime/tests/integration/contract.test.mts',
+  'modules/rule-engine/tests/integration/contract.test.mts',
 ];
 const isContractFile = (file: string): boolean => CONTRACT_FILES.includes(file);
 const isContractEdit = (file: string, mode: Mode): boolean => mode === 'edit' && isContractDir(file);

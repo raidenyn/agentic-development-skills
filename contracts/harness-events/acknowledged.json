@@ -1,11 +1,12 @@
 {
-  "fingerprint": "19d3e281e7a549bae62feff0d6e3fadd8839f8829fd307b3e775751b65b060c0",
+  "fingerprint": "6919a78e317afe7859ed06d99d492f74691753ac164ae7f9100c41daa3330556",
   "files": {
     "contracts/harness-events/contract.json": "bb3a07649b0660309729f342c0cc790ccc75f827083d263acac618e2d4a1e039",
     "tests/unit/harness-contract.test.mts": "2fc14f6e91478e4aba3397b759b5a4e3d651f4ead41b7e3a2dcc3fda10181367",
     "modules/verify-gate/tests/integration/contract.test.mts": "24f921ff73888e66f8a5741ac3a2b90fa1409a1f4d3ce8da03a842c7dac949c1",
     "modules/hook-runtime/tests/integration/contract.test.mts": "03eb79e992cc945788114feda9b3d6e5d228bc5b345676f8f1097b914a74f49d",
-    "scripts/harness-contract.mts": "d644e8583101536ae42a7f43768a627a7eec93db6f817c353cb9e52f788d0e71",
+    "modules/rule-engine/tests/integration/contract.test.mts": "449d1df161d98bc6d1d64cba6d77478a000e4e81a43f1d4ca7cbf28c96ace57b",
+    "scripts/harness-contract.mts": "31e7cbee56fb425d8fe202a1bc6b9751eacfe56d6cf7e0064c0efdbf14eb8075",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
