@@ -550,7 +550,7 @@ node <skill>/assets/conductor/cli.mjs install --project '<keeper folder>'   # "i
 
 An earlier version ran a task in a hidden thread, driven by one workflow run that lasted as long as the task. That run blocks the install, and its thread cannot go on in the new way. The owner moves a server over once, in this order; nothing here is done without their word. Anchor: `#moving-from-hidden-runs`.
 
-1. **Push local work.** For each "In progress" item, look in its worktree for commits that are not on the remote branch (`git status`, `git log origin/<branch>..HEAD`) and push them. The restart refuses a worktree with work that is only local.
+1. **Push local work.** For each "In progress" or "In review" item, look in its worktree for commits that are not on the remote branch (`git status`, `git log origin/<branch>..HEAD`) and push them. The restart refuses a worktree with work that is only local.
 2. **End the unfinished runs.** `t3 workflow list` names them, waiting and paused ones included; the install names those that block it. The owner ends each with `t3 workflow cancel <run id>`. The item stays claimed: the board's fields, the branch and the pull request are untouched.
 3. **Install** by [Workflow files](#workflow-files), and restart the T3 server. The boards need no edit: `maxAttempts` may stay, `model.switch` may stay or go. Store entries of the earlier version are ignored.
 4. **Update the skills** `project-conductor` and `task-run`, and the planning skills where they are used, at account level: a thread loads the installed copy.
@@ -578,7 +578,7 @@ model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
 
 - `conductor` is `held` while no conductor may act on the board, and `server:<env id>` once the board is active.
 - `boardThread` is one thread id without spaces: the thread that gets the board's notices and takes the owner's commands, as [board-thread.md](board-thread.md) says.
-- `maxParallel` is how many open items may be "In progress" at the same time. A task that waits for the owner's answer counts, and so does an item the owner moved there.
+- `maxParallel` is how many open items may be "In progress" or "In review" at the same time. GitHub's own project automation may move an item to "In review" when its pull request becomes ready; the conductor goes on with it there, and the board needs no such option. A task that waits for the owner's answer counts, and so does an item the owner moved there.
 - `model.switch` is optional: the model of the conductor's short helper turns, which run on `model.implement` without it.
 - `maxAttempts`, a key of an earlier version, is kept when it is there and ignored: nothing reads it.
 - `reconcileMinutes` (from 1 to 1440) is the gap between the board's full passes on timer ticks: a timer tick skips the board, with no read beyond its readme and no write, until that many minutes have passed since the board's last full pass, which the store keeps in `project-conductor/pass/<canonical board URL>`. Webhook ticks and `cli.mjs tick` or `start` always conduct the board, and their full pass counts too. The timer fires every 10 minutes, so the gap is rounded up to a multiple of 10 (1 to 10 act like 10, 11 to 20 like 20), and a board is conducted at the first timer tick after its gap ends. A pass due within 5 minutes counts as due, so the varying time a tick takes to reach the board does not move it by a period unless two ticks differ by more than 5 minutes in that time.
