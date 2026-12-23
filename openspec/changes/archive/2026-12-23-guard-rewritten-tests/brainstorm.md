@@ -71,6 +71,7 @@ Source: criteria
 - Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - From the branch review: the base-branch exemption needs the `base` in force at the first failure, and a baseline follows the branch of the latest failure. Design D4, D6, D7 and the spec say so.
 - Apply, whole-branch review: 2 rounds; 3 high findings fixed, none critical or high open. Low findings left unfixed: fixing a `package.json` syntax error after a failure is flagged as a change of its scripts; a failure before a new branch's first commit follows to unrelated branches; `cli.mjs accept` run from inside the harness folder, or with `accept` quoted, is not denied; after a failure on a second branch, a history rewrite on the first one drops the baseline.
+- Head review, low findings left unfixed: after an amended commit and a second failure, a branch made from that state is not guarded, because the baseline keeps the first failure's commit; matching paths against the built-in globs takes about 1.6 s per 20,000 files on a failed run, so a very large repository could overrun the hook's time.
 
 ## Questions to the owner
 
