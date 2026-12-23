@@ -153,7 +153,7 @@ async function watchRun(policy: Policy, inputs: Inputs, ctx: TierContext): Promi
   const spawn = boundedSpawn(ctx.spawn, ctx.signal, ctx.clock, ctx.deadline);
   const git = gitRunner({ repoRoot: ctx.repoRoot, stateDir: ctx.stateDir, spawn, signal: ctx.signal });
   const { branch, head, base } = inputs;
-  const where = async () => ({ branch, head, base });
+  const where = async () => ({ branch, head, base, ref: policy.base });
   const guard = await loadGuard({ repoRoot: ctx.repoRoot, dir: ctx.stateDir, git, where });
   return { guard, start: contentOf(ctx.repoRoot, scopeOf(policy), inputs.blobs) };
 }

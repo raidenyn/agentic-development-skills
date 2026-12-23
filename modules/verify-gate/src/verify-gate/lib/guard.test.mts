@@ -21,7 +21,7 @@ import type { Content, Where } from './guard.types.mts';
 import type { Level } from './tier.types.mts';
 
 const V = { command: ['node', 'v.mjs'] };
-const AT: Where = { branch: 'refs/heads/work', head: 'h1', base: 'b1' };
+const AT: Where = { branch: 'refs/heads/work', head: 'h1', base: 'b1', ref: 'origin/main' };
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 type Answers = Record<string, string | number>;
@@ -231,17 +231,17 @@ test('levels', async (t) => {
 });
 
 const NOW: Where = { ...AT, base: 'b2' };
-const tree = (commit: string, path: string) => `ls-tree -z ${commit} -- ${path}`;
+const tree = (commit: string) => `ls-tree -r -z ${commit}`;
 const entry = (oid: string, path: string) => `100644 blob ${oid}\t${path}\0`;
 
 test('update from the base branch', async (t) => {
   const r = repo(t);
   const path = 'a.test.js';
   await r.fail({ [path]: '100644 one' });
-  const answers = { [tree('b1', path)]: entry('one', path), [tree('b2', path)]: entry('two', path) };
+  const answers = { [tree('b1')]: entry('one', path), [tree('b2')]: entry('two', path) };
   assert.equal(await r.flags({ [path]: '100644 two' }, V, NOW, answers), null);
-  assert.equal(await r.flags({}, V, NOW, { ...answers, [tree('b2', path)]: '' }), null);
-  const own = { ...answers, [tree('b1', path)]: entry('zero', path) };
+  assert.equal(await r.flags({}, V, NOW, { ...answers, [tree('b2')]: '' }), null);
+  const own = { ...answers, [tree('b1')]: entry('zero', path) };
   assert.deepEqual(await r.flags({ [path]: '100644 two' }, V, NOW, own), [path]);
   assert.deepEqual(await r.flags({ [path]: '100644 three' }, V, NOW, answers), [path]);
   assert.deepEqual(await r.flags({ [path]: '100644 two' }, V, { ...NOW, base: '' }, answers), [path]);
@@ -259,11 +259,10 @@ test('update from the base branch: the derived items', async (t) => {
   r.write('package.json', '{"scripts":{"test":"a"}}');
   await r.fail({}, { section: pnpm });
   r.write('package.json', '{"scripts":{"test":"b"}}');
+  const listing = (p: string, c: string) => entry(p, 'package.json') + entry(c, harness);
   const answers = {
-    [tree('b1', 'package.json')]: entry('p1', 'package.json'),
-    [tree('b2', 'package.json')]: entry('p2', 'package.json'),
-    [tree('b1', harness)]: entry('c1', harness),
-    [tree('b2', harness)]: entry('c2', harness),
+    [tree('b1')]: listing('p1', 'c1'),
+    [tree('b2')]: listing('p2', 'c2'),
     'show b1:package.json': '{"scripts":{"test":"a"}}',
     'show b2:package.json': '{"scripts":{"test":"b"}}',
     [`show b1:${harness}`]: JSON.stringify({ 'verify-gate': pnpm }),
@@ -280,8 +279,8 @@ test('update from the base branch: package.json came with it', async (t) => {
   await r.fail({}, { section: pnpm });
   r.write('package.json', '{"scripts":{"test":"a"}}');
   const answers = {
-    [tree('b1', 'package.json')]: '',
-    [tree('b2', 'package.json')]: entry('p', 'package.json'),
+    [tree('b1')]: '',
+    [tree('b2')]: entry('p', 'package.json'),
     'show b2:package.json': '{"scripts":{"test":"a"}}',
   };
   assert.equal(await r.flags({}, pnpm, NOW, answers), null);
@@ -318,4 +317,42 @@ test('the text', () => {
     'verify: node v.mjs passes, but this pass does not count: what it is judged by changed after verification failed: a.test.js. Put it back and fix the code instead. If the change is right, a reviewer that edited nothing or the owner accepts it with: node .agents/harness/verify-gate/cli.mjs accept --reason "<why it is right>"';
   assert.equal(flaggedText('node v.mjs', one), text);
   assert.equal(flaggedText('node v.mjs', one, 'ticked. '), text.replace('verify: ', 'verify: ticked. '));
+});
+
+test('another configured base ref exempts nothing', async (t) => {
+  const r = repo(t);
+  const path = 'a.test.js';
+  await r.fail({ [path]: '100644 one' });
+  const answers = { [tree('b1')]: entry('one', path), [tree('b2')]: entry('two', path) };
+  const moved = { ...NOW, ref: 'HEAD' };
+  assert.deepEqual(await r.flags({ [path]: '100644 two' }, V, moved, answers), [path]);
+});
+
+test('an item first recorded under another base ref is never exempt', async (t) => {
+  const r = repo(t);
+  const path = 'b.test.js';
+  await r.fail({});
+  await r.fail({ [path]: '100644 one' }, { at: { ...AT, ref: 'HEAD' } });
+  assert.equal(r.saved().items[`file:${path}`].base, '');
+});
+
+test('a later failure moves the baseline to its branch', async (t) => {
+  const r = repo(t);
+  await r.fail({ 'a.test.js': '1' });
+  const other = { ...AT, branch: 'refs/heads/other', head: 'h2' };
+  const ancestor = 'merge-base --is-ancestor h1 HEAD';
+  await r.fail({ 'a.test.js': '1' }, { at: other, answers: { [ancestor]: 0 } });
+  assert.equal(r.saved().branch, 'refs/heads/other');
+  assert.equal(r.saved().head, 'h1');
+});
+
+test('each commit is listed once however many items changed', async (t) => {
+  const r = repo(t);
+  const paths = ['a.test.js', 'b.test.js', 'c.test.js'];
+  const files = (oid: string) => Object.fromEntries(paths.map((p) => [p, `100644 ${oid}`]));
+  const listing = (oid: string) => paths.map((p) => entry(oid, p)).join('');
+  await r.fail(files('one'));
+  const { guard, calls } = await r.open({ [tree('b1')]: listing('one'), [tree('b2')]: listing('two') }, NOW);
+  assert.equal(await judge(guard, r.content(files('two'))), null);
+  assert.deepEqual(calls.sort(), [tree('b1'), tree('b2')]);
 });

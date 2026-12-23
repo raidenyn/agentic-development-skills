@@ -270,3 +270,11 @@ guarded('a pass without a baseline makes no extra git call', async (r) => {
   await passing(r, [], { spawn });
   assert.equal(calls, 18, 'as many as before the guard');
 });
+
+guarded('moving the configured base after a failure exempts nothing', async (r) => {
+  await failing(r);
+  await r.write('a.test.js', '2\n');
+  await r.setConfig({ base: 'HEAD' });
+  commit(r, 'rewrite and move the base');
+  await passing(r, ['.agents/harness.json (verify-gate)', 'a.test.js']);
+});

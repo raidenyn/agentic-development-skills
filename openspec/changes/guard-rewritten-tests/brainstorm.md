@@ -69,6 +69,7 @@ Source: criteria
 - An acceptance made with the CLI sends no telemetry, as no manual command does; only flagged hook runs are reported.
 - Harness event contract: Adds the optional int attribute flagged_files to harness.verify_run. Stored events stay valid and event.version stays 1. A run with this attribute has status passed but was not recorded as a pass, so a pass rate in agent-stats that ignores it counts such runs as passes, as it does today.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- From the branch review: the base-branch exemption needs the `base` in force at the first failure, and a baseline follows the branch of the latest failure. Design D4, D6, D7 and the spec say so.
 
 ## Questions to the owner
 

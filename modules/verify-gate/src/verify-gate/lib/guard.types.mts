@@ -12,7 +12,8 @@ export type Content = {
   named: string[]; // argv elements as root-relative paths, './' and the root prefix removed
 };
 
-export type Where = { branch: string; head: string; base: string }; // base '' without a merge base
+// base '' without a merge base; ref is the configured base the merge base was taken from
+export type Where = { branch: string; head: string; base: string; ref: string };
 
 export type Item = { value: string; base: string };
 
@@ -20,6 +21,7 @@ export type Baseline = {
   version: 1;
   branch: string;
   head: string;
+  ref: string;
   level: Level;
   items: Record<string, Item>;
   accepted: Record<string, string>;
@@ -31,6 +33,7 @@ export type Guard = {
   git: ReturnType<typeof gitRunner>;
   where: () => Promise<Where>; // memoized
   baseline: Baseline | null; // null: none, unreadable or not applicable
+  trees: Map<string, Promise<Map<string, string>>>; // commit -> path -> `<mode> <object id>`
 };
 
 /** `labels` for people, `values` the current value per item key, `key` the ledger key. */

@@ -82,7 +82,7 @@ When a full run fails (a ticked task, a turn end or a manual run; in tiered mode
 - **THEN** the pass is recorded
 
 ### Requirement: Scope and end of a baseline
-A baseline SHALL apply on the branch it was taken on and on any HEAD that contains the commit it was taken at; elsewhere it SHALL be ignored, and a failure there SHALL replace it. A later `task-end` failure SHALL raise its level to `task-end`. It SHALL end only with a stable full run where it applies, with nothing flagged and no failed command, whose level is the baseline's or `task-end`.
+A baseline SHALL apply on the branch of the latest failure that opened or extended it and on any HEAD that contains the commit it was taken at; elsewhere it SHALL be ignored, and a failure there SHALL replace it. A later `task-end` failure SHALL raise its level to `task-end`. It SHALL end only with a stable full run where it applies, with nothing flagged and no failed command, whose level is the baseline's or `task-end`.
 
 #### Scenario: New branch from the failing state
 - **WHEN** a full run fails, the agent runs `git switch -c other`, rewrites a test and the next full run passes
@@ -101,7 +101,7 @@ A baseline SHALL apply on the branch it was taken on and on any HEAD that contai
 - **THEN** that task-end pass is flagged
 
 ### Requirement: Flagged pass
-After every stable full run the gate SHALL flag each item of an applicable baseline that was changed or removed, unless it is back to its baseline content, came with an update from the base branch, or was accepted with its current content. An item came with such an update when its baseline content equals that at the merge base of the failure that recorded it and its current content equals that at the current one; absence counts as content. Items no failed run has recorded SHALL NOT be flagged. While any item is flagged the gate SHALL record no pass and no command success, also when another command failed, so that neither proof holds.
+After every stable full run the gate SHALL flag each item of an applicable baseline that was changed or removed, unless it is back to its baseline content, came with an update from the base branch, or was accepted with its current content. An item came with such an update when its baseline content equals that at the merge base of the failure that recorded it and its current content equals that at the current one, with the configured `base` still the one in force at the first failure; absence counts as content. Items no failed run has recorded SHALL NOT be flagged. While any item is flagged the gate SHALL record no pass and no command success, also when another command failed, so that neither proof holds.
 
 #### Scenario: Rewritten test
 - **WHEN** a full run fails, a shell command or an edit rewrites a guarded test and the next full run exits 0

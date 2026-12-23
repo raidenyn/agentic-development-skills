@@ -159,26 +159,45 @@ const derived: Record<string, { path: string; value: (text: string) => string }>
   },
 };
 
-// An item's value at a commit. `ls-tree` first: `git show` exits 128 for an absent file and for a
+// Every path of a commit, listed once however many items are asked for: an update from the base
+// branch can change thousands of them.
+async function listTree(git: Guard['git'], commit: string): Promise<Map<string, string>> {
+  const entries = splitZ(await gitOk(git, ['ls-tree', '-r', '-z', commit]));
+  return new Map(
+    entries.map((entry) => {
+      const tab = entry.indexOf('\t');
+      const [mode, , oid] = entry.slice(0, tab).split(' ');
+      return [entry.slice(tab + 1), `${mode} ${oid}`];
+    }),
+  );
+}
+
+function treeOf(guard: Guard, commit: string): Promise<Map<string, string>> {
+  let tree = guard.trees.get(commit);
+  if (!tree) {
+    tree = listTree(guard.git, commit);
+    guard.trees.set(commit, tree);
+  }
+  return tree;
+}
+
+// An item's value at a commit. The tree first: `git show` exits 128 for an absent file and for a
 // real error alike, and an unreadable value must never count as equal.
-async function valueAt(git: Guard['git'], commit: string, key: string): Promise<string> {
+async function valueAt(guard: Guard, commit: string, key: string): Promise<string> {
   const item = derived[key];
   const path = item ? item.path : key.slice('file:'.length);
-  const [entry] = splitZ(await gitOk(git, ['ls-tree', '-z', commit, '--', path]));
-  if (!item) {
-    if (!entry) return '';
-    const [mode, , oid] = entry.slice(0, entry.indexOf('\t')).split(' ');
-    return `${mode} ${oid}`;
-  }
-  return item.value(entry ? await gitOk(git, ['show', `${commit}:${path}`]) : '');
+  const entry = (await treeOf(guard, commit)).get(path);
+  if (!item) return entry ?? '';
+  return item.value(entry ? await gitOk(guard.git, ['show', `${commit}:${path}`]) : '');
 }
 
 // Whether an update from the base branch brought the change: the branch had not changed the item at
-// the failure, and it now has the base branch's content.
-async function fromBase(guard: Guard, key: string, item: Item, value: string, base: string): Promise<boolean> {
-  if (!item.base || !base || item.base === base) return false;
+// the failure, and it now has the base branch's content. Under another configured base nothing is
+// exempt, or moving the base onto a rewrite would hide it.
+async function fromBase(guard: Guard, key: string, item: Item, value: string, at: Where): Promise<boolean> {
+  if (at.ref !== guard.baseline!.ref || !item.base || !at.base || item.base === at.base) return false;
   try {
-    return (await valueAt(guard.git, item.base, key)) === item.value && (await valueAt(guard.git, base, key)) === value;
+    return (await valueAt(guard, item.base, key)) === item.value && (await valueAt(guard, at.base, key)) === value;
   } catch {
     return false;
   }
@@ -194,6 +213,7 @@ export async function whereOf(git: Guard['git'], baseRef: string): Promise<Where
     branch: symbolic.code === 0 ? symbolic.stdout.trim() : head,
     head,
     base: merge?.code === 0 ? merge.stdout.trim() : '',
+    ref: baseRef,
   };
 }
 
@@ -211,7 +231,7 @@ function readBaseline(dir: string): Baseline | null {
   }
   const shaped =
     b?.version === 1 &&
-    [b.branch, b.head].every(isText) &&
+    [b.branch, b.head, b.ref].every(isText) &&
     LEVEL_ORDER.includes(b.level) &&
     everyValue(b.items, isItem) &&
     everyValue(b.accepted, isText);
@@ -237,7 +257,7 @@ export async function loadGuard(o: {
 }): Promise<Guard> {
   const found = readBaseline(o.dir);
   const baseline = found && (await applies(found, o.git, o.where)) ? found : null;
-  return { ...o, baseline };
+  return { ...o, baseline, trees: new Map() };
 }
 
 function save(guard: Guard, baseline: Baseline): void {
@@ -250,41 +270,43 @@ function save(guard: Guard, baseline: Baseline): void {
 const differs = (item: Item, value: string): boolean => value !== item.value;
 
 // Whether a changed item counts against the run.
-async function isFlagged(guard: Guard, key: string, value: string, base: string): Promise<boolean> {
+async function isFlagged(guard: Guard, key: string, value: string, at: Where): Promise<boolean> {
   const baseline = guard.baseline!;
   const item = baseline.items[key];
   if (!differs(item, value) || baseline.accepted[key] === value) return false;
-  return !(await fromBase(guard, key, item, value, base));
+  return !(await fromBase(guard, key, item, value, at));
 }
 
 // An open baseline after another failure: what differs without being flagged is recorded anew, and
-// guarded items it lacks are added. Everything else keeps its old record.
-async function extended(guard: Guard, start: Content, level: Level, base: string): Promise<Baseline> {
+// guarded items it lacks are added. Everything else keeps its old record. The baseline follows the
+// branch of the latest failure.
+async function extended(guard: Guard, start: Content, level: Level, at: Where): Promise<Baseline> {
   const old = guard.baseline!;
+  const base = at.ref === old.ref ? at.base : '';
   const items = { ...old.items };
   const accepted = { ...old.accepted };
   for (const [key, item] of Object.entries(old.items)) {
     const value = valueNow(guard, start, key);
-    if (!differs(item, value) || (await isFlagged(guard, key, value, base))) continue;
+    if (!differs(item, value) || (await isFlagged(guard, key, value, at))) continue;
     items[key] = { value, base };
     delete accepted[key];
   }
   for (const [key, value] of guardedItems(start)) items[key] ??= { value, base };
-  return { ...old, level: level === 'task-end' ? level : old.level, items, accepted };
+  return { ...old, branch: at.branch, level: level === 'task-end' ? level : old.level, items, accepted };
 }
 
 function opened(start: Content, level: Level, at: Where): Baseline | null {
   const found = guardedItems(start);
   if (!found.length) return null;
   const items = Object.fromEntries(found.map(([key, value]) => [key, { value, base: at.base }]));
-  return { version: 1, branch: at.branch, head: at.head, level, items, accepted: {} };
+  return { version: 1, branch: at.branch, head: at.head, ref: at.ref, level, items, accepted: {} };
 }
 
 /** Records what the failed run was judged by. It never hides the failure, so it never throws. */
 export async function recordFailure(guard: Guard, start: Content, level: Level): Promise<void> {
   try {
     const at = await guard.where();
-    const next = guard.baseline ? await extended(guard, start, level, at.base) : opened(start, level, at);
+    const next = guard.baseline ? await extended(guard, start, level, at) : opened(start, level, at);
     if (next) save(guard, next);
   } catch {}
 }
@@ -297,11 +319,11 @@ const labelOf = (key: string): string => {
 /** The recorded items that changed and are neither accepted nor from the base branch, or null. */
 export async function judge(guard: Guard, now: Content): Promise<Flagged | null> {
   if (!guard.baseline) return null;
-  const { base } = await guard.where();
+  const at = await guard.where();
   const values: Record<string, string> = {};
   for (const key of Object.keys(guard.baseline.items)) {
     const value = valueNow(guard, now, key);
-    if (await isFlagged(guard, key, value, base)) values[key] = value;
+    if (await isFlagged(guard, key, value, at)) values[key] = value;
   }
   const keys = Object.keys(values).sort();
   if (!keys.length) return null;

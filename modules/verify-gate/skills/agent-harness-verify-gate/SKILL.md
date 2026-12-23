@@ -126,7 +126,7 @@ A failing gate can push an agent to change the tests instead of the code. So whe
 - Each repository file a verify command names, the `scripts` of the root `package.json` when a command starts with `npm`, `pnpm`, `yarn` or `bun`, and the root Makefile when one starts with `make`.
 - The `verify-gate` section: the commands, `base` and `testFiles`. A changed limit or `taskFiles` is not flagged.
 
-A new file is not flagged until a failed run has seen it. Neither is content that an update from the base branch brought to a file the branch had not changed. The record follows the branch, and a new branch made from the failing state.
+A new file is not flagged until a failed run has seen it. Neither is content that an update from the base branch brought to a file the branch had not changed, while `base` stays as it was. The record follows the branch of the latest failure, and a new branch made from the failing state.
 
 **What happens.** Nothing of a flagged run is recorded, so `verify-pass` and `verify-task-end-pass` do not hold. A turn end is blocked once for the same content and then only gives a notice, so the agent can stop and ask; a ticked task gives a notice; a manual run exits 1. The message names what changed.
 
