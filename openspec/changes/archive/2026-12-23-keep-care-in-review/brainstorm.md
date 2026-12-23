@@ -59,6 +59,8 @@ Source: criteria
 - Reviewer: openai/gpt-6.3-astra for all reviews (owner instruction: "review with Astra"). The newest Astra and the favorite one in T3, at its default effort
 - Review cap: 3 for all reviews (owner instruction: "Max 3 times")
 - "In review" is compared without case, because `task-publishing` creates the option as `In Review` and the boards hold `In review`
+- The agent compares by the base branch's name, not by `baseRefOid`: whether that follows the base's tip is not proven, and a stale value would hide a branch that is behind
+- Left open, low: a base branch name holding `#` or `%` is not URL-encoded in the comparison
 
 ## Open Questions
 

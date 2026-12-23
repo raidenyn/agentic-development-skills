@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `docs/harness-auto-merge-behind-pr`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/227`
+- **Archive**: `openspec/changes/archive/2026-12-23-keep-care-in-review/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/t3-1be5dff8-f9dd6751ef72cbdd`
