@@ -1,0 +1,81 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "agent-harness"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "agent-harness"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1767225600000000000",
+              "body": {
+                "stringValue": "harness.rule"
+              },
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "harness.rule"
+                  }
+                },
+                {
+                  "key": "event.version",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
+                  "key": "session.id",
+                  "value": {
+                    "stringValue": "ses-example"
+                  }
+                },
+                {
+                  "key": "agent.id",
+                  "value": {
+                    "stringValue": "agent-example"
+                  }
+                },
+                {
+                  "key": "agent.host",
+                  "value": {
+                    "stringValue": "claude-code"
+                  }
+                },
+                {
+                  "key": "rule",
+                  "value": {
+                    "stringValue": "example-rule"
+                  }
+                },
+                {
+                  "key": "moment",
+                  "value": {
+                    "stringValue": "gate"
+                  }
+                },
+                {
+                  "key": "outcome",
+                  "value": {
+                    "stringValue": "denied"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

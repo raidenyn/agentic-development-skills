@@ -1,7 +1,7 @@
 # Harness event contract
 
-This folder is the checked-in wire contract of the two events the harness sends to the telemetry
-receiver, `harness.versions` and `harness.verify_run`, and of the Verify phase report the verify
+This folder is the checked-in wire contract of the three events the harness sends to the telemetry
+receiver, `harness.versions`, `harness.verify_run` and `harness.rule`, and of the Verify phase report the verify
 command writes for the gate. It is written from the code on `main`, which wins over the RFC: see
 `openspec/changes/archive/2026-12-04-prove-harness-event-contract/rfc-differences.md`.
 
@@ -35,6 +35,11 @@ The time is per event, and `contract.json` names each event's source:
   path.
 - `harness.versions` (`sources` `send`): the send time (`Date.now` when `postRecords` serializes),
   because `reportSessionStart` passes no `timeMs`.
+- `harness.rule` (`timeSource` `record`): the host's event time when finite and positive, else the
+  receipt time when that is, else the clock at record build.
+
+`harness.rule` states its source in its own event entry and not in `envelope.timeUnixNano.sources`: a
+changed envelope key needs a raised `eventVersion`, and adding an event must not.
 
 In both cases `postRecords` truncates the record's `timeMs` and substitutes its own send time when the
 original is not finite and positive or the truncation is not a safe integer.
@@ -46,7 +51,7 @@ Several records may share one POST; each record carries its own `body`, time and
 All attributes are strings except the `int` ones. `values` in `contract.json` is a fixed set; `null`
 means a free value governed by its rule.
 
-### Both events
+### All events
 
 | Attribute       | Type   | Presence | Values                    | Rule                                                                  |
 | --------------- | ------ | -------- | ------------------------- | --------------------------------------------------------------------- |
@@ -78,6 +83,14 @@ means a free value governed by its rule.
 | `phases`      | string | optional | free                                       | The valid phase file entries joined by `,` in file order, at most `maxEntries`, read from at most the first `maxBytes` (1 MiB) of a regular file. Absent when the file is missing, unreadable, not a regular file, or has no valid line; valid lines past 1 MiB are ignored.      |
 | `time_source` | string | always   | `host`, `receipt`, `receipt-late`          | `host` when the hook context carried a finite and positive `hostCreatedAt` (an invalid but present value takes the non-host path). Otherwise `receipt`, or `receipt-late` for an OpenCode turn end without usable `hostCreatedAt`; the fallback clock does not change the source. |
 
+### `harness.rule`
+
+| Attribute | Type   | Presence | Values                                                 | Rule                                                                                                                                                                           |
+| --------- | ------ | -------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `rule`    | string | always   | free                                                   | The rule file's name without `.md`.                                                                                                                                            |
+| `moment`  | string | always   | `skill`, `command`, `gate`, `proof`, `protect`, `stop` | `gate` is a gate without `requires`, `proof` a gate with it.                                                                                                                   |
+| `outcome` | string | always   | `delivered`, `denied`, `passed`, `blocked`             | `skill`, `command`: `delivered`. `gate`, `proof`: `denied` or `passed` (this rule let the command go). `protect`: `denied`. `stop`: `blocked` (a host may still supersede it). |
+
 ## Never sent
 
 The `notSent` array of each event lists records the code builds or decides not to build but never
@@ -101,6 +114,13 @@ posts. Each entry is `{rule, values?}`.
 - `exit_kind` `aborted`: the hook deadline cut the run off and the runtime drops the record;
 - no usable endpoint in `~/.config/agent-harness/telemetry.json`, by the same rule as above;
 - the sender finds the report deadline already passed.
+
+`harness.rule`:
+
+- a rule that did not act: no match, already delivered, or left out by the text cap, in a stop block too;
+- a plug-in guard's denial, because no rule made it;
+- an event that expired or failed before its answer;
+- no usable endpoint, or a report deadline already passed, as above.
 
 ## Phase report
 
@@ -135,6 +155,7 @@ part appears only when the line had a boolean `cached`. The complete `phaseRepor
 ```text
 examples/
   index.json
+  harness.rule/<case>.json
   harness.verify_run/<case>.json
   harness.versions/<case>.json
 ```
@@ -146,7 +167,9 @@ cases and `harness.versions/all-fields`), `duration_ms` `1234`. Times are distin
 visible: the `harness.versions` cases take the serializer's send time `1767225605000` ms while the
 reporter's preparation clock is `1767225600000`; the verify cases take the trigger time from
 `receivedAt` `1767225600000` (`time_source` `receipt`, what Claude Code produces), except the
-`time_source` `host` case, whose host clock is `1767225600037` ms.
+`time_source` `host` case, whose host clock is `1767225600037` ms. The `harness.rule` cases use the rule
+`example-rule.md` and the receipt time, except `agent.host-opencode`, whose host clock is
+`1767225600037` ms.
 
 `examples/index.json` is a list of rows:
 
@@ -168,7 +191,7 @@ reporter's preparation clock is `1767225600000`; the verify cases take the trigg
 ## Consuming the examples from server-config
 
 `raidenyn/server-config#17` consumes these bodies: copy the `.json` files the index names under
-`contracts/harness-events/examples/harness.verify_run/` and `.../harness.versions/` into the
+`contracts/harness-events/examples/harness.verify_run/`, `.../harness.versions/` and `.../harness.rule/` into the
 receiver's test fixtures and run the agent-stats parser over each body. Copy only those indexed body
 files, never `examples/index.json` itself: it is the manifest, not a wire body. The files are
 byte-stable (fixed inputs, two-space JSON, final newline), so a copy is a plain file copy, not a
