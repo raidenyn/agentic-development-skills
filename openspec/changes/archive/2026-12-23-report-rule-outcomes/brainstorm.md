@@ -114,6 +114,7 @@ Batched review: 3 rounds, clean
 - Apply: the handler reads the clock and reports only when a rule acted, so an event with no outcome reads the clock as before.
 - Apply, whole-branch review: 2 rounds, no critical or high finding. Its three low findings were fixed; one was a spec gap (an expired event could report a `passed` proof).
 - Follow-up created, as approved: https://github.com/raidenyn/server-config/issues/18 (Backlog, blocked by #225).
+- Head review round 1: one low finding, fixed: the marketplace description of `agent-harness-telemetry` now matches the skill's.
 
 ## Open Questions
 
