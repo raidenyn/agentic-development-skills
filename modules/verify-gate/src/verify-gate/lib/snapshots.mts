@@ -71,6 +71,7 @@ export async function capture(
     stat: key.stat,
     branchPaths: files,
     fingerprints: await fingerprintsOf(git, key.statMap),
+    blobs: key.blobs,
   };
 }
 

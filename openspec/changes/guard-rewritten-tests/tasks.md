@@ -2,11 +2,11 @@
 
 - [x] 1.1 Give `ContentKey` the mode and object id of every path, and compile path globs once per use. Outcome: `contentKey` returns `blobs` with no added git call and unchanged `tree` and `stat`; `matchesPathGlob` keeps its behaviour on top of a compiled matcher. (evidence: tree.test.mts, triggers.test.mts at f367cb09)
 - [x] 1.2 Accept `testFiles` in both config forms. Outcome: `check` accepts a list, an empty one included, and rejects anything else; a section without the key keeps its config and policy hash. (evidence: levels.test.mts, cli-verify.test.mts at 3c5a03fa)
-- [ ] 1.3 Write `lib/guard.mts`: the guarded items, the baseline file, applicability, judging, acceptance and texts. Outcome: unit tests on real files and a scripted git prove the module's own rules: items, applicability, opening and adding, judging, the base-branch exemption, acceptance and texts.
+- [x] 1.3 Write `lib/guard.mts`: the guarded items, the baseline file, applicability, judging, acceptance and texts. Outcome: unit tests on real files and a scripted git prove the module's own rules: items, applicability, opening and adding, judging, the base-branch exemption, acceptance and texts. (evidence: guard.test.mts, pnpm run test:unit at 6007966f)
 
 ## 2. Runs
 
-- [ ] 2.1 Use the guard in the single-command run. Outcome: in a real repository a pass after a rewritten test records nothing and has the status `flagged`; the scenarios of "Guarded files", "Guarded settings", "Failure baseline", "Scope and end of a baseline" and "Flagged pass" that are not about tiered mode hold, those about the base branch and a new branch with real git history.
+- [x] 2.1 Use the guard in the single-command run. Outcome: in a real repository a pass after a rewritten test records nothing and has the status `flagged`; the scenarios of "Guarded files", "Guarded settings", "Failure baseline", "Scope and end of a baseline" and "Flagged pass" that are not about tiered mode hold, those about the base branch and a new branch with real git history. (evidence: guard-run.test.mts and the verify-gate integration tests at d20fa5a3)
 - [ ] 2.2 Use the guard in the tiered run. Outcome: a flagged run publishes no success at either level, a deadline opens a baseline, and a fast pass does not end one of `task-end`.
 
 ## 3. Surfaces
