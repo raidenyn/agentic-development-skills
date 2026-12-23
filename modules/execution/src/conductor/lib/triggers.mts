@@ -38,12 +38,15 @@ function assignedTo(item: BoardItem, agent: string): boolean {
 
 /**
  * Whether the board has ended: at least one milestone holds an item of the board, every such milestone is closed,
- * and no open board issue is assigned to the agent or in work.
+ * and no open board issue is Ready, assigned to the agent or in work. A Ready issue may have no milestone at all.
  */
 export function boardEnded(board: BoardRead, agent: string): boolean {
   if (board.milestones.length === 0 || board.milestones.some((milestone) => milestone.open)) return false;
   return !board.items.some(
-    (item) => !item.isArchived && item.content.state === 'OPEN' && (inWork(item) || assignedTo(item, agent)),
+    (item) =>
+      !item.isArchived &&
+      item.content.state === 'OPEN' &&
+      (item.status?.name === 'Ready' || inWork(item) || assignedTo(item, agent)),
   );
 }
 

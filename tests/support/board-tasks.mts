@@ -130,7 +130,6 @@ const literal = (source: string): string => `/${source.replaceAll('/', '\\/')}/`
 /** The values each of the runner's source files must hold as written. */
 function written(contract: BoardContract): [string, string[]][] {
   return [
-    ['claim.mts', [literal(contract.taskKey), literal(contract.planMarker)]],
     ['run-kind.mts', [literal(contract.planMarker), literal(contract.runLine)]],
     ['ready.mts', ["'Backlog'", "'Ready'", ...contract.startConditions.none.map((word) => `'${word}'`)]],
     ['board.mts', ["'Ready'", "'In progress'"]],

@@ -7,8 +7,8 @@ const READY = '2026-12-13T04:19:46Z';
 const BRANCH = 'feat/7-add-a-greet-function';
 const AGENT = 'agent-bot';
 const done = (...ts: Transition[]): Done[] => ts.map((t) => (t === 'run-thread' ? { t, value: 'thread-1' } : { t }));
-const CLAIMED = done('assign', 'status', 'attempt', 'phase');
-const LAUNCHED = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread');
+const CLAIMED = done('assign', 'attempt', 'status', 'phase');
+const LAUNCHED = done('assign', 'attempt', 'status', 'phase', 'branch', 'run-thread');
 
 function facts(over: Partial<ClaimFacts> = {}): ClaimFacts {
   return {

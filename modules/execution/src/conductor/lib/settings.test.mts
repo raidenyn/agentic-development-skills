@@ -36,40 +36,6 @@ describe('parseSettings', () => {
     });
   });
 
-  test('the skills of item runs are read by their Phase', () => {
-    const lines = ['skill.Planning: a', 'skill.Outline: b:c', 'skill.Close: d'];
-    const p = parseSettings(block([...EXAMPLE, ...lines]));
-    assert.deepEqual(p.settings.skill, { planning: 'a', outline: 'b:c', close: 'd' });
-    assert.deepEqual(p.gaps, []);
-  });
-
-  test('a skill line that names no skill is a gap', () => {
-    for (const value of ['', 'My-Skill', 'a b', 'a:b:c', '/a', 'a'.repeat(129)]) {
-      const p = parseSettings(block([...EXAMPLE, `skill.Close: ${value}`]));
-      assert.deepEqual(p.gaps, ['not-a-skill:skill.Close'], value);
-      assert.equal(p.settings.skill.close, null, value);
-    }
-    const long = 'a'.repeat(128);
-    assert.equal(parseSettings(block([...EXAMPLE, `skill.Close: ${long}`])).settings.skill.close, long);
-  });
-
-  test('a repeated or unknown skill line is a gap', () => {
-    const twice = parseSettings(block([...EXAMPLE, 'skill.Close: a', 'skill.Close: b']));
-    assert.deepEqual(twice.gaps, ['repeated-key:skill.Close']);
-    assert.equal(twice.settings.skill.close, null);
-    assert.deepEqual(parseSettings(block([...EXAMPLE, 'skill.Feature: x'])).gaps, ['unknown-key:skill.Feature']);
-  });
-
-  test('the owner is told how to write a skill line', () => {
-    assert.equal(
-      gapMessage('not-a-skill:skill.Close'),
-      'Write `skill.Close` in the board readme block as one skill name, such as `my-skill` or `my-plugin:my-skill`, or remove the line.',
-    );
-    const unknown = gapMessage('unknown-key:x');
-    for (const key of ['skill.Planning', 'skill.Outline', 'skill.Close'])
-      assert.ok(unknown.includes(`\`${key}\``), key);
-  });
-
   test('missing marker', () => {
     const p = parseSettings('no block here');
     assert.deepEqual(p.gaps, ['missing-marker']);
@@ -144,6 +110,42 @@ describe('parseSettings', () => {
     assert.equal(p.settings.conductor, 'server:abc');
     assert.equal(p.settings.maxParallel, 3);
     assert.deepEqual(p.gaps, []);
+  });
+});
+
+describe('the skill lines', () => {
+  test('the skills of item runs are read by their Phase', () => {
+    const lines = ['skill.Planning: a', 'skill.Outline: b:c', 'skill.Close: d'];
+    const p = parseSettings(block([...EXAMPLE, ...lines]));
+    assert.deepEqual(p.settings.skill, { planning: 'a', outline: 'b:c', close: 'd' });
+    assert.deepEqual(p.gaps, []);
+  });
+
+  test('a skill line that names no skill is a gap', () => {
+    for (const value of ['', 'My-Skill', 'a b', 'a:b:c', '/a', 'a'.repeat(129)]) {
+      const p = parseSettings(block([...EXAMPLE, `skill.Close: ${value}`]));
+      assert.deepEqual(p.gaps, ['not-a-skill:skill.Close'], value);
+      assert.equal(p.settings.skill.close, null, value);
+    }
+    const long = 'a'.repeat(128);
+    assert.equal(parseSettings(block([...EXAMPLE, `skill.Close: ${long}`])).settings.skill.close, long);
+  });
+
+  test('a repeated or unknown skill line is a gap', () => {
+    const twice = parseSettings(block([...EXAMPLE, 'skill.Close: a', 'skill.Close: b']));
+    assert.deepEqual(twice.gaps, ['repeated-key:skill.Close']);
+    assert.equal(twice.settings.skill.close, null);
+    assert.deepEqual(parseSettings(block([...EXAMPLE, 'skill.Feature: x'])).gaps, ['unknown-key:skill.Feature']);
+  });
+
+  test('the owner is told how to write a skill line', () => {
+    assert.equal(
+      gapMessage('not-a-skill:skill.Close'),
+      'Write `skill.Close` in the board readme block as one skill name, such as `my-skill` or `my-plugin:my-skill`, or remove the line.',
+    );
+    const unknown = gapMessage('unknown-key:x');
+    for (const key of ['skill.Planning', 'skill.Outline', 'skill.Close'])
+      assert.ok(unknown.includes(`\`${key}\``), key);
   });
 });
 

@@ -31,7 +31,7 @@ function writes(w: RunWorld): string[] {
     return line;
   });
 }
-const CLAIM = ['assign', 'Status', 'Attempt', 'Run phase', 'branch'];
+const CLAIM = ['assign', 'Attempt', 'Status', 'Run phase', 'branch'];
 
 function withBoardThread(w: RunWorld): RunWorld {
   w.state.readme = w.state.readme.replace('model.plan:', `boardThread: ${BOARD_THREAD}\nmodel.plan:`);
@@ -111,6 +111,10 @@ for (const [i, call] of (['issue-edit', 'item-edit', 'item-edit', 'item-edit', '
     const first = await driveWorld(w);
     assert.equal(first.end?.outcome, 'stopped');
     assert.deepEqual(writes(w), CLAIM.slice(0, i + 1));
+    // Whatever broke off shows its claim, or is only assigned and still Ready: Repair tells it from work by hand.
+    const left = w.state.item.fields;
+    if (i === 0) assert.equal(left.status?.name, 'Ready');
+    else assert.equal(left.attempt?.number, 1);
     dies = false;
     const again = await driveWorld(w);
     assert.equal(again.end?.outcome, 'stopped');
@@ -230,12 +234,26 @@ for (const kind of ['planning', 'outline', 'close'] as const) {
   });
 }
 
-test('a run line removed between the tick and the claim starts nothing', async () => {
+test('a run line in the body names nothing: the skill is the one of the settings', async () => {
   const w = itemWorld('planning');
-  w.state.item.issue.body = w.state.item.issue.body.replace('<!-- run: my-planning -->\n', '');
+  w.state.item.issue.body = '<!-- task: o/rfc/7 -->\n<!-- run: other -->\nText.';
+  assert.equal((await driveWorld(w)).end?.outcome, 'completed');
+  assert.match(w.threads.get('mcp:1')!.messages[0]!.text, /^.my-planning within .task-run/);
+});
+
+test('an issue with an empty body is claimed as a task', async () => {
+  const w = runWorld();
+  w.state.item.issue.body = '';
+  assert.equal((await driveWorld(w)).end?.outcome, 'completed');
+  assert.deepEqual(writes(w), [...CLAIM, 'Run thread']);
+});
+
+test('a skill line removed between the tick and the claim starts nothing', async () => {
+  const w = itemWorld('planning');
+  withoutLine(w, 'skill.Planning');
   const d = await driveWorld(w);
   assert.equal(d.end?.outcome, 'stopped');
-  assert.equal(reasonOf(d.end), 'no run line on the second line');
+  assert.equal(reasonOf(d.end), 'the board names no skill for the item');
   assertNothing(w);
 });
 
@@ -303,12 +321,12 @@ test('Owner changes the Status during the claim', async () => {
   // The owner's move lands before the write after "In progress" is due.
   competing(w.state, 'readme-node', () => {
     edits += 1;
-    if (edits === 3) w.state.item.fields.status = { name: 'Backlog', updatedAt: '2026-12-13T08:00:00Z' };
+    if (edits === 4) w.state.item.fields.status = { name: 'Backlog', updatedAt: '2026-12-13T08:00:00Z' };
   });
   const d = await driveWorld(w);
   assert.equal(d.end?.outcome, 'stopped');
   assert.match(reasonOf(d.end), /Status is "Backlog"/);
-  assert.deepEqual(writes(w), ['assign', 'Status']);
+  assert.deepEqual(writes(w), ['assign', 'Attempt', 'Status']);
 });
 
 test('the board changes its server during the claim: nothing more is written', async () => {

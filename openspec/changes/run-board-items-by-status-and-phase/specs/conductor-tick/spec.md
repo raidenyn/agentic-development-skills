@@ -6,7 +6,7 @@ The tick SHALL decide anew on every tick whether the board has ended. It has end
 - at least one such milestone exists;
 - no open board issue is assigned to the agent or has Status "In progress", "In review" or "Ready".
 
- For an ended board, Start and the trigger check SHALL be skipped, while Repair and Settle run. No trigger SHALL be disabled. The board SHALL be conducted fully again on the first tick where it no longer counts as ended.
+For an ended board, Start and the trigger check SHALL be skipped, while Repair and Settle run. No trigger SHALL be disabled. The board SHALL be conducted fully again on the first tick where it no longer counts as ended.
 
 #### Scenario: Milestone reopened
 - **WHEN** a milestone of an ended board is reopened and holds a Ready task

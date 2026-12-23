@@ -3,9 +3,9 @@ import { loadTemplates, render } from './messages.mts';
 import { attempt, isFailure } from './ops.mts';
 import { clip } from './result.mts';
 import { environmentId, sendMessage, threadShow } from './server.mts';
-import { namesServer, parseSettings } from './settings.mts';
+import { namesServer, parseSettings, SKILL_KEYS } from './settings.mts';
 import { boardKey } from './run-key.mts';
-import type { BoardItem, Deps, Notice, Op, Store, TickCtx, ItemKind } from './conductor.types.mts';
+import type { BoardItem, Deps, Notice, Op, Store, TickCtx, ItemHold, ItemKind } from './conductor.types.mts';
 
 /** An entry keeps this many keys; an item that lives long must not grow it without end. */
 const MAX_KEYS = 50;
@@ -98,6 +98,20 @@ const ITEM_NAMES: Readonly<Record<ItemKind, string>> = {
   close: 'plan item',
   outline: 'outline',
 };
+
+/** Why an item run is held, and what the owner does about it. */
+export function holdNotice(hold: ItemHold, kind: ItemKind): { reason: string; need: string } {
+  if (hold === 'phase-not-close') {
+    return {
+      reason: 'the item has a plan marker and its Phase is not Close',
+      need: 'set its Phase to `Close`, or remove the marker when it is an ordinary task; the next tick then starts it',
+    };
+  }
+  return {
+    reason: 'the board names no skill for the item',
+    need: `add the line \`${SKILL_KEYS[kind]}: <skill>\` to the settings block of the board readme, with the skill that runs a ${ITEM_NAMES[kind]}; the next tick then starts it`,
+  };
+}
 
 /** What the owner does about an item run whose item names no skill. */
 export const runLineNeed = (kind: ItemKind): string =>

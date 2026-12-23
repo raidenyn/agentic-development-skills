@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ADMISSION_ROLES, itemKind, overflowNames, takenReasons, trustReason } from './admission.mts';
+import { ADMISSION_ROLES, itemHold, itemKind, overflowNames, takenReasons, trustReason } from './admission.mts';
 import {
   agentLogin,
   assignAgent,
@@ -18,9 +18,9 @@ import {
 import { fail } from './github.mts';
 import { leftBranchReason, localBranch } from './launch.mts';
 import { resolveCell } from './models.mts';
+import { holdNotice } from './notices.mts';
 import { countInWork } from './ready.mts';
 import { branchName, launchKey } from './run-key.mts';
-import { runLine } from './run-kind.mts';
 import { environmentId } from './server.mts';
 import { gapMessage, maxParallelOf, namesServer, parseSettings } from './settings.mts';
 import {
@@ -53,8 +53,6 @@ import type {
   TransitionSpec,
 } from './conductor.types.mts';
 
-const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
-const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 const BODY_CHANGED = 'the issue body changed since the look';
 /** The reason of a start refused because the board is full. */
 export const NO_SLOT = 'no free slot';
@@ -127,7 +125,6 @@ export async function readLook(deps: Deps, input: OrdinaryInput): Promise<LookRe
 }
 
 const itemOf = (r: LookBase): BoardItem | undefined => (r.items.length === 1 ? r.items[0] : undefined);
-const firstLine = (body: string): string => (body.split('\n')[0] ?? '').replace(/\r$/, '');
 const phaseOf = (item: BoardItem): string | null => item.phase?.name ?? null;
 
 function checkSettings(r: Pick<LookBase, 'settings' | 'environmentId'>): string | null {
@@ -139,15 +136,12 @@ function checkSettings(r: Pick<LookBase, 'settings' | 'environmentId'>): string 
   return null;
 }
 
-function checkItemKind(r: LookBase): string | null {
+function checkItem(r: LookBase): string | null {
   const item = itemOf(r);
   if (item === undefined)
     return r.items.length === 0 ? 'item not on the board' : 'issue sits on the board more than once';
   if (item.isArchived) return 'item archived';
-  if (item.content.state !== 'OPEN') return 'issue is closed';
-  const line = firstLine(item.content.body);
-  if (!TASK_KEY.test(line) && !PLAN_KEY.test(line)) return 'no task key on the first line';
-  return null;
+  return item.content.state === 'OPEN' ? null : 'issue is closed';
 }
 
 function checkBlockers(r: LookBase): string | null {
@@ -175,9 +169,11 @@ function checkTrust(r: LookBase): string | null {
   return trustReason(itemOf(r)!, r.agent);
 }
 
-function checkRunLine(r: LookBase): string | null {
+function checkHold(r: LookBase): string | null {
   const item = itemOf(r)!;
-  return itemKind(item) !== null && runLine(item.content.body) === null ? 'no run line on the second line' : null;
+  const kind = itemKind(item);
+  const hold = itemHold(item, r.settings.settings);
+  return kind === null || hold === null ? null : holdNotice(hold, kind).reason;
 }
 
 function checkRepository(r: LookBase, input: LookInput): string | null {
@@ -198,13 +194,13 @@ function checkOrigin(r: LookBase, input: LookInput): string | null {
 
 const BASE_CHECKS: LookCheck[] = [
   checkSettings,
-  checkItemKind,
+  checkItem,
   checkBlockers,
   checkReady,
   checkOverflow,
   checkTaken,
   checkTrust,
-  checkRunLine,
+  checkHold,
   checkRepository,
   checkFields,
   checkOrigin,
@@ -257,7 +253,7 @@ function factsOf(r: LookBase, input: Pick<OrdinaryInput, 'repo' | 'issue' | 'att
     branch,
     launchKey: launchKey(input.repo, input.issue, input.attempt),
     project: input.project,
-    ...(kind === null ? {} : { item: kind, skill: runLine(item.content.body)! }),
+    ...(kind === null ? {} : { item: kind, skill: r.settings.settings.skill[kind]! }),
     fields: r.fields as FieldIds,
     revision: { bodySha256: sha256(item.content.body), lastEditId: r.editIds[0] ?? null },
     before: snapshotOf(item, linkedNames(item)),
@@ -328,8 +324,11 @@ const WRITES: Record<ClaimWrite, (gh: Caller, f: ClaimFacts) => Promise<void>> =
   phase: (gh, f) => setOption(gh, f, f.fields.runPhase, f.fields.plan),
   branch: (gh, f) => createBranch(gh, f),
 };
-/** The claim writes in the order conductor-rules' "Claim order" fixes. */
-const ORDER = ['assign', 'status', 'attempt', 'phase', 'branch'] as const;
+/**
+ * The claim writes in the order conductor-rules' "Claim order" fixes. "Attempt" comes before Status, so an item the
+ * conductor put in work always shows its claim, and Repair can tell it from one a person works on.
+ */
+const ORDER = ['assign', 'attempt', 'status', 'phase', 'branch'] as const;
 type ClaimWrite = (typeof ORDER)[number];
 /** Every claim write as done: what the board shows before the thread is recorded. */
 const CLAIMED: readonly Done[] = ORDER.map((t) => ({ t }));
