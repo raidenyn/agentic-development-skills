@@ -11,6 +11,6 @@
 ## 3. Guidance
 
 - [x] 3.1 A follow-up issue in `raidenyn/server-config` asks for the `harness.rule` parser and report, is on the board in Backlog and is blocked by #225 (evidence: raidenyn/server-config#18 read back at d0bf0c1d)
-- [ ] 3.2 The telemetry skill lists `harness.rule` in step with the contract and defines the rule metrics, and the rule engine skill says what the engine sends; `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass
+- [x] 3.2 The telemetry skill lists `harness.rule` in step with the contract and defines the rule metrics, and the rule engine skill says what the engine sends; `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass (evidence: pnpm run check exit 0, skills validate and plugin validate at c234b711)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
