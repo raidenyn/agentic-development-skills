@@ -612,8 +612,8 @@ The mark SHALL be a JSON object with:
 ### Requirement: Hand-offs for the stop hook
 The mark serves only the stop hook inside the thread's own session; the conductor SHALL NOT read it. The thread SHALL set `handoff` just before it ends a turn, to one of:
 - `plan-reported`: the switch was requested, or its command failed and the tick makes it;
-- `waiting`: it waits for the owner after a plain-text question or a plain stop, or for background work whose end the host reports;
-- `pr-armed`: the pull request is ready and watched;
+- `waiting`: it waits for the owner after a plain-text question or a plain stop, for background work whose end the host reports, or for a watched pull request whose required checks are unfinished or whose branch it just updated;
+- `pr-armed`: the pull request is ready and watched, with auto-merge settled ("Hand-off only with auto-merge settled");
 - `item-closed`: an item run ended.
 
 It SHALL write no other value. A turn that goes on with task work after `waiting` SHALL set `handoff` and `question` back to `null` first. A question asked with the question tool ends no turn and records nothing. Without a mark it SHALL record nothing.

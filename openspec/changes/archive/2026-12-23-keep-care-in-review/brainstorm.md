@@ -61,6 +61,7 @@ Source: criteria
 - "In review" is compared without case, because `task-publishing` creates the option as `In Review` and the boards hold `In review`
 - The agent compares by the base branch's name, not by `baseRefOid`: whether that follows the base's tip is not proven, and a stale value would hide a branch that is behind
 - Left open, low: a base branch name holding `#` or `%` is not URL-encoded in the comparison
+- Head review, low, fixed: the definitions of the hand-offs `waiting` and `pr-armed` did not name the wait after a branch update (`task-run-thread`, `run-mark.md`)
 
 ## Open Questions
 
