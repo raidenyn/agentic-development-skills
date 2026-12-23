@@ -12,7 +12,7 @@ import type {
   ThreadRead,
 } from './conductor.types.mts';
 import { TRIGGERS_PREFIX } from './hooks.mts';
-import { assignedTo, inProgress, issueName, launchKeyOf, runThreadOf, threadGone } from './items.mts';
+import { assignedTo, inWork, issueName, launchKeyOf, runThreadOf, threadGone } from './items.mts';
 import { preflight } from './preflight.mts';
 import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.mts';
 import { canonicalBoard } from './run-key.mts';
@@ -65,7 +65,7 @@ async function itemLine(deps: Deps, item: BoardItem, agent: string): Promise<str
 
 /** One line per item in progress: what its thread does, or that it is the owner's. */
 export function itemLines(deps: Deps, read: BoardRead, agent: string): Promise<string[]> {
-  const working = read.items.filter((item) => inProgress(item) && item.content.state === 'OPEN' && !item.isArchived);
+  const working = read.items.filter((item) => inWork(item) && item.content.state === 'OPEN' && !item.isArchived);
   return Promise.all(working.map((item) => itemLine(deps, item, agent)));
 }
 

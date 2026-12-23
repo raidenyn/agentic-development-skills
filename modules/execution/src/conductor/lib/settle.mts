@@ -1,5 +1,5 @@
 import { decodeJson } from './github.mts';
-import { assignedTo, inProgress, issueName, itemThread, runThreadOf } from './items.mts';
+import { assignedTo, inWork, issueName, itemThread, runThreadOf } from './items.mts';
 import { organize } from './keeper.mts';
 import { tellOwner } from './notices.mts';
 import { attempt, isFailure } from './ops.mts';
@@ -32,10 +32,10 @@ function settleSubject(ctx: TickCtx, item: BoardItem): string {
   return `settle ${issueName(item)} ${boardKey(ctx.board.ref.url)}`;
 }
 
-/** Whether Settle covers the claim: one that closed, or one in progress, with a thread or an attempt. */
+/** Whether Settle covers the claim: one that closed, or one in work, with a thread or an attempt. */
 function covered(item: BoardItem, agent: string): boolean {
   if (runThreadOf(item) === '' && item.attempt === null) return false;
-  return item.content.state !== 'OPEN' || (inProgress(item) && assignedTo(item, agent));
+  return item.content.state !== 'OPEN' || (inWork(item) && assignedTo(item, agent));
 }
 
 /**

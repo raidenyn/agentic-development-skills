@@ -15,7 +15,7 @@ import type {
   StoreFailure,
   TickCtx,
 } from './conductor.types.mts';
-import { inProgress, issueName, keyed } from './items.mts';
+import { inWork, issueName, keyed } from './items.mts';
 import { leftBranchReason, localBranch } from './launch.mts';
 import { LEFT_BRANCH_NEED, runLineNeed, tellOwner } from './notices.mts';
 import { runLine } from './run-kind.mts';
@@ -38,9 +38,9 @@ function finished(run: RunInfo): boolean {
   return ENDED.includes(run.status);
 }
 
-/** The slots in use: the open, unarchived issues whose Status is "In progress", whoever works on them. */
-export function countInProgress(items: readonly BoardItem[]): number {
-  return items.filter((item) => inProgress(item) && item.content.state === 'OPEN' && !item.isArchived).length;
+/** The slots in use: the open, unarchived issues that are in work, whoever works on them. */
+export function countInWork(items: readonly BoardItem[]): number {
+  return items.filter((item) => inWork(item) && item.content.state === 'OPEN' && !item.isArchived).length;
 }
 
 /** The run key of a Ready item, or null when its Status is not Ready or has no stamp. */
@@ -366,7 +366,7 @@ export function* start(ctx: TickCtx): Generator<Op, StartResult, unknown> {
   }));
   const started: StartReport['started'] = [];
   const max = maxParallelOf(ctx.settings);
-  let used = countInProgress(sources.items);
+  let used = countInWork(sources.items);
   for (const item of candidates.start) {
     const issue = issueName(item);
     const repo = item.content.repository.nameWithOwner;

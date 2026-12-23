@@ -25,7 +25,7 @@ import {
   recordTrigger,
   triggerEntry,
 } from './hooks.mts';
-import { inProgress } from './items.mts';
+import { inWork } from './items.mts';
 import { boardNamesServer } from './preflight.mts';
 import { repositoriesOf } from './projects.mts';
 import { canonicalBoard } from './run-key.mts';
@@ -38,12 +38,12 @@ function assignedTo(item: BoardItem, agent: string): boolean {
 
 /**
  * Whether the board has ended: at least one milestone holds an item of the board, every such milestone is closed,
- * and no open board issue is assigned to the agent or "In progress".
+ * and no open board issue is assigned to the agent or in work.
  */
 export function boardEnded(board: BoardRead, agent: string): boolean {
   if (board.milestones.length === 0 || board.milestones.some((milestone) => milestone.open)) return false;
   return !board.items.some(
-    (item) => !item.isArchived && item.content.state === 'OPEN' && (inProgress(item) || assignedTo(item, agent)),
+    (item) => !item.isArchived && item.content.state === 'OPEN' && (inWork(item) || assignedTo(item, agent)),
   );
 }
 

@@ -515,6 +515,45 @@ describe('the upkeep', () => {
   });
 });
 
+describe('an item in review', () => {
+  const review = (): RunWorld => {
+    const w = world('care');
+    fields(w).status = { name: 'In review', updatedAt: 'x' };
+    return w;
+  };
+
+  for (const isDraft of [false, true]) {
+    test(`behind its base: the branch is ${isDraft ? 'not updated for a draft' : 'updated once'}`, async () => {
+      const w = review();
+      open(w, { isDraft });
+      w.state.heads.main = 'c'.repeat(40);
+      w.state.compare.main = { aheadBy: 1, files: [], commits: [{ sha: 'c'.repeat(40) }] };
+      await tick(w);
+      await tick(w, 30);
+      assert.equal(w.gh.writes().filter((line) => line.includes('update-branch')).length, isDraft ? 0 : 1);
+    });
+  }
+
+  test('auto-merge is off on a reviewed, green head: one message after 60 minutes', async () => {
+    const w = review();
+    open(w, { autoMergeRequest: null });
+    await tick(w);
+    await tick(w, 59);
+    assert.deepEqual(w.sent, []);
+    await tick(w, 60);
+    assert.equal(messages(w).length, 1);
+    assert.match(messages(w)[0]!, /auto-merge/);
+  });
+
+  test('moved to Backlog: no message and no write', async () => {
+    const w = review();
+    open(w, { autoMergeRequest: null });
+    await tick(w);
+    fields(w).status = { name: 'Backlog', updatedAt: 'y' };
+    await assertSilent(w, 60, 120);
+  });
+});
+
 test('an item Settle handled, one in Backlog and one of the owner: nothing is read or written', async () => {
   const settled = world();
   const ctx = await tickCtx(settled);

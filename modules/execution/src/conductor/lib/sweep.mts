@@ -1,4 +1,4 @@
-import { inProgress, issueName } from './items.mts';
+import { inWork, issueName } from './items.mts';
 import { attempt, isFailure } from './ops.mts';
 import { boardKey } from './run-key.mts';
 import type { BoardItem, Op, Store, TickCtx } from './conductor.types.mts';
@@ -7,8 +7,8 @@ const ready = (item: BoardItem): boolean => item.status?.name === 'Ready';
 
 /** The entries kept for one item, and which items still need them. */
 const KEPT: [prefix: string, needed: (item: BoardItem) => boolean][] = [
-  ['project-conductor/state/', inProgress],
-  ['project-conductor/notice/', (item) => inProgress(item) || ready(item)],
+  ['project-conductor/state/', inWork],
+  ['project-conductor/notice/', (item) => inWork(item) || ready(item)],
 ];
 
 /** Deletes the entries of the items that no longer need them; an entry of an issue the board does not hold stays. */

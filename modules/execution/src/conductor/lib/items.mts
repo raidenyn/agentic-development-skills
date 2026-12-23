@@ -85,7 +85,12 @@ export function keyed(item: BoardItem): boolean {
 /** The id "Run thread" holds, or an empty string. */
 export const runThreadOf = (item: BoardItem): string => (item.runThread?.text ?? '').trim();
 
-export const inProgress = (item: BoardItem): boolean => item.status?.name === 'In progress';
+/**
+ * Whether the item is being worked on: "In progress", or "In review" in any letter case, where a board's own automation
+ * moves it when its pull request becomes ready.
+ */
+export const inWork = (item: BoardItem): boolean =>
+  item.status?.name === 'In progress' || item.status?.name.toLowerCase() === 'in review';
 
 /** Whether the agent is among the item's assignees. */
 export const assignedTo = (item: BoardItem, agent: string): boolean =>
@@ -101,7 +106,7 @@ function claimedItem(item: BoardItem, agent: string, now: Date): boolean {
   if (item.content.state !== 'OPEN') {
     return closedRecently(item, now) && (runThreadOf(item) !== '' || item.attempt !== null);
   }
-  return assignedTo(item, agent) && (inProgress(item) || runThreadOf(item) === '');
+  return assignedTo(item, agent) && (inWork(item) || runThreadOf(item) === '');
 }
 
 /** The board's claims, each with its thread. A thread that cannot be read is `unknown`; nothing here throws for it. */

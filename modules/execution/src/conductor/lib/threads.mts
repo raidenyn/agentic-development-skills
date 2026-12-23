@@ -1,5 +1,5 @@
 import { boardKey, launchKey, switchKey } from './run-key.mts';
-import { assignedTo, attemptOf, inProgress, issueName, launchKeyOf, runThreadOf } from './items.mts';
+import { assignedTo, attemptOf, inWork, issueName, launchKeyOf, runThreadOf } from './items.mts';
 import { freshClaim } from './fresh-claim.mts';
 import { CommandError } from './github.mts';
 import { continueMessage, loadTemplates } from './messages.mts';
@@ -250,6 +250,6 @@ export function* threads(ctx: TickCtx): Generator<Op, void, unknown> {
   for (const claim of ctx.claimed) {
     const { item, thread } = claim;
     if (thread === null || item.content.state !== 'OPEN' || ctx.settled.has(item.id)) continue;
-    if (inProgress(item) && assignedTo(item, ctx.agent)) yield* oneItem(ctx, claim);
+    if (inWork(item) && assignedTo(item, ctx.agent)) yield* oneItem(ctx, claim);
   }
 }
