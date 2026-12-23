@@ -5,7 +5,7 @@
 
 ## 2. Contract
 
-- [ ] 2.1 `contract.json`, its README and the example bodies describe `harness.rule`, and `tests/unit/harness-contract.test.mts` proves every field, value and the time source through the real builder, with `envelope` unchanged
+- [x] 2.1 `contract.json`, its README and the example bodies describe `harness.rule`, and `tests/unit/harness-contract.test.mts` proves every field, value and the time source through the real builder, with `envelope` unchanged (evidence: harness-contract and telemetry unit tests, guard check at 78f839e2)
 - [ ] 2.2 An integration contract test shows the built hook posting a rule's denial to a receiver; the guard fingerprints that test, a full verify run selects the guard for it, and the change is acknowledged with the note in `brainstorm.md`
 
 ## 3. Guidance
