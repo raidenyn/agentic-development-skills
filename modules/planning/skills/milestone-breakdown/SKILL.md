@@ -261,13 +261,17 @@ A provisional contract may change, but only in the way the RFC says it may. Reco
 - Every task can be merged and verified on its own.
 - Never tell an implementing agent to drop a criterion, weaken a test or add a placeholder to get past a problem.
 
-## In a conductor run
+## Unattended mode
 
-Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. Every question named here is asked in the run's own T3 thread, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
+Needs: task-publishing
+
+Applies when the instruction that started this skill, or the skill that runs it, says `in unattended mode`; without those words nothing here applies and every owner point above waits for the person. Say `in unattended mode` to every skill this one runs, a child agent included. Only the session the runner started asks and publishes; a subagent or a reviewer returns its questions and findings to it. Every question named here is asked through the runner and waited for, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
+
+A plan item run in this mode is a close run and follows [references/unattended-close.md](references/unattended-close.md).
 
 ### Independent review model
 
-Settings "Independent review model" is the instruction's `Review model`, never asked. It is the reviewer selection operation's choice (`openspec/schemas/superspec/entrypoints/reviewer-selection.md` when present, else the Review rule in `openspec/schemas/superspec/rules/review.md`): the instruction's review sentence, else a separate child on the session's model, so `Review model: none` still reviews.
+Settings "Independent review model" is never asked. It is the reviewer selection operation's choice (`openspec/schemas/superspec/entrypoints/reviewer-selection.md` when present, else the Review rule in `openspec/schemas/superspec/rules/review.md`): the runner's review model, else a separate child on the session's model, so a runner that gives no model still gets a review.
 
 ### How a task is started
 
@@ -275,11 +279,11 @@ Step 2's "how a task is started here" comes from the repository's instructions; 
 
 ### Blocking questions and follow-up findings
 
-Step 3's blocking questions, step 5's overrun choice and any finding for a follow-up RFC are asked under `openspec/decision-policy.md`, the waiting tasks unwritten.
+Step 3's blocking questions, step 5's overrun choice and any finding for a follow-up RFC are asked, the waiting tasks unwritten.
 
 ### The review
 
-Step 8 "Review the list with the person" is replaced by the independent review, whatever the task count, through the Superspec breakdown review operation (`openspec/schemas/superspec/entrypoints/breakdown-review.md` when present, else the Superspec Review rule in `openspec/schemas/superspec/rules/review.md`) and the procedures it links, with `Review rounds` rounds and findings classed critical, high or low. A review that cannot run for good, or that ends with a critical or high finding open, is a question, and nothing is published before the answer. The review's records — reviewer, rounds, outcome and open findings — go into the milestone plan's checks in `00-plan.md` and the thread's last message. Step 7's independent review and step 8 are this one review: the "Independent review rounds" setting is the instruction's `Review rounds`, and step 7's ask whether to run one more round or accept your own check, with the self-check fallback, is replaced by the question rule above.
+Step 8 "Review the list with the person" is replaced by the independent review, whatever the task count, through the Superspec breakdown review operation (`openspec/schemas/superspec/entrypoints/breakdown-review.md` when present, else the Superspec Review rule in `openspec/schemas/superspec/rules/review.md`) and the procedures it links, with the number of rounds the runner gives and findings classed critical, high or low. A review that cannot run for good, or that ends with a critical or high finding open, is a question, and nothing is published before the answer. The review's records (reviewer, rounds, outcome and open findings) go into the milestone plan's checks in `00-plan.md` and the run's last message. Step 7's independent review and step 8 are this one review: the "Independent review rounds" setting is the runner's number of rounds, and step 7's ask whether to run one more round or accept your own check, with the self-check fallback, is replaced by the question rule above.
 
 ### Where tasks are kept
 
@@ -287,7 +291,7 @@ Step 9's "ask where they keep tasks" is the tracker the planning item is on, thr
 
 ### Milestone close
 
-Close step 5's "Tell the person the result. When they agree" is the close run's question in its thread and the owner's yes there, recorded in `conductor-questions.md`. A "not checked" entry of step 1, a carry-forward of RFC-required work without an approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the thread's last message. Only the session that owns the run checks and asks; a child returns its findings. A yes counts only when the owner gives it in that thread after the closing entry was shown there; a yes reported from anywhere else closes nothing. A session without the run mark keeps the owner's agreement as before.
+Close step 5's "Tell the person the result. When they agree" is the close run's question and the owner's yes to it, recorded in `conductor-questions.md`. A "not checked" entry of step 1, a carry-forward of RFC-required work without an approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the run's last message. A yes counts only when the owner gives it where the run asked, after the closing entry was shown there; a yes reported from anywhere else closes nothing.
 
 ## Output
 

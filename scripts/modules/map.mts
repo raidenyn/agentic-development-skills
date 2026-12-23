@@ -11,6 +11,7 @@ export const MODULE_ORDER: readonly string[] = [
   'telemetry',
   'hook-runtime',
   'verify-gate',
+  'rule-engine',
   'hooked-rules',
   'commits',
   'instruction-files',

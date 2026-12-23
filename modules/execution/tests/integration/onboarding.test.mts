@@ -7,7 +7,7 @@ import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fenceStartingWith, runFence } from '../support/doc-fence.mts';
+import { fenceStartingWith, runFence } from '../../../../tests/support/doc-fence.mts';
 
 const ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
 const SKILL = path.join(ROOT, 'modules', 'execution', 'skills', 'project-conductor', 'SKILL.md');
@@ -254,4 +254,88 @@ test('the states without a command are documented', async () => {
   for (const heading of ['Model resolution', 'Discovery']) {
     assert.match(reference, new RegExp(`^#{2,3} ${heading}$`, 'm'), `onboarding-github.md has no heading ${heading}`);
   }
+});
+
+const SHIPPED = path.join(path.dirname(REFERENCE), 'decision-policy-rows.md');
+
+/** Runs the policy comparison of onboarding on one policy; the printed lines. */
+async function compare(policy: string): Promise<string[]> {
+  const script = fenceStartingWith(await readFile(REFERENCE, 'utf8'), '# onboard:policy-rows');
+  const fill = { '<skill>': path.dirname(path.dirname(REFERENCE)) };
+  const run = await runFence(script, fill, { 'policy.md': policy });
+  await rm(run.dir, { recursive: true, force: true });
+  assert.equal(run.code, 0, run.out);
+  return run.out.split('\n').filter((line) => line !== '');
+}
+
+/** The policy of a repository: the preamble and the given rows, padded as a formatter pads them. */
+async function policy(change: (rows: string) => string = (rows) => rows): Promise<string> {
+  const doc = await readFile(SHIPPED, 'utf8');
+  const preamble = /\n## Preamble\n([\s\S]*?)\n## Rows\n/.exec(doc)![1]!.replace(/^> /gm, '').trim();
+  const rows = /\n## Rows\n([\s\S]*?)\n## Earlier wording\n/.exec(doc)![1]!.trim();
+  return `# Decision policy\n\n${preamble}\n\n${change(rows).replaceAll(' | ', '    |    ')}\n| No row fits | Ask |\n`;
+}
+
+test('a policy that holds the preamble and the rows needs nothing', async () => {
+  assert.deepEqual(await compare(await policy()), []);
+});
+
+test('a policy without conductor rows gets the preamble and nine rows', async () => {
+  const out = await compare('# Decision policy\n\n| Situation | Action |\n| --- | --- |\n| No row fits | Ask |\n');
+  assert.equal(out[0], 'missing preamble');
+  assert.equal(out.filter((line) => line.startsWith('missing |In a conductor run:')).length, 9);
+  assert.equal(out.length, 10);
+});
+
+test('the two earlier wordings are reworded, and nothing else', async () => {
+  const doc = await readFile(SHIPPED, 'utf8');
+  const earlier = doc
+    .split('\n## Earlier wording\n')[1]!
+    .split('\n')
+    .filter((l) => l.startsWith('| In a'));
+  const old = await policy((rows) => {
+    const lines = rows.split('\n');
+    const at = lines.findIndex((line) => line.includes('an owner point that'));
+    lines.splice(at, 2, ...earlier);
+    return lines.join('\n');
+  });
+  const out = await compare(old);
+  assert.equal(out.length, 4, out.join('\n'));
+  assert.match(out[0]!, /^reword \|In a conductor run: a breakdown's owner point/);
+  assert.match(out[1]!, /^ {2}with \|In a conductor run: an owner point that/);
+  assert.match(out[3]!, /a run line added to an open item/);
+});
+
+test('a row the owner changed is named beside the shipped one, not reworded', async () => {
+  const out = await compare(await policy((rows) => rows.replace('after 5 fix attempts', 'after 3 fix attempts')));
+  assert.equal(out.length, 2, out.join('\n'));
+  assert.match(out[0]!, /^missing .*after 5 fix attempts/);
+  assert.match(out[1]!, /^own .*after 3 fix attempts/);
+});
+
+test('the items without a run line are those of the three kinds that lack it', async () => {
+  const script = fenceStartingWith(await readFile(REFERENCE, 'utf8'), '# onboard:run-lines');
+  const item = (number: number, body: string, phase: string | null) =>
+    JSON.stringify({ repo: 'o/r', number, body, phase });
+  const items = [
+    item(1, '<!-- plan: a/b -->\n\ntext', null),
+    item(2, '<!-- plan: a/b -->\r\n<!-- run: x:y -->\r\n', null),
+    item(3, '<!-- task: a/b/1 -->\n\ntext', 'Planning'),
+    item(4, '<!-- task: a/b/2 -->\n<!-- run: x -->', 'Outline'),
+    item(5, '<!-- task: a/b/3 -->\n\ntext', 'Build'),
+    item(6, '', null),
+    item(7, '<!-- task: a/b/4 -->\n\n<!-- run: x -->', 'Outline'),
+  ].join('\n');
+  const run = await runFence(script, {}, { 'items.jsonl': `${items}\n` });
+  await rm(run.dir, { recursive: true, force: true });
+  assert.equal(run.code, 0, run.out);
+  assert.deepEqual(run.out.trim().split('\n'), ['o/r#1\tplan item', 'o/r#3\tplanning item', 'o/r#7\toutline']);
+});
+
+test('the survey checks the conductor rows and lists items without a run line', async () => {
+  const { steps, all } = await onboarding();
+  assert.match(steps, /5\. \*\*The conductor's rows\*\*/);
+  assert.match(all, /not set up for Superspec/);
+  assert.match(all, /Onboarding writes no run line/);
+  assert.match(all, /rows before "No row fits"/);
 });

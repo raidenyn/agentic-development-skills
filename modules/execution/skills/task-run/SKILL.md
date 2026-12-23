@@ -1,11 +1,11 @@
 ---
 name: task-run
-description: "Use when a message invokes openspec-ff-change, openspec-apply-change, rfc-breakdown, milestone-breakdown or task-publishing within task-run (the project-conductor's start instruction, its apply instruction after the model switch, its planning instruction for a planning item, its close instruction for a plan item, or its outline instruction for an outline item), or when any later message or pull request wake arrives in a thread whose worktree has the conductor run mark, also after its context was compacted: the conductor protocol around that OpenSpec skill - run mark, asking the owner in the thread, requesting the model switch, one pull request carried to its merge, and follow-up tasks."
+description: "Use when a message invokes openspec-ff-change, openspec-apply-change or a board item's skill within task-run (the project-conductor's start instruction, its apply instruction after the model switch, or its item instruction, which runs a board item by the skill the item names), or when any later message or pull request wake arrives in a thread whose worktree has the conductor run mark, also after its context was compacted: the conductor protocol around that skill - run mark, asking the owner in the thread, requesting the model switch, one pull request carried to its merge, and follow-up tasks."
 ---
 
 # Task run
 
-A task thread is a visible T3 thread the `project-conductor` opened for one item of a GitHub Project board. One agent, you, takes the item from the plan to the merge, and the owner talks to you here. The OpenSpec skill an instruction invokes does the work, by the schema and `openspec/decision-policy.md`; the task file is brainstorming's design approval. This skill is only the protocol around it.
+A task thread is a visible T3 thread the `project-conductor` opened for one item of a GitHub Project board. One agent, you, takes the item from the plan to the merge, and the owner talks to you here. The skill an instruction invokes does the work: an OpenSpec skill by the schema and `openspec/decision-policy.md`, the task file being brainstorming's design approval, or a board item's skill. This skill is only the protocol around it.
 
 You give no result to a program and report to no other thread. The conductor reads the thread, the branch, the pull request and the issue by itself, and writes the board: the claim, "Run phase" and the link of the pull request to the issue are its writes.
 
@@ -69,8 +69,8 @@ Link the pull request to the thread when you open it (T3's `link_pull_request`).
 
 ## Follow-up work
 
-When the task's "If it does not fit" rule applies, create the follow-up task by [follow-up-github.md](references/follow-up-github.md) before the pull request. Those writes, and the ones an item run's reference names, are the only ones you make on the board or on an issue's fields, labels and assignees.
+When the task's "If it does not fit" rule applies, create the follow-up task by [follow-up-github.md](references/follow-up-github.md) before the pull request. Those writes, and the ones the skills of an item run name, are the only ones you make on the board or on an issue's fields, labels and assignees.
 
 ## Item runs
 
-A planning instruction follows [item-run.md](references/item-run.md), a close instruction [close-run.md](references/close-run.md) and an outline instruction [outline-run.md](references/outline-run.md), in place of the rest of Start. They commit and push nothing, open no pull request, and end with `item-closed`.
+An item instruction follows [item-run.md](references/item-run.md), in place of the rest of Start. Such a run commits and pushes nothing, opens no pull request, and ends with `item-closed`.

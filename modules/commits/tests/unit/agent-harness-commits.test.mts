@@ -58,3 +58,14 @@ test('the skill shows each lint input', () => {
     assert.ok(TEXT.includes(command), `the skill does not show ${command}`);
   }
 });
+
+test('the skill says how the shipped rule commit-types is delivered', () => {
+  const skill = readFileSync(
+    join(import.meta.dirname, '..', '..', 'skills', 'agent-harness-commits', 'SKILL.md'),
+    'utf8',
+  );
+  const prose = skill.replace(/\s+/g, ' ');
+  for (const text of ['commit-types', 'rule engine', '`rules` of the `rule-engine` settings']) {
+    assert.ok(prose.includes(text), `the skill lacks ${text}`);
+  }
+});

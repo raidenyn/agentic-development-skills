@@ -32,7 +32,7 @@ async function launch(deps: Deps, input: OrdinaryInput, runId: string, claimed: 
   const message =
     facts.item === undefined
       ? startBrief(templates, base, plan, settings)
-      : itemBrief(templates, base, plan, settings, facts.item);
+      : itemBrief(templates, base, plan, settings, { kind: facts.item, skill: facts.skill! });
   return openThread(deps, {
     project: facts.project,
     branch: facts.branch,

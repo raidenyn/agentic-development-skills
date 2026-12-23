@@ -17,14 +17,16 @@ The board thread is the thread named by `boardThread` in the settings block: not
 
 A Ready item starts when fewer than `maxParallel` items are "In progress"; no Phase value refuses it. The start reads its first line and Phase, picks the first instruction from this one table (`modules/execution/src/conductor/lib/run-kind.mts`), and opens a visible thread with it; a restart that opens a new thread takes the same row, with the restart paragraph from attempt 2. (Spec: conductor-rules, Run kind table.)
 
-| Item                                     | Run                             | First instruction       | From attempt 2        | Branch                 |
-| ---------------------------------------- | ------------------------------- | ----------------------- | --------------------- | ---------------------- |
-| first line `<!-- plan: … -->`, any Phase | close run                       | `templates/close.md`    | `restart-close.md`    | `chore/`               |
-| Phase Planning                           | item run (planning)             | `templates/planning.md` | `restart-planning.md` | `chore/`               |
-| Phase Outline                            | item run (outline)              | `templates/outline.md`  | `restart-outline.md`  | `chore/`               |
-| any other Phase, empty or unknown        | task: plan, switch, apply, care | `templates/start.md`    | `restart-start.md`    | by Phase, else `feat/` |
+| Item                                     | Run                             | First instruction    | From attempt 2     | Branch                 |
+| ---------------------------------------- | ------------------------------- | -------------------- | ------------------ | ---------------------- |
+| first line `<!-- plan: … -->`, any Phase | close run                       | `templates/item.md`  | `restart-item.md`  | `chore/`               |
+| Phase Planning                           | item run (planning)             | `templates/item.md`  | `restart-item.md`  | `chore/`               |
+| Phase Outline                            | item run (outline)              | `templates/item.md`  | `restart-item.md`  | `chore/`               |
+| any other Phase, empty or unknown        | task: plan, switch, apply, care | `templates/start.md` | `restart-start.md` | by Phase, else `feat/` |
 
-A task's thread plans on the plan model and asks for the switch when its plan is pushed; the switch checks the plan, sets the same thread to the implement model and sends the apply instruction. An item run is one thread on the plan model with no model switch, no commit and no pull request, done only when a fresh read shows its issue closed. A thread that ends its turn with work left gets one "continue" message per state, then a notice to the board thread; only the owner's `restart` replaces a thread. An outline run replaces the outline by its milestone's replacement table (`task-publishing` › Replace outlines) or asks the owner; it never changes code.
+An item run starts the skill its item names on the second line, `<!-- run: <skill> -->`. An item run without that line is not started: it is reported as `no-run-line`, takes no slot, and the board thread is told once which line to add.
+
+A task's thread plans on the plan model and asks for the switch when its plan is pushed; the switch checks the plan, sets the same thread to the implement model and sends the apply instruction. An item run is one thread on the plan model with no model switch, no commit and no pull request, done only when a fresh read shows its issue closed. A thread that ends its turn with work left gets one "continue" message per state, then a notice to the board thread; only the owner's `restart` replaces a thread.
 
 ## Onboarding inputs
 
@@ -57,7 +59,7 @@ These are frozen. Write them verbatim.
 | Task key       | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`, the first line of the issue body                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Server records | the workflow files and the store entry `project-conductor/keeper`, both through `cli.mjs install --project <folder>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-A field is never renamed. A released name is never changed. Onboarding does not set `PROJECT_URL`, write `.agents/harness.json` or `repo-run-models.md`, or open a pull request: those steps are no longer used, and what an earlier onboarding left is not changed. (Spec: Settings block in the board readme.)
+A field is never renamed. A released name is never changed. Onboarding does not set `PROJECT_URL`, write `.agents/harness.json` or `repo-run-models.md`, or open a `chore/project-conductor-onboarding` pull request: those steps are no longer used, and what an earlier onboarding left is not changed. (Spec: Settings block in the board readme.)
 
 ## Onboarding rules
 
@@ -116,7 +118,7 @@ Write: read the fields again, then create each missing field and add missing opt
 
 ### 3. Repositories of the board
 
-Reference: [Repositories](references/onboarding-github.md#repositories), [Keys](references/onboarding-github.md#keys) and [Approval rule](references/onboarding-github.md#approval-rule). Spec: Repositories of the board; Missing task keys are added; Malformed markers; Which board items are keyed; Slugs and numbers of a new key; Only trusted bodies are keyed; Re-check before keying; Approval rule.
+Reference: [Repositories](references/onboarding-github.md#repositories), [Keys](references/onboarding-github.md#keys), [Approval rule](references/onboarding-github.md#approval-rule), [Conductor rows](references/onboarding-github.md#conductor-rows) and [Items without a run line](references/onboarding-github.md#items-without-a-run-line). Spec: Repositories of the board; Missing task keys are added; Malformed markers; Which board items are keyed; Slugs and numbers of a new key; Only trusted bodies are keyed; Re-check before keying; Approval rule; Conductor rows in the decision policy; Items that name no skill.
 
 Survey: read every item of the board, page by page, to the end. Each repository with an open issue on the board is checked on its own, and none of its findings stops another repository:
 
@@ -142,6 +144,9 @@ Survey: read every item of the board, page by page, to the end. Each repository 
    | any other case, such as classic protection that cannot be read without admin | unknown: owner checks, with the rules page                     |
 
    This only reads. It never writes a rule.
+5. **The conductor's rows** in its `openspec/decision-policy.md` on the default branch: the preamble and each row of [references/decision-policy-rows.md](references/decision-policy-rows.md). Missing rows and the two earlier wordings go into one pull request the owner agrees to, the rows before "No row fits"; a row the owner changed is only reported; a repository without the file is reported as not set up for Superspec.
+
+The survey also lists every open planning item, outline and plan item without a run line. Onboarding writes no run line.
 
 The plan lists each repository's findings, each proposed key with its issue, and every malformed, untrusted and unmarked issue with its reason.
 

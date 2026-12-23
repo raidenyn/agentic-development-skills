@@ -98,7 +98,7 @@
       }
     },
     {
-      "includes": ["modules/hooked-rules/src/hooked-rules/cli.mts"],
+      "includes": ["modules/rule-engine/src/rule-engine/cli.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -108,7 +108,7 @@
       }
     },
     {
-      "includes": ["modules/hooked-rules/src/hooked-rules/lib/pointers.mts"],
+      "includes": ["modules/rule-engine/src/rule-engine/lib/pointers.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -118,7 +118,7 @@
       }
     },
     {
-      "includes": ["modules/hooked-rules/src/hooked-rules/lib/rules.mts"],
+      "includes": ["modules/rule-engine/src/rule-engine/lib/rules.mts"],
       "linter": {
         "rules": {
           "complexity": {
@@ -128,7 +128,7 @@
       }
     },
     {
-      "includes": ["modules/hooked-rules/src/hooked-rules/lib/stops.mts"],
+      "includes": ["modules/superspec-guards/src/superspec-guards/lib/finalize.mts"],
       "linter": {
         "rules": {
           "complexity": {

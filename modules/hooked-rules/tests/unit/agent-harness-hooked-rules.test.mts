@@ -45,8 +45,11 @@ test('the skill has the Check section with its check commands', () => {
   assert.ok(TEXT.includes('node .agents/harness/hooked-rules/cli.mjs check'), 'the Check section has no command');
 });
 
-test('the skill keeps what an agent meets at work', () => {
-  for (const text of ['A handler failure never blocks the host', 'pointers --check']) {
+test('the skill says what each generic rule needs and names no rule of another plug-in', () => {
+  for (const text of ['push-verified', 'verify-pass', 'search-first', 'repo-search', 'harness-read-only']) {
     assert.ok(TEXT.includes(text), `the skill no longer contains ${text}`);
+  }
+  for (const text of ['commit-types', 'superspec', 'conductor', 'head-review', 'writable-child']) {
+    assert.ok(!TEXT.toLowerCase().includes(text), `the skill still names ${text}`);
   }
 });

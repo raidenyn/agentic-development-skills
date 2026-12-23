@@ -85,11 +85,12 @@ async function worktreeOf(r: any, opts: any = {}) {
   return wt;
 }
 
-// Installs hook-runtime and hooked-rules through their CLIs, as onboarding does.
-async function installHookedRules(repoRoot: any) {
+// Installs hook-runtime, rule-engine and superspec-guards through their CLIs, as onboarding does.
+async function installRuleEngine(repoRoot: any) {
   for (const [tool, asset] of [
     ['hook-runtime', ASSETS.hookRuntime],
-    ['hooked-rules', ASSETS.hookedRules],
+    ['rule-engine', ASSETS.ruleEngine],
+    ['superspec-guards', ASSETS.superspecGuards],
   ]) {
     const out = await runNode(join(asset, 'cli.mjs'), ['install', '--repo', repoRoot], { cwd: repoRoot });
     assert.equal(out.code, 0, `${tool} install failed: ${out.stderr}${out.stdout}`);
@@ -296,14 +297,14 @@ test('(guard) a project dir below the git top level, with cwd elsewhere in the c
   assert.equal(rootOf(out), app);
 });
 
-// ---- hooked-rules at a nested project dir and across worktrees ---------------------------------
+// ---- rule-engine at a nested project dir and across worktrees ---------------------------------
 
 test('a nested CLAUDE_PROJECT_DIR still delivers an ordinary rule', async () => {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   const nested = join(r.dir, 'app');
   mkdirSync(nested, { recursive: true });
-  await installHookedRules(nested);
+  await installRuleEngine(nested);
   await r.write('app/.agents/hooked-rules/hello.md', '---\npointer: "hello"\nskills: ["hello"]\n---\nHello rule.\n');
   const payload = { ...fixture('UserPromptSubmit', nested), prompt: '/hello' };
   const out = await runNode(CLAUDE_MJS, [], {
@@ -320,8 +321,8 @@ test('a nested CLAUDE_PROJECT_DIR still delivers an ordinary rule', async () => 
 test('a delegated child apply in a linked worktree arms the main checkout Stop', async () => {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
-  await installHookedRules(r.dir);
-  await r.write('.agents/harness.json', JSON.stringify({ 'hooked-rules': { stops: ['superspec-finalize-pending'] } }));
+  await installRuleEngine(r.dir);
+  await r.write('.agents/harness.json', JSON.stringify({ 'rule-engine': { stops: ['superspec-finalize-pending'] } }));
   await r.write(
     '.agents/hooked-rules/z-stop.md',
     '---\npointer: "finalize"\nstops: ["superspec-finalize-pending"]\n---\nFinalize before you stop.\n',

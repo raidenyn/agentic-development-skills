@@ -60,7 +60,7 @@ A file listed in a tool's `copy` array in its module's `module.json` (`<module>/
 - **THEN** the build exits non-zero and names the colliding output path
 
 #### Scenario: A type-only import of an unlisted file
-- **WHEN** `modules/hooked-rules/src/hooked-rules/handler.mts` contains `import type { HarnessEvent } from '../../../hook-runtime/api/lib/handler.types.mts';` and the `hooked-rules` tool's `copy` does not list `handler.types.mts`
+- **WHEN** `modules/rule-engine/src/rule-engine/handler.mts` contains `import type { HarnessEvent } from '../../../hook-runtime/api/lib/handler.types.mts';` and the `rule-engine` tool's `copy` does not list `handler.types.mts`
 - **THEN** the build passes, because the import is removed with the types
 
 ### Requirement: Emitted files are plain JavaScript without dependencies
@@ -194,21 +194,25 @@ Each tool SHALL have an entry under `tools` in its module's `module.json`, keyed
 - **WHEN** the build runs twice on the same tree
 - **THEN** the second run changes no file
 
-### Requirement: Rule files are collected into the hooked-rules tool
-The build SHALL copy every `modules/<module>/rules/<name>.md` byte for byte to `rules/<name>.md` inside the built `hooked-rules` tool (`dist/skills/<skill>/assets/hooked-rules/rules/`, `<skill>` being the `skill` of the `hooked-rules` tool entry, today `harness-setup`). It SHALL fail, naming the file, when no manifest has a `hooked-rules` tool, when the file's module is neither `hooked-rules` nor a module that reaches `hooked-rules` through `uses`, when two modules hold a rule with the same name, when `<name>` is not lowercase `a-z`, `0-9` and single hyphens, and when a `rules/` folder holds anything other than regular `.md` files. The `hooked-rules` module SHALL list an extension point named `rules` in `offers.extensionPoints`.
+### Requirement: Rule files are collected into the module's plug-in tool
+A tool whose `tool.json` has a `plugin` key is a plug-in tool. The build SHALL copy every `modules/<module>/rules/<name>.md` byte for byte to `rules/<name>.md` inside the plug-in tool of that module (`dist/skills/<skill>/assets/<tool>/rules/`). It SHALL fail, naming the file, when the module has no plug-in tool or more than one, when the module does not reach `rule-engine` through `uses`, when two modules hold a rule with the same name, when `<name>` is not lowercase `a-z`, `0-9` and single hyphens, and when a `rules/` folder holds anything other than regular `.md` files. It SHALL fail, naming the tool, on a `tool.json` whose `plugin` is not a positive integer or that has both `plugin` and `"handler": true`. The `rule-engine` module SHALL list an extension point named `plugins` in `offers.extensionPoints`.
 
-#### Scenario: A rule from another module
-- **WHEN** `modules/execution/rules/conductor-run.md` exists and `execution` uses `hooked-rules`
-- **THEN** the build writes `dist/skills/harness-setup/assets/hooked-rules/rules/conductor-run.md` with identical bytes
+#### Scenario: A rule of the execution module
+- **WHEN** `modules/execution/rules/conductor-run.md` exists and `conductor-guards` is the plug-in tool of `execution`
+- **THEN** the build writes `dist/skills/harness-setup/assets/conductor-guards/rules/conductor-run.md` with identical bytes, and no other tool holds the file
 
 #### Scenario: No tool to ship the rules
-- **WHEN** a module holds `rules/a.md` and no `module.json` has a `hooked-rules` tool entry
+- **WHEN** a module holds `rules/a.md` and none of its tools has a `plugin` key
 - **THEN** the build exits non-zero and names the rule file
 
-#### Scenario: A module that does not reach hooked-rules
-- **WHEN** `modules/telemetry/rules/x.md` exists and `telemetry` does not reach `hooked-rules` through `uses`
-- **THEN** the build exits non-zero and names `modules/telemetry/rules/x.md`
+#### Scenario: A module that does not reach the engine
+- **WHEN** a module with a plug-in tool and `rules/x.md` does not reach `rule-engine` through `uses`
+- **THEN** the build exits non-zero and names the rule file
 
 #### Scenario: Two rules with one name
 - **WHEN** `modules/commits/rules/a.md` and `modules/execution/rules/a.md` both exist
 - **THEN** the build exits non-zero and names both files
+
+#### Scenario: Handler and plug-in at once
+- **WHEN** a `tool.json` has `"handler": true` and `"plugin": 1`
+- **THEN** the build exits non-zero and names the tool

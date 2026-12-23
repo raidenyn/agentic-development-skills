@@ -56,6 +56,12 @@ function readyWorld(maxParallel = 1): BoardWorld {
   return w;
 }
 
+/** An item run's Phase with the run line its body holds. */
+const itemOver = (phase: string) => ({
+  fields: { phase: { name: phase } },
+  issue: { body: '<!-- task: o/rfc/1 -->\n<!-- run: my-skill -->' },
+});
+
 /** One item on the world's board, Ready at `READY` unless `status` says otherwise; the author is the owner. */
 function addItem(w: BoardWorld, n: number, over: FakeItemOver = {}, status: string | null = 'Ready'): void {
   w.state.boards[0]!.items.push(
@@ -144,8 +150,8 @@ test('Ready items start in repository and issue order', async () => {
 test('a Ready planning item and a Ready plan item start like tasks', async () => {
   const w = readyWorld();
   addItem(w, 2);
-  addItem(w, 3, { fields: { phase: { name: 'Planning' } } });
-  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } });
+  addItem(w, 3, itemOver('Planning'));
+  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\n<!-- run: my-close -->\nPlan.' } });
   const result = readyItems(await readOf(w), SETTINGS);
   assert.deepEqual(
     result.start.map((item) => item.content.number),
@@ -160,11 +166,11 @@ test('a Ready planning item and a Ready plan item start like tasks', async () =>
 test('a Ready plan item is admitted whatever its Phase, Outline included', async () => {
   const w = readyWorld();
   addItem(w, 3, {
-    issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' },
+    issue: { body: '<!-- plan: scratch-rfc/m1 -->\n<!-- run: my-close -->\nPlan.' },
     fields: { phase: { name: 'Other' } },
   });
   addItem(w, 4, {
-    issue: { body: '<!-- plan: scratch-rfc/m2 -->\nPlan.' },
+    issue: { body: '<!-- plan: scratch-rfc/m2 -->\n<!-- run: my-close -->\nPlan.' },
     fields: { phase: { name: 'Outline' } },
   });
   const result = readyItems(await readOf(w), SETTINGS);
@@ -176,7 +182,7 @@ test('a Ready plan item is admitted whatever its Phase, Outline included', async
 
 test('the Ready rule reports keyless, closed, blocked, not-ready and waiting, and admits an outline', async () => {
   const w = readyWorld();
-  addItem(w, 2, { fields: { phase: { name: 'Outline' } } });
+  addItem(w, 2, itemOver('Outline'));
   addItem(w, 3, { issue: { body: 'no task key here' } });
   addItem(w, 4, { issue: { state: 'CLOSED', closedAt: CLOCK } });
   addItem(w, 5, { issue: { blockedBy: [{ number: 9, state: 'OPEN' }] } });
@@ -384,6 +390,34 @@ test('First Ready task cannot start here: the second starts, and the board threa
   assert.deepEqual(w.store.values.get(noticeKey(REPO, 2)), ['left branch feat/2-greet']);
 });
 
+test('an item run without a run line takes no slot, and two ticks send one notice', async () => {
+  const w = readyWorld();
+  w.state.readme = w.state.readme.replace('maxParallel: 1', 'maxParallel: 1\nboardThread: board-1');
+  w.threads.set('board-1', fakeThread({ id: 'board-1' }));
+  addItem(w, 2, { fields: { phase: { name: 'Planning' } } });
+  addItem(w, 3);
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.equal(reasonFor(result, 2), 'no-run-line');
+  assert.deepEqual(
+    startOps(ops).map((op) => op.key),
+    [keyFor(3)],
+  );
+  await startOf(w, await ctxOf(w));
+  assert.equal(w.sent.length, 1);
+  assert.ok(w.sent[0]!.text.includes('<!-- run: <skill> -->'));
+  assert.deepEqual(w.store.values.get(noticeKey(REPO, 2)), ['no-run-line']);
+});
+
+test('an untrusted item run without a run line is reported as untrusted and sends no notice', async () => {
+  const w = readyWorld();
+  w.state.readme = w.state.readme.replace('maxParallel: 1', 'maxParallel: 1\nboardThread: board-1');
+  w.threads.set('board-1', fakeThread({ id: 'board-1' }));
+  addItem(w, 2, { fields: { phase: { name: 'Planning' } }, issue: { author: 'stranger' } });
+  const { result } = await startOf(w, await ctxOf(w));
+  assert.equal(reasonFor(result, 2), 'untrusted');
+  assert.equal(w.sent.length, 0);
+});
+
 test('a git call that fails holds back its own item only', async () => {
   const w = readyWorld();
   addItem(w, 2, { issue: { title: 'Greet' } });
@@ -549,8 +583,8 @@ test('Hint on a task that is not Ready: nothing starts for it and the result say
 test('a board with a task, a planning item and a plan item all Ready starts the first and holds the rest', async () => {
   const w = readyWorld();
   addItem(w, 2);
-  addItem(w, 3, { fields: { phase: { name: 'Planning' } } });
-  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } });
+  addItem(w, 3, itemOver('Planning'));
+  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\n<!-- run: my-close -->\nPlan.' } });
   const { result, ops } = await startOf(w, await ctxOf(w));
   assert.ok(!('failed' in result));
   assert.deepEqual(
@@ -566,7 +600,7 @@ test('a board with a task, a planning item and a plan item all Ready starts the 
 
 test('Ready plan item and Ready outline start on the same terms as a task', async () => {
   const w = readyWorld();
-  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } });
+  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\n<!-- run: my-close -->\nPlan.' } });
   const first = await startOf(w, await ctxOf(w));
   assert.ok(!('failed' in first.result));
   assert.deepEqual(
@@ -576,7 +610,7 @@ test('Ready plan item and Ready outline start on the same terms as a task', asyn
   assert.equal(startOps(first.ops).length, 1);
 
   const outline = readyWorld();
-  addItem(outline, 2, { fields: { phase: { name: 'Outline' } } });
+  addItem(outline, 2, itemOver('Outline'));
   const second = await startOf(outline, await ctxOf(outline));
   assert.ok(!('failed' in second.result));
   assert.deepEqual(

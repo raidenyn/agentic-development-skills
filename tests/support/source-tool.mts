@@ -8,7 +8,7 @@ import { tempDir, type TempDir } from './temp.mts';
 
 const repo = join(import.meta.dirname, '..', '..');
 
-export async function sourceTool(tool: 'verify-gate' | 'hooked-rules'): Promise<TempDir> {
+export async function sourceTool(tool: 'verify-gate' | 'rule-engine'): Promise<TempDir> {
   const dir = await tempDir();
   copyFileSync(join(repo, 'modules', tool, 'src', tool, 'tool.json'), join(dir.dir, 'tool.json'));
   const handler = pathToFileURL(join(repo, 'modules', tool, 'src', tool, 'handler.mts')).href;

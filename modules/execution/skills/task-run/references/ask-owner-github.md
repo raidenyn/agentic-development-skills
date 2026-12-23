@@ -9,11 +9,11 @@ Append `### <YYYY-MM-DD>: <title>` with the question under `## Questions to the 
 - **No change folder yet** (a reconcile question): write the entry right after the change is created.
 - **After the change is archived:** write it in the archived `brainstorm.md`.
 - **From the time the pull request is ready:** commit the entry locally and push it only with the next fix, never on its own. The question also names the pull request number.
-- **An item run** has no change folder: it writes `conductor-questions.md` ([item-run.md](item-run.md) step 7).
+- **An item run** has no change folder: it records them in the file its skill's section names ([item-run.md](item-run.md) step 6).
 
 ## Park
 
-For a criterion of a task or a planning item that needs a real device or account. A close run never parks ([close-run.md](close-run.md)).
+For a criterion of a task, or of an item run unless its skill's section says the run never parks, that needs a real device or account.
 
 1. **Try the home devices.** Where the host lists a skill named `homepc`, also behind a plugin prefix such as `homepc:homepc`, load it and try to prove the criterion on a device, or with a signed-in app, that it offers. Proved: record the evidence and go on. It ran and failed because of the work: fix the work; that is no reason to park. Only a device or account that is not there or cannot be reached goes to step 2. A host without the skill goes to step 2 at once.
 2. **Ask** as any question, with this first line, which says on one line what is missing and what was tried:

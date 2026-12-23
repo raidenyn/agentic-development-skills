@@ -2,10 +2,12 @@
 // block run as the skill runs it, from inside a temp consumer repository.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { ASSETS } from '../../../../tests/support/assets.mts';
+import { runNode } from '../../../../tests/support/process.mts';
 import { tempRepo } from '../../../../tests/support/temp.mts';
 import type { TempRepo } from '../../../../tests/support/temp.mts';
 
@@ -162,4 +164,99 @@ test('stops without a config', async () => {
   const result = run(repo);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /^stop: openspec\/config\.yaml is missing$/m);
+});
+
+// ---- the reminder block, with the split tools -------------------------------------------------------
+
+const RULE = '.agents/hooked-rules/superspec-reminder.md';
+const STOP = 'superspec-finalize-pending';
+const LOCK = '.agents/harness/lock.json';
+
+/** The `# onboard:reminder` fence, with the skill's folder filled in. */
+function reminderBlock(): string {
+  const fences = [...skill().matchAll(/^```bash\n([\s\S]*?)^```$/gm)].map((match) => match[1]!);
+  const found = fences.find((text) => text.startsWith('# onboard:reminder\n'));
+  assert.ok(found !== undefined, 'SKILL.md has a bash block that starts with # onboard:reminder');
+  return found.replaceAll('<skill>', dirname(SKILL));
+}
+
+function remind(repo: TempRepo): string[] {
+  const result = spawnSync('bash', ['-s'], { input: reminderBlock(), cwd: repo.dir, encoding: 'utf8' });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  return result.stdout.trimEnd().split('\n');
+}
+
+const at = (repo: TempRepo, rel: string): string => readFileSync(join(repo.dir, rel), 'utf8');
+const harnessConfig = (repo: TempRepo): any => JSON.parse(at(repo, '.agents/harness.json'));
+
+async function install(repo: TempRepo, ...tools: string[]): Promise<void> {
+  for (const tool of tools) {
+    const out = await runNode(join(tool, 'cli.mjs'), ['install', '--repo', repo.dir], { cwd: repo.dir });
+    assert.equal(out.code, 0, out.stderr);
+  }
+}
+
+async function harnessRepo(files: Record<string, string> = {}): Promise<TempRepo> {
+  const repo = await tempRepo({ files: { 'AGENTS.md': '', ...files } });
+  cleanups.push(repo.cleanup);
+  return repo;
+}
+
+/** A `hooked-rules` of 0.17 or older: it holds the stop itself. The stub CLI records its calls. */
+const OLD_HOOKED_RULES = {
+  '.agents/harness.json': '{}\n',
+  '.agents/harness/hooked-rules/tool.json': '{"name": "hooked-rules", "version": "0.17.0", "handler": true}\n',
+  '.agents/harness/hooked-rules/cli.mjs':
+    "import { appendFileSync } from 'node:fs';\nappendFileSync('calls.log', process.argv.slice(2).join(' ') + '\\n');\n",
+};
+
+test('the engine with superspec-guards gets the stop and writes the pointers', async () => {
+  const repo = await harnessRepo();
+  await install(repo, ASSETS.hookRuntime, ASSETS.ruleEngine, ASSETS.superspecGuards);
+  assert.equal(remind(repo)[0], 'tool: rule-engine');
+  remind(repo);
+  assert.deepEqual(harnessConfig(repo)['rule-engine'].stops, [STOP]);
+  assert.equal(harnessConfig(repo)['hooked-rules'], undefined);
+  assert.ok(at(repo, 'AGENTS.md').includes(RULE), 'the AGENTS.md block names the rule');
+});
+
+test('the engine alone gets superspec-guards installed before the stop', async () => {
+  const repo = await harnessRepo();
+  await install(repo, ASSETS.hookRuntime, ASSETS.ruleEngine);
+  const before = at(repo, '.agents/harness.json');
+  assert.deepEqual(remind(repo), ['tool: rule-engine', 'install: superspec-guards']);
+  assert.equal(at(repo, '.agents/harness.json'), before, 'nothing is switched on yet');
+  assert.equal(existsSync(join(repo.dir, RULE)), false);
+  repo.git('add', '-A');
+  repo.git('commit', '-q', '-m', 'chore: the harness');
+
+  await install(repo, ASSETS.superspecGuards);
+  const shown = repo.git('status', '--porcelain', '--untracked-files=all');
+  assert.ok(shown.includes(LOCK) && shown.includes('.agents/harness/superspec-guards/cli.mjs'), shown);
+  remind(repo);
+  assert.deepEqual(harnessConfig(repo)['rule-engine'].stops, [STOP]);
+});
+
+test('an older hooked-rules gets the stop in its own section', async () => {
+  const repo = await harnessRepo(OLD_HOOKED_RULES);
+  assert.equal(remind(repo)[0], 'tool: hooked-rules');
+  assert.deepEqual(harnessConfig(repo), { 'hooked-rules': { stops: [STOP] } });
+  assert.equal(at(repo, 'calls.log'), 'pointers\ncheck\npointers --check\n');
+});
+
+test('without a tool that delivers rules the block writes nothing', async () => {
+  // 0.18 and newer `hooked-rules` has no handler of its own.
+  for (const files of [{}, { ...OLD_HOOKED_RULES, '.agents/harness/hooked-rules/tool.json': '{}\n' }]) {
+    const repo = await harnessRepo(files);
+    assert.deepEqual(remind(repo), ['tool: none']);
+    assert.equal(repo.git('status', '--porcelain'), '');
+  }
+});
+
+test('onboard names harness-setup for the guards and shows what that install writes', () => {
+  const text = skill();
+  assert.match(text, /install: superspec-guards[\s\S]*`harness-setup`[\s\S]*superspec-guards\.md/);
+  assert.match(text, /\*\*Stop if\*\*[^\n]*(\n[^\n]+)*`harness-setup`/);
+  const finish = text.slice(text.indexOf('### Step 8: Finish'), text.indexOf('## Lifecycle action'));
+  assert.ok(finish.includes('`.agents/harness/superspec-guards/`') && finish.includes(`\`${LOCK}\``));
 });

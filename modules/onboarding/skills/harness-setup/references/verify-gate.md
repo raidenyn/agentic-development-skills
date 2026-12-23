@@ -129,7 +129,7 @@ restart the hosts.
 ## Pre-PR rule
 
 `verify-task-end-pass` holds after a `task-end` pass on a clean checkout, until HEAD, the content, the
-base or the config changes. Only for a repository with `gates` and the `hooked-rules` tool, write this as
+base or the config changes. Only for a repository with `gates` and the `rule-engine` tool, write this as
 `.agents/hooked-rules/repo-pr-verified.md`:
 
 ```markdown
@@ -142,7 +142,7 @@ requires: ["verify-task-end-pass"]
 Run node .agents/harness/verify-gate/cli.mjs run task-end on a clean checkout and confirm the remote head and target before opening a PR.
 ```
 
-Then run `node .agents/harness/hooked-rules/cli.mjs pointers` and its `check`. The rule covers a direct
+Then run `node .agents/harness/rule-engine/cli.mjs pointers` and its `check`. The rule covers a direct
 `gh pr create`, drafts included. It does not see aliases, wrapper scripts, options before `pr`, or a pull
 request made through an API or another tool, and it knows only the local checkout. So put this in
 `AGENTS.md`, for every way to open a pull request, a draft or one from a fork included:

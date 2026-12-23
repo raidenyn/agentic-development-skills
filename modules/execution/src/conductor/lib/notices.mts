@@ -5,7 +5,7 @@ import { clip } from './result.mts';
 import { environmentId, sendMessage, threadShow } from './server.mts';
 import { namesServer, parseSettings } from './settings.mts';
 import { boardKey } from './run-key.mts';
-import type { BoardItem, Deps, Notice, Op, Store, TickCtx } from './conductor.types.mts';
+import type { BoardItem, Deps, Notice, Op, Store, TickCtx, ItemKind } from './conductor.types.mts';
 
 /** An entry keeps this many keys; an item that lives long must not grow it without end. */
 const MAX_KEYS = 50;
@@ -92,6 +92,16 @@ export async function notifyItem(
 
 /** What a phase of the tick tells the owner about an item. */
 export type ItemNotice = Pick<Notice, 'attempt' | 'thread' | 'key' | 'reason' | 'need' | 'text'>;
+
+const ITEM_NAMES: Readonly<Record<ItemKind, string>> = {
+  planning: 'planning item',
+  close: 'plan item',
+  outline: 'outline',
+};
+
+/** What the owner does about an item run whose item names no skill. */
+export const runLineNeed = (kind: ItemKind): string =>
+  `add \`<!-- run: <skill> -->\` as the second line of the ${ITEM_NAMES[kind]}, with the skill that runs it, or publish the plan again; the next tick then starts it`;
 
 /** The step of one phase that sends a notice about an item; a failed one changes nothing about the tick. */
 export function* tellOwner(

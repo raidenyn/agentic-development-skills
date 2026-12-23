@@ -8,7 +8,7 @@ The mark is a JSON object:
 
 - `issue`: the issue URL.
 - `launchKey`, `attempt`, `run`: as in the instruction, the attempt being the number after `attempt` in the launch key and `run` the value of `Run:`.
-- `phase`: `plan` for the start, planning, close and outline instruction, `implement` for the apply instruction. It stays `implement` while the pull request is cared for.
+- `phase`: `plan` for the start and the item instruction, `implement` for the apply instruction. It stays `implement` while the pull request is cared for.
 - `reviewModel`: the `Review model` cell as written, `null` for `none`.
 - `reviewRounds`: the `Review rounds` number.
 - `handoff`: `null` when the mark is written, else one of the values below.

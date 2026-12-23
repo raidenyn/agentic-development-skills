@@ -171,11 +171,7 @@ An existing policy file is kept and reported (the block prints `kept:` or `wrote
 
 ### Step 7: Reminder
 
-```bash
-test -f .agents/harness/hooked-rules/cli.mjs && echo "harness" || echo "no harness"
-```
-
-Follow the matching branch in [Reminder](#reminder).
+Follow [Reminder](#reminder).
 
 **Stop if** a harness command exits non-zero or `AGENTS.md` cannot be written; see the conditions there.
 
@@ -191,7 +187,8 @@ git diff --stat
 `openspec schemas` must list `superspec`; on a fresh repository, `validate --all` with no changes yet is fine. Show
 the status and the diff stat, then read the schema and the policy diff yourself (new files: open them). The entries
 new since the step 1 baseline are what onboard wrote (`openspec/`, the skill folders step 2 wrote, the reminder
-files). The script stages those and commits only them with the pathspec form `git commit -- <paths>`, so work the
+files, and, when step 7 installed `superspec-guards`, `.agents/harness/superspec-guards/` and
+`.agents/harness/lock.json`). The script stages those and commits only them with the pathspec form `git commit -- <paths>`, so work the
 user had already staged stays out; an entry in both lists is printed under `left out`, as "changed, was already
 modified" when it is still modified. Pre-existing changes are not a stop, and no new paths means "nothing to commit":
 
@@ -302,43 +299,59 @@ The reminder only points: to `openspec instructions <step> --change <name>`, to
 `entrypoints/ship-resume.md` in the schema copy after archive when present, else to `finalize` in it, and to
 `openspec/decision-policy.md`. Copy the template unchanged; never add a rule to it.
 
-**With the hooked-rules handler** (`test -f .agents/harness/hooked-rules/cli.mjs`):
+The block below picks the tool that delivers rules and keeps its name in `tool`, for the section of
+`.agents/harness.json` and for the CLI: `rule-engine` when it is installed, else a `hooked-rules` of 0.18 or older
+(its `tool.json` has `"handler": true`), else none. With a tool it copies the rule unless it exists, switches
+`superspec-finalize-pending` on in that tool's `stops` (once, keeping every other entry), creates an empty
+`AGENTS.md` if it is missing, because `pointers` cannot run without it, regenerates the pointer block and checks.
+Fill in `<skill>` with this skill's folder:
 
-1. Copy the rule unless it exists:
+```bash
+# onboard:reminder
+stop() { echo "stop: $*" >&2; exit 1; }
+root="$(git rev-parse --show-toplevel)" && cd "$root" || stop "not inside a git repository"
+tool=
+if [ -f .agents/harness/rule-engine/cli.mjs ]; then
+  tool=rule-engine
+elif [ -f .agents/harness/hooked-rules/cli.mjs ] \
+  && grep -Eq '"handler"[[:space:]]*:[[:space:]]*true' .agents/harness/hooked-rules/tool.json 2>/dev/null; then
+  tool=hooked-rules
+fi
+echo "tool: ${tool:-none}"
+[ -n "$tool" ] || exit 0
+if [ "$tool" = rule-engine ] && [ ! -f .agents/harness/superspec-guards/cli.mjs ]; then
+  echo "install: superspec-guards"
+  exit 0
+fi
+rule=.agents/hooked-rules/superspec-reminder.md
+mkdir -p .agents/hooked-rules || stop "cannot create .agents/hooked-rules"
+if [ -f "$rule" ]; then
+  echo "kept: $rule"
+else
+  cp "<skill>/references/superspec-reminder.md" "$rule" || stop "cannot write $rule"
+  echo "wrote: $rule"
+fi
+node -e '
+const fs = require("node:fs"), file = ".agents/harness.json", tool = process.argv[1];
+const config = JSON.parse(fs.readFileSync(file, "utf8"));
+const section = (config[tool] ??= {}), stops = (section.stops ??= []);
+if (stops.includes("superspec-finalize-pending")) process.exit(0);
+stops.push("superspec-finalize-pending"); fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+' "$tool" || stop "cannot switch the stop on in .agents/harness.json"
+[ -f AGENTS.md ] || : > AGENTS.md || stop "cannot write AGENTS.md"
+for args in pointers check "pointers --check"; do
+  node ".agents/harness/$tool/cli.mjs" $args || stop "$tool $args failed"
+done
+```
 
-   ```bash
-   mkdir -p .agents/hooked-rules
-   test -f .agents/hooked-rules/superspec-reminder.md && echo "kept: .agents/hooked-rules/superspec-reminder.md" \
-     || { cp "<skill>/references/superspec-reminder.md" .agents/hooked-rules/superspec-reminder.md && echo "wrote: .agents/hooked-rules/superspec-reminder.md"; }
-   ```
+- `install: superspec-guards`: the engine is there and the guards that hold the stop are not, and nothing was
+  written. Install them by the `harness-setup` skill's `references/superspec-guards.md`, then run the block again.
+- `tool: none`: follow the branch without a tool, below.
 
-2. Add `superspec-finalize-pending` to `hooked-rules.stops` in `.agents/harness.json` if it is absent, never twice,
-   keeping every other entry:
+**Stop if** the block prints `stop:`, showing its output, or if `superspec-guards` is missing and the
+`harness-setup` skill cannot be loaded or its install fails: name `harness-setup` and switch nothing on.
 
-   ```bash
-   node -e '
-   const fs = require("node:fs"), file = ".agents/harness.json";
-   const config = JSON.parse(fs.readFileSync(file, "utf8"));
-   const section = (config["hooked-rules"] ??= {}), stops = (section.stops ??= []);
-   if (stops.includes("superspec-finalize-pending")) process.exit(0);
-   stops.push("superspec-finalize-pending"); fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
-   '
-   ```
-
-3. Create an empty `AGENTS.md` if it is missing, because `pointers` cannot run without it:
-   `test -f AGENTS.md || : > AGENTS.md`.
-
-4. Regenerate the pointer block, then check the rule:
-
-   ```bash
-   node .agents/harness/hooked-rules/cli.mjs pointers
-   node .agents/harness/hooked-rules/cli.mjs check
-   node .agents/harness/hooked-rules/cli.mjs pointers --check
-   ```
-
-**Stop if** the copy or the merge fails, or any of the three commands exits non-zero; show its output.
-
-**Without the handler**, append one bullet with the same content to `AGENTS.md` (create the file if missing), unless
+**Without a tool that delivers rules**, append one bullet with the same content to `AGENTS.md` (create the file if missing), unless
 a line there already mentions both `openspec instructions` and `openspec/decision-policy.md`:
 
 ```bash

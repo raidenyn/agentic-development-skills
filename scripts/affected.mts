@@ -59,7 +59,7 @@ const STATIC_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
   [`${HOOK_RUNTIME_LIB}/send-start.mts`, ['modules/hook-runtime/src/hook-runtime/send.mts']],
   [
     'tests/support/source-tool.mts',
-    ['modules/hooked-rules/src/hooked-rules/handler.mts', 'modules/verify-gate/src/verify-gate/handler.mts'],
+    ['modules/rule-engine/src/rule-engine/handler.mts', 'modules/verify-gate/src/verify-gate/handler.mts'],
   ],
 ];
 
@@ -551,14 +551,26 @@ export function orphanTests(
   return testsOf(modules.flatMap((module) => moduleToolDirs(set, module)));
 }
 
-/** A shipped rule's tests: the shipped-rules unit test and every test that loads the hooked-rules tool. */
+// Whether the tool's tool.json has the `plugin` key, so that it ships its module's rules.
+function isPluginTool(root: string, module: string, tool: string): boolean {
+  try {
+    return 'plugin' in JSON.parse(readFileSync(join(root, 'modules', module, 'src', tool, 'tool.json'), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+/** A shipped rule's tests: the shipped-rules unit test and every test that loads its module's plug-in tool. */
 function ruleTests(graph: Graph, path: string): string[] {
   if (!isRulePath(path)) return [];
-  const hookedRules = [...new Set([...graph.index.assetSource.keys()].map((file) => TOOL_ROOT.exec(file)?.[0]))].filter(
-    (dir): dir is string => dir?.endsWith('/assets/hooked-rules/') === true,
-  );
+  const { root, modules } = graph.index;
+  const module = path.split('/')[1]!;
+  const tools = Object.entries(modules.modules.get(module)?.tools ?? {});
+  const dirs = tools
+    .filter(([tool]) => isPluginTool(root, module, tool))
+    .map(([tool, entry]) => `${DIST}/${entry.skill}/assets/${tool}/`);
   const unit = graph.index.files.has(SHIPPED_RULES_TEST) ? [SHIPPED_RULES_TEST] : [];
-  return [...unit, ...testsLoading(graph, hookedRules)];
+  return [...unit, ...testsLoading(graph, dirs)];
 }
 
 /** The tests a deleted tool source or a shipped rule selects beyond the import graph. */
@@ -577,6 +589,11 @@ function readGraph(root: string): Graph {
   };
 }
 
+// The board task contract test reads both sides as text, which the import graph cannot see.
+const BOARD_TASKS_TEST = 'tests/unit/board-tasks.test.mts';
+const BOARD_TASKS_SIDES =
+  /^(contracts\/board-tasks\/|modules\/planning\/skills\/|modules\/execution\/skills\/(task-run|project-conductor)\/)/;
+
 function selectTests(graph: Graph, paths: string[]): { unit: string[]; integration: string[] } {
   const { index, reverse, importers, preload } = graph;
   const unit = new Set<string>();
@@ -584,9 +601,16 @@ function selectTests(graph: Graph, paths: string[]): { unit: string[]; integrati
   for (const path of paths) {
     addSelected(index, reverse, importers, preload, path, unit, integration);
     for (const test of toolTests(graph, path)) addTest(index, unit, integration, test);
+    if (BOARD_TASKS_SIDES.test(path)) addTest(index, unit, integration, BOARD_TASKS_TEST);
+    if (POLICY_SIDES.test(path)) addTest(index, unit, integration, POLICY_TEST);
   }
   return { unit: sort(unit), integration: sort(integration) };
 }
+
+// So does the test that compares this repository's decision policy with the rows the two skills ship.
+const POLICY_TEST = 'tests/unit/decision-policy.test.mts';
+const POLICY_SIDES =
+  /^(openspec\/decision-policy\.md|modules\/(onboarding\/skills\/superspec-setup|execution\/skills\/project-conductor)\/references\/decision-policy)/;
 
 const isRuleDoc = (file: string): boolean => /^\.agents\/hooked-rules\/[^/]+\.md$/.test(file);
 // The contract folder stays unknown to isKnown, ahead of the generic Markdown rule, so that a

@@ -2,11 +2,11 @@
   "name": "execution",
   "description": "Runs board tasks unattended: the project conductor, its tool and the task-run protocol around OpenSpec.",
   "layer": "workflow",
-  "uses": ["superspec-guards", "hooked-rules", "hook-runtime"],
+  "uses": ["superspec-guards", "rule-engine", "hook-runtime"],
   "external": ["superspec"],
   "offers": {
     "api": [],
-    "contracts": [],
+    "contracts": ["contracts/board-tasks/"],
     "extensionPoints": []
   },
   "specs": [
@@ -22,6 +22,19 @@
     "conductor": {
       "skill": "project-conductor",
       "copy": []
+    },
+    "conductor-guards": {
+      "skill": "harness-setup",
+      "copy": [
+        "rule-engine/api/lib/git-layout.mts",
+        "rule-engine/api/lib/mask.mts",
+        "superspec-guards/api/lib/child-tool.mts",
+        "rule-engine/api/lib/plugin-cli.mts",
+        "hook-runtime/api/lib/config.mts",
+        "hook-runtime/api/lib/state.mts",
+        "hook-runtime/api/lib/install.mts",
+        "telemetry/api/lib/telemetry.mts"
+      ]
     }
   },
   "misplaced": []

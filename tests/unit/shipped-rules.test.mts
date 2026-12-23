@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { parseRule } from '../../modules/hooked-rules/src/hooked-rules/lib/rules.mts';
-import { STOP_PREDICATES } from '../../modules/hooked-rules/src/hooked-rules/lib/stops-config.mts';
+import { parseRule } from '../../modules/rule-engine/src/rule-engine/lib/rules.mts';
 
+const STOPS = ['conductor-phase-open', 'superspec-finalize-pending'];
 const REPO = join(import.meta.dirname, '..', '..');
 const MODULES = join(REPO, 'modules');
 
@@ -52,9 +52,9 @@ test('the modules ship exactly these rules', () => {
   ]);
 });
 
-test('every shipped rule parses with the real stop predicates', () => {
+test('every shipped rule parses with its stops on', () => {
   for (const [name, path] of rules) {
-    assert.doesNotThrow(() => parseRule(name, read(path), { stops: STOP_PREDICATES }), path);
+    assert.doesNotThrow(() => parseRule(name, read(path), { stops: STOPS }), path);
   }
 });
 
@@ -74,22 +74,30 @@ test('this repository enables shipped rules and keeps no copy of them', () => {
   }
 });
 
-test('harness-read-only is delivered at the setup skill', () => {
-  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOP_PREDICATES });
-  const missing = ['harness-setup', 'harness-setup:harness-setup', 'agent-harness-commits'].filter(
-    (name) => !parsed.skills.includes(name),
-  );
-  assert.deepEqual(missing, []);
+test('harness-read-only is delivered at the nine tool skills, plain and behind the prefix', () => {
+  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOPS });
+  const skills = [
+    'agent-harness-hook-runtime',
+    'agent-harness-verify-gate',
+    'agent-harness-rule-engine',
+    'agent-harness-hooked-rules',
+    'agent-harness-instruction-files',
+    'agent-harness-commits',
+    'agent-harness-conductor-guards',
+    'agent-harness-superspec-guards',
+    'harness-setup',
+  ];
+  assert.deepEqual([...parsed.skills].sort(), skills.flatMap((name) => [name, `${name}:${name}`]).sort());
 });
 
 test('harness-read-only protects the installed tools and says how to change them', () => {
-  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOP_PREDICATES });
+  const parsed = parseRule('harness-read-only', read(rules.get('harness-read-only')!), { stops: STOPS });
   assert.deepEqual(parsed.protects, ['.agents/harness']);
   for (const way of ['`install`', '`update`', 'pins a release']) assert.ok(parsed.body.includes(way), way);
 });
 
 test('the skill lists what a protected path does not stop', () => {
-  const skill = read(join(MODULES, 'hooked-rules', 'skills', 'agent-harness-hooked-rules', 'SKILL.md'));
+  const skill = read(join(MODULES, 'rule-engine', 'skills', 'agent-harness-rule-engine', 'SKILL.md'));
   const section = skill.split('\n## Protected paths\n')[1]?.split('\n## ')[0] ?? '';
   for (const open of ['sed -i', 'MCP', 'symlink', 'letter case', 'another checkout', '0.11.0', '`check`']) {
     assert.ok(section.includes(open), open);

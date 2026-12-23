@@ -1,16 +1,14 @@
 # hooked-rules
 
-Owns the hooked-rules tool (`src/hooked-rules/`) and its skill.
-Its `rules/` holds the rules it ships itself (harness read-only, push only after verify, search first); the build collects every module's `rules/` into the tool, and a repository enables a rule by name.
-It still holds stop code that belongs to `execution` and `superspec-guards`; `misplaced` in `module.json` lists each part.
+Owns the generic rules and the skill that describes them.
+Its `rules/` holds the rules that need no other module (harness read-only, push only after verify, search first); a repository enables a rule by name.
 
 <!-- modules:generated -->
-- Uses: `hook-runtime`
+- Uses: `rule-engine`, `hook-runtime`
 - External: none
 - Offers api: none
 - Offers contracts: none
-- Extension points:
-  - `rules`: Hook-delivered rules a module ships: modules/<module>/rules/<name>.md is collected into the hooked-rules tool.
+- Extension points: none
 - Tools: `hooked-rules` (skill `harness-setup`)
-- Specs: `hooked-rules-delivery`
+- Specs: `generic-rule-set`
 <!-- /modules:generated -->

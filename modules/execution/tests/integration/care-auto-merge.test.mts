@@ -4,7 +4,7 @@ import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fenceStartingWith, type GhAnswer, runFence } from '../support/doc-fence.mts';
+import { fenceStartingWith, type GhAnswer, runFence } from '../../../../tests/support/doc-fence.mts';
 
 const SKILL = path.join(
   fileURLToPath(new URL('../../../..', import.meta.url)),

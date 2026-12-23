@@ -3,7 +3,9 @@
 Installs, updates and removes the `commits` tool: the dependency-free Node checker that judges a commit
 message file, a PR title or a commit range against Conventional Commits, copied into
 `.agents/harness/commits/` with settings per repository. It is a checker, not a hook handler: it writes no
-git or host hook config, needs no other harness tool, and `lint` writes no file. The settings table, the
+git or host hook config, needs no other harness tool, and `lint` writes no file. It also ships the rule
+`commit-types`, whose delivery needs the [rule engine](rule-engine.md) and the rule's name in `rules` of
+the `rule-engine` settings. The settings table, the
 rules, the lint output and the `check` command are in the `agent-harness-commits` skill, section Config.
 
 ## Onboard
@@ -144,14 +146,16 @@ commitlint's config has them. This repository's own section is `{}`.
 
 1. Delete `.agents/harness/commits/`, the `commits` entry in `.agents/harness/lock.json` and the `commits`
    key in `.agents/harness.json`.
-2. Delete the hook line. `.githooks/commit-msg` can go entirely when it holds only the
+2. Where the repository has the rule engine, take `commit-types` out of `rules` in the `rule-engine`
+   section, and run `node .agents/harness/rule-engine/cli.mjs pointers`.
+3. Delete the hook line. `.githooks/commit-msg` can go entirely when it holds only the
    `exec ... commits/cli.mjs lint --file "$1"` line, or lose that line when it also runs something else;
    restore the repository's previous checker if it had one. `core.hooksPath` is the repository's setting,
    not the tool's.
-3. Delete the PR-title workflow's `lint --title` step, or its `if` branch, and the CI range and `check`
+4. Delete the PR-title workflow's `lint --title` step, or its `if` branch, and the CI range and `check`
    steps.
-4. Delete local references too: any `commits` `check`, `lint` or `update` call in the repository's own
+5. Delete local references too: any `commits` `check`, `lint` or `update` call in the repository's own
    verify command, scripts or update script. Left behind, they call a deleted CLI, and an update script
    reinstalls the tool.
-5. Keep the commit messages, PR titles and workflows themselves: the tool owns none of their content, and
+6. Keep the commit messages, PR titles and workflows themselves: the tool owns none of their content, and
    removing it only stops checking them.

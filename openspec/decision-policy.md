@@ -26,7 +26,7 @@ the rows that start "In a conductor run" apply only there.
 | In a conductor run: a criterion needs a real device or account | Try the home devices; if that fails, ask as `task-run`'s Park says |
 | In a conductor run: a question has no answer yet | Keep waiting; no timeout counts as consent |
 | In a conductor run: a required check still fails after 5 fix attempts for the same root cause, counted across pushes for the run | Ask in the task's T3 thread as `task-run` says; `task-run` keeps the count |
-| In a conductor run: a breakdown's owner point that its skill's conductor-run section names | Act as that section says |
-| In a conductor run: an unasked publish's dry run shows anything other than creations, the replacement's own changes and, in a restarted attempt, the earlier attempts' own work | Ask, with the dry run shown in the thread |
+| In a conductor run: an owner point that the "Unattended mode" section of the skill an item runs names | Act as that section says |
+| In a conductor run: an unasked publish's dry run shows anything other than creations, the replacement's own changes, a run line added to an open item and, in a restarted attempt, the earlier attempts' own work | Ask, with the dry run shown in the thread |
 | In a conductor run: a breakdown needs the owner: a blocking question, the overrun choice, a finding for a follow-up RFC, a repository that does not say how a task is started, neither a tasks folder nor a tracker, an independent review that cannot run or ends with a finding open, or an untrusted restored item | Ask in the task's T3 thread as `task-run` says; the question and the answer are recorded in `conductor-questions.md` beside the milestone's plan, since an item run has no brainstorm file; the tasks that wait on it are not written and nothing is published until it is answered |
 | No row fits | Ask |

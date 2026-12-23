@@ -81,7 +81,7 @@ const fixture: Record<string, string> = {
   'modules/hook-runtime/src/hook-runtime/lib/worker-entry.mts': 'export const worker = 1;\n',
   'modules/hook-runtime/src/hook-runtime/lib/supervisor.test.mts':
     "import { supervisor } from './supervisor.mts';\nexport const x = supervisor;\n",
-  'modules/hooked-rules/src/hooked-rules/handler.mts': 'export default 1;\n',
+  'modules/rule-engine/src/rule-engine/handler.mts': 'export default 1;\n',
   'modules/verify-gate/src/verify-gate/handler.mts': 'export default 1;\n',
   'modules/m/skills/s/SKILL.md': '---\nname: s\n---\n',
   'modules/m/skills/s/scripts/x.mjs': 'export {};\n',
@@ -204,7 +204,7 @@ test('an instruction path selects the instruction-file lint and no test', () => 
 
 test('the boundary check is selected by module and spec paths', () => {
   for (const file of [
-    'modules/hooked-rules/src/hooked-rules/handler.mts',
+    'modules/rule-engine/src/rule-engine/handler.mts',
     'modules/planning/module.json',
     'modules/repo.json',
     'modules/crossings.json',
@@ -454,8 +454,8 @@ test('a runtime-loaded worker selects its source-mode test', () => {
 });
 
 test('a handler loaded by the source-tool helper selects its test', () => {
-  assert.deepEqual(planChecks(['modules/hooked-rules/src/hooked-rules/handler.mts'], 'full', root), [
-    [BIOME, 'check', 'modules/hooked-rules/src/hooked-rules/handler.mts'],
+  assert.deepEqual(planChecks(['modules/rule-engine/src/rule-engine/handler.mts'], 'full', root), [
+    [BIOME, 'check', 'modules/rule-engine/src/rule-engine/handler.mts'],
     MODULES_CHECK,
     BUILD,
     TYPECHECK,
@@ -474,15 +474,22 @@ const fixture2: Record<string, string> = {
   'scripts/skills.mts': "import { wrapper } from './skills/commit-msg.mts';\nexport const skills = wrapper;\n",
   'scripts/skills.test.mts': "import { skills } from './skills.mts';\nexport const y = skills;\n",
   'tests/integrations/scripts/skills.test.mts': '// skills integration test\n',
-  'modules/hooked-rules/module.json': manifest('hooked-rules', [], {
-    'hooked-rules': { skill: 'agent-harness-hooked-rules', copy: [] },
+  'modules/rule-engine/module.json': manifest('rule-engine', [], {
+    'rule-engine': { skill: 'agent-harness-hooked-rules', copy: [] },
   }),
-  'modules/hooked-rules/src/hooked-rules/cli.mts': 'export const cli = 1;\n',
-  'modules/hooked-rules/skills/agent-harness-hooked-rules/SKILL.md': '---\nname: agent-harness-hooked-rules\n---\n',
-  'modules/hooked-rules/tests/integration/shipped-rules.test.mts': "const R = join(ASSETS.hookedRules, 'cli.mjs');\n",
-  'modules/hooked-rules/tests/integration/other.test.mts': '// loads no tool\n',
+  'modules/rule-engine/src/rule-engine/cli.mts': 'export const cli = 1;\n',
+  'modules/rule-engine/skills/agent-harness-hooked-rules/SKILL.md': '---\nname: agent-harness-hooked-rules\n---\n',
+  'modules/rule-engine/tests/integration/shipped-rules.test.mts': "const R = join(ASSETS.ruleEngine, 'cli.mjs');\n",
+  'modules/rule-engine/tests/integration/other.test.mts': '// loads no tool\n',
   'tests/unit/shipped-rules.test.mts': 'export {};\n',
   'modules/execution/rules/conductor-run.md': '# rule\n',
+  'modules/execution/module.json': manifest('execution', ['rule-engine'], {
+    'conductor-guards': { skill: 'guards-skill', copy: [] },
+  }),
+  'modules/execution/skills/guards-skill/SKILL.md': '---\nname: guards-skill\n---\n',
+  'modules/execution/src/conductor-guards/tool.json': '{ "name": "conductor-guards", "plugin": 1 }\n',
+  'modules/execution/src/conductor-guards/cli.mts': 'export const guards = 1;\n',
+  'modules/execution/tests/integration/guards.test.mts': "const G = join(ASSETS.conductorGuards, 'cli.mjs');\n",
   'modules/a/module.json': manifest('a', [], {}),
   'modules/a/api/lib/kept.mts': 'export const kept = 1;\n',
   'modules/b/module.json': manifest('b', ['a'], {}),
@@ -550,11 +557,11 @@ test('a commits source selects the wrapper tests and the skills integration test
   }
 });
 
-test('a shipped rule selects the build, the shipped-rules test and the tests of the hooked-rules tool', () => {
+test("a shipped rule selects the build, the shipped-rules test and the tests of its module's plug-in tool", () => {
   const plan = planChecks(['modules/execution/rules/conductor-run.md'], 'full', root2) ?? [];
   assert.ok(hasCheck(plan, BUILD), plan.map((argv) => argv.join(' ')).join('\n'));
   assert.ok(hasCheck(plan, UNIT(['tests/unit/shipped-rules.test.mts'])));
-  assert.ok(hasCheck(plan, INTEGRATION(['modules/hooked-rules/tests/integration/shipped-rules.test.mts'])));
+  assert.ok(hasCheck(plan, INTEGRATION(['modules/execution/tests/integration/guards.test.mts'])));
   assert.ok(hasCheck(editChecks('modules/execution/rules/conductor-run.md', root2), BUILD));
 });
 

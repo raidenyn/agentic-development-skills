@@ -109,13 +109,13 @@ async function branch(ctx: TickCtx, plan: Replace): Promise<void> {
 /** The first instruction of the new thread: the apply instruction past the plan, else the one of the item's kind. */
 async function instruction(ctx: TickCtx, plan: Replace): Promise<string> {
   const { deps, settings } = ctx;
-  const { model, target, kind, oldWorktree } = plan;
+  const { model, target, kind, skill, oldWorktree } = plan;
   const { board, repo, issue, attempt: n, branch: name } = plan.facts;
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
   const base: BriefBase = { board, repo, issue, attempt: n, branch: name, runId: ctx.runId };
   if (target !== null) return applyBrief(templates, base, model, settings, target);
   if (kind === null) return startBrief(templates, base, model, settings);
-  return itemBrief(templates, base, model, settings, kind, oldWorktree);
+  return itemBrief(templates, base, model, settings, { kind, skill: skill! }, oldWorktree);
 }
 
 async function thread(ctx: TickCtx, plan: Replace): Promise<{ thread: string }> {

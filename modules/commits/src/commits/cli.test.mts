@@ -339,12 +339,12 @@ test('install copies the tool, adds the section and makes check pass', async () 
   const repo = await fakeRepo();
   const installed = await run(['install', '--repo', repo.dir]);
   assert.equal(installed.code, 0);
-  assert.ok(hasLine(installed.stdout, `${TOOL} 0.1.2 installed.`));
+  assert.ok(hasLine(installed.stdout, `${TOOL} 0.2.0 installed.`));
   assert.ok(hasLine(installed.stdout, `added "${TOOL}": {} to .agents/harness.json`));
   // Installing from src/ copies the .mts sources themselves; the built assets ship the .mjs files.
   assert.ok(existsSync(join(repo.dir, '.agents', 'harness', TOOL, 'tool.json')));
   const lock = JSON.parse(readFileSync(join(repo.dir, '.agents', 'harness', 'lock.json'), 'utf8'));
-  assert.equal(lock.tools[TOOL].version, '0.1.2');
+  assert.equal(lock.tools[TOOL].version, '0.2.0');
   const section: unknown = JSON.parse(readFileSync(join(repo.dir, '.agents', 'harness.json'), 'utf8'));
   assert.deepEqual(section, { [TOOL]: {} });
   const checked = await run(['check', '--repo', repo.dir]);
@@ -359,7 +359,7 @@ test('update on a fresh install reports the copy up to date', async () => {
   assert.equal((await run(['install', '--repo', repo.dir])).code, 0);
   const updated = await run(['update', '--repo', repo.dir]);
   assert.equal(updated.code, 0);
-  assert.ok(hasLine(updated.stdout, `${TOOL} 0.1.2 is up to date.`));
+  assert.ok(hasLine(updated.stdout, `${TOOL} 0.2.0 is up to date.`));
   await repo.cleanup();
 });
 

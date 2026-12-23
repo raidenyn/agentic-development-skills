@@ -32,15 +32,15 @@ test('the documented rule gates PR creation on a clean task-end pass', async () 
   cleanups.push(r.cleanup);
   await installBoth(r);
   await r.setSection(r.section);
-  const rules = join(ASSETS.hookedRules, 'cli.mjs');
+  const rules = join(ASSETS.ruleEngine, 'cli.mjs');
   const installed = await runNode(rules, ['install', '--repo', r.dir], { cwd: r.dir });
   assert.equal(installed.code, 0, installed.stderr);
   await r.write(RULE, ruleExample());
   await r.write('AGENTS.md', '# Agents\n');
   const cli = (tool: string, ...args: string[]) =>
     runNode(join(r.dir, '.agents/harness', tool, 'cli.mjs'), args, { cwd: r.dir });
-  assert.equal((await cli('hooked-rules', 'pointers')).code, 0);
-  const check = await cli('hooked-rules', 'check');
+  assert.equal((await cli('rule-engine', 'pointers')).code, 0);
+  const check = await cli('rule-engine', 'check');
   assert.equal(check.code, 0, check.stderr + check.stdout);
   r.git('add', '-A');
   r.git('commit', '-q', '-m', 'harness');

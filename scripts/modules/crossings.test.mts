@@ -155,3 +155,11 @@ test('write keeps removedBy, drops other rules, sorts and writes the same bytes 
     assert.deepEqual(Object.keys(list.crossings[0]!), ['rule', 'file', 'target', 'module', 'removedBy']);
   });
 });
+
+test('this repository has no known crossing and no misplaced file', () => {
+  const root = join(import.meta.dirname, '..', '..');
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'modules', 'crossings.json'), 'utf8')), { crossings: [] });
+  const { modules } = loadModules(root);
+  assert.ok(modules.size > 1);
+  for (const [name, manifest] of modules) assert.deepEqual(manifest.misplaced, [], name);
+});

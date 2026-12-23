@@ -69,4 +69,4 @@ Runs that are not on a settled turn summary are counted apart on the same line: 
 ## See also
 
 - [Harness events](events.md): every field with its type, presence and fixed values, the never-sent cases and the phase line format.
-- `agent-harness-verify-gate`, Telemetry: how a verify command writes phase lines and how the gate reports a run.
+- The verify gate's own skill, Telemetry: how a verify command writes phase lines and how the gate reports a run.

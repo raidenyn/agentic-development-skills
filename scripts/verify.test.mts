@@ -51,6 +51,7 @@ test('editChecks maps a file to its argv list', () => {
     VALIDATE,
     [BIOME, 'check', 'modules/planning/skills/feature-rfc/SKILL.md'],
     MODULES_CHECK,
+    UNIT(['tests/unit/board-tasks.test.mts']),
   ]);
   assert.deepEqual(editChecks('.claude-plugin/marketplace.json'), [VALIDATE]);
   assert.deepEqual(editChecks('README.md'), [[BIOME, 'check', 'README.md']]);
@@ -105,6 +106,7 @@ test('edit of the build script lints it, builds, and runs its unit test', () => 
       'scripts/verify-cache.test.mts',
       'scripts/verify-phases.test.mts',
       'scripts/verify.test.mts',
+      'tests/unit/board-tasks.test.mts',
     ]),
   ]);
 });

@@ -226,9 +226,18 @@ for (const kind of ['planning', 'outline', 'close'] as const) {
     assert.equal((d.journal.get('claim') as { facts: { item?: string } }).facts.item, kind);
     const thread = w.threads.get('mcp:1')!;
     assert.equal(thread.branch, ITEM_BRANCH);
-    assert.doesNotMatch(thread.messages[0]!.text, /openspec-ff-change/);
+    assert.match(thread.messages[0]!.text, new RegExp(`^.my-${kind} within .task-run: run the board item`));
   });
 }
+
+test('a run line removed between the tick and the claim starts nothing', async () => {
+  const w = itemWorld('planning');
+  w.state.item.issue.body = w.state.item.issue.body.replace('<!-- run: my-planning -->\n', '');
+  const d = await driveWorld(w);
+  assert.equal(d.end?.outcome, 'stopped');
+  assert.equal(reasonOf(d.end), 'no run line on the second line');
+  assertNothing(w);
+});
 
 test('Switch model missing: the item is claimed', async () => {
   const w = runWorld();

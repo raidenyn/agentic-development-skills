@@ -122,12 +122,10 @@ it.
 - **THEN** the policy says to ask before adding it, even though the change's own design names the library
 
 ### Requirement: Decision policy file from the template: unavailable reviewer row
-
 The template SHALL hold one row for a review round or the writable fix after the cap that fails, or a writable fix
 that makes a stray write, while its reviewer is not on the session's own model, a child that cannot start counting as
 failing. Its action SHALL be to follow the
-schema's "Review rule". The row SHALL come after the row for procedural framework questions and before the
-first row starting "In a conductor run".
+schema's "Review rule". The row SHALL come right after the row for procedural framework questions.
 
 #### Scenario: Unavailable reviewer finds a row
 - **WHEN** a policy reader looks up a review round whose reviewer, not on the session's own model, exited non-zero
@@ -151,7 +149,7 @@ first row starting "In a conductor run".
 
 #### Scenario: Row placement
 - **WHEN** the template's table is read top to bottom
-- **THEN** the unavailable-reviewer row comes right after the procedural-question row and before every "In a conductor run" row
+- **THEN** the unavailable-reviewer row comes right after the procedural-question row
 
 ### Requirement: Decision policy file from the template: unavailable reviewer row scope
 
@@ -164,18 +162,6 @@ fallback model or listing format.
 #### Scenario: Session's own model is left to the schema
 - **WHEN** a policy reader looks up a failed round whose reviewer is already on the session's own model
 - **THEN** the unavailable-reviewer row says it does not cover that case, points to the schema's rule, and makes the schema's stop there an Ask, so in a conductor run the "a row's action is Ask" row applies
-
-### Requirement: Decision policy file from the template: conductor run rows
-
-The template SHALL also hold rows that apply only in a conductor run (a worktree with the run mark): no size stop, an Ask goes to the task's T3 thread, where the owner answers, and is recorded in the change's brainstorm file, with no copy on the issue and no label, the task's Start section or a gate in the plan asks in the task's T3 thread, a criterion that needs a real device or account is asked about after trying the home devices, no timeout counts as consent, and a required check that still fails after 5 fix attempts for the same root cause, counted across pushes for the run, is an Ask (bounded fixing). Three more rows cover a breakdown run (an item run): an owner point that a breakdown skill's conductor-run section names is acted on as that section says; an unasked publish whose dry run shows anything other than creations, the replacement's own changes and, in a restarted attempt, the earlier attempts' own work is an Ask; and a breakdown that needs the owner (a blocking question, the overrun choice, a finding for a follow-up RFC, a repository that does not say how a task is started, neither a tasks folder nor a tracker, an independent review that cannot run or ends with a finding open, or an untrusted restored item) is an Ask whose question and answer go to `conductor-questions.md` beside the milestone's plan, since an item run has no brainstorm file. No row moves from Ask to Decide. This repository's `openspec/decision-policy.md` SHALL hold the same rows.
-
-#### Scenario: Conductor rows
-- **WHEN** onboard writes the policy into an empty repository
-- **THEN** the file holds the nine rows starting "In a conductor run", the bounded-fixing row among them, every earlier row unchanged, and "No row fits" as the last row
-
-#### Scenario: Repository copy matches the template
-- **WHEN** the template's table and `openspec/decision-policy.md`'s table are compared
-- **THEN** they hold the same rows in the same order
 
 ### Requirement: Reminder content
 
@@ -198,23 +184,33 @@ file leaves the policy unread.
 - **THEN** the agent has been told to read `openspec/decision-policy.md` in full before it acts
 
 ### Requirement: Superspec reminder
-With the hooked-rules handler installed (`.agents/harness/hooked-rules/cli.mjs` exists), onboard SHALL copy the
-skill's `references/superspec-reminder.md` to `.agents/hooked-rules/superspec-reminder.md`, switch the
-`superspec-finalize-pending` stop on in `.agents/harness.json` if it is absent (never twice), create an empty
-`AGENTS.md` if it is missing, and regenerate the `AGENTS.md` pointer block, and both `check` and `pointers --check` SHALL pass.
+Onboard SHALL pick the tool that delivers rules: `rule-engine` when `.agents/harness/rule-engine/cli.mjs` exists; else `hooked-rules` when it is installed and its `tool.json` has `"handler": true`, as versions 0.18 and older have; else none. With `rule-engine` and no `.agents/harness/superspec-guards/cli.mjs`, onboard SHALL first install `superspec-guards` by the `harness-setup` skill, and SHALL stop and name that skill when it cannot be loaded or the install fails.
+
+With a tool picked, onboard SHALL copy the skill's `references/superspec-reminder.md` to `.agents/hooked-rules/superspec-reminder.md`, switch the `superspec-finalize-pending` stop on in the section of that tool in `.agents/harness.json` if it is absent (never twice), create an empty `AGENTS.md` if it is missing, and regenerate the `AGENTS.md` pointer block with that tool's CLI; both its `check` and its `pointers --check` SHALL pass. The files the install wrote SHALL be shown with the other changed files.
 
 #### Scenario: Repository with the harness
-- **WHEN** onboard runs where the hook runtime and hooked-rules are installed
-- **THEN** `.agents/hooked-rules/superspec-reminder.md` exists, `node .agents/harness/hooked-rules/cli.mjs check`
-  and `pointers --check` exit 0, and the `AGENTS.md` block lists the rule
+- **WHEN** onboard runs where the hook runtime, `rule-engine` and `superspec-guards` are installed
+- **THEN** `.agents/hooked-rules/superspec-reminder.md` exists, the section `rule-engine` switches the stop on, `node .agents/harness/rule-engine/cli.mjs check` and `pointers --check` exit 0, and the `AGENTS.md` block lists the rule
+
+#### Scenario: Engine without the Superspec guards
+- **WHEN** onboard runs where `rule-engine` is installed and `superspec-guards` is not
+- **THEN** `superspec-guards` is installed before the stop is switched on, and `check` exits 0
+
+#### Scenario: Repository on an older hooked-rules
+- **WHEN** onboard runs where `hooked-rules` 0.17.0 is installed and `rule-engine` is not
+- **THEN** the stop is switched on in the section `hooked-rules`, and that tool's `check` and `pointers --check` exit 0
+
+#### Scenario: Migrated repository
+- **WHEN** onboard runs where `rule-engine` and `hooked-rules` 0.18.0 are installed
+- **THEN** no `hooked-rules` section is written to `.agents/harness.json`
 
 ### Requirement: Reminder line without the harness
-Without the hooked-rules handler, onboard SHALL add one reminder line to `AGENTS.md`, creating the file if
+Without a tool that delivers rules (Requirement: Superspec reminder), onboard SHALL add one reminder line to `AGENTS.md`, creating the file if
 missing, unless the line is already there. The line SHALL name, for after archive,
 `entrypoints/ship-resume.md` when present, else `finalize` in the schema copy.
 
 #### Scenario: Repository without the harness
-- **WHEN** onboard runs where `.agents/harness/hooked-rules/cli.mjs` does not exist
+- **WHEN** onboard runs where neither `.agents/harness/rule-engine/cli.mjs` nor `.agents/harness/hooked-rules/cli.mjs` exists
 - **THEN** `AGENTS.md` gains exactly one reminder line and no `.agents/harness.json`, `.agents/harness/` or
   `.agents/hooked-rules/` is written
 
@@ -266,3 +262,14 @@ action stops the run. Below 2.3.0 the agent SHALL report the action as unverifie
 #### Scenario: OpenSpec below 2.3.0
 - **WHEN** `openspec --version` prints 2.2.0
 - **THEN** the run reports the action unverified and continues
+
+### Requirement: Decision policy file from the template: no conductor rows
+The template SHALL hold no row and no preamble text about a conductor run. Onboard, update and migrate SHALL keep every row of an existing policy file that the template does not have.
+
+#### Scenario: A new repository
+- **WHEN** onboard writes the policy into an empty repository
+- **THEN** the file holds no text "conductor run", and "No row fits" is the last row
+
+#### Scenario: A repository with a conducted board
+- **WHEN** migrate runs in a repository whose policy holds the conductor rows
+- **THEN** the rows are still there, unchanged

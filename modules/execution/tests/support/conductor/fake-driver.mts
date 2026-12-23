@@ -169,9 +169,13 @@ export function runWorld(): RunWorld {
 /** A world of one Ready item run: a planning or an outline item, or a plan item when `kind` is `close`. */
 export function itemWorld(kind: ItemKind = 'planning'): RunWorld {
   const w = runWorld();
-  if (kind === 'planning') w.state.item.fields.phase = { name: 'Planning' };
-  else if (kind === 'outline') w.state.item.fields.phase = { name: 'Outline' };
-  else w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
+  const run = `<!-- run: my-${kind} -->`;
+  if (kind === 'close') w.state.item.issue.body = `<!-- plan: o/rfc -->\n${run}\nPlan.`;
+  else {
+    w.state.item.fields.phase = { name: kind === 'planning' ? 'Planning' : 'Outline' };
+    const [key, ...rest] = w.state.item.issue.body.split('\n');
+    w.state.item.issue.body = [key, run, ...rest].join('\n');
+  }
   return w;
 }
 

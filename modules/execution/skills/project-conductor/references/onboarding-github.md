@@ -251,12 +251,14 @@ query($project: ID!, $endCursor: String) {
   node(id: $project) { ... on ProjectV2 {
     items(first: 100, after: $endCursor) {
       pageInfo { hasNextPage endCursor }
-      nodes { id type content { __typename
-        ... on Issue { number state repository { nameWithOwner } body } } }
+      nodes { id type
+        phase: fieldValueByName(name: "Phase") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+        content { __typename ... on Issue { number state repository { nameWithOwner } body } } }
     } } }
 }' -f project=<project id> --jq '.data.node.items.nodes[]
+  | .phase.name as $phase
   | select(.content.__typename == "Issue" and .content.state == "OPEN")
-  | .content | {repo: .repository.nameWithOwner, number, body}' > <work>/items.jsonl
+  | .content | {repo: .repository.nameWithOwner, number, body, phase: $phase}' > <work>/items.jsonl
 ```
 
 Pull requests and draft items drop out here. Each issue is keyed only against its own repository's keys. Sort the issues of one repository by their first line:
@@ -425,6 +427,74 @@ How to read them:
 - **yes:** either source requires an approval.
 - **no:** both were read and neither requires one. Owner step: "Require a pull request with at least 1 approving review on `<default>`: add a branch ruleset at https://github.com/<repo>/settings/rules".
 - **unknown:** anything else. Owner step: "Check that `<default>` requires at least 1 approving review: https://github.com/<repo>/settings/rules".
+
+## Conductor rows
+
+Read once for each repository of [Repositories](#repositories) that can be read. This only reads until the person agreed to the plan. (Spec: Conductor rows in the decision policy.) Anchor: `#conductor-rows`.
+
+```bash
+gh api -H 'Accept: application/vnd.github.raw+json' "repos/<repo>/contents/openspec/decision-policy.md?ref=<default>" > <work>/policy.md
+```
+
+A 404 means the repository has no such file: report "`<repo>` is not set up for Superspec" and create nothing. Any other failure: "policy not read", with the error. Otherwise compare the preamble and each row of [decision-policy-rows.md](decision-policy-rows.md) as a whole, padding aside:
+
+```bash
+# onboard:policy-rows
+rows() { sed -nE 's/[[:space:]]*\|[[:space:]]*/|/g; s/[[:space:]]+$//; /^\|In a conductor run:/p'; }
+part() { sed -n "/^## $1\$/,/^## $2\$/p" <skill>/references/decision-policy-rows.md; }
+part Rows 'Earlier wording' | rows > <work>/shipped.txt
+part 'Earlier wording' 'No further section' | rows > <work>/earlier.txt
+rows < <work>/policy.md > <work>/have.txt
+preamble=$(part Preamble Rows | sed -n 's/^> //p' | tr -s '[:space:]' ' ')
+tr -s '[:space:]' ' ' < <work>/policy.md | grep -qF -- "${preamble% }" || echo "missing preamble"
+: > <work>/rewording.txt
+while IFS= read -r old && IFS= read -r new; do
+  if grep -qxF -- "$old" <work>/have.txt && ! grep -qxF -- "$new" <work>/have.txt; then
+    printf 'reword %s\n  with %s\n' "$old" "$new"
+    printf '%s\n' "$new" >> <work>/rewording.txt
+  fi
+done < <(sed -n '7,8p' <work>/shipped.txt | paste -d '\n' <work>/earlier.txt -)
+grep -vxF -f <work>/have.txt <work>/shipped.txt | grep -vxF -f <work>/rewording.txt | sed 's/^/missing /'
+grep -vxF -f <work>/shipped.txt <work>/have.txt | grep -vxF -f <work>/earlier.txt | sed 's/^/own /'
+true
+```
+
+| Line                                | Plan                                                                                                                                                                               |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| nothing printed                     | reuse                                                                                                                                                                              |
+| `missing preamble`, `missing <row>` | add it                                                                                                                                                                             |
+| `reword <old>`, `with <new>`        | replace the old row with the new one                                                                                                                                               |
+| `own <row>`                         | the owner's: report it and do not change it. When it covers the same situation as a `missing` row, such as another number of fix attempts, report the pair and do not add that row |
+
+When anything is to add or replace, the plan shows those rows for the repository, and after the person agrees one pull request to that repository holds them: the preamble above the table, added rows before "No row fits", no other line changed. No row moves from Ask to Decide. An open pull request of the branch `chore/conductor-policy-rows` is reported and no second one is opened. Write the new file to `<work>/policy.new.md`, show its diff, then:
+
+```bash
+gh pr list --repo <repo> --head chore/conductor-policy-rows --state open --json url
+gh api -X POST "repos/<repo>/git/refs" -f ref=refs/heads/chore/conductor-policy-rows \
+  -f sha="$(gh api "repos/<repo>/git/ref/heads/<default>" --jq .object.sha)"
+gh api -X PUT "repos/<repo>/contents/openspec/decision-policy.md" -f branch=chore/conductor-policy-rows \
+  -f message="docs: add the conductor's decision rows" -f content="$(base64 -w0 <work>/policy.new.md)" \
+  -f sha="$(gh api "repos/<repo>/contents/openspec/decision-policy.md?ref=<default>" --jq .sha)"
+gh pr create --repo <repo> --head chore/conductor-policy-rows --base <default> \
+  --title "docs: add the conductor's decision rows" --body "The decision rows a conductor run needs in openspec/decision-policy.md."
+```
+
+## Items without a run line
+
+The conductor holds a planning item, an outline or a plan item whose second line names no skill. List every open one of the board, from the [board read](#read-the-boards-issues). (Spec: Items that name no skill.)
+
+```bash
+# onboard:run-lines
+jq -r '((.body // "") | split("\n") | map(rtrimstr("\r"))) as $l
+  | (if (($l[0] // "") | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) then "plan item"
+     elif .phase == "Planning" then "planning item"
+     elif .phase == "Outline" then "outline"
+     else empty end) as $kind
+  | select(($l[1] // "") | test("^<!-- run: [a-z0-9-]+(:[a-z0-9-]+)? -->$") | not)
+  | "\(.repo)#\(.number)\t\($kind)"' <work>/items.jsonl
+```
+
+The report lists each with the line to add, `<!-- run: <skill> -->` as the whole second line, and says that publishing the plan again adds the lines and that the conductor holds the item until then. Onboarding writes no run line, because it does not know the skill.
 
 ## Discovery
 
@@ -828,7 +898,10 @@ Board thread: <the boardThread id>
 - <what, why, and the owner's exact command or page>
 
 ### Repositories
-- <repo>: T3 project <id | none | several: <ids>>, push <yes | no>, approval rule <yes | no | unknown>, keys <n> identified, <n> keyed in this run, <n> without a key
+- <repo>: T3 project <id | none | several: <ids>>, push <yes | no>, approval rule <yes | no | unknown>, keys <n> identified, <n> keyed in this run, <n> without a key, conductor rows <present | pull request <url> | would add <n>, reword <n> | <n> of the owner's | not set up for Superspec | not read>
+
+### Items without a run line
+- <repo>#<n> (<plan item | planning item | outline>): add `<!-- run: <skill> -->` as its second line by publishing the plan again; held until then
 
 ### Smoke run
 - <settings: ok>, <store: ok>, <turn: ok>, <same thread: ok>, or the failed line and the command to repeat, or "not run: <why>"

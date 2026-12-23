@@ -57,7 +57,7 @@ test('every shipped .mjs is an importable module', async () => {
 test('the three installed tools answer one Claude Code event', async () => {
   const r = await tempRepo();
   try {
-    for (const sourceDir of [ASSETS.hookRuntime, ASSETS.verifyGate, ASSETS.hookedRules]) {
+    for (const sourceDir of [ASSETS.hookRuntime, ASSETS.verifyGate, ASSETS.ruleEngine]) {
       const res = installTool({ sourceDir, repoRoot: r.dir, mode: 'install' });
       assert.equal(res.code, 0, res.messages.join('\n'));
     }

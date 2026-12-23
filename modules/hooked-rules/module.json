@@ -1,24 +1,20 @@
 {
   "name": "hooked-rules",
-  "description": "Delivers repository rules to an agent through hooks at the moment they apply: at a skill, after or before a command, before an edit of a protected path, or at turn end.",
+  "description": "Ships the generic rules any repository can enable in the rule engine: push only after verify, search first and a read-only harness folder.",
   "layer": "checks",
-  "uses": ["hook-runtime"],
+  "uses": ["rule-engine", "hook-runtime"],
   "external": [],
   "offers": {
     "api": [],
     "contracts": [],
-    "extensionPoints": [
-      {
-        "name": "rules",
-        "description": "Hook-delivered rules a module ships: modules/<module>/rules/<name>.md is collected into the hooked-rules tool."
-      }
-    ]
+    "extensionPoints": []
   },
-  "specs": ["hooked-rules-delivery"],
+  "specs": ["generic-rule-set"],
   "tools": {
     "hooked-rules": {
       "skill": "harness-setup",
       "copy": [
+        "rule-engine/api/lib/plugin-cli.mts",
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",
         "hook-runtime/api/lib/install.mts",
@@ -26,170 +22,5 @@
       ]
     }
   },
-  "misplaced": [
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/run-mark.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/run-mark.test.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/run-mark.types.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/foreground.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/foreground.test.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/head-review.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/head-review-proof.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/head-review.test.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/head-review.types.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/conductor-stop.test.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/head-review-gate.test.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/tests/integration/foreground.test.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/tests/integration/head-review.test.mts",
-      "target": "execution",
-      "reason": "Implements the conductor-phase-stop or head-review-coverage requirement, which execution owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/children.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/children.test.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/children.types.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/children-close.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/children-state.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/children-state.test.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/children-state.types.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/stops.types.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/tests/integration/stops.test.mts",
-      "target": "superspec-guards",
-      "reason": "Implements the writable-child-guard or finalize stop, which superspec-guards owns."
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/stops.mts",
-      "target": "superspec-guards",
-      "reason": "The change-root scan behind the finalize stop.",
-      "marker": "export function changeRoots"
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/stops.mts",
-      "target": "superspec-guards",
-      "reason": "The pending-finalize test behind the finalize stop.",
-      "marker": "export function finalizePending"
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/stops-config.mts",
-      "target": "execution",
-      "reason": "The conductor stop predicate.",
-      "marker": "export const CONDUCTOR_PHASE_OPEN = 'conductor-phase-open';"
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/stops-config.mts",
-      "target": "superspec-guards",
-      "reason": "The finalize stop predicate.",
-      "marker": "'superspec-finalize-pending'"
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/handler.mts",
-      "target": "execution",
-      "reason": "The conductor stop part and its rule filter.",
-      "marker": "function conductorPart("
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/handler.mts",
-      "target": "superspec-guards",
-      "reason": "The finalize stop predicate name.",
-      "marker": "const FINALIZE_PENDING = 'superspec-finalize-pending';"
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/handler.mts",
-      "target": "superspec-guards",
-      "reason": "The finalize stop part.",
-      "marker": "function finalizePart("
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/deliver.mts",
-      "target": "execution",
-      "reason": "The conductor stop line.",
-      "marker": "export const CONDUCTOR_LINE ="
-    },
-    {
-      "path": "modules/hooked-rules/src/hooked-rules/lib/deliver.mts",
-      "target": "superspec-guards",
-      "reason": "The finalize stop line.",
-      "marker": "export const STOP_LINE ="
-    }
-  ]
+  "misplaced": []
 }

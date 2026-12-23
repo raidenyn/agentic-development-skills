@@ -3,7 +3,7 @@
 // checklist, so a target a module no longer has, a skill that does not exist or an item ID that no
 // longer exists in the checklist fails here.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -16,12 +16,25 @@ const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
 const TARGETS = [
   'hook-runtime',
   'verify-gate',
+  'rule-engine',
   'hooked-rules',
+  'conductor-guards',
+  'superspec-guards',
   'instruction-files',
   'telemetry',
   'commits',
   'Superspec',
 ];
+
+/** The tools some module ships with the skill that sets up the harness tools. */
+function harnessTools(): string[] {
+  return readdirSync(join(ROOT, 'modules')).flatMap((name) => {
+    const manifest = join(ROOT, 'modules', name, 'module.json');
+    if (!existsSync(manifest)) return [];
+    const tools = JSON.parse(readFileSync(manifest, 'utf8')).tools ?? {};
+    return Object.keys(tools).filter((tool) => tools[tool].skill === 'harness-setup');
+  });
+}
 
 interface Row {
   target: string;
@@ -53,22 +66,24 @@ function rows(): Row[] {
 
 const strip = (cell: string): string => cell.replaceAll('`', '');
 
-test('the map has the seven setup targets of the audit', () => {
+test('the map has the setup targets of the audit', () => {
   assert.deepEqual(
     rows().map((row) => strip(row.target)),
     TARGETS,
   );
 });
 
-test('each harness-setup target is a module and each row names an existing onboarding skill', () => {
+test('each harness-setup target is a shipped tool and each row names an existing onboarding skill', () => {
+  const tools = harnessTools();
   for (const row of rows()) {
     const skill = strip(row.skill);
     assert.ok(
       existsSync(join(ROOT, 'modules', 'onboarding', 'skills', skill, 'SKILL.md')),
       `${skill} is not an onboarding skill`,
     );
-    if (skill !== 'harness-setup') continue;
-    assert.ok(existsSync(join(ROOT, 'modules', strip(row.target))), `${row.target} is not a module`);
+    const target = strip(row.target);
+    if (skill !== 'harness-setup' || target === 'telemetry') continue;
+    assert.ok(tools.includes(target), `no module ships a tool ${target} with harness-setup`);
   }
 });
 

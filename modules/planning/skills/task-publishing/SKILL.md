@@ -22,7 +22,7 @@ Everything below holds for every target. The reference has the commands.
 ## Input
 
 - The RFC file, at its path in the design archive and on the repository's default branch. That path is final, so the links published to the tracker stay valid. If the file is not on the default branch at that path, stop before the first write: every link would be dead. Tell the person what has to be merged first. The same holds for every follow-up RFC that an item in the set links to.
-- A tasks folder with one folder per milestone: `00-plan.md` and one file per task, outline or planning item. Files in a `retired/` folder are outlines and planning items that were replaced: they are never published, and their keys stay taken. A `conductor-questions.md` beside a plan is a conductor run's own record of its questions: it is no task file and is never published.
+- A tasks folder with one folder per milestone: `00-plan.md` and one file per task, outline or planning item. Files in a `retired/` folder are outlines and planning items that were replaced: they are never published, and their keys stay taken. A `conductor-questions.md` beside a plan is an unattended run's own record of its questions: it is no task file and is never published.
 - Every task and outline starts with its key: `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`. The key is how a published item is recognized later. It does not change when the task is renamed or reordered.
 
 If a task has no key, or two tasks share one, stop and say which. The breakdown skills assign keys. Do not make them up here.
@@ -48,17 +48,21 @@ Pick the one the request calls for.
 - **A run can be repeated.** Every step checks what exists before it writes, so a run that stopped half-way is finished by running it again.
 - **English by default.** Write in another language only when the person explicitly asks.
 
-## In a conductor run
+## Unattended mode
 
-Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. Every question named here is asked in the run's own T3 thread, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
+Needs: none
+
+Applies when the instruction that started this skill, or the skill that runs it, says `in unattended mode`; without those words nothing here applies and every owner point above waits for the person. Say `in unattended mode` to every skill this one runs, a child agent included. Only the session the runner started asks and publishes; a subagent or a reviewer returns its questions and findings to it. Every question named here is asked through the runner and waited for, as `openspec/decision-policy.md` says, and recorded with its answer in `conductor-questions.md` beside `00-plan.md`: never on the issue, and `00-plan.md` holds only what the answer decided. These win over owner waits written in a planning item's Steps.
+
+An outline run in this mode follows [references/unattended-outline.md](references/unattended-outline.md).
 
 ### Approval and the dry run
 
-Rules "The person approved the tasks before you publish" and "Dry run first" are not waited for in Publish and Replace outlines. The dry run is still prepared, posted as a comment on the planning item (`Dry run of the unasked publish.` then the dry run) before the first write, and repeated in the thread's last message. Anything other than creations, the replacement's own changes (Replace outlines steps 2 to 7) and, in a restarted attempt, the earlier attempts' own work is asked under `openspec/decision-policy.md`.
+Rules "The person approved the tasks before you publish" and "Dry run first" are not waited for in Publish and Replace outlines. The dry run is still prepared, posted as a comment on the planning item (`Dry run of the unasked publish.` then the dry run) before the first write, and repeated in the run's last message. Anything other than creations, the replacement's own changes (Replace outlines steps 2 to 7) and, in a restarted attempt, the earlier attempts' own work is asked. Adding only the run line to an open plan item, planning item or outline is allowed too, and the dry run lists it.
 
 ### The board
 
-The project questions of [references/github-project.md](references/github-project.md) › "Before the first write" — a new or an existing project, and its title — are answered by the instruction's `Board`, which the person named and so confirmed. A project or a milestone found only by its title ("Markers") is a question.
+The project questions of [references/github-project.md](references/github-project.md) › "Before the first write" (a new or an existing project, and its title) are answered by the board the runner names, which the person named and so confirmed. A project or a milestone found only by its title ("Markers") is a question.
 
 ### Board automation
 
@@ -66,11 +70,11 @@ Status's "Ask the person once whether the board has automation" is not asked. It
 
 ### Status moves
 
-The Ready check of Status moves no Status of an existing item in a conductor run: an item that fails either half (an open condition, or a blocker closed for another reason than completed, which the conductor's Ready rule counts as closed) is only reported, in the dry run and the thread's last message. Creations get Status by the rule as always.
+The Ready check of Status moves no Status of an existing item in this mode: an item that fails either half (an open condition, or a blocker closed for another reason than completed, which a board automation or a runner counts as closed) is only reported, in the dry run and the run's last message. Creations get Status by the rule as always.
 
 ### Milestone close
 
-"the person agreed" in "Close a milestone" is the owner's yes in the close run's thread, and that yes to the entry shown in full is also the agreement Rules › "Dry run first" asks for, with no second wait; the body comparison of `close-run.md` step 5 stands in for showing a body diff. The order is steps 1, 2, 4, then 3, so the plan item's close comes last; an open child of the plan item, or one closed for another reason than completed, is a question, never a close; and step 5 moves no Status, reporting only which planning items became ready and which still wait. "Board automation" is read from the plan item's repository. A yes reported from anywhere else, such as a comment on the plan item, closes nothing. Only the session that owns the run checks and asks; a child returns its findings. A session without the run mark keeps the hand-started order (the plan item's close before the tracker milestone) and the owner's agreement as before.
+"the person agreed" in "Close a milestone" is the owner's yes to the close run's question, and that yes to the entry shown in full is also the agreement Rules › "Dry run first" asks for, with no second wait; the close run's body comparison stands in for showing a body diff. The order is steps 1, 2, 4, then 3, so the plan item's close comes last; an open child of the plan item, or one closed for another reason than completed, is a question, never a close; and step 5 moves no Status, reporting only which planning items became ready and which still wait. "Board automation" is read from the plan item's repository. A yes reported from anywhere else, such as a comment on the plan item, closes nothing.
 
 ## What is published
 
@@ -90,6 +94,7 @@ The Ready check of Status moves no Status of an existing item in a conductor run
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Title                                                            | The task's name. If it does not already state a goal in under about 70 characters, rephrase it and show the new title in the dry run. |
 | First line                                                       | The key, as a hidden comment                                                                                                          |
+| Second line                                                      | None on a task. An outline and a planning item have their run line (below)                                                            |
 | Summary line                                                     | Link to the RFC, the milestone, Phase, Area, Size                                                                                     |
 | Goal                                                             | Outcome, Why now, Delivers                                                                                                            |
 | Context                                                          | In scope, Out of scope, Produces and Consumes, Contracts between tasks, Assumptions in force, Starting points, Guard, Open choices    |
@@ -101,6 +106,16 @@ The Ready check of Status moves no Status of an existing item in a conductor run
 For an outline: the title, the key, the summary line, Goal, "Stands for", Prerequisites from "Blocked by", the "Refine first" paragraph and Design constraints.
 
 For a planning item (Phase "Planning", one per milestone that is not broken down yet): the title, the key, the summary line, Goal, Prerequisites from "Blocked by" and "Ready to start when", then Steps, "This breakdown must settle", "This breakdown must assign", "Done when" as a checklist, and Design constraints.
+
+**The run line** is the whole second line of a plan item, a planning item and an outline. It names the skill that runs the item, without a plugin prefix:
+
+| Item          | Second line                         |
+| ------------- | ----------------------------------- |
+| Plan item     | `<!-- run: milestone-breakdown -->` |
+| Planning item | `<!-- run: rfc-breakdown -->`       |
+| Outline       | `<!-- run: task-publishing -->`     |
+
+Publish, Update and Replace outlines write it, also where the task file lacks it, and never write one on a task. An item published by an earlier version of this skill lacks the line: that is not an edit by someone else. The dry run shows the added line as any other difference.
 
 Links in a task must work from the tracker. A link that is relative to the tasks folder is rewritten as a path from the repository root or as a full URL. Every link to the RFC is a full URL to the file on the default branch, with its section anchor. A blocker is written as a link to the published item.
 
@@ -150,19 +165,19 @@ The order matters. At no point may an item look unblocked while its real blocker
 3. Remove the blocker links from the outline to everything it blocked, the plan item included. Leave the outline's own blockers in place: it must not look ready while it is open.
 4. Detach the outline from the plan item, so it no longer counts in the milestone's progress.
 5. Close the outline as "not planned", with a comment that links the tasks that replace it.
-6. Replace the plan item's body with the new `00-plan.md`.
+6. Replace the plan item's body with the new `00-plan.md`, under its marker and run line.
 7. Close the milestone's planning item as completed, with a comment that links the plan item. Do this last: the breakdown is done only when the tasks are published.
 
 If the run stops, start it again. It continues at the first step that is not yet true.
 
-An outline that is still open when it becomes Ready is the conductor's outline run (`task-run` › `references/outline-run.md`): in a conductor run it does steps 2 to 5 for that one outline from the table, and asks the owner when the table does not name its replacing tasks. It publishes nothing else, changes no code and closes no planning item.
+An outline that is still open when it becomes Ready can be run in unattended mode ([references/unattended-outline.md](references/unattended-outline.md)): that run does steps 2 to 5 for the one outline from the table, and asks the owner when the table does not name its replacing tasks. It publishes nothing else, changes no code and closes no planning item.
 
 ## Close a milestone
 
 Use this after `milestone-breakdown`'s close step: the milestone's plan has a closing entry, and the person agreed to close it. Without the closing entry, stop. A milestone whose tasks are all closed is not closed by that.
 
 1. Check that every child of the plan item is closed as completed. A child that is open, or closed for another reason, is reported, and nothing is closed.
-2. Replace the plan item's body with `00-plan.md`, which now holds the closing entry.
+2. Replace the plan item's body with its marker, its run line and `00-plan.md`, which now holds the closing entry. A body that differs from the file only by the missing run line has no edit by someone else.
 3. Close the plan item as completed.
 4. Close the tracker milestone.
 5. Look at each planning item the plan item was blocking. One is ready only by the Status rule: all of its blockers closed as completed, and its conditions confirmed. Report which became ready and which still wait, and refresh their Status if the board has no automation for it.
@@ -174,7 +189,7 @@ This is the only step that makes the next milestone's planning item ready.
 Use this when the tasks folder is gone and the tasks were published.
 
 1. Find the plan items and every item with a key of this RFC, open and closed.
-2. Write each plan item's body to `<milestone-slug>/00-plan.md`.
+2. Write each plan item's body to `<milestone-slug>/00-plan.md`. Restore keeps the run line wherever a body has one; a missing run line is not an edit by someone else.
 3. Write each open task, outline and planning item, and each task closed as completed, back into the task file's format: undo the grouping, and keep the key as the first line. Name the file from the order in the plan and the item's title.
 4. Write each outline that was closed as "not planned" and each planning item that was closed as completed to `<milestone-slug>/retired/`. They are history, and their keys stay taken. Any other closed item, such as a task closed as "not planned" or a planning item closed as a duplicate, is not written anywhere: report it with its key, which stays taken, and let the person say what it is.
 5. Report what was restored and what was not. Tasks that were never published are not in the tracker. Text that someone changed in the tracker comes back as it is now: say that the restored files show the tracker's current text. A `conductor-questions.md` was never in the tracker and cannot be restored.

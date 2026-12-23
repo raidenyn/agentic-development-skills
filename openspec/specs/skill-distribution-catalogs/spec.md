@@ -163,7 +163,7 @@ The marketplace SHALL offer skill groups: plugins that hold no skill and depend 
 The members of a group SHALL be the skills whose marketplace `category` is the group's name, at least one, and `dependencies` SHALL list exactly them, sorted by name. A skill whose category names no group is in no group. The groups SHALL be:
 
 - `harness-onboarding`: `harness-audit`, `harness-setup`, `superspec-setup`;
-- `harness-daily`: the six `agent-harness-*` skills;
+- `harness-daily`: every `agent-harness-*` skill, whichever module holds it;
 - `feature-planning`: `feature-rfc`, `milestone-breakdown`, `rfc-breakdown`, `task-publishing`;
 - `board-runs`: `project-conductor`, `task-run`.
 
@@ -188,6 +188,10 @@ The members of a group SHALL be the skills whose marketplace `category` is the g
 #### Scenario: A group folder without an entry
 - **WHEN** `groups/extra/` exists and the marketplace has no `extra` entry
 - **THEN** `validate` prints `error: groups/extra/: not listed in .claude-plugin/marketplace.json` and exits 1
+
+#### Scenario: A day-to-day skill in a module of another group
+- **WHEN** `agent-harness-conductor-guards` is in the module `execution`, whose other skills have the category `board-runs`
+- **THEN** its category is `harness-daily`, `groups/harness-daily/.claude-plugin/plugin.json` lists it, and `board-runs` does not
 
 ### Requirement: OpenCode catalog per group
 For every skill group, `build-pages` SHALL write `opencode/groups/<group>/index.json` in the format of the full catalog, with one entry for each skill of the group and no other, and SHALL copy each of those skills to `opencode/groups/<group>/<name>/` with the same bytes as `opencode/<name>/`, the release stamp included. The full catalog SHALL still list every skill and SHALL NOT list a group.

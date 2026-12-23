@@ -29,7 +29,7 @@ Copied tool code SHALL be plain `.mjs` (or `.json` data), with no npm dependenci
 - **THEN** none has the extension `.mts` or `.ts`
 
 ### Requirement: Vendored layout
-`install` SHALL copy a tool into `.agents/harness/<tool>/` and record, in `.agents/harness/lock.json` under the tool's name, the tool version from its `tool.json` and the sha256 of each copied file. Settings SHALL live in `.agents/harness.json`, one top-level key per tool. A tool SHALL ignore other tools' keys and SHALL reject an unknown key in its own section, naming it.
+`install` SHALL copy a tool into `.agents/harness/<tool>/` and record, in `.agents/harness/lock.json` under the tool's name, the tool version from its `tool.json` and the sha256 of each copied file. Settings SHALL live in `.agents/harness.json`, one top-level key per tool that has settings; a tool without settings has no key and adds none. A tool SHALL ignore other tools' keys and SHALL reject an unknown key in its own section, naming it.
 
 #### Scenario: Fresh install of the hook runtime
 - **WHEN** `hook-runtime` `install` runs in a git repo with no `.agents/harness/`
@@ -66,7 +66,7 @@ A repeated `install` of the same version with unchanged copied files SHALL chang
 - **THEN** the folder matches 0.2.0 exactly, the old file is gone, and the lock records 0.2.0
 
 ### Requirement: Check
-`check`, run from the copied folder, SHALL exit non-zero when any copied file is missing, extra or differs from the lock, when the tool's config section has an unknown key, lacks a required value or has an invalid value, for `verify-gate` when `hook-runtime` is not installed, or for `hook-runtime` when a host timeout check fails (Requirement: Host timeout check). Otherwise it SHALL exit 0. Each target repo's CI SHALL run `check` for every installed tool.
+`check`, run from the copied folder, SHALL exit non-zero when any copied file is missing, extra or differs from the lock, when the tool's config section has an unknown key, lacks a required value or has an invalid value, for `verify-gate` when `hook-runtime` is not installed, for `hooked-rules`, `conductor-guards` and `superspec-guards` when `rule-engine` is missing or older than they need, or for `hook-runtime` when a host timeout check fails (Requirement: Host timeout check). Otherwise it SHALL exit 0. Each target repo's CI SHALL run `check` for every installed tool.
 
 #### Scenario: Differing file
 - **WHEN** one byte of `.agents/harness/verify-gate/handler.mjs` changes

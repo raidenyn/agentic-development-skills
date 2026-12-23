@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { fenceStartingWith, runFence } from '../support/doc-fence.mts';
+import { fenceStartingWith, runFence } from '../../../../tests/support/doc-fence.mts';
 
 const REFERENCE = path.join(import.meta.dirname, '..', '..', 'skills', 'task-run', 'references', 'run-mark.md');
 const mark = () => readFile(REFERENCE, 'utf8');

@@ -58,6 +58,15 @@ function capture(fn: () => number): Captured {
 const ok = (stdout = ''): Result => ({ status: 0, stdout });
 const fail = (stderr = 'fatal'): Result => ({ status: 128, stdout: '', stderr });
 
+test('toolOrder puts the rule engine after hook-runtime, before its plug-ins', () => {
+  assert.deepEqual(toolOrder(['commits', 'hooked-rules', 'rule-engine', 'hook-runtime']), [
+    'hook-runtime',
+    'rule-engine',
+    'commits',
+    'hooked-rules',
+  ]);
+});
+
 test('toolOrder puts hook-runtime first and keeps the rest as given', () => {
   assert.deepEqual(toolOrder(['commits', 'hook-runtime', 'verify-gate']), ['hook-runtime', 'commits', 'verify-gate']);
   assert.deepEqual(toolOrder(['commits', 'verify-gate']), ['commits', 'verify-gate']);

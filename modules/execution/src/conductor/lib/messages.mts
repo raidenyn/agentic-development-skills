@@ -1,21 +1,17 @@
 import { RUN_KINDS } from './run-kind.mts';
 import { launchKey, switchKey } from './run-key.mts';
 import { SWITCH_WORKFLOW } from './server.mts';
-import type { BriefBase, ItemKind, Resolved, Settings, TemplateSet, ThreadShow } from './conductor.types.mts';
+import type { BriefBase, ItemRun, Resolved, Settings, TemplateSet, ThreadShow } from './conductor.types.mts';
 
 export const TEMPLATE_NAMES = [
   'apply',
   'board-notice',
-  'close',
   'continue',
+  'item',
   'keeper',
-  'outline',
   'plan-check',
-  'planning',
-  'restart-close',
   'restart-comment',
-  'restart-outline',
-  'restart-planning',
+  'restart-item',
   'restart-start',
   'smoke',
   'smoke-again',
@@ -84,11 +80,17 @@ function firstBrief(
   b: BriefBase,
   plan: Resolved,
   s: Settings,
-  kind: ItemKind | 'task',
+  item: ItemRun | null,
   oldWorktree: string | null,
 ): string {
-  const row = RUN_KINDS[kind];
-  const values = { ...fields(b, s), c: plan.c, switchCommand: switchCommand(b), worktree: oldWorktree ?? 'none' };
+  const row = RUN_KINDS[item?.kind ?? 'task'];
+  const values = {
+    ...fields(b, s),
+    c: plan.c,
+    skill: item?.skill,
+    switchCommand: switchCommand(b),
+    worktree: oldWorktree ?? 'none',
+  };
   const restartParagraph = b.attempt <= 1 ? '' : render(t[row.restart], values);
   return render(t[row.template], { ...values, restartParagraph });
 }
@@ -101,16 +103,16 @@ export function startBrief(
   s: Settings,
   oldWorktree: string | null = null,
 ): string {
-  return firstBrief(t, b, plan, s, 'task', oldWorktree);
+  return firstBrief(t, b, plan, s, null, oldWorktree);
 }
 
-/** The first instruction of an item run: the planning, close or outline instruction. */
+/** The first instruction of an item run: it starts the skill the item names. */
 export function itemBrief(
   t: TemplateSet,
   b: BriefBase,
   plan: Resolved,
   s: Settings,
-  item: ItemKind,
+  item: ItemRun,
   oldWorktree: string | null = null,
 ): string {
   return firstBrief(t, b, plan, s, item, oldWorktree);
