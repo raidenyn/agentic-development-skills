@@ -65,6 +65,7 @@ Source: criteria
 - `task-publishing` stops writing run lines. A leftover run line is no edit by someone else, is no difference of its own, and is dropped when the body is next written for another reason. Phase `Close` on an existing plan item is set by onboarding, or as part of a replacement's own update of the plan item. So an unattended publish has nothing new to ask about.
 - The conductor row of the decision policy that names "a run line added to an open item" keeps its wording: it allows something that no longer happens, and a new wording would need a pull request in every repository of every board.
 - Apply, whole-branch review: round 1/5 at 310d19db, 0 critical, 1 high, 2 low, all fixed; round 2/5 at 7b91f054, 0 critical, 0 high, 0 low (reviewer: claude-opus-5-6 at medium effort).
+- Head review: 1 low finding, a leftover note about the run line in `outline-template.md`, fixed with a test (reviewer: claude-opus-5-6 at medium effort).
 
 ## Open Questions
 

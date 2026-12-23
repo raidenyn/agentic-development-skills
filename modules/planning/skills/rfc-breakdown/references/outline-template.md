@@ -104,7 +104,7 @@ Closing this item unblocks only the outlines of its own milestone, and those are
 
 ## Notes
 
-- The second line of an outline and of a planning item names the skill that runs the item on a board. Keep it, and give a task none.
+- The Phase of an item tells a runner what it is. The item itself names no skill.
 - Write links as paths from the repository root or as full URLs, so they still resolve when the outline is copied into a tracker.
 - An outline has no size, no starting points and no acceptance criteria. Those need the code, and the code is not there yet. If the RFC itself states a checkable criterion for the deliverable, link it under "Stands for".
 - One outline per deliverable. If two RFC entries describe the same thing, they share one outline.

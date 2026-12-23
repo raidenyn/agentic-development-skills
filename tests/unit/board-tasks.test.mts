@@ -25,6 +25,10 @@ test('a template with a run line is named', () => {
   assert.deepEqual(planningProblems(contract, drifted), [`planning: ${OUTLINE}: ${line}`]);
 });
 
+test('the outline template tells no one to keep a skill in the item', () => {
+  assert.doesNotMatch(read(OUTLINE), /names the skill that runs/);
+});
+
 test('a Phase option or a settings line that differs is named with its file', () => {
   const GITHUB = 'modules/planning/skills/task-publishing/references/github-project.md';
   const PUBLISHING = 'modules/planning/skills/task-publishing/SKILL.md';
