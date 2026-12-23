@@ -6,11 +6,23 @@ import { join } from 'node:path';
 import { readHarnessConfig } from '../../../../hook-runtime/api/lib/config.mts';
 import { begin, evidence, finish, InputError } from './baselines.mts';
 import { CONTENDED, PROOF_WAIT_MS, waitLock } from './gate.mts';
+import { closeBaseline, contentOf, judge, loadGuard, recordFailure, scopeOf } from './guard.mts';
 import { isTiered, parseLevels, select } from './levels.mts';
 import { RUN_DIR, schedule } from './schedule.mts';
 import { boundedSpawn, capture, isClean, sameInputs } from './snapshots.mts';
+import { gitRunner } from './tree.mts';
 import type { Gap } from './baselines.mts';
-import type { IncompleteCause, Inputs, Level, Outcome, Policy, TierContext, TierResult } from './tier.types.mts';
+import type { Content, Flagged, Guard } from './guard.types.mts';
+import type {
+  Attempt,
+  IncompleteCause,
+  Inputs,
+  Level,
+  Outcome,
+  Policy,
+  TierContext,
+  TierResult,
+} from './tier.types.mts';
 
 const TOOL = 'verify-gate';
 export const RUN_CLI = 'node .agents/harness/verify-gate/cli.mjs run';
@@ -132,28 +144,83 @@ function statusOf(outcomes: readonly Outcome[]): 'passed' | 'skipped' | 'failed'
   return outcomes.some((o) => o.state === 'passed') ? 'passed' : 'skipped';
 }
 
+// ---- the guard ----------------------------------------------------------------------------------
+
+// The guard and what this run is judged by, once its inputs are read.
+type Watch = { guard: Guard; start: Content };
+
+async function watchRun(policy: Policy, inputs: Inputs, ctx: TierContext): Promise<Watch> {
+  const spawn = boundedSpawn(ctx.spawn, ctx.signal, ctx.clock, ctx.deadline);
+  const git = gitRunner({ repoRoot: ctx.repoRoot, stateDir: ctx.stateDir, spawn, signal: ctx.signal });
+  const { branch, head, base } = inputs;
+  const where = async () => ({ branch, head, base, ref: policy.base });
+  const guard = await loadGuard({ repoRoot: ctx.repoRoot, dir: ctx.stateDir, git, where });
+  return { guard, start: contentOf(ctx.repoRoot, scopeOf(policy), inputs.blobs) };
+}
+
+// Publishes what the run proved, unless what it is judged by changed after a failure.
+async function publish(
+  level: Level,
+  ctx: TierContext,
+  attempt: Attempt,
+  outcomes: Outcome[],
+  { guard, start }: Watch,
+  now: Inputs,
+  clean: boolean,
+): Promise<Flagged | null> {
+  const flagged = await judge(guard, contentOf(ctx.repoRoot, start.scope, now.blobs));
+  assertInTime(ctx);
+  if (flagged) return flagged;
+  if (statusOf(outcomes) !== 'failed') closeBaseline(guard, level);
+  const passed = outcomes.filter((o) => o.state === 'passed').map((o) => o.id);
+  finish(attempt, passed, level, clean);
+  return null;
+}
+
+// Records a failure and tells the caller how the run ended.
+async function ending(
+  level: Level,
+  ctx: TierContext,
+  outcomes: Outcome[],
+  { guard, start }: Watch,
+  flagged: Flagged | null,
+): Promise<TierResult['status']> {
+  const status = statusOf(outcomes);
+  if (status === 'failed') {
+    await recordFailure(guard, start, level);
+    await ctx.onStableFailure?.(outcomes);
+    return status;
+  }
+  if (!flagged) return status;
+  await ctx.onFlagged?.(flagged);
+  return 'flagged';
+}
+
 // Fills `outcomes` as soon as the commands are over, so an incomplete run still tells what started.
-async function complete(policy: Policy, level: Level, ctx: TierContext, outcomes: Outcome[]): Promise<TierResult> {
+async function complete(
+  policy: Policy,
+  level: Level,
+  ctx: TierContext,
+  outcomes: Outcome[],
+  watched: { run?: Watch },
+): Promise<TierResult> {
   sweep(ctx.stateDir);
   const inputs = await inputsOf(policy, ctx);
+  const watch = await watchRun(policy, inputs, ctx);
+  watched.run = watch;
   const attempt = begin(ctx.stateDir, inputs, select(policy, 'task-end'), select(policy, level));
   outcomes.push(...(await schedule(select(policy, level), attempt, ctx)));
   if (outcomes.some((o) => o.exitKind === 'aborted')) throw new Incomplete('aborted');
   if (outcomes.some((o) => o.exitKind === 'timeout')) throw new Incomplete(ctx.signal.aborted ? 'aborted' : 'deadline');
   assertInTime(ctx);
-  if (attempt.pending.size && !sameInputs(inputs, await inputsOf(currentPolicy(ctx), ctx)))
-    throw new Incomplete('unstable');
+  const now = attempt.pending.size ? await inputsOf(currentPolicy(ctx), ctx) : inputs;
+  if (!sameInputs(inputs, now)) throw new Incomplete('unstable');
   const clean = level === 'task-end' && (await cleanCheckout(inputs, ctx));
   assertInTime(ctx);
-  finish(
-    attempt,
-    outcomes.filter((o) => o.state === 'passed').map((o) => o.id),
-    level,
-    clean,
-  );
-  const status = statusOf(outcomes);
-  if (status === 'failed') await ctx.onStableFailure?.(outcomes);
-  return { level, status, outcomes, diagnostic: '', dirty: level === 'task-end' && status !== 'failed' && !clean };
+  const flagged = await publish(level, ctx, attempt, outcomes, watch, now, clean);
+  const status = await ending(level, ctx, outcomes, watch, flagged);
+  const dirty = level === 'task-end' && !clean && (status === 'passed' || status === 'skipped');
+  return { level, status, outcomes, diagnostic: '', dirty, ...(flagged ? { flagged } : {}) };
 }
 
 // Cancellation and the deadline explain whatever else went wrong after them.
@@ -186,11 +253,13 @@ export async function runTier(policy: Policy, level: Level, context: TierContext
   mkdirSync(stateDir, { recursive: true });
   const held = await waitLock(lock, stateDir, ctx.deadline, { signal, clock });
   if (!held) return incomplete(new Incomplete(signal.aborted ? 'aborted' : 'contended'));
+  const watched: { run?: Watch } = {};
   try {
-    const result = await complete(policy, level, ctx, outcomes);
+    const result = await complete(policy, level, ctx, outcomes, watched);
     return { ...result, elapsedMs: elapsedMs(outcomes) };
   } catch (err) {
     const cause = causeOf(err, ctx);
+    if (cause.why === 'deadline' && watched.run) await recordFailure(watched.run.guard, watched.run.start, level);
     const key = chargeKey(cause.why, level);
     if (key) await ctx.onIncomplete?.(key);
     return { ...incomplete(cause), elapsedMs: elapsedMs(outcomes) };

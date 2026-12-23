@@ -356,3 +356,16 @@ withRepo(
     assert.deepEqual(res.files, ['r.txt']);
   },
 );
+
+withRepo('the key carries mode and object id of every path', {}, async (r: any) => {
+  await r.write('a.txt', 'a\n');
+  await r.write('tests/ä b.test.js', '1\n');
+  const want = `100644 ${r.git('hash-object', 'tests/ä b.test.js').trim()}`;
+  const a = await r.key();
+  assert.equal(a.blobs.get('tests/ä b.test.js'), want);
+  assert.ok(a.blobs.has('a.txt') && a.blobs.has('README.md'));
+  await r.write('tests/ä b.test.js', '1\n');
+  const b = await r.key();
+  assert.notEqual(a.stat, b.stat);
+  assert.equal(b.blobs.get('tests/ä b.test.js'), want);
+});

@@ -56,7 +56,7 @@
     {
       "name": "agent-harness-verify-gate",
       "source": "./modules/verify-gate/skills/agent-harness-verify-gate",
-      "description": "Use when a repo's checks should run automatically while an agent works, on edits, ticked tasks and every turn end, blocking the agent while they fail; when running the fast turn-end or the pre-PR task-end level (verify-gate.gates); when choosing or speeding up the verify commands (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES, VERIFY_PENDING_FILES); or when a verify block, notice or the verify-pass and verify-task-end-pass proofs need explaining.",
+      "description": "Use when a repo's checks should run automatically while an agent works, on edits, ticked tasks and every turn end, blocking the agent while they fail; when running the fast turn-end or the pre-PR task-end level (verify-gate.gates); when choosing or speeding up the verify commands (VERIFY_TRIGGER, VERIFY_FILE, VERIFY_CHANGED_FILES, VERIFY_PENDING_FILES); or when a verify block, notice, a flagged pass after tests changed or the verify-pass and verify-task-end-pass proofs need explaining.",
       "category": "harness-daily"
     },
     {

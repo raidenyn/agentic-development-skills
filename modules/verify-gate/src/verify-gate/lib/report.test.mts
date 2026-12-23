@@ -237,3 +237,23 @@ test('only a level timeout after a command started reports an incomplete tiered 
     assert.equal(fields(tier(ran, { status: 'incomplete', cause })), undefined, cause);
   assert.equal(fields(tier([], { status: 'skipped', elapsedMs: undefined })), undefined);
 });
+
+const FLAGGED = { labels: ['a.test.js', 'b.test.js'], values: {}, key: 'flagged:k' };
+
+test('a flagged run is a passed run with flagged_files and no block field', () => {
+  const r = record(passed({ status: 'flagged', flagged: FLAGGED }), 'turn-end', {}, { charged: true, n: 1 });
+  assert.equal(r?.fields.status, 'passed');
+  assert.equal(r?.fields.exit_kind, 'exit');
+  assert.equal(r?.fields.flagged_files, 2);
+  assert.ok(r && !('block_n' in r.fields) && !('block_limit' in r.fields));
+});
+
+test('a tiered flagged run keeps its items, a failed one reports none', () => {
+  const flagged = aggregate(tier([outcome('lint', 100, 200)], { status: 'flagged', flagged: FLAGGED }), new Set());
+  assert.equal(flagged.status, 'flagged');
+  assert.deepEqual(flagged.flagged, FLAGGED);
+  const broken = outcome('unit', 100, 200, { state: 'failed', exitKind: 'exit' });
+  const failed = tier([broken], { status: 'failed', flagged: FLAGGED });
+  assert.ok(!('flagged_files' in (fields(failed) ?? {})));
+  assert.equal(fields(failed)?.status, 'failed');
+});

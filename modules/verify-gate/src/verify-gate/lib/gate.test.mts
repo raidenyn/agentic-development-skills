@@ -9,7 +9,7 @@ import { fakeClock } from '../../../../../tests/support/clock.mts';
 import { PROOF, runGate, verifyPass } from './gate.mts';
 import type { RunResult } from './run.mts';
 
-const KEY = { tree: 'tree', stat: 'stat', statMap: new Map<string, string>() };
+const KEY = { tree: 'tree', stat: 'stat', statMap: new Map<string, string>(), blobs: new Map<string, string>() };
 const START = Date.now();
 const LOCK_WAIT_MS = 2000;
 const RUN_MS = 500;

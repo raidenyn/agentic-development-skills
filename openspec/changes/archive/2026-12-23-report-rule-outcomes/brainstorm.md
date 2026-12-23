@@ -115,6 +115,7 @@ Batched review: 3 rounds, clean
 - Apply, whole-branch review: 2 rounds, no critical or high finding. Its three low findings were fixed; one was a spec gap (an expired event could report a `passed` proof).
 - Follow-up created, as approved: https://github.com/raidenyn/server-config/issues/18 (Backlog, blocked by #225).
 - Head review round 1: one low finding, fixed: the marketplace description of `agent-harness-telemetry` now matches the skill's.
+- Merge of main (#231): acknowledged the contract again. Merges two additive changes: the event harness.rule, and the optional int attribute flagged_files on harness.verify_run. eventVersion stays 1 and stored events stay valid. The agent-stats parser does not know harness.rule until server-config adds a parser, and a pass rate that ignores flagged_files counts a flagged run as passed.
 
 ## Open Questions
 

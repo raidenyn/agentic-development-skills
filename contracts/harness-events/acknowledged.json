@@ -1,8 +1,8 @@
 {
-  "fingerprint": "6919a78e317afe7859ed06d99d492f74691753ac164ae7f9100c41daa3330556",
+  "fingerprint": "f540831cf8ecad7a42f0417cd95cc86015062103c52e36aeef4f1d66f59b2cd6",
   "files": {
-    "contracts/harness-events/contract.json": "bb3a07649b0660309729f342c0cc790ccc75f827083d263acac618e2d4a1e039",
-    "tests/unit/harness-contract.test.mts": "2fc14f6e91478e4aba3397b759b5a4e3d651f4ead41b7e3a2dcc3fda10181367",
+    "contracts/harness-events/contract.json": "aa3b6148ec3d238c9c7a826a2a2921a1f0e468eec69339a1725f384a62c7ad84",
+    "tests/unit/harness-contract.test.mts": "9433557b79c6230bbd63e18754d7c96433218dc569231aadb7bfc9c27bb6a9d3",
     "modules/verify-gate/tests/integration/contract.test.mts": "24f921ff73888e66f8a5741ac3a2b90fa1409a1f4d3ce8da03a842c7dac949c1",
     "modules/hook-runtime/tests/integration/contract.test.mts": "03eb79e992cc945788114feda9b3d6e5d228bc5b345676f8f1097b914a74f49d",
     "modules/rule-engine/tests/integration/contract.test.mts": "449d1df161d98bc6d1d64cba6d77478a000e4e81a43f1d4ca7cbf28c96ace57b",
@@ -30,6 +30,7 @@
     "contracts/harness-events/examples/harness.verify_run/exit_kind-signal.json": "65b09a4718c5efec06792073d5c1c27d2918bc650f88af8c22330e31e1e3f81e",
     "contracts/harness-events/examples/harness.verify_run/exit_kind-spawn-error.json": "4d9ba14f3347fc60fa452390db5b0b0e58763ad13b1f8c77fe87b6bcc031f120",
     "contracts/harness-events/examples/harness.verify_run/exit_kind-timeout.json": "3bc6c1d6d2692e67918f4b76ffd3f6065ee528cb521b9fda665a33165b19bbe0",
+    "contracts/harness-events/examples/harness.verify_run/flagged_files-present.json": "434b97ec350f29e53b4f1785484d5fdf6af8d70a6689653ef3888c3e44f65a58",
     "contracts/harness-events/examples/harness.verify_run/phases-absent.json": "04cf154771fa3556bf7b4d44ab78758d1b526a9660bce4ebb1021d389cf98fc0",
     "contracts/harness-events/examples/harness.verify_run/phases-build.json": "920ee997e78a844b002da67f6da81053ab5150283b603a51d9bfbe26d4c468ed",
     "contracts/harness-events/examples/harness.verify_run/phases-capped.json": "8919a89f9adae319df45c55c3a3092cf9bffeb666ca88aee537fdbc888e6c500",
@@ -44,7 +45,7 @@
     "contracts/harness-events/examples/harness.verify_run/trigger-turn-end.json": "71bb63fd1bb1a007de2598c4c65a42bd98ab8fe7d82bfad4e1b3aae979fe6437",
     "contracts/harness-events/examples/harness.versions/all-fields.json": "43e0d1aa5be7088e93468cab346108a9e1b60c0b68d50dd65428917743f170b8",
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
-    "contracts/harness-events/examples/index.json": "5c863ffcf25cfaf9b3819aaf7e94069239a6c79aaf2c53211a5be688a52cfd9c"
+    "contracts/harness-events/examples/index.json": "4078d2f49b7b4539690971cb8b95b15d5013867a1bb2d37583f88be7499fceb9"
   },
-  "note": "Adds the event harness.rule; eventVersion stays 1. Stored harness.versions and harness.verify_run records are unchanged. The agent-stats parser does not know harness.rule: it counts the record as an unknown shape and stores nothing until server-config adds a parser."
+  "note": "Merges two additive changes: the event harness.rule, and the optional int attribute flagged_files on harness.verify_run. eventVersion stays 1 and stored events stay valid. The agent-stats parser does not know harness.rule until server-config adds a parser, and a pass rate that ignores flagged_files counts a flagged run as passed."
 }

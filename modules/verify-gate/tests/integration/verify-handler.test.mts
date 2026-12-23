@@ -1040,6 +1040,7 @@ test('the handler declares its interface', () => {
     'base',
     'taskFiles',
     'editFiles',
+    'testFiles',
     'timeoutSeconds',
     'maxBlocks',
     'gates',

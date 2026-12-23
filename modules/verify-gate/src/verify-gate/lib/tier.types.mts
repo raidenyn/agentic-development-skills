@@ -2,6 +2,7 @@
 // Type-only: never emitted.
 import type { Clock } from './clock.types.mts';
 import type { Failure, Lock, Spawn } from './gate.mts';
+import type { Flagged } from './guard.types.mts';
 import type { ExitKind, runCommand } from './run.mts';
 
 export type Level = 'turn-end' | 'task-end';
@@ -18,6 +19,7 @@ export type Policy = {
   base: string;
   taskFiles: string[];
   maxBlocks: number;
+  testFiles: string[] | null;
   gates: Record<Level, Gate>;
 };
 
@@ -35,6 +37,8 @@ export type Inputs = {
   branchPaths: string[];
   /** Path to a digest of its index mode, object id and stat data. */
   fingerprints: Map<string, string>;
+  /** Path to `<mode> <object id>`, what the guard compares. */
+  blobs: Map<string, string>;
 };
 
 /** One begun run. `pending` lacks a current command, and holds null for one that must check broadly. */
@@ -91,11 +95,15 @@ export type TierContext = RunContext & {
   onStableFailure?: (outcomes: Outcome[]) => Promise<void>;
   /** Runs under the gate lock when the budget or the input ended the run; `key` identifies the cause. */
   onIncomplete?: (key: string) => Promise<void>;
+  /** Runs under the gate lock when a run without a failed command published nothing as flagged. */
+  onFlagged?: (flagged: Flagged) => Promise<void>;
 };
 
 export type TierResult = {
   level: Level;
-  status: 'passed' | 'skipped' | 'failed' | 'incomplete';
+  status: 'passed' | 'skipped' | 'failed' | 'incomplete' | 'flagged';
+  /** What changed since a failure; set for `flagged`, and for `failed` when something did. */
+  flagged?: Flagged;
   outcomes: Outcome[];
   /** From the first command's start to the last one's end; set only when a command started. */
   elapsedMs?: number;
