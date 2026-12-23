@@ -94,15 +94,16 @@ Source: criteria
 - Downstream cost: holds — the event's shape was settled with the owner, and the later artifacts only apply it.
 - Reversible: holds — only added requirements and full-text modifications; no migration, removal or rename.
 - No staged review required: holds — the policy marks the additive contract extension "Decide", and the owner asked for no staged review.
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 3 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch` (criteria).
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 3 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The contract gets an additive event, `harness.rule`; `eventVersion` stays 1.
 - `harness.rule` declares its time source in its own event entry, not in `envelope.timeUnixNano.sources` beside the other
   two events: an envelope change needs a raised `eventVersion`, and neither the guard nor its rule is loosened for this.
