@@ -17,6 +17,6 @@
 
 ## 4. Documentation and release data
 
-- [ ] 4.1 Document the guard in the verify-gate skill and the setup reference, and raise the tool's minor version in `tool.json`. Outcome: the skill has the built-in globs, what a flag means, how to accept and the limits; the reference has the choice of `testFiles` and what an update turns on; `node scripts/skills.mts validate` and `pnpm run check` pass.
+- [x] 4.1 Document the guard in the verify-gate skill and the setup reference, and raise the tool's minor version in `tool.json`. Outcome: the skill has the built-in globs, what a flag means, how to accept and the limits; the reference has the choice of `testFiles` and what an update turns on; `node scripts/skills.mts validate` and `pnpm run check` pass. (evidence: pnpm run check and skills validate at 3cb5376e)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
