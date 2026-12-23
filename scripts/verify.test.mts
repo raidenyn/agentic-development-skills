@@ -32,7 +32,7 @@ import {
 } from './verify.mts';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
+const POINTER_CHECK = ['node', '.agents/harness/rule-engine/cli.mjs', 'pointers', '--check'];
 const INSTRUCTION_LINT = ['node', '.agents/harness/instruction-files/cli.mjs', 'lint'];
 const COMMITS_CHECK = ['node', '.agents/harness/commits/cli.mjs', 'check'];
 const UNIT = (files: string[]) => ['node', 'scripts/unit-tests.mts', ...files];
@@ -175,7 +175,10 @@ test('FULL_CHECKS is the full list: the full check without the integration tests
     ['node', 'scripts/harness-contract.mts', 'check'],
     ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
     ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
+    ['node', '.agents/harness/rule-engine/cli.mjs', 'check'],
     ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
+    ['node', '.agents/harness/conductor-guards/cli.mjs', 'check'],
+    ['node', '.agents/harness/superspec-guards/cli.mjs', 'check'],
     ['node', '.agents/harness/instruction-files/cli.mjs', 'check'],
     COMMITS_CHECK,
     POINTER_CHECK,

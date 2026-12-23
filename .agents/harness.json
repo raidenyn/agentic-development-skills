@@ -4,7 +4,17 @@
     "command": ["node", "scripts/verify.mts"],
     "base": "origin/main"
   },
-  "hooked-rules": {
+  "instruction-files": {
+    "root": {
+      "cap": 60
+    },
+    "claudeMd": "import",
+    "legacy": {
+      "CLAUDE.local.md": "personal instructions are not shared; put shared guidance in AGENTS.md"
+    }
+  },
+  "commits": {},
+  "rule-engine": {
     "rules": [
       "commit-types",
       "conductor-run",
@@ -15,15 +25,5 @@
       "superspec-finalize"
     ],
     "stops": ["superspec-finalize-pending", "conductor-phase-open"]
-  },
-  "instruction-files": {
-    "root": {
-      "cap": 60
-    },
-    "claudeMd": "import",
-    "legacy": {
-      "CLAUDE.local.md": "personal instructions are not shared; put shared guidance in AGENTS.md"
-    }
-  },
-  "commits": {}
+  }
 }

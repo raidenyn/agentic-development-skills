@@ -61,11 +61,20 @@ jobs:
       - name: Check the verify gate install
         run: node .agents/harness/verify-gate/cli.mjs check
 
+      - name: Check the rule engine install
+        run: node .agents/harness/rule-engine/cli.mjs check
+
       - name: Check the hooked-rules install
         run: node .agents/harness/hooked-rules/cli.mjs check
 
+      - name: Check the conductor-guards install
+        run: node .agents/harness/conductor-guards/cli.mjs check
+
+      - name: Check the superspec-guards install
+        run: node .agents/harness/superspec-guards/cli.mjs check
+
       - name: Check the AGENTS.md pointer block
-        run: node .agents/harness/hooked-rules/cli.mjs pointers --check
+        run: node .agents/harness/rule-engine/cli.mjs pointers --check
 
       - name: Check the instruction-files install
         run: node .agents/harness/instruction-files/cli.mjs check
