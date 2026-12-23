@@ -131,6 +131,19 @@ export function resolveConfig(section: unknown): GateConfig {
   return cfg;
 }
 
+const isPositive = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const isMaxBlocks = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 3;
+
+// The optional keys of the section: what each accepts and what `check` says otherwise.
+const OPTIONAL_KEYS: [string, (v: unknown) => boolean, string][] = [
+  ['base', (v) => typeof v === 'string' && v !== '', '"verify-gate.base" must be a non-empty string'],
+  ['taskFiles', strings, '"verify-gate.taskFiles" must be a non-empty list of glob strings'],
+  ['editFiles', strings, '"verify-gate.editFiles" must be a non-empty list of glob strings'],
+  ['testFiles', isGlobList, TEST_FILES_ERROR],
+  ['timeoutSeconds', isPositive, '"verify-gate.timeoutSeconds" must be a positive number'],
+  ['maxBlocks', isMaxBlocks, '"verify-gate.maxBlocks" must be an integer from 1 to 3'],
+];
+
 // Problems in the section for `check` and install (unknown keys, the command, value ranges).
 export function configErrors(section: unknown): string[] {
   if (section === undefined) return [`missing "verify-gate" section; ${UNSET}`];
@@ -141,29 +154,8 @@ export function configErrors(section: unknown): string[] {
       errors.push(`unknown key "${k}" in "verify-gate" (allowed: ${CONFIG_KEYS.join(', ')})`);
   }
   if (!strings(section.command)) errors.push(UNSET);
-  if (section.base !== undefined && (typeof section.base !== 'string' || !section.base))
-    errors.push('"verify-gate.base" must be a non-empty string');
-  if (section.taskFiles !== undefined && !strings(section.taskFiles))
-    errors.push('"verify-gate.taskFiles" must be a non-empty list of glob strings');
-  if (section.editFiles !== undefined && !strings(section.editFiles))
-    errors.push('"verify-gate.editFiles" must be a non-empty list of glob strings');
-  if (section.testFiles !== undefined && !isGlobList(section.testFiles)) errors.push(TEST_FILES_ERROR);
-  if (
-    section.timeoutSeconds !== undefined &&
-    !(
-      typeof section.timeoutSeconds === 'number' &&
-      Number.isFinite(section.timeoutSeconds) &&
-      section.timeoutSeconds > 0
-    )
-  ) {
-    errors.push('"verify-gate.timeoutSeconds" must be a positive number');
-  }
-  if (
-    section.maxBlocks !== undefined &&
-    !(Number.isInteger(section.maxBlocks) && section.maxBlocks >= 1 && section.maxBlocks <= 3)
-  ) {
-    errors.push('"verify-gate.maxBlocks" must be an integer from 1 to 3');
-  }
+  for (const [key, valid, message] of OPTIONAL_KEYS)
+    if (section[key] !== undefined && !valid(section[key])) errors.push(message);
   return errors;
 }
 
