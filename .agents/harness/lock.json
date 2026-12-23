@@ -26,7 +26,7 @@
       }
     },
     "conductor-guards": {
-      "version": "0.1.0",
+      "version": "0.1.1",
       "files": {
         "cli.mjs": "ff5f1b2dc9ad29bb72684e05aadbce1ca6ac4efcf7ee255b71662ed3881de25b",
         "lib/child-tool.mjs": "4c02edac899c8f0c08b02f1207de825c0a76d4887d08a44917b261ac6a2920d4",
@@ -43,10 +43,10 @@
         "lib/selector.mjs": "307aed7b6cdb437dc8c27213922986e05ab5747243f230d954352d2b1541b247",
         "lib/state.mjs": "5ae7deee1b0d7b05ab21602ff0e4b4496911d5e0e3d9c50ea9a4208c0bddae2d",
         "lib/telemetry.mjs": "3d5d97763324a2258bc28cdfe8d6728e76d04b60817f52ab10ed188c3320b3ac",
-        "plugin.mjs": "a39e42566697b29c7d82a4156982d81bd88d225f9aa898d50b0f0f9812f3f1a2",
-        "rules/conductor-run.md": "b568cee5a0b2ea9b1658f0d9377d767bf55bf31c1c7559780a64747a0dfc9403",
+        "plugin.mjs": "6f4fe282bf4730ecf2b637276e482e70a8b8453cf1cfe2edf98aab3b72e88822",
+        "rules/conductor-run.md": "dad8c411dd820dd9523b60fc64e122591138158fb6daca5a0c27d15278510288",
         "rules/head-review-ready.md": "46176af28bb24eb43cad17e85559ddc80840eb0ea41bf1f3f695b76a5e013632",
-        "tool.json": "92719a4226be5d44c6a2b7ddd19ff42fa32a88cd50d9c62730dceebee2d29867"
+        "tool.json": "c956d9c48c15acec3182db699f78ece6d40a435be11c8dd0676a27fdee16b194"
       }
     },
     "hook-runtime": {
