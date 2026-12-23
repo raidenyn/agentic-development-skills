@@ -1,59 +1,95 @@
 {
-  "version": 1,
+  "version": 2,
+  "kinds": [
+    {
+      "kind": "close",
+      "phase": "Close",
+      "setting": "skill.Close"
+    },
+    {
+      "kind": "planning",
+      "phase": "Planning",
+      "setting": "skill.Planning"
+    },
+    {
+      "kind": "outline",
+      "phase": "Outline",
+      "setting": "skill.Outline"
+    },
+    {
+      "kind": "task",
+      "phase": null,
+      "setting": null
+    }
+  ],
+  "skillPattern": "^[a-z0-9-]+(:[a-z0-9-]+)?$",
+  "skillMaxLength": 128,
   "taskKey": "^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$",
   "planMarker": "^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$",
-  "runLine": "^<!-- run: ([a-z0-9-]+(?::[a-z0-9-]+)?) -->$",
-  "skillMaxLength": 128,
-  "kinds": [
-    { "kind": "close", "tell": "the first line is the plan marker", "runLine": true },
-    { "kind": "planning", "tell": "Phase is Planning", "runLine": true },
-    { "kind": "outline", "tell": "Phase is Outline", "runLine": true },
-    { "kind": "task", "tell": "anything else", "runLine": false }
-  ],
   "status": ["Backlog", "Ready", "In progress", "Done"],
-  "startConditions": { "label": "**Ready to start when:**", "none": ["no conditions", "none"] },
+  "startConditions": {
+    "label": "**Ready to start when:**",
+    "none": ["no conditions", "none"]
+  },
   "unattended": {
     "heading": "## Unattended mode",
     "phrase": "in unattended mode",
     "needs": "^Needs: (none|[a-z0-9:-]+(, [a-z0-9:-]+)*)$"
   },
   "questionRecord": "conductor-questions.md",
-  "runs": { "close": "milestone-breakdown", "planning": "rfc-breakdown", "outline": "task-publishing" },
+  "runs": {
+    "close": "milestone-breakdown",
+    "planning": "rfc-breakdown",
+    "outline": "task-publishing"
+  },
   "examples": [
     {
       "name": "plan item",
+      "phase": "Close",
+      "body": "<!-- plan: rfc/milestone -->\n\n# Tasks: milestone\n",
+      "kind": "close"
+    },
+    {
+      "name": "plan item without its Phase",
       "phase": null,
-      "body": "<!-- plan: rfc/milestone -->\n<!-- run: milestone-breakdown -->\n\n# Tasks: milestone\n",
-      "kind": "close",
-      "skill": "milestone-breakdown"
+      "body": "<!-- plan: rfc/milestone -->\n\n# Tasks: milestone\n",
+      "kind": "close"
+    },
+    {
+      "name": "close item without a marker",
+      "phase": "Close",
+      "body": "Check the milestone and close it.\n",
+      "kind": "close"
     },
     {
       "name": "planning item",
       "phase": "Planning",
-      "body": "<!-- task: rfc/milestone/2 -->\n<!-- run: rfc-breakdown -->\n\n## Break down the milestone\n",
-      "kind": "planning",
-      "skill": "rfc-breakdown"
+      "body": "<!-- task: rfc/milestone/2 -->\n\n## Break down the milestone\n",
+      "kind": "planning"
     },
     {
       "name": "outline",
       "phase": "Outline",
-      "body": "<!-- task: rfc/milestone/1 -->\n<!-- run: task-publishing -->\n\n## An outline\n",
-      "kind": "outline",
-      "skill": "task-publishing"
+      "body": "<!-- task: rfc/milestone/1 -->\n\n## An outline\n",
+      "kind": "outline"
     },
     {
       "name": "task",
       "phase": "Feature",
       "body": "<!-- task: rfc/milestone/3 -->\n\n## A task\n",
-      "kind": "task",
-      "skill": null
+      "kind": "task"
     },
     {
-      "name": "task with a second comment line",
-      "phase": "Feature",
-      "body": "<!-- task: rfc/milestone/4 -->\n<!-- run: task-publishing -->\n\n## A task\n",
-      "kind": "task",
-      "skill": null
+      "name": "issue without a marker",
+      "phase": null,
+      "body": "Written by hand.\n",
+      "kind": "task"
+    },
+    {
+      "name": "Phase spelled otherwise",
+      "phase": "close",
+      "body": "",
+      "kind": "task"
     }
   ]
 }

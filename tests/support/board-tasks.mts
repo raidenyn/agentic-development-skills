@@ -2,9 +2,10 @@
 // its own words, so these checks read the shipped texts. Each problem is `<side>: <file>: <value>`.
 
 export interface BoardContract {
+  kinds: { kind: string; phase: string | null; setting: string | null }[];
+  skillPattern: string;
   taskKey: string;
   planMarker: string;
-  runLine: string;
   status: string[];
   startConditions: { label: string; none: string[] };
   questionRecord: string;
@@ -17,13 +18,12 @@ export interface Example {
   phase: string | null;
   body: string;
   kind: string;
-  skill: string | null;
 }
 
-/** The runner's own parser of an item. */
+/** The runner's own parsers: of an item, and of a board's settings block. */
 export interface Runner {
   runKind: (phase: string | null, body: string) => string;
-  runLine: (body: string) => string | null;
+  parseSettings: (readme: string) => { settings: { skill: Readonly<Record<string, string | null>> }; gaps: string[] };
 }
 
 type Read = (path: string) => string;
@@ -130,7 +130,7 @@ const literal = (source: string): string => `/${source.replaceAll('/', '\\/')}/`
 /** The values each of the runner's source files must hold as written. */
 function written(contract: BoardContract): [string, string[]][] {
   return [
-    ['run-kind.mts', [literal(contract.planMarker), literal(contract.runLine)]],
+    ['run-kind.mts', [literal(contract.planMarker)]],
     ['ready.mts', ["'Backlog'", "'Ready'", ...contract.startConditions.none.map((word) => `'${word}'`)]],
     ['board.mts', ["'Ready'", "'In progress'"]],
   ];
@@ -145,19 +145,28 @@ function told(contract: BoardContract): [string, string[]][] {
   ];
 }
 
-/** What a runner's parser, patterns and names say that differs from the contract. */
+/** The settings lines the runner does not read as the contract names them, with the skills the planning side ships. */
+function settingProblems(contract: BoardContract, conductor: Runner): string[] {
+  const named = contract.kinds.flatMap(({ kind, setting }) =>
+    setting === null ? [] : [{ kind, setting, skill: contract.runs[kind as keyof BoardContract['runs']] }],
+  );
+  const lines = named.map(({ setting, skill }) => `${setting}: ${skill}`);
+  const readme = ['<!-- project-conductor -->', '```text', 'conductor: held', ...lines, '```'].join('\n');
+  const { settings, gaps } = conductor.parseSettings(readme);
+  const unread = named.filter(({ kind, skill }) => settings.skill[kind] !== skill).map(({ setting }) => setting);
+  return [...unread, ...gaps];
+}
+
+/** What a runner's parsers, patterns and names say that differs from the contract. */
 export function runnerProblems(
   contract: BoardContract & { examples: Example[] },
   read: Read,
   conductor: Runner,
 ): string[] {
-  const wrong = contract.examples.filter((example) => {
-    const kind = conductor.runKind(example.phase, example.body);
-    const skill = kind === 'task' ? null : conductor.runLine(example.body);
-    return kind !== example.kind || skill !== example.skill;
-  });
+  const wrong = contract.examples.filter((example) => conductor.runKind(example.phase, example.body) !== example.kind);
   return [
     ...wrong.map((example) => `runner: ${CONDUCTOR}/run-kind.mts: ${example.name}`),
+    ...settingProblems(contract, conductor).map((value) => `runner: ${CONDUCTOR}/settings.mts: ${value}`),
     ...written(contract).flatMap(([file, values]) =>
       missing(read(`${CONDUCTOR}/${file}`), values).map((value) => `runner: ${CONDUCTOR}/${file}: ${value}`),
     ),
