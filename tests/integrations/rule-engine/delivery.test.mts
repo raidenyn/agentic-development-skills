@@ -2455,7 +2455,7 @@ test('a missing rules folder means no rules and no error', async () => {
 
 function installedOptions(repoRoot: string) {
   const config = JSON.parse(readFileSync(join(repoRoot, '.agents/harness.json'), 'utf8'));
-  return ruleOptions(config['hooked-rules'], shippedSet());
+  return ruleOptions(config['rule-engine'], shippedSet());
 }
 
 // This repository onboards its own rules (design D9, "Hooked rules installed in this repository").

@@ -45,16 +45,16 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 
 ## Hook-delivered rules
 <!-- hooked-rules:begin -->
-- Conventional Commits for commits and PR titles — .agents/harness/hooked-rules/rules/commit-types.md
-- In a conductor run, hand off the phase before you stop; see task-run. — .agents/harness/hooked-rules/rules/conductor-run.md
+- Conventional Commits for commits and PR titles — .agents/harness/commits/rules/commit-types.md
+- In a conductor run, hand off the phase before you stop; see task-run. — .agents/harness/conductor-guards/rules/conductor-run.md
 - Never edit .agents/harness/: it is an installed release of the tools — .agents/harness/hooked-rules/rules/harness-read-only.md
-- Ready and merge need a Head review line that covers the PR head — .agents/harness/hooked-rules/rules/head-review-ready.md
+- Ready and merge need a Head review line that covers the PR head — .agents/harness/conductor-guards/rules/head-review-ready.md
 - Push only after verify passed for the current tree — .agents/harness/hooked-rules/rules/push-verified.md
 - Functions have lint-enforced complexity and length limits: write small single-purpose functions, never suppress or raise a limit — .agents/hooked-rules/repo-function-size.md
 - Harness event contract: tell the user what a change may break before acknowledging; non-additive changes raise event.version — .agents/hooked-rules/repo-harness-event-contract.md
 - Harness tools: source in modules/, bump tool.json, never edit dist/ or .agents/harness/ — .agents/hooked-rules/repo-harness-tools.md
 - Release bump: feat is minor, ! or BREAKING CHANGE is major, the rest patch; PR titles have at most 92 characters — .agents/hooked-rules/repo-release-bump.md
 - Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/harness/hooked-rules/rules/search-first.md
-- After apply and at a stop before finalize, reread openspec instructions apply; read this file then if it was not. — .agents/harness/hooked-rules/rules/superspec-finalize.md
+- After apply and at a stop before finalize, reread openspec instructions apply; read this file then if it was not. — .agents/harness/superspec-guards/rules/superspec-finalize.md
 - Superspec: before each step reread its instructions; decide by openspec/decision-policy.md — .agents/hooked-rules/superspec-reminder.md
 <!-- hooked-rules:end -->

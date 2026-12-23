@@ -29,13 +29,16 @@ export const BUILD: string[] = ['node', 'scripts/build.mts'];
 export const CONTRACT_CHECK: string[] = ['node', 'scripts/harness-contract.mts', 'check'];
 export const TYPECHECK: string[] = ['pnpm', 'run', 'typecheck'];
 export const MODULES_CHECK: string[] = ['node', 'scripts/modules.mts', 'check'];
-export const POINTERS: string[] = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
+export const POINTERS: string[] = ['node', '.agents/harness/rule-engine/cli.mjs', 'pointers', '--check'];
 // The instruction-file lint; see isInstructionPath for the paths that select it.
 export const LINT: string[] = ['node', '.agents/harness/instruction-files/cli.mjs', 'lint'];
 export const INSTALL_CHECKS: string[][] = [
   ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
   ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
+  ['node', '.agents/harness/rule-engine/cli.mjs', 'check'],
   ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
+  ['node', '.agents/harness/conductor-guards/cli.mjs', 'check'],
+  ['node', '.agents/harness/superspec-guards/cli.mjs', 'check'],
   ['node', '.agents/harness/instruction-files/cli.mjs', 'check'],
   ['node', '.agents/harness/commits/cli.mjs', 'check'],
 ];

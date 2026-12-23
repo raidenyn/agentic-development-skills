@@ -66,7 +66,7 @@ test('the stop-gated rules throw while their predicate is off', () => {
 
 test('this repository enables shipped rules and keeps no copy of them', () => {
   const config = JSON.parse(read(join(REPO, '.agents', 'harness.json')));
-  const enabled: string[] = config['hooked-rules'].rules;
+  const enabled: string[] = config['rule-engine'].rules;
   assert.deepEqual([...enabled].sort(), [...rules.keys()].sort());
   const own = readdirSync(OWN_RULES);
   for (const name of rules.keys()) {
