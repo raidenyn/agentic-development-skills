@@ -1,11 +1,12 @@
 {
-  "fingerprint": "cb5629485d6e1649a17febe9e207a1ae76a015c7fe0d53c9bb072c8dacc87910",
+  "fingerprint": "f540831cf8ecad7a42f0417cd95cc86015062103c52e36aeef4f1d66f59b2cd6",
   "files": {
-    "contracts/harness-events/contract.json": "2657e56fac2b4c0ef7ebe8fe1f5842b114675e0667d6f725a221af523877955f",
-    "tests/unit/harness-contract.test.mts": "8aa190ed308d480574eaad0de7834a623a25565462cc19249e9d86e92c0dffae",
+    "contracts/harness-events/contract.json": "aa3b6148ec3d238c9c7a826a2a2921a1f0e468eec69339a1725f384a62c7ad84",
+    "tests/unit/harness-contract.test.mts": "9433557b79c6230bbd63e18754d7c96433218dc569231aadb7bfc9c27bb6a9d3",
     "modules/verify-gate/tests/integration/contract.test.mts": "24f921ff73888e66f8a5741ac3a2b90fa1409a1f4d3ce8da03a842c7dac949c1",
     "modules/hook-runtime/tests/integration/contract.test.mts": "03eb79e992cc945788114feda9b3d6e5d228bc5b345676f8f1097b914a74f49d",
-    "scripts/harness-contract.mts": "d644e8583101536ae42a7f43768a627a7eec93db6f817c353cb9e52f788d0e71",
+    "modules/rule-engine/tests/integration/contract.test.mts": "449d1df161d98bc6d1d64cba6d77478a000e4e81a43f1d4ca7cbf28c96ace57b",
+    "scripts/harness-contract.mts": "31e7cbee56fb425d8fe202a1bc6b9751eacfe56d6cf7e0064c0efdbf14eb8075",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
@@ -13,6 +14,14 @@
     "tests/support/fixtures/claude/SessionStart-compact.json": "065a0681c8ee23b702d1b7ae6e0485ae44ac3db126bd9a9a9054955f7cf8c3b7",
     "tests/support/fixtures/claude/SessionStart-startup.json": "017cdd0ffca991a1866e6be60af994ad04424f9ab7de1e4f9c0a421cfa8c590d",
     "tests/support/fixtures/claude/Stop.json": "ba7c719b912ce6fe33281c5a879e1766a0eec1e0badb68b8b379c1c0a58e9c82",
+    "contracts/harness-events/examples/harness.rule/agent.host-opencode.json": "1ce4396736cb5174a2241c6b2c2868c5984f0cf9e0cb531413047e73a8a2384b",
+    "contracts/harness-events/examples/harness.rule/agent.id-agent-example.json": "887d0efff10de84dd08b9c9d87c4df57dc656eef6dfcb82b65420f7eb288ee24",
+    "contracts/harness-events/examples/harness.rule/default.json": "2160b2ccc84cfef5668b1152446183ee2bfd147dd0230b906656917c6c827d4d",
+    "contracts/harness-events/examples/harness.rule/moment-command.json": "78a03a91cb18891154dbc71fbbeec2a29e81e224d24bdf18780ebe5ba2f20351",
+    "contracts/harness-events/examples/harness.rule/moment-proof.json": "497a29525b2dce83fe3f0421b0f5c2ca40ba235adec54c3c4c3d1ba45e235718",
+    "contracts/harness-events/examples/harness.rule/moment-protect.json": "2d9a2336ba565a29f18c6b541842b05c2e6eb70a5f8e0e2e13b84361cdd93ce7",
+    "contracts/harness-events/examples/harness.rule/moment-skill.json": "f461ae24196657c731be54a2be5ec1a0e962beece7a5925d0f531bb505c31b35",
+    "contracts/harness-events/examples/harness.rule/moment-stop.json": "264d47a96c7901e92f074120454bbbeb1b3ff63f27f1b1167e45e21b314dec45",
     "contracts/harness-events/examples/harness.verify_run/agent.host-opencode.json": "f1c6a32f068714cb208e65671dffb7bb44ff6d4e02a78afd411ec528f7e1b9ca",
     "contracts/harness-events/examples/harness.verify_run/agent.id-agent-example.json": "8094c6a5444d6ba24edec230ce1eb0ef226aa1fcac27cf6790fef45c236bd68f",
     "contracts/harness-events/examples/harness.verify_run/block_limit-present.json": "3da881e00300d47cda3e4b5e57678b5fbcbf0d9c21d812a0c9e3dd1b876aa87d",
@@ -36,7 +45,7 @@
     "contracts/harness-events/examples/harness.verify_run/trigger-turn-end.json": "71bb63fd1bb1a007de2598c4c65a42bd98ab8fe7d82bfad4e1b3aae979fe6437",
     "contracts/harness-events/examples/harness.versions/all-fields.json": "43e0d1aa5be7088e93468cab346108a9e1b60c0b68d50dd65428917743f170b8",
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
-    "contracts/harness-events/examples/index.json": "a48233e975074de6ed2dcea5e094018c8002c7ee013422cff8e1ed55b83a8a0e"
+    "contracts/harness-events/examples/index.json": "4078d2f49b7b4539690971cb8b95b15d5013867a1bb2d37583f88be7499fceb9"
   },
-  "note": "Adds the optional int attribute flagged_files to harness.verify_run. Stored events stay valid and event.version stays 1. A run with this attribute has status passed but was not recorded as a pass, so a pass rate in agent-stats that ignores it counts such runs as passes, as it does today."
+  "note": "Merges two additive changes: the event harness.rule, and the optional int attribute flagged_files on harness.verify_run. eventVersion stays 1 and stored events stay valid. The agent-stats parser does not know harness.rule until server-config adds a parser, and a pass rate that ignores flagged_files counts a flagged run as passed."
 }

@@ -4,7 +4,7 @@
 
 ## Envelope
 
-Both events are one OTLP/HTTP JSON log record. The sender makes a `POST` to `<endpoint>/v1/logs`, where `<endpoint>` is the usable `endpoint` of `~/.config/agent-harness/telemetry.json`. The resource attribute `service.name` is `agent-harness`, the instrumentation scope is `agent-harness`, and the log record body is the event name, which the `event.name` attribute repeats. Integer attributes are encoded as `intValue`, a decimal string; string attributes use `stringValue`. `timeUnixNano` uses the `send` time for `harness.versions` and the `record` time for `harness.verify_run`, in milliseconds with `000000` appended.
+Each event is one OTLP/HTTP JSON log record. The sender makes a `POST` to `<endpoint>/v1/logs`, where `<endpoint>` is the usable `endpoint` of `~/.config/agent-harness/telemetry.json`. The resource attribute `service.name` is `agent-harness`, the instrumentation scope is `agent-harness`, and the log record body is the event name, which the `event.name` attribute repeats. Integer attributes are encoded as `intValue`, a decimal string; string attributes use `stringValue`. `timeUnixNano` uses the `send` time for `harness.versions` and the `record` time for `harness.verify_run` and `harness.rule`, in milliseconds with `000000` appended. The contract declares the first two in `envelope` and the third in the `harness.rule` entry.
 
 ## `harness.versions`
 
@@ -68,6 +68,31 @@ No `harness.verify_run` record is sent when:
 | `exit_kind` | `aborted`              |
 
 A run started by hand with `node .agents/harness/verify-gate/cli.mjs run` and the `verify-pass` proof also send nothing, because neither is a hook-started run that the gate reports.
+
+## `harness.rule`
+
+One record is sent for each rule that acted on a hook event, when the machine has a usable endpoint.
+
+| Field           | Type   | Presence | Values                                                 | Meaning                                                                                                                                             |
+| --------------- | ------ | -------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event.name`    | string | always   | `harness.rule`                                         | The record name, always this event's own name.                                                                                                      |
+| `event.version` | int    | always   | `1`                                                    | The wire event version; it equals the contract's `eventVersion` and is sent as a decimal string.                                                    |
+| `session.id`    | string | always   | free                                                   | The root session id as the host reports it.                                                                                                         |
+| `agent.id`      | string | always   | free                                                   | `main` for a root run, else the subagent id whose call the rule acted on.                                                                           |
+| `agent.host`    | string | always   | `claude-code`, `opencode`                              | The host that ran the rule engine hook.                                                                                                             |
+| `rule`          | string | always   | free                                                   | The rule file's name without `.md`. A repository rule and a shipped rule of the same name count together.                                           |
+| `moment`        | string | always   | `skill`, `command`, `gate`, `proof`, `protect`, `stop` | When the rule acted: at a skill, after a command, at a deny-once gate, at a gate with `requires`, on an edit of a protected path, or at a turn end. |
+| `outcome`       | string | always   | `delivered`, `denied`, `passed`, `blocked`             | `skill` and `command` give `delivered`; `gate` and `proof` give `denied` or `passed`; `protect` gives `denied`; `stop` gives `blocked`.             |
+
+### Never sent
+
+No `harness.rule` record is sent when:
+
+- a rule did not act: it matched nothing, was already delivered, or was left out by the text cap, in a stop block too;
+- a plug-in guard denied, because no rule made the denial;
+- an event expired or failed before its answer;
+- the machine has no usable endpoint in `~/.config/agent-harness/telemetry.json`;
+- a sender finds its report deadline already passed.
 
 ## Phase report
 

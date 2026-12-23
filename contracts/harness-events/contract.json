@@ -239,6 +239,95 @@
           "rule": "A sender that finds its report deadline already passed sends nothing."
         }
       ]
+    },
+    "harness.rule": {
+      "timeSource": "record",
+      "attributes": {
+        "event.name": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "harness.rule"
+          ],
+          "rule": "The record name, always this event's own name."
+        },
+        "event.version": {
+          "type": "int",
+          "presence": "always",
+          "values": [
+            "1"
+          ],
+          "rule": "The wire event version; it must equal the top-level eventVersion. Encoded as intValue, a decimal string."
+        },
+        "session.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "The root session id as the host reports it."
+        },
+        "agent.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "`main` for a root run, else the subagent id whose call the rule acted on."
+        },
+        "agent.host": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "claude-code",
+            "opencode"
+          ],
+          "rule": "The host that ran the rule engine hook."
+        },
+        "rule": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "The rule file's name without `.md`. A repository rule and a shipped rule of the same name count together."
+        },
+        "moment": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "skill",
+            "command",
+            "gate",
+            "proof",
+            "protect",
+            "stop"
+          ],
+          "rule": "`skill`: the text came with a skill call, a skill file read or a `/<skill>` prompt. `command`: after a successful matching command. `gate`: a deny-once gate, a gate without `requires`. `proof`: a gate with `requires`. `protect`: an edit call touched a protected path. `stop`: a turn end was blocked with the rule's text."
+        },
+        "outcome": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "delivered",
+            "denied",
+            "passed",
+            "blocked"
+          ],
+          "rule": "Pairs with `moment`: `skill` or `command` with `delivered`; `gate` or `proof` with `denied` or `passed`; `protect` with `denied`; `stop` with `blocked`. `passed` means this rule let the command go, whatever another rule did. `blocked` is a block the engine returned, which a host may still supersede."
+        }
+      },
+      "notSent": [
+        {
+          "rule": "A rule that did not act sends nothing: it matched nothing, was already delivered, or was left out by the text cap, in a stop block too."
+        },
+        {
+          "rule": "A plug-in guard's denial sends nothing, because no rule made it."
+        },
+        {
+          "rule": "An event that expired or failed before its answer sends nothing for that answer."
+        },
+        {
+          "rule": "With no usable endpoint in ~/.config/agent-harness/telemetry.json nothing is sent. The endpoint is usable only when that path is a regular file, parses as an object with a string endpoint, and the value is an http(s) URL without embedded credentials."
+        },
+        {
+          "rule": "A sender that finds its report deadline already passed sends nothing."
+        }
+      ]
     }
   },
   "phaseReport": {

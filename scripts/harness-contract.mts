@@ -33,6 +33,7 @@ export const CONTRACT_FILES: string[] = [
   'tests/unit/harness-contract.test.mts',
   'modules/verify-gate/tests/integration/contract.test.mts',
   'modules/hook-runtime/tests/integration/contract.test.mts',
+  'modules/rule-engine/tests/integration/contract.test.mts',
   'scripts/harness-contract.mts',
   ...FIXTURES.map((name) => `tests/support/fixtures/claude/${name}.json`),
 ];
