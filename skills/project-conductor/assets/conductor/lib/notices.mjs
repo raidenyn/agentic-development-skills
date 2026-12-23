@@ -1,0 +1,108 @@
+// Generated from modules/execution/src/conductor/lib/notices.mts by scripts/build.mts. Do not edit.
+import { readBoardHead } from './board.mjs';
+import { loadTemplates, render } from './messages.mjs';
+import { attempt, isFailure } from './ops.mjs';
+import { clip } from './result.mjs';
+import { environmentId, sendMessage, threadShow } from './server.mjs';
+import { namesServer, parseSettings } from './settings.mjs';
+import { boardKey } from './run-key.mjs';
+
+/** An entry keeps this many keys; an item that lives long must not grow it without end. */
+const MAX_KEYS = 50;
+
+/** What a notice asks when the item's branch is left on this machine. */
+export const LEFT_BRANCH_NEED =
+  'remove the worktree and the local branch when their work is not needed; the next tick then starts the task';
+
+/** The store entry that holds what was already sent about one item. */
+export const noticeKey = (repo, issue) => `project-conductor/notice/${repo}#${issue}`;
+
+/** What a notice says when only a restart helps. */
+export function restartNeed(board, repo, issue, attempt) {
+  return `run \`cli.mjs restart --board ${board} ${repo}#${issue} attempt ${attempt}\` through the board thread`;
+}
+
+/**
+ * The board's thread, read fresh right before the send: `no-thread` when the board names another server, no thread, or
+ * one that is archived or does not exist; `busy` while it asks the owner something, since T3 would take the notice for
+ * the answer. A thread that only works takes the notice after its turn.
+ */
+async function boardThread(deps, board) {
+  const { readme } = await readBoardHead(deps.gh, board);
+  const { settings } = parseSettings(readme);
+  if (!namesServer(settings, await environmentId(deps.readFile, deps.t3Home))) return 'no-thread';
+  const thread = settings.boardThread;
+  if (thread === null) return 'no-thread';
+  try {
+    const { archived, pendingRequestCount } = await threadShow(deps.t3, thread);
+    if (archived) return 'no-thread';
+    return pendingRequestCount > 0 ? 'busy' : { to: thread };
+  } catch {
+    return 'no-thread';
+  }
+}
+
+/** Records the key before the send: `first` only for the call that added it. */
+async function markSent(store, n) {
+  let first = false;
+  const value = await store.update(noticeKey(n.repo, n.issue), (prev) => {
+    const keys = Array.isArray(prev) ? prev.filter((k) => typeof k === 'string') : [];
+    first = !keys.includes(n.key);
+    return first ? [...keys, n.key].slice(-MAX_KEYS) : keys;
+  });
+  if (isFailure(value)) return 'failed';
+  return first ? 'first' : 'already';
+}
+
+/**
+ * Sends the board thread one notice about an item, once per key. It never throws for a failed read or send. A notice
+ * that found no thread or a busy one is not recorded, so the tick that finds its reason again sends it.
+ */
+export async function notifyItem(deps, store, n) {
+  const templates = await loadTemplates(deps.readFile, deps.templatesDir);
+  const text = render(templates['board-notice'], {
+    repo: n.repo,
+    issue: String(n.issue),
+    attempt: String(n.attempt),
+    thread: n.thread ?? 'none',
+    reason: n.reason,
+    need: n.need,
+    textQuoted: clip(n.text),
+  });
+  let found;
+  try {
+    found = await boardThread(deps, n.board);
+  } catch {
+    return 'failed';
+  }
+  if (typeof found === 'string') return found;
+  const marked = await markSent(store, n);
+  if (marked !== 'first') return marked;
+  try {
+    await sendMessage(deps.t3, found.to, text);
+    return 'sent';
+  } catch {
+    return 'failed';
+  }
+}
+
+/** What a phase of the tick tells the owner about an item. */
+
+const ITEM_NAMES = {
+  planning: 'planning item',
+  close: 'plan item',
+  outline: 'outline',
+};
+
+/** What the owner does about an item run whose item names no skill. */
+export const runLineNeed = (kind) =>
+  `add \`<!-- run: <skill> -->\` as the second line of the ${ITEM_NAMES[kind]}, with the skill that runs it, or publish the plan again; the next tick then starts it`;
+
+/** The step of one phase that sends a notice about an item; a failed one changes nothing about the tick. */
+export function* tellOwner(ctx, phase, item, notice) {
+  const board = ctx.board.ref.url;
+  const at = { board, repo: item.content.repository.nameWithOwner, issue: item.content.number };
+  yield* attempt(`${phase}-notice ${at.repo}#${at.issue} ${boardKey(board)}`, (io) =>
+    notifyItem(ctx.deps, io.store, { ...at, ...notice }),
+  );
+}

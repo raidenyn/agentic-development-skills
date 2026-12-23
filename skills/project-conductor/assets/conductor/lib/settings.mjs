@@ -1,0 +1,150 @@
+// Generated from modules/execution/src/conductor/lib/settings.mts by scripts/build.mts. Do not edit.
+const MARKER = '<!-- project-conductor -->';
+const FENCE = '```';
+const DEFAULTS = { maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30, maxAttempts: 2 };
+const KNOWN = [
+  'conductor',
+  'boardThread',
+  'model.plan',
+  'model.review',
+  'model.implement',
+  'model.switch',
+  ...Object.keys(DEFAULTS),
+];
+const POSITIVE_INTEGER = /^[1-9][0-9]*$/;
+const MAX_RECONCILE_MINUTES = 1440;
+
+function blockLines(readme) {
+  const lines = readme.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  const marks = lines.flatMap((l, i) => (l.trim() === MARKER ? [i] : []));
+  if (marks.length !== 1) return { marks: marks.length, lines: null };
+  const open = lines.findIndex((l, i) => i > marks[0] && l.trim().startsWith(FENCE));
+  const close = open < 0 ? -1 : lines.findIndex((l, i) => i > open && l.trim() === FENCE);
+  return { marks: 1, lines: close < 0 ? null : lines.slice(open + 1, close) };
+}
+
+function entries(lines) {
+  return lines
+    .map((l) => l.trim())
+    .filter((l) => l !== '')
+    .map((l) => {
+      const i = `${l} `.indexOf(': ');
+      return i < 0 ? { key: l, value: null } : { key: l.slice(0, i).trim(), value: l.slice(i + 2).trim() };
+    });
+}
+
+function values(es, key) {
+  return es.filter((e) => e.key === key).map((e) => e.value);
+}
+
+function one(es, key) {
+  const v = values(es, key);
+  return v.length === 1 && v[0] ? v[0] : null;
+}
+
+function inRange(key, v) {
+  return key !== 'reconcileMinutes' || Number(v) <= MAX_RECONCILE_MINUTES;
+}
+
+function numberValue(es, key) {
+  const v = values(es, key);
+  if (v.length === 0) return DEFAULTS[key];
+  const text = v[0] ?? '';
+  return v.length === 1 && POSITIVE_INTEGER.test(text) && inRange(key, text) ? Number(text) : null;
+}
+
+function token(es, key) {
+  const v = one(es, key);
+  return v !== null && !/\s/.test(v) ? v : null;
+}
+
+function numberGap(e) {
+  const v = e.value ?? '';
+  if (!POSITIVE_INTEGER.test(v)) return `not-a-positive-integer:${e.key}=${v}`;
+  return inRange(e.key, v) ? null : `out-of-range:reconcileMinutes=${v} (1 to ${MAX_RECONCILE_MINUTES})`;
+}
+
+function entryGaps(es) {
+  const keys = [...new Set(es.map((e) => e.key))].sort();
+  const repeated = keys.filter((k) => KNOWN.includes(k) && values(es, k).length > 1);
+  const numbers = es.filter((e) => Object.hasOwn(DEFAULTS, e.key)).map(numberGap);
+  const thread = values(es, 'boardThread').length === 1 && token(es, 'boardThread') === null;
+  return [
+    ...es.filter((e) => !KNOWN.includes(e.key)).map((e) => `unknown-key:${e.key}`),
+    ...repeated.map((k) => `repeated-key:${k}`),
+    ...numbers.filter((g) => g !== null),
+    ...(thread ? ['not-a-token:boardThread'] : []),
+    ...(one(es, 'conductor') === null && values(es, 'conductor').length < 2 ? ['missing-conductor'] : []),
+  ];
+}
+
+function gaps(block, es) {
+  if (block.marks === 0) return ['missing-marker'];
+  if (block.marks > 1) return ['two-markers'];
+  return block.lines === null ? ['missing-block'] : entryGaps(es);
+}
+
+export function parseSettings(readme) {
+  const block = blockLines(readme);
+  const es = block.lines === null ? [] : entries(block.lines);
+  const settings = {
+    conductor: one(es, 'conductor'),
+    boardThread: token(es, 'boardThread'),
+    maxParallel: numberValue(es, 'maxParallel'),
+    reviewRounds: numberValue(es, 'reviewRounds'),
+    reconcileMinutes: numberValue(es, 'reconcileMinutes'),
+    maxAttempts: numberValue(es, 'maxAttempts'),
+    model: {
+      plan: one(es, 'model.plan'),
+      review: one(es, 'model.review'),
+      implement: one(es, 'model.implement'),
+      switch: one(es, 'model.switch'),
+    },
+  };
+  return { settings, gaps: gaps(block, es) };
+}
+
+const KEYS_LIST =
+  '`conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement` and `model.switch`';
+
+const FIXED = {
+  'missing-marker':
+    'Add the line `<!-- project-conductor -->` and its settings block to the board readme: run the onboarding procedure of project-conductor.',
+  'missing-block':
+    'Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ```text and closed with ```.',
+  'two-markers': 'The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block.',
+  'missing-conductor':
+    'Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board.',
+  'not-a-token:boardThread': 'Write `boardThread` in the board readme block as one thread id without spaces.',
+};
+
+export function gapMessage(gap) {
+  const fixed = FIXED[gap];
+  if (fixed !== undefined) return fixed;
+  const [code = '', rest = ''] = [gap.slice(0, gap.indexOf(':')), gap.slice(gap.indexOf(':') + 1)];
+  const key = rest.split('=')[0];
+  if (code === 'unknown-key')
+    return `Remove or correct the line \`${rest}\` in the board readme block. The keys are ${KEYS_LIST}.`;
+  if (code === 'repeated-key') return `The board readme block holds \`${rest}\` more than once: keep one line.`;
+  if (code === 'not-a-positive-integer')
+    return `Set \`${key}\` in the board readme block to a whole number of 1 or more.`;
+  if (code === 'out-of-range')
+    return `Set \`${key}\` in the board readme block to a whole number from 1 to ${MAX_RECONCILE_MINUTES}.`;
+  return gap;
+}
+
+export function namesServer(s, environmentId) {
+  return s.conductor === `server:${environmentId}`;
+}
+
+/** A board being prepared: `conductor: held` names no server, so no tick drives it and a hook may still be registered. */
+export function isHeld(s) {
+  return s.conductor === 'held';
+}
+
+/** How many items may be in work at the same time when the settings block does not say. */
+const DEFAULT_MAX_PARALLEL = 2;
+
+export function maxParallelOf(settings) {
+  return settings.maxParallel ?? DEFAULT_MAX_PARALLEL;
+}

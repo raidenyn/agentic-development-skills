@@ -1,0 +1,197 @@
+// Generated from modules/execution/src/conductor/lib/install.mts by scripts/build.mts. Do not edit.
+import { createHash } from 'node:crypto';
+import * as nodeFs from 'node:fs/promises';
+import { dirname, join, relative, isAbsolute, resolve } from 'node:path';
+import { decodeJson, fail } from './github.mjs';
+import { folderIsProject } from './keeper.mjs';
+import { WORKFLOWS, t3Home, unfinishedRuns } from './server.mjs';
+import { commandStore } from './store.mjs';
+
+const FOLDER = 'project-conductor';
+const ENTRY_FILE = `${FOLDER}.mjs`;
+const ENTRY_TMP = `.${ENTRY_FILE}.tmp`;
+const RECORD = 'install.json';
+const NOT_SHIPPED = 'cli.mjs';
+const DEFINITION_FILE = /\.(ts|mts|js|mjs)$/;
+// The quotes sit inside the value, so no quote follows `from` in this source (the build's specifier scan).
+const ENTRY_SPECIFIER = "'./project-conductor/conductor.mjs'";
+const KEEPER_KEY = 'project-conductor/keeper';
+/** Every store entry of the conductor, those of an earlier version included. */
+const STORE_PREFIX = 'project-conductor/';
+export const ENTRY = `// Installed by project-conductor. Do not edit.\nimport { definitions } from ${ENTRY_SPECIFIER};\nexport default definitions.map((definition) => T3.workflow(definition.name, definition.options(), definition.body()));\n`;
+
+/** `T3CODE_WORKFLOWS`, else `<T3 home>/workflows`; the variable must name a folder, not one definition file. */
+export function workflowsDir(env, home) {
+  const named = env.T3CODE_WORKFLOWS;
+  if (named === undefined || named === '') return join(t3Home(env, home), 'workflows');
+  if (DEFINITION_FILE.test(named)) throw new Error('T3CODE_WORKFLOWS must name a folder, not one definition file');
+  return named;
+}
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+const isMissing = (e) => e?.code === 'ENOENT';
+
+/** The files under `root`; a missing folder throws unless `optional`, which only the installed folder may be. */
+async function listFiles(root, optional = false, prefix = '') {
+  const found = [];
+  const entries = await nodeFs.readdir(join(root, prefix), { withFileTypes: true }).catch((e) => {
+    if (optional && prefix === '' && isMissing(e)) return [];
+    throw e;
+  });
+  for (const e of entries) {
+    const rel = prefix === '' ? e.name : `${prefix}/${e.name}`;
+    if (e.isDirectory()) found.push(...(await listFiles(root, optional, rel)));
+    else found.push(rel);
+  }
+  return found.sort();
+}
+
+async function readAll(root, names, into, prefix) {
+  for (const name of names) into[`${prefix}${name}`] = await nodeFs.readFile(join(root, name), 'utf8');
+}
+
+/** The files of a source by path under `project-conductor/`; the installer's own `cli.mjs` stays out. */
+async function sourceFiles(src) {
+  const files = {};
+  const modules = (await listFiles(src.modulesDir)).filter((n) => n !== NOT_SHIPPED);
+  await readAll(src.modulesDir, modules, files, '');
+  await readAll(src.templatesDir, await listFiles(src.templatesDir), files, 'templates/');
+  if (!Object.hasOwn(files, 'conductor.mjs')) throw new Error(`the source holds no conductor.mjs: ${src.modulesDir}`);
+  return files;
+}
+
+const stays = (base, rel) => {
+  const r = relative(resolve(base), resolve(base, rel));
+  return r !== '' && !r.startsWith('..') && !isAbsolute(r);
+};
+
+async function oldRecord(base) {
+  try {
+    const record = JSON.parse(await nodeFs.readFile(join(base, RECORD), 'utf8'));
+    return Object.keys(record.files ?? {});
+  } catch {
+    return [];
+  }
+}
+
+/** The keys under one store prefix; a failed call throws, since a busy server must not read as idle. */
+async function storeKeys(t3, prefix) {
+  const entries = await commandStore(t3).entries(prefix);
+  if (!Array.isArray(entries)) throw new Error(`the store cannot be read: ${entries.failed}`);
+  return entries.map((entry) => entry.key);
+}
+
+/** The unfinished runs of any of the conductor's workflows, named; null when there are none. */
+export async function refusal(t3) {
+  const runs = await unfinishedRuns(t3, WORKFLOWS);
+  return runs.length === 0 ? null : `unfinished runs: ${runs.join(', ')}`;
+}
+
+async function refuseIfBusy(t3) {
+  const reason = await refusal(t3);
+  if (reason !== null) throw new Error(`refused: ${reason}`);
+}
+
+async function writeModules(base, files, fs) {
+  const written = [];
+  for (const [rel, text] of Object.entries(files)) {
+    await fs.mkdir(dirname(join(base, rel)), { recursive: true });
+    await fs.writeFile(join(base, rel), text);
+    written.push(`${FOLDER}/${rel}`);
+  }
+  return written;
+}
+
+async function writeEntry(dir, fs) {
+  await fs.writeFile(join(dir, ENTRY_TMP), ENTRY);
+  await fs.rename(join(dir, ENTRY_TMP), join(dir, ENTRY_FILE));
+}
+
+/**
+ * Copies the modules, the templates and the record, then the entry last (through a dot-file the loader
+ * ignores). Refuses while a run is unfinished.
+ */
+export async function install(dir, src, t3, fs = nodeFs) {
+  await refuseIfBusy(t3);
+  const base = join(dir, FOLDER);
+  const files = await sourceFiles(src);
+  const old = await oldRecord(base);
+  await fs.rm(join(dir, ENTRY_FILE), { force: true });
+  await fs.mkdir(base, { recursive: true });
+  const written = await writeModules(base, files, fs);
+  const removed = old.filter((rel) => !Object.hasOwn(files, rel) && stays(base, rel));
+  for (const rel of removed) await fs.rm(join(base, rel), { force: true });
+  const hashes = Object.fromEntries(Object.entries(files).map(([rel, text]) => [rel, sha256(text)]));
+  await fs.writeFile(join(base, RECORD), `${JSON.stringify({ files: hashes }, null, 2)}\n`);
+  await writeEntry(dir, fs);
+  return { written: [...written, `${FOLDER}/${RECORD}`, ENTRY_FILE], removed };
+}
+
+/** Compares the installed files with the source; paths are relative to `dir`. */
+export async function check(dir, src) {
+  const want = await sourceFiles(src);
+  const base = join(dir, FOLDER);
+  const missing = [];
+  const differing = [];
+  for (const [rel, text] of Object.entries(want)) {
+    const have = await nodeFs.readFile(join(base, rel), 'utf8').catch(() => null);
+    if (have === null) missing.push(`${FOLDER}/${rel}`);
+    else if (have !== text) differing.push(`${FOLDER}/${rel}`);
+  }
+  const entry = await nodeFs.readFile(join(dir, ENTRY_FILE), 'utf8').catch(() => null);
+  if (entry === null) missing.push(ENTRY_FILE);
+  else if (entry !== ENTRY) differing.push(ENTRY_FILE);
+  const extra = (await listFiles(base, true))
+    .filter((rel) => !Object.hasOwn(want, rel) && rel !== RECORD)
+    .map((r) => `${FOLDER}/${r}`);
+  return { missing, differing, extra };
+}
+
+/** Deletes every store entry of the conductor, in key order, and answers the keys it deleted. */
+async function deleteEntries(t3) {
+  const keys = await storeKeys(t3, STORE_PREFIX);
+  for (const key of keys) {
+    const r = await t3(['workflow', 'store', 'delete', key]);
+    if (r.code !== 0) fail('t3 workflow store delete', r);
+  }
+  return keys;
+}
+
+/**
+ * Removes the entry, the folder, the record and the conductor's store entries; refuses like `install`. The GitHub hooks
+ * and the secret file stay.
+ */
+export async function remove(dir, t3) {
+  await refuseIfBusy(t3);
+  await nodeFs.rm(join(dir, ENTRY_FILE), { force: true });
+  await nodeFs.rm(join(dir, FOLDER), { force: true, recursive: true });
+  return { entries: await deleteEntries(t3) };
+}
+
+/** The keeper folder a plain install keeps as it is, or null when none is recorded; a failed read is null too. */
+export async function keeperEntry(t3) {
+  try {
+    const rows = decodeJson('t3 workflow store list', await t3(['workflow', 'store', 'list', KEEPER_KEY, '--json']));
+    const found = Array.isArray(rows) ? rows.find((row) => row?.key === KEEPER_KEY) : undefined;
+    const folder = found?.value?.folder;
+    return typeof folder === 'string' && folder !== '' ? folder : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `install --project <folder>`: records this server's keeper folder, the T3 project a helper turn runs in, verified
+ * first with `t3 thread list --project`; a folder that fails is refused and nothing is written.
+ */
+export async function recordKeeper(t3, folder) {
+  if (!(await folderIsProject(t3, folder))) {
+    return {
+      refused: `the keeper folder ${folder} is not a T3 project: open that folder in T3 Code, or name the right one`,
+    };
+  }
+  const r = await t3(['workflow', 'store', 'set', KEEPER_KEY, JSON.stringify({ folder })]);
+  if (r.code !== 0) fail('t3 workflow store set', r);
+  return 'written';
+}
