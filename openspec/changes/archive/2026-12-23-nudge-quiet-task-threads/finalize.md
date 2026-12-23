@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/226-nudge-a-task-thread-that-ends-its-turn-w`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/234`
+- **Archive**: `openspec/changes/archive/2026-12-23-nudge-quiet-task-threads/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/feat-226-nudge-a-task-t-c0b0282896a79359`
