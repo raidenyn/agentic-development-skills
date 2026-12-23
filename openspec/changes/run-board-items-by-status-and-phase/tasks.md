@@ -25,13 +25,13 @@
 
 ## 6. Execution skills
 
-- [ ] 6.1 `project-conductor` describes how an item is run by Phase and settings, the holds, the board thread's notices and the repair of an untraced item; `task-run`'s follow-up works for a task with and without a key; the skill tests cover the texts and commands (design D4, D6, D11)
-- [ ] 6.2 Onboarding has no keying step, command or report line; its settings parser accepts the three keys and the new gap; the integration test runs the parser and covers the texts (design D10)
-- [ ] 6.3 Onboarding sets Phase `Close` on open plan items, proposes the skill lines and writes them after the install, lists the items that will start on every board concerned and the claims of an earlier version; the integration test runs the new commands (design D10)
+- [x] 6.1 `project-conductor` describes how an item is run by Phase and settings, the holds, the board thread's notices and the repair of an untraced item; `task-run`'s follow-up works for a task with and without a key; the skill tests cover the texts and commands (design D4, D6, D11) (evidence: task-run and onboarding integration tests at a0675500)
+- [x] 6.2 Onboarding has no keying step, command or report line; its settings parser accepts the three keys and the new gap; the integration test runs the parser and covers the texts (design D10) (evidence: onboarding integration tests at 813958fd)
+- [x] 6.3 Onboarding sets Phase `Close` on open plan items, proposes the skill lines and writes them after the install, lists the items that will start on every board concerned and the claims of an earlier version; the integration test runs the new commands (design D10) (evidence: onboarding integration tests at 813958fd, and the read commands run against a real board)
 
 ## 7. Whole change
 
-- [ ] 7.1 No text of the repository outside `openspec/`, changelogs and `.agents/harness/` still says that the conductor needs a key, a plan marker or a run line; `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass
+- [x] 7.1 No text of the repository outside `openspec/`, changelogs and `.agents/harness/` still says that the conductor needs a key, a plan marker or a run line; `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass (evidence: `pnpm run check` exit 0, skills and plugin validation passed, at 813958fd)
 
 At the sync of the specs, the Purpose texts of `openspec/specs/board-onboarding/spec.md` and `openspec/specs/board-task-contract/spec.md` are edited by hand, since a delta cannot change them.
 
