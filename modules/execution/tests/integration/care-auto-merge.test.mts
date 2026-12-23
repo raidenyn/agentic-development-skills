@@ -121,3 +121,103 @@ test('every head review push writes its line, and a merged remote change is revi
   assert.match(turn, /When the Push rule had to pull and merge a remote change first, no line is written/);
   assertOrder(turn, 'When the Push rule had to pull', 'item 3 reviews it now');
 });
+
+// ---- a branch behind its base ----
+
+const HEAD = 'a'.repeat(40);
+const behindSection = async () =>
+  between(await readFile(CARE, 'utf8'), '### A branch behind its base', '## Fix attempts');
+
+/** Compare the judged head with the base by the documented fence. */
+async function compare(answers: Array<string | GhAnswer>) {
+  const doc = await behindSection();
+  const values = { '<n>': '5', '<repo>': 'o/r', '<base>': 'main', '<sha>': HEAD };
+  const run = await runFence(
+    fenceStartingWith(doc, "judged='<sha>'"),
+    values,
+    {},
+    { errexit: false, ghAnswers: answers },
+  );
+  await rm(run.dir, { recursive: true, force: true });
+  return run;
+}
+
+test('the fence compares the judged head with the base', async () => {
+  const run = await compare([`${HEAD} APPROVED\n`, '2\n']);
+  assert.equal(run.out, 'behind 2\n');
+  assert.equal(run.ghCalls.length, 2);
+  assert.match(run.ghCalls[0], /^pr view 5 --repo o\/r --json headRefOid,reviewDecision /);
+  assert.equal(run.ghCalls[1], `api repos/o/r/compare/${HEAD}...main --jq .ahead_by`);
+});
+
+test('the fence prints current when the base has nothing new, with no review required', async () => {
+  assert.equal((await compare([`${HEAD} \n`, '0\n'])).out, 'current\n');
+});
+
+test('another head than the judged one is moved, and is not compared', async () => {
+  const run = await compare([`${'b'.repeat(40)} APPROVED\n`]);
+  assert.equal(run.out, 'moved\n');
+  assert.equal(run.ghCalls.length, 1);
+});
+
+for (const decision of ['REVIEW_REQUIRED', 'CHANGES_REQUESTED']) {
+  test(`${decision} on a branch behind is a missing review`, async () => {
+    assert.equal((await compare([`${HEAD} ${decision}\n`, '2\n'])).out, 'review missing\n');
+  });
+}
+
+const FAILED: [string, Array<string | GhAnswer>][] = [
+  ['the pull request cannot be read', [{ code: 1, err: 'no network' }]],
+  ['the pull request read prints nothing', ['']],
+  ['the comparison cannot be read', [`${HEAD} APPROVED\n`, { code: 1, err: 'no network' }]],
+  ['the comparison gives no number', [`${HEAD} APPROVED\n`, 'null\n']],
+];
+for (const [what, answers] of FAILED) {
+  test(`the fence fails and prints nothing when ${what}`, async () => {
+    const run = await compare(answers);
+    assert.notEqual(run.code, 0);
+    assert.equal(run.out, '');
+  });
+}
+
+test('the pull request read prints the head and an empty decision', async () => {
+  const filter = /--jq '([^']+)'/.exec(fenceStartingWith(await behindSection(), "judged='<sha>'"))?.[1] ?? '';
+  for (const [reviewDecision, printed] of [
+    ['', `${HEAD} \n`],
+    [null, `${HEAD} \n`],
+    ['APPROVED', `${HEAD} APPROVED\n`],
+  ]) {
+    const input = JSON.stringify({ headRefOid: HEAD, reviewDecision });
+    assert.equal(execFileSync('jq', ['-r', filter], { input, encoding: 'utf8' }), printed);
+  }
+});
+
+test('a care turn looks for a branch behind before it arms', async () => {
+  const turn = between(
+    await readFile(CARE, 'utf8'),
+    '4. **Review and Auto-merge rules',
+    '**The `Head review:` line in care.**',
+  );
+  assertOrder(turn, '(#a-branch-behind-its-base)', 'Auto-merge is armed for a head only when');
+});
+
+test('the update turns auto-merge off first, takes the judged head and ends in a wait', async () => {
+  const text = await behindSection();
+  assertOrder(text, 'turn auto-merge off and read it back', 'expected_head_sha=<sha>');
+  assertOrder(text, 'expected_head_sha=<sha>', 'record `waiting`');
+  assert.match(text, /never on a draft or while the task is being implemented/);
+  assert.match(text, /`review missing`[^\n]*update nothing[^\n]*arm/);
+});
+
+test('a moved head and a refused update start the whole care turn again', async () => {
+  const text = await behindSection();
+  assert.match(text, /`moved`[^\n]*start the whole care turn again, from the worktree and the auto-merge check/);
+  assert.match(text, /refuses the update[^\n]*start the whole care turn again/);
+  assert.match(text, /refused a second time[^\n]*ask the owner/);
+});
+
+test('a check that only marking the pull request ready re-ran is not waited for', async () => {
+  const rule = await beforeHandOff();
+  assert.match(rule, /only `gh pr ready` re-ran[^\n]*counts as passed/);
+  assert.match(await readFile(SKILL, 'utf8'), /record `pr-armed` or `waiting`, as that file says/);
+});

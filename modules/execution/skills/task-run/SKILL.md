@@ -58,7 +58,7 @@ Read the change folder and implement it with the OpenSpec skill, through the sch
 
 ## Watch the pull request
 
-Link the pull request to the thread when you open it (T3's `link_pull_request`). Once it is ready, settle auto-merge by [care-github.md](references/care-github.md#before-the-first-hand-off), call `watch_pull_request`, record `pr-armed` and end the turn. A wake of the watch, an owner's message or "continue" then starts [a care turn](references/care-github.md#a-care-turn); while the pull request is open, call the watch again before you end it. When it merged or closed, or the owner took it over, call `unwatch_pull_request`, say so and do nothing more on GitHub. On a host without the watch, say so once and end the turn: the tick continues you.
+Link the pull request to the thread when you open it (T3's `link_pull_request`). Once it is ready, settle auto-merge by [care-github.md](references/care-github.md#before-the-first-hand-off), call `watch_pull_request`, record `pr-armed` or `waiting`, as that file says, and end the turn. A wake of the watch, an owner's message or "continue" then starts [a care turn](references/care-github.md#a-care-turn); while the pull request is open, call the watch again before you end it. When it merged or closed, or the owner took it over, call `unwatch_pull_request`, say so and do nothing more on GitHub. On a host without the watch, say so once and end the turn: the tick continues you.
 
 ## Wait by ending the turn
 
