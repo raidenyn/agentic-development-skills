@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/225-measure-the-hooked-rules-escape-rate-wit`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/232`
+- **Archive**: `openspec/changes/archive/2026-12-23-report-rule-outcomes/`, specs synced
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/feat-225-measure-the-ho-b9818b1142017083`
