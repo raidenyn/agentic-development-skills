@@ -487,7 +487,7 @@ jq -s -r --slurpfile s <work>/settings.json '
 | `<key>`, a skill, the items | propose the line `<key>: <skill>`: an earlier version of the publishing wrote that skill into the items (`<!-- run: <skill> -->`, their second line). The owner agrees to it, also when they said to proceed without asking |
 | `<key>`, `ask`, the items   | ask the owner which skill runs the items of that Phase, also when there are none now. This procedure knows no skill by name                                                                                                 |
 
-A key without the owner's answer is left out of the block and reported with its items, which stay held until the line is there. That holds up neither the activation nor any other step. Write the skills as they will be, those of the block and those agreed to, to `<work>/planned-skill.json` as `{"planning": …, "outline": …, "close": …}` with `null` for a missing one, and the item ids that will get Phase "Close" to `<work>/planned-close.json` as a list.
+A key without the owner's answer is left out of the block and reported with its items, which stay held until the line is there. That holds up neither the activation nor any other step. Write the skills as the plan has them, those of the block and the proposed ones, to `<work>/planned-skill.json` as `{"planning": …, "outline": …, "close": …}` with `null` for a missing one, and the item ids that will get Phase "Close" to `<work>/planned-close.json` as a list.
 
 ### The list
 
@@ -517,6 +517,8 @@ jq -r --arg agent <agent> --slurpfile s <work>/settings.json --slurpfile skill <
 - **this board, active:** the `released` lines; every line when `cli.mjs check` reports a difference;
 - **every other board this server conducts**, when `cli.mjs check` reports a difference: every line, because one install changes the rules of all of them.
 
+A `released` line that depends on a proposed skill is shown with "if you agree to `skill.<Phase>`". When the owner's answers change the skills, also by naming one for an `ask`, write `planned-skill.json` again, run the command again, and show what it now adds before anything is written.
+
 An owner who does not want an item started moves it out of "Ready" first.
 
 ### Boards of this server
@@ -526,7 +528,7 @@ Only when `cli.mjs check` reports a difference. The owners come from [Discovery]
 ```bash
 # onboard:boards
 while IFS= read -r login; do
-  if ! gh project list --owner "$login" --format json --limit 1000 > <work>/boards-page.json 2> <work>/boards-error.txt < /dev/null; then
+  if ! gh project list --owner "$login" --closed --format json --limit 1000 > <work>/boards-page.json 2> <work>/boards-error.txt < /dev/null; then
     printf 'unreadable\t%s\t%s\n' "$login" "$(head -n 1 <work>/boards-error.txt)"
     continue
   fi
@@ -543,6 +545,8 @@ while IFS= read -r login; do
   done
 done < <work>/discovery-owners.txt
 ```
+
+`--closed` lists the closed boards too, which `totalCount` counts; the command then drops them.
 
 For each `board` line run the commands of [Items of the board](#items-of-the-board) and [The list](#the-list) again, with that board's id as `<project id>` and `<work>/boards/<its id>` as `<work>`. That folder holds no planned file, so the board is judged by its own settings and Phases as they are now. Nothing else is read or written there; that board gets its Phases and skill lines when the owner onboards it.
 
@@ -596,7 +600,7 @@ An earlier version ran a task in a hidden thread, driven by one workflow run tha
 4. **Update the skills** `project-conductor` and `task-run`, and the planning skills where they are used, at account level: a thread loads the installed copy.
 5. **Restart each claimed item** from the board thread: `cli.mjs restart --board <board URL> <repo>#<issue> attempt <n>`, with `<n>` one above the item's "Attempt". Its hidden thread is replaced by a visible one, which goes on from the pushed plan or the open pull request. Remove a label `blocked` the earlier version left by hand; nothing reads it.
 
-To go back, move the claimed items to Backlog by hand and install the earlier release.
+To go back, remove the `skill.` lines from the settings block of every board, which an earlier version takes for unknown keys, move the claimed items to Backlog by hand, and install the earlier release.
 
 ## Settings block
 

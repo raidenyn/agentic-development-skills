@@ -324,7 +324,11 @@ test('the boards of this server are found, and an owner that cannot be read is n
     board(5, 'no block'),
     board(6, readme('server:env-1'), true),
   ];
-  const { lines: out, written } = await fence(
+  const {
+    lines: out,
+    written,
+    ghCalls,
+  } = await fence(
     'boards',
     { 'discovery-owners.txt': 'broken\no\nmany\n', 'settings.jq': await parserFile() },
     {
@@ -343,4 +347,6 @@ test('the boards of this server are found, and an owner that cannot be read is n
     'unreadable\tmany\tonly 0 of 1001 boards were read',
   ]);
   assert.equal(JSON.parse(written['boards/PVT_2/settings.json']!).skill.close, 'c');
+  // `totalCount` counts closed boards, which gh leaves out of the list without `--closed`.
+  for (const call of ghCalls) assert.match(call, /^project list --owner \S+ --closed /);
 });
