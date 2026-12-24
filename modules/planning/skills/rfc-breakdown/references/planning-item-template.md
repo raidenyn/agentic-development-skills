@@ -43,7 +43,7 @@ One file per milestone, `01-plan-<milestone-slug>.md`:
 
 **Goal:** <milestone name> is broken down into reviewed and approved tasks, so that it can be built. Where the tasks are kept in a tracker, they are published there, under the milestone's plan item. This item delivers no part of the RFC and writes no production code.
 
-**Blocked by:** <for each milestone this one depends on that is not done: `plan: <rfc-slug>/<milestone-slug>`, with its name. The plan is closed when that milestone is closed, not when its last task merges. A milestone that was done before this item was written is named here as done, with the evidence, and blocks nothing. Or "nothing: this milestone can be broken down now">
+**Blocked by:** <for each milestone this one depends on that is not done: `plan: <rfc-slug>/<milestone-slug>`, with its name. The plan is closed when that milestone is closed, not when its last task merges. A milestone that was done before this item was written is named here as done, with the evidence, and blocks nothing. Or "nothing">
 
 **Ready to start when:** <a condition the person set as a hard requirement for this milestone, such as a sign-off, or "no conditions">
 

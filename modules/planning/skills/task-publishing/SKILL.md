@@ -66,7 +66,7 @@ The project questions of [references/github-project.md](references/github-projec
 
 ### Status moves
 
-A run sets Status by the rule under "Status" on the items it creates, and on an item a stopped attempt left without one. It moves no Status of an existing item: an item the rule would move is only reported, in the dry run and the run's last message. That is an item in Backlog with no open blocker and no open condition, which a person sets Ready, or an item in Ready with a blocker that delivered nothing. An item in Backlog with an open blocker is as it should be and is not reported. A conditioned item in Ready counts as confirmed, as the run's own item does.
+A run sets Status by the rule under "Status" on the items it creates, and on an item a stopped attempt left without one. It moves no Status of an existing item: an item the rule would move is only reported, in the dry run and the run's last message. That is an item in Backlog with no open blocker, no open condition and no blocker that delivered nothing, which a person sets Ready, or an item in Ready with a blocker that delivered nothing. An item in Backlog with an open blocker is as it should be and is not reported. A conditioned item in Ready counts as confirmed, as the run's own item does.
 
 ### Milestone close
 

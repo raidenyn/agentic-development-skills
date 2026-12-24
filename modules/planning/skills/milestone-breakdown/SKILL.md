@@ -135,7 +135,7 @@ What a task is, the reasons to split one and the signs of a split that went too 
 
 **Every split has a reason, and the plan names it:** an order that lets other work start, parallel work in separate areas, a step that must be verified or rolled back alone, or a size limit the repository sets. The amount of code is not a reason, and neither is the number of behaviors or of acceptance criteria.
 
-**What a capability needs goes with it.** The contract it introduces, the migration it needs, the refactoring that makes room for it and its tests are part of the task that delivers it. Such work becomes a task of its own only when several tasks that could run in parallel consume it, and then it arrives together with its first use where possible. Never split by layer ("the schema", "the API", "the UI").
+**What a capability needs goes with it.** The contract it introduces, the migration it needs, the refactoring that makes room for it and its tests are part of the task that delivers it. Such work becomes a task of its own for one of the reasons above: several tasks that could run in parallel consume it, and then it arrives together with its first use where possible, or it must be verified or rolled back alone, as a migration of live data must. Never split by layer ("the schema", "the API", "the UI").
 
 **Order by dependency.** A task that produces something comes before the tasks that consume it. When a new system has a reason to be split, the first task is the thinnest path through everything it touches, with real build, test and deploy wiring, and the others widen it. Mark what can run in parallel.
 
