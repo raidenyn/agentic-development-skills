@@ -25,7 +25,7 @@ Show it in full: its very first line is the first line below, and it holds every
 - the next milestone and whether its planning item would become ready, or, when this is the last milestone, that the RFC is fully built;
 - the options (yes, close; change the entry; do not close, and what to do instead) with a recommendation.
 
-**A `Close check:`** names each gap (a coverage entry not delivered or "not checked", unless it is work carried forward to a named receiver and the milestone's outcome is met without it, a missing contract, scaffolding left with no place named for its removal, a child of the plan item open or closed for another reason than completed, work carried forward without which the milestone's outcome is not met, with no approved follow-up RFC) and the options (a follow-up task the owner asks for, a follow-up RFC the owner approves, wait), with no entry to agree to. An answer of "wait" is followed by a new `Close check:` question, which is the wait.
+**A `Close check:`** names each gap (a coverage entry "not checked", a coverage entry not delivered, unless it is work carried forward to a named receiver and the milestone's outcome is met without it, a missing contract, scaffolding left with no place named for its removal, a child of the plan item open or closed for another reason than completed, work carried forward without which the milestone's outcome is not met, with no approved follow-up RFC) and the options (a follow-up task the owner asks for, a follow-up RFC the owner approves, wait), with no entry to agree to. An answer of "wait" is followed by a new `Close check:` question, which is the wait.
 
 ## 3. The answer
 
@@ -73,7 +73,7 @@ gh api --paginate "repos/<repo>/issues?state=all&per_page=100" \
 grep -oE '<!-- task: <prefix>/[0-9]+ -->' <tmp>/keys.tsv | grep -oE '[0-9]+ -->' | grep -oE '[0-9]+' | sort -n | tail -1
 ```
 
-2. **Reuse, then create.** First look in `<tmp>/keys.tsv`, whose third column is the title, for an issue under the prefix with the follow-up's title and reuse it, so a later attempt never creates it twice. Else write the body to `<tmp>/body.md`: first line `<!-- task: <prefix>/<next> -->`, then the task format, written from the remaining work, with the design constraints of the milestone plan (the RFC link and the milestone). `<milestone title>` is the plan item's tracker milestone:
+2. **Reuse, then create.** First look in `<tmp>/keys.tsv`, whose third column is the title, for an issue under the prefix with the follow-up's title and reuse it, so a later attempt never creates it twice. For a reused issue, `<next>` is from here on the number in that issue's own key, not the one step 1 printed. Else write the body to `<tmp>/body.md`: first line `<!-- task: <prefix>/<next> -->`, then the task format, written from the remaining work, with the design constraints of the milestone plan (the RFC link and the milestone). `<milestone title>` is the plan item's tracker milestone:
 
 ```bash
 # follow-up:create
