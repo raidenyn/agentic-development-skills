@@ -34,7 +34,7 @@ Only the person can leave a blocking question open. If they defer the answer, th
 
 Use when something the RFC shows does not fit the code, and its direction still holds: a contract needs another field, operation or error case, a shape comes out differently from the illustration, a piece of work fits better in the next milestone while this one still delivers its outcome, or two milestones need an order the RFC does not state.
 
-Settle it in the plan. Record it under "Differs from the RFC" with the reason, write the tasks on it, and show the list of these to the person in the review. A choice that will outlive the milestone also gets a one-page decision record in the RFC's folder, which says what it adjusts. Work moved to another milestone names the task that receives it, or the milestone when it has no tasks yet.
+Settle it in the plan. Record it under "Differs from the RFC" with the reason, write the tasks on it, and show the list of these to the person in the review. A choice that will outlive the milestone also gets a one-page decision record in the RFC's folder, which says what it adjusts. A breakdown that commits nothing, as in unattended mode, keeps the decision in the plan and gives the record to the first task that builds on it, as part of that task's work. Work moved to another milestone names the task that receives it, or the milestone when it has no tasks yet.
 
 Check one thing first: every consumer of a contract still gets what the RFC says it relies on, and every milestone still delivers its outcome. If not, it is the next case.
 
@@ -91,7 +91,7 @@ If one is true, settle it first, in the lightest form that works:
 
 Keep the scope to this milestone. If the gap is in the RFC's direction, it needs a follow-up RFC.
 
-When one person runs the tasks one after another, a lighter path is allowed for a seam: the producing task defines it, and the consuming tasks are written after it merges.
+When one person runs the tasks one after another, a lighter path is allowed for a seam: the producing task defines it, and the consuming tasks are written now against what they need from it and reconciled when it has merged. Every task of the milestone is written in the breakdown, because nothing later writes the ones left out.
 
 ## Spikes
 

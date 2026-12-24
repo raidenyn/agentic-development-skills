@@ -69,11 +69,11 @@ Take the tasks folder as above. The owner's yes is taken as given only when both
 # follow-up:keys
 gh api --paginate "repos/<repo>/issues?state=all&per_page=100" \
   --jq '.[] | select(.pull_request | not)
-        | "\(.number)\t\((.body // "") | (split("\n")[0] // "") | rtrimstr("\r"))"' > <tmp>/keys.tsv
+        | "\(.number)\t\((.body // "") | (split("\n")[0] // "") | rtrimstr("\r"))\t\(.title)"' > <tmp>/keys.tsv
 grep -oE '<!-- task: <prefix>/[0-9]+ -->' <tmp>/keys.tsv | grep -oE '[0-9]+ -->' | grep -oE '[0-9]+' | sort -n | tail -1
 ```
 
-2. **Reuse, then create.** First look in `<tmp>/keys.tsv` for an issue under the prefix with the follow-up's title and reuse it, so a later attempt never creates it twice. Else write the body to `<tmp>/body.md`: first line `<!-- task: <prefix>/<next> -->`, then the task format, written from the remaining work, with the design constraints of the milestone plan (the RFC link and the milestone). `<milestone title>` is the plan item's tracker milestone:
+2. **Reuse, then create.** First look in `<tmp>/keys.tsv`, whose third column is the title, for an issue under the prefix with the follow-up's title and reuse it, so a later attempt never creates it twice. Else write the body to `<tmp>/body.md`: first line `<!-- task: <prefix>/<next> -->`, then the task format, written from the remaining work, with the design constraints of the milestone plan (the RFC link and the milestone). `<milestone title>` is the plan item's tracker milestone:
 
 ```bash
 # follow-up:create
@@ -114,7 +114,7 @@ gh api --paginate "repos/<repo>/issues/<plan issue>/dependencies/blocked_by?per_
 # follow-up:collision
 gh api --paginate "repos/<repo>/issues?state=all&per_page=100" \
   --jq '.[] | select(.pull_request | not)
-        | "\(.number)\t\((.body // "") | (split("\n")[0] // "") | rtrimstr("\r"))"' > <tmp>/keys.tsv
+        | "\(.number)\t\((.body // "") | (split("\n")[0] // "") | rtrimstr("\r"))\t\(.title)"' > <tmp>/keys.tsv
 awk -F '\t' '$2 == "<!-- task: <prefix>/<next> -->" && $1 != "<follow-up>" { print $1 }' <tmp>/keys.tsv
 ```
 

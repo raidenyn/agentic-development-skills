@@ -72,7 +72,7 @@ Closing this item unblocks nothing in another milestone. The next milestone's pl
 
 ## Notes
 
-- The Phase of an item tells a runner what it is. The item itself names no skill.
+- The Phase of an item tells a runner what it is. The item says nothing about which skill a runner starts for it: the Phase and the board's settings decide that. Its Steps name the skills the work uses.
 - The title says what closing the item means: "Plan milestone: X" is closed when X has its tasks. The milestone's plan item, "Complete milestone: X", is closed when X is checked against the RFC and done.
 - Write links as paths from the repository root or as full URLs, so they still resolve when the item is copied into a tracker.
 - The plan and the planning item claim nothing the RFC does not say: no tasks, no sizes, no acceptance criteria. Those need the code.

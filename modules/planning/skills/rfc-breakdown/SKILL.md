@@ -130,8 +130,8 @@ Adjust until they agree, and run step 6 again after each change. If the person w
 ### 8. Hand over
 
 - When the person chose a tracker, pass the approved set to `task-publishing`. Otherwise the files are the result.
-- Tell the person what comes next. The first milestone's planning item is due now. Running it is the Continue mode: it breaks the milestone down and, where the tasks are published, publishes them under the milestone's plan item. Each task then starts with its own reconcile against the merged code. When the last task of a milestone has merged, the milestone is closed with `milestone-breakdown`, and only that makes the next milestone's planning item due.
-- Offer to run the first planning item now. Do not start it, or any implementation, unless asked.
+- Tell the person what comes next. A planning item is due when every milestone its milestone depends on is closed and every condition it names is confirmed: normally the first milestone's is due now. Name the ones that are due and what the others wait for. Running a due item is the Continue mode: it breaks the milestone down and, where the tasks are published, publishes them under the milestone's plan item. Each task then starts with its own reconcile against the merged code. When the last task of a milestone has merged, the milestone is closed with `milestone-breakdown`, and only that makes the next milestone's planning item due.
+- Offer to run a planning item that is due. Do not start it, or any implementation, unless asked.
 
 ## Continue
 

@@ -58,7 +58,7 @@ Only the session the runner started SHALL ask and publish; a subagent or reviewe
 
 `task-publishing` SHALL name, for a board that a conductor runs, the three settings lines with the skills of this module: `skill.Planning: rfc-breakdown`, `skill.Outline: task-publishing` and `skill.Close: milestone-breakdown`.
 
-When a run by hand finds an open item in Backlog that has no open blocker, no unconfirmed start condition and no blocker closed for another reason than completed, `task-publishing` SHALL set it Ready. It MUST leave an item in Backlog that has an open blocker as it is, because a board automation may hold blocked items there. In unattended mode it SHALL only name such an item in its last message.
+When a run by hand finds an open item in Backlog that has no open blocker, no unconfirmed start condition and no blocker closed for another reason than completed, `task-publishing` SHALL set it Ready. It MUST leave an item in Backlog that has an open blocker as it is, because a board automation may hold blocked items there, except in the two cases the Status rule of `rfc-backlog-publishing` names: the item's last condition was just confirmed, or the person asked to release the board. In unattended mode it SHALL only name such an item in its last message.
 
 #### Scenario: A new breakdown is published
 - **WHEN** a backlog with a plan item and its planning item is published, and later the milestone's tasks
