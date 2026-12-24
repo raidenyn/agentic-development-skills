@@ -68,13 +68,13 @@
     {
       "name": "feature-planning",
       "source": "./groups/feature-planning",
-      "description": "Turn a large feature into an RFC, milestones and PR-sized tasks on a tracker. Installs feature-rfc, rfc-breakdown, milestone-breakdown and task-publishing.",
+      "description": "Turn a large feature into an RFC, milestones and tasks on a tracker. Installs feature-rfc, rfc-breakdown, milestone-breakdown and task-publishing.",
       "category": "feature-planning"
     },
     {
       "name": "feature-rfc",
       "source": "./modules/planning/skills/feature-rfc",
-      "description": "Write and review a feature RFC: a system-level design with milestones and shared contracts, approved before the work is split into tasks, OpenSpec changes and PRs. An accepted RFC is frozen; a later change is a new RFC.",
+      "description": "Write and review a feature RFC: the direction and system-level design of a feature, with milestones and shared contracts, approved before the work is split into tasks, OpenSpec changes and PRs. Detail is left to the work; a change of direction is a new RFC.",
       "category": "feature-planning",
       "tags": [
         "rfc",
@@ -116,7 +116,7 @@
     {
       "name": "milestone-breakdown",
       "source": "./modules/planning/skills/milestone-breakdown",
-      "description": "Split one milestone of an accepted feature RFC into PR-sized tasks for coding agents: slice vertically, size for review, handle gaps in the RFC, check dependencies and coverage, then keep the remaining tasks current after each merge and close the milestone.",
+      "description": "Split one milestone of an accepted feature RFC into tasks for coding agents, each logically complete and testable as a whole: settle gaps and unknowns in the breakdown, check dependencies and coverage, then keep the remaining tasks current after each merge and close the milestone.",
       "category": "feature-planning",
       "tags": [
         "rfc",
@@ -140,7 +140,7 @@
     {
       "name": "rfc-breakdown",
       "source": "./modules/planning/skills/rfc-breakdown",
-      "description": "Turn an accepted feature RFC into a backlog that covers all its milestones: full tasks only for the milestones that can start now, usually the first, outline tasks for the rest and a consistency check across milestones.",
+      "description": "Turn an accepted feature RFC into a backlog that covers all its milestones: one item per milestone that says when it is complete, one item that plans its tasks when the milestone is due, and a consistency check across milestones.",
       "category": "feature-planning",
       "tags": [
         "rfc",
@@ -164,7 +164,7 @@
     {
       "name": "task-publishing",
       "source": "./modules/planning/skills/task-publishing",
-      "description": "Publish the task files of a milestone or RFC breakdown to a tracker and keep it in step: a GitHub Project with issues, milestones, blocked-by links, sub-issues and Status, Phase and Area fields.",
+      "description": "Publish the task files of a milestone or RFC breakdown to a tracker, ready to be picked up in dependency order, and keep it in step: a GitHub Project with issues, milestones, blocked-by links, sub-issues and Status, Phase and Area fields.",
       "category": "feature-planning",
       "tags": [
         "github-projects",

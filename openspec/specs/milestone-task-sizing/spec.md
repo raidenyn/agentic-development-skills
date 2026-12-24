@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the `milestone-breakdown` skill sizes a task, and so its pull request. A task is one behavior with 2 to 5 acceptance criteria and one way to verify it inside its own pull request, and has no line or file limit by default. A repository may set its own limit in its Settings table, and then the overrun stop and the size exception apply. The skills never ask whether to stack pull requests; a stack happens only when the person asks for one.
+How the `milestone-breakdown` skill sizes a task, and so its pull request. A task is a logically complete part of the milestone that can be tested as a whole inside its own pull request; a milestone starts as one task and is split only for a reason. A task has no line or file limit by default. A repository may set its own limit in its Settings table, and then the overrun stop and the size exception apply. The skills never ask whether to stack pull requests; a stack happens only when the person asks for one.
 
 ## Requirements
 

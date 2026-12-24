@@ -38,12 +38,12 @@ Install it to work in a repository whose harness is already set up.
 
 Install it to plan a feature that is too big for one change.
 
-| Skill                                                                         | What it is for                                                                                                                                                    |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`feature-rfc`](modules/planning/skills/feature-rfc/SKILL.md)                 | Gets a system-level design agreed before a large feature is split into tasks, so the pieces fit together. An accepted RFC is frozen; a later change is a new RFC. |
-| [`rfc-breakdown`](modules/planning/skills/rfc-breakdown/SKILL.md)             | Turns an accepted RFC into a backlog for all its milestones, splitting in detail only what can be planned now.                                                    |
-| [`milestone-breakdown`](modules/planning/skills/milestone-breakdown/SKILL.md) | Splits one milestone into PR-sized tasks an agent can finish and a person can review, and keeps them true to the merged code as work lands.                       |
-| [`task-publishing`](modules/planning/skills/task-publishing/SKILL.md)         | Puts the planned tasks on a tracker (a GitHub Project) and keeps the tracker in step with the plan.                                                               |
+| Skill                                                                         | What it is for                                                                                                                                                                         |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`feature-rfc`](modules/planning/skills/feature-rfc/SKILL.md)                 | Gets the direction and design of a large feature agreed before it is split into tasks, so the pieces fit together. Detail is left to the work; a new RFC is for a change of direction. |
+| [`rfc-breakdown`](modules/planning/skills/rfc-breakdown/SKILL.md)             | Turns an accepted RFC into a backlog of its milestones, each with one item that plans its tasks when the milestone is due.                                                             |
+| [`milestone-breakdown`](modules/planning/skills/milestone-breakdown/SKILL.md) | Splits one milestone into tasks that are each complete and testable on their own, and keeps them true to the merged code as work lands.                                                |
+| [`task-publishing`](modules/planning/skills/task-publishing/SKILL.md)         | Puts the planned work on a tracker (a GitHub Project), released in the order its dependencies give, and keeps the tracker in step with the plan.                                       |
 
 ### board-runs
 

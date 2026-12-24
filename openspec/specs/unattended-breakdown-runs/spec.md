@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the planning skills work when no person sits at the session: what a breakdown, the close of a milestone and the replacement of an outline do in unattended mode, what they ask the owner through their runner, and how a later attempt goes on.
+How the planning skills work when no person sits at the session: what a breakdown, the close of a milestone and, on an older board, the replacement of an outline do in unattended mode, what they ask the owner through their runner, and how a later attempt goes on.
 
 ## Requirements
 
