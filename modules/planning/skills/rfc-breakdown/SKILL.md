@@ -161,6 +161,8 @@ An earlier version of this skill wrote outline tasks for the milestones that cou
 
 The short plan of such a milestone may have no vocabulary, because a separate brief held it. Then collect it before step 3 from the RFC, the plans of the milestones already broken down and the repository's instructions: the Area values, the shared names, and how a task starts in this repository. Ask the person about a name that none of them settles, before slicing.
 
+A planning item or plan written by an earlier version may say under "Design constraints" that any change to the order of milestones or to a contract needs a follow-up RFC. Read that by the rule of today: a follow-up RFC is for a change of direction, which is a decision, a milestone's outcome or what a contract's consumers rely on. An added order between milestones and detail of a contract are settled in the breakdown, as `milestone-breakdown` describes.
+
 ## Rules that always hold
 
 - Never invent facts about the code or the RFC. Cite file paths and RFC sections.
