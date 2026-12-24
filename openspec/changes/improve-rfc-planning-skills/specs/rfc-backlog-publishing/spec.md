@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A whole-RFC backlog holds milestone items only
-The `rfc-breakdown` skill, in its Break down mode, SHALL write for every milestone of the RFC that is not done or dropped one plan and one planning item, and nothing else. It MUST NOT slice a milestone into tasks, the first milestone included, and it MUST NOT write outline tasks. A planning item SHALL be blocked by the plan of every milestone its own milestone depends on that is not done. An order between two milestones that the RFC does not state and that changes no milestone's outcome MAY be added as such a blocker; it is recorded in both plans and told to the person, and needs no follow-up RFC.
+The `rfc-breakdown` skill, in its Break down mode, SHALL write for every milestone of the RFC that is not done, not dropped and not already broken down one plan and one planning item, and nothing else. A milestone that is already broken down (it has task files, a full plan or a retired planning item) SHALL keep its files and get no new plan and no new planning item. It MUST NOT slice a milestone into tasks, the first milestone included, and it MUST NOT write outline tasks. A planning item SHALL be blocked by the plan of every milestone its own milestone depends on that is not done. An order between two milestones that the RFC does not state and that changes no milestone's outcome MAY be added as such a blocker; it is recorded in both plans and told to the person, and needs no follow-up RFC.
 
 #### Scenario: First breakdown of an RFC with three milestones
 - **WHEN** `rfc-breakdown` breaks down an accepted RFC with milestones A, B after A, and C after B, none of them done

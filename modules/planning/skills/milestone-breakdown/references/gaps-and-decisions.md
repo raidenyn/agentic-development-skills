@@ -91,7 +91,7 @@ If one is true, settle it first, in the lightest form that works:
 
 Keep the scope to this milestone. If the gap is in the RFC's direction, it needs a follow-up RFC.
 
-When one person runs the tasks one after another, a lighter path is allowed for a seam: the producing task defines it, and the consuming tasks are written now against what they need from it and reconciled when it has merged. Every task of the milestone is written in the breakdown, because nothing later writes the ones left out.
+When one person runs the tasks one after another, a lighter path is allowed for a seam: the plan says what the consumers need from it and which task produces it, the producing task settles the rest with the code open, and the consuming tasks are reconciled when it has merged. Every task of the milestone is written in the breakdown, because nothing later writes the ones left out.
 
 ## Spikes
 
