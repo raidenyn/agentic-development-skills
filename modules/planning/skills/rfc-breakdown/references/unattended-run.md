@@ -16,29 +16,29 @@ The independent review's reviewer is the reviewer selection operation's choice (
 
 ## Questions
 
-Only the session the runner started asks and publishes. A breakdown subagent or a reviewer in the same worktree returns its questions and findings to that session, as `milestone-breakdown` already has a child do.
+Only the session the runner started asks and publishes. A child session or a reviewer in the same worktree returns its questions and findings to that session.
 
-Every stop or question of the three skills that is for the person, for example `milestone-breakdown` › Before you start, the "Stop and ask the person" list of Continue, and `task-publishing` › Input and Publish steps 2 and 3, is asked through the runner and waited for, never a plain stop.
+Every stop or question of the three skills that is for the person, for example `milestone-breakdown` › Before you start, the "Stop and ask the person" list of Continue, and `task-publishing` › Input and Publish steps 2 and 3, a spike too large to run during the breakdown included, is asked through the runner and waited for, never a plain stop.
 
 - Copy the question and the answer to `conductor-questions.md` beside the milestone's `00-plan.md` in the tasks folder, as `### <YYYY-MM-DD>: <title>` entries, in place of a brainstorm file. A question asked before the folder exists is written there once it does. The file is the run's own record and is published nowhere; `00-plan.md` holds only what an answer decided, as part of the plan.
 - The tasks that wait on a question are not written, and nothing is published, until it is answered.
 
 ## No repository work
 
-Make no commit, no push and no pull request. The only board and issue writes are those of `task-publishing` (Publish, Replace outlines), the close of this run's own planning item as the last one, and the dry-run comment on that item, as often as the run needs. A question is never one of them.
+Make no commit, no push and no pull request. The only board and issue writes are those of `task-publishing` (Publish, Publish a breakdown), the close of this run's own planning item as the last one, and the dry-run comment on that item, as often as the run needs. A question is never one of them.
 
 ## The item's state
 
-Read it before the first tracker write of Publish and of Replace outlines, and after Replace outlines step 7: `gh issue view <issue> --json state,stateReason`. A run whose item is closed ends.
+Read it before the first tracker write of Publish and of Publish a breakdown, and after the last step of Publish a breakdown, which closes the item: `gh issue view <issue> --json state,stateReason`. A run whose item is closed ends.
 
 - A read that fails before a tracker write is retried once, then asked: no tracker write and no end of the run.
-- Closed before the run's own step 7, whatever the reason: no further tracker write, say that the item was closed before the run finished, and end.
-- Closed as completed after step 7 (`CLOSED` and `COMPLETED`): retire the files as Continue step 7 says, and end.
-- Closed for another reason after step 7: say that the owner closed the item for that reason, and end.
-- A failed read after step 7, or the item still open after step 7: the run does not end. Repeat Replace outlines, which continues at the first step not yet true, and ask the owner when the close fails again.
+- Closed before the run's own close of it, whatever the reason: no further tracker write, say that the item was closed before the run finished, and end.
+- Closed as completed after the run's own close (`CLOSED` and `COMPLETED`): retire the file as Continue step 7 says, and end.
+- Closed for another reason after the run's own close: say that the owner closed the item for that reason, and end.
+- A failed read after the run's own close, or the item still open after it: the run does not end. Repeat Publish a breakdown, which continues at the first step not yet true, and ask the owner when the close fails again.
 
 ## A later attempt
 
-Attempt 2 or more runs in a new worktree. When the tasks folder is not in it, copy the folder from the earlier worktree the runner names, `conductor-questions.md` included, and never restore over it; restore only when neither worktree holds it. A folder that is in neither while the tracker shows the milestone partly replaced (new tasks published and the plan item without the replacement table) is a question, never a new slicing. `task-publishing` runs are repeatable and continue at the first step not yet true.
+Attempt 2 or more runs in a new worktree. When the tasks folder is not in it, copy the folder from the earlier worktree the runner names, `conductor-questions.md` included, and never restore over it; restore only when neither worktree holds it. A folder that is in neither while the tracker shows the milestone partly published (new tasks published while its planning item is still open) is a question, never a new slicing. When the copied folder holds the full plan and the task files the earlier attempt wrote, do not break the milestone down again: a second slicing gives new keys to tasks that may be published already. Check that every published task of the milestone has its file with the same key, then run Continue step 4 on the files as they are, with its independent review, because nothing in the folder proves that the earlier attempt finished them: a check can be repeated, a slicing cannot. A finding is fixed in the file that has it, under its key. Then go on at step 6. When it is unclear whether the files are the finished breakdown (a short plan next to task files, a key on the board with no file), that is a question. `task-publishing` runs are repeatable and continue at the first step not yet true.
 
-Its dry run is not a question when it shows only creations, the replacement's own changes, and the earlier attempts' own work: items carrying keys this breakdown wrote, with the bodies it wrote, as the earlier dry-run comments on the item list them. Anything else is a question. "An earlier run stopped half-way and it is unclear what was written" stays a question.
+Its dry run is not a question when it shows only creations, the breakdown's own changes (Publish a breakdown from its second step on), and the earlier attempts' own work: items carrying keys this breakdown wrote, with the bodies it wrote, as the earlier dry-run comments on the item list them. Anything else is a question. "An earlier run stopped half-way and it is unclear what was written" stays a question.

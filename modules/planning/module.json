@@ -9,7 +9,7 @@
     "contracts": ["contracts/board-tasks/"],
     "extensionPoints": []
   },
-  "specs": ["milestone-task-sizing", "unattended-breakdown-runs"],
+  "specs": ["milestone-task-sizing", "rfc-backlog-publishing", "rfc-design-direction", "unattended-breakdown-runs"],
   "tools": {},
   "misplaced": []
 }

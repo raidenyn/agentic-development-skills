@@ -18,7 +18,7 @@ Run this critically before the person sees the draft, and again before closing t
 
 - [ ] Every important number is labelled measured, derived, estimated or assumed, with source and time window.
 - [ ] Nothing is invented. Each unverified claim is an open question.
-- [ ] Risky assumptions were spiked, or are listed as open questions with the milestone that checks them, how, and who does it when an agent cannot.
+- [ ] Every unknown a decision rests on was spiked before the design, and the findings are cited from that decision. An open question remains only for what cannot be known before the feature exists, and says why no spike could answer it. A risk the person chose to carry is recorded as their choice.
 
 ## Design
 
@@ -30,16 +30,18 @@ Run this critically before the person sees the draft, and again before closing t
 - [ ] Drawbacks and hard-to-reverse steps are explicit.
 - [ ] A decision that holds only while nobody does something (no release between two milestones, no caller of an old interface) names what enforces that, or lists it as a risk with its trigger.
 - [ ] Security, failure behavior, observability, migration and rollback, and cost each have a line or a reasoned "not applicable".
-- [ ] No pasted schemas or code beyond contract shapes. No implementation steps.
+- [ ] No pasted schemas or code. A shape appears only as a marked illustration. No implementation steps.
+- [ ] Nothing in the draft fixes detail the direction does not need: for each sentence, if the implementation did it differently, the person would have to be asked.
+- [ ] No condition or check is written as a gate on a milestone unless the person asked for it as a hard requirement.
 - [ ] Owners of code or services this depends on know about the change, or asking them is an open question.
 
 ## Contracts and milestones
 
-- [ ] Everything shared by two or more milestones is a named contract with shape, producer, consumers, compatibility rule and stability.
-- [ ] "Left to implementation" names what the RFC deliberately does not decide.
+- [ ] Everything shared by two or more milestones is a named contract with its purpose, producer, consumers and what the consumers rely on. Each thing they rely on is a sentence a test could check, and there are few of them.
+- [ ] "Left to implementation" names what the RFC deliberately does not decide, the detail of every contract included.
 - [ ] Each milestone ships on its own and leaves the main branch working.
 - [ ] Each milestone's outcome can be shown working. None is a layer on its own ("the schema", "the API").
-- [ ] The first milestone is the thinnest end-to-end path and tests the riskiest assumption. Riskier milestones come before safer ones, and parallel milestones are marked.
+- [ ] The first milestone is the thinnest end-to-end path. Riskier milestones come before safer ones, and parallel milestones are marked. No milestone exists to answer a question a spike could have answered.
 - [ ] Shared contracts and the data model land inside the first milestone that uses them.
 - [ ] No milestone consumes a contract before an earlier one produces it. Each contract has exactly one producer.
 - [ ] The milestone table holds no individual tasks.
@@ -49,7 +51,7 @@ Run this critically before the person sees the draft, and again before closing t
 - [ ] Every decision and open question is marked "needs your call" or "routine".
 - [ ] Each "needs your call" point has a recommendation with its reason, the strongest alternative, and the cost of changing later.
 - [ ] Each "routine" point names its source.
-- [ ] No hard-to-reverse step, frozen contract or assumption is marked routine.
+- [ ] No hard-to-reverse step, contract or assumption is marked routine.
 - [ ] Every contract appears in the decision list.
 - [ ] The decision list comes after the design, and the summary states how many points need the decider's call.
 
@@ -63,7 +65,7 @@ Run this critically before the person sees the draft, and again before closing t
 ## After review
 
 - [ ] Every settled point is folded into the body or the abandoned ideas, with the person's reason next to the decision.
-- [ ] Before Accepted: every decision is agreed, and no blocking open question or pending spike remains.
+- [ ] Before Accepted: every decision is agreed, no spike is still running, and no blocking open question remains.
 - [ ] The review log has an entry for each round.
 - [ ] Header status, decider and dates are current. On a decision, the outcome section is filled in.
 - [ ] On acceptance: the feature folder is in the archive (the archive folder setting) under `YYYY-MM-<feature-name>`, no link into or out of it is broken, and this RFC and every record it replaces link to each other. A rejected or withdrawn RFC is not archived and not merged.

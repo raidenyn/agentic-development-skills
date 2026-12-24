@@ -30,8 +30,7 @@ Run the last command for the RFC and for every follow-up RFC that an item to be 
 Ask the person:
 
 - a new project, or an existing one (its URL). A project they name by URL or number is confirmed by that;
-- the project's title, when it is new. Default: the RFC's title;
-- whether the board has automation that moves Status (see "Status" in SKILL.md).
+- the project's title, when it is new. Default: the RFC's title.
 
 In unattended mode, see SKILL.md › Unattended mode instead of asking.
 
@@ -39,12 +38,12 @@ In unattended mode, see SKILL.md › Unattended mode instead of asking.
 
 A marker is an HTML comment. It is invisible on GitHub and is how a later run recognizes what this skill created.
 
-| On                                                      | Marker                                                |
-| ------------------------------------------------------- | ----------------------------------------------------- |
-| Project readme                                          | `<!-- rfc: <rfc-slug> -->`                            |
-| Repository milestone, in its description                | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`           |
-| Plan issue, first line of the body                      | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          |
-| Task, outline or planning issue, first line of the body | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` |
+| On                                             | Marker                                                |
+| ---------------------------------------------- | ----------------------------------------------------- |
+| Project readme                                 | `<!-- rfc: <rfc-slug> -->`                            |
+| Repository milestone, in its description       | `<!-- rfc: <rfc-slug>/<milestone-slug> -->`           |
+| Plan issue, first line of the body             | `<!-- plan: <rfc-slug>/<milestone-slug> -->`          |
+| Task or planning issue, first line of the body | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->` |
 
 ## Find what exists
 
@@ -61,7 +60,7 @@ gh project list --owner <owner> --format json --limit 1000 \
 gh api --paginate "repos/<repo>/milestones?state=all&per_page=100" \
   --jq '.[] | "\(.number)\t\(.title)\t\(.description // "" | contains("<!-- rfc: <rfc-slug>/"))"'
 
-# Every plan, task, outline and planning issue of this RFC: all states, every page, pull requests skipped
+# Every plan, task and planning issue of this RFC: all states, every page, pull requests skipped
 gh api --paginate "repos/<repo>/issues?state=all&per_page=100" \
   --jq '.[] | select(.pull_request | not)
         | select(.body // "" | test("^<!-- (task|plan): <rfc-slug>/"))
@@ -106,9 +105,10 @@ RFC: <full URL of the RFC file in the repository>
 
 ## How to read the board
 
-- **Status.** Ready: nothing blocks the task, it can be started. Backlog: something still blocks it.
-- **Phase.** The kind of work: Spike, Refactor, Foundation, Feature, Migration, Hardening. Outline marks a placeholder for a milestone that is not broken down yet. Planning marks the one item per such milestone that says "break this milestone down". When it is Ready, the milestones before it are closed and the breakdown is due. Close marks a milestone's plan issue. An outline is never implemented: an unattended outline run only finishes its part of Replace outlines, or asks the owner.
-- **Plan issues.** Each milestone has one issue named "Plan: <milestone>". Its sub-issues are the milestone's tasks. It becomes Ready when all of them are closed, which means the milestone is due to be checked and closed. It is closed when that check is done, and only then does the next milestone's planning item become Ready.
+- **Status.** Ready: the item is released. It starts when every issue that blocks it is closed, so a Ready item with an open blocker is not due yet. Backlog: the item is held, because a condition it names is not confirmed, because an item that blocks it was closed without delivering, or because a board automation keeps blocked items there until their blockers close.
+- **Phase.** The kind of work: Feature, Foundation, Refactor, Migration, Hardening, Spike. Planning marks the one item per milestone that says "break this milestone down into tasks". Close marks a milestone's own issue.
+- **Milestone issues.** Each milestone has one issue named "Complete milestone: <milestone>". Its sub-issues are everything the milestone needs: first "Plan milestone: <milestone>", then the tasks that item writes. When all of them are closed, the milestone is due to be checked against the RFC. Closing "Complete milestone" means that check is done and the milestone is complete, and only then is the next milestone's "Plan milestone" due.
+- **The order of the work** is in the blocked-by links, not in Status.
 ```
 
 ### 2. Fields
@@ -127,8 +127,8 @@ gh project field-list <n> --owner <owner> --format json --jq '.fields[] | {name,
 gh api graphql -f query='
 mutation($field: ID!) {
   updateProjectV2Field(input: {fieldId: $field, singleSelectOptions: [
-    {name: "Backlog",     color: GRAY,   description: "Something still blocks it"},
-    {name: "Ready",       color: GREEN,  description: "Nothing blocks it"},
+    {name: "Backlog",     color: GRAY,   description: "Held: a condition is not confirmed, a blocker was closed without delivering, or a board automation holds it while a blocker is open"},
+    {name: "Ready",       color: GREEN,  description: "Released: starts when its blockers are closed"},
     {id: "<existing id>", name: "In progress", color: YELLOW, description: ""},
     {name: "In Review",   color: PURPLE, description: ""},
     {id: "<existing id>", name: "Done",  color: BLUE,   description: ""}
@@ -145,7 +145,7 @@ gh project field-create <n> --owner <owner> --name Phase --data-type SINGLE_SELE
   --single-select-options "Spike,Refactor,Foundation,Feature,Migration,Hardening,Outline,Planning,Close"
 ```
 
-A Phase field that exists needs `Outline`, `Planning` and `Close` in exactly this spelling, because a runner compares them exactly. Add a missing one, also in an unattended publish: that is a creation. An option that differs only in case, such as `close`, is asked about, and none is added beside it.
+A Phase field that exists needs `Planning` and `Close` in exactly this spelling, because a runner compares them exactly, and `Outline` for a board that still has outlines. Add a missing one, also in an unattended publish: that is a creation. An option that differs only in case, such as `close`, is asked about, and none is added beside it.
 
 `--single-select-options` splits its value at every comma, and an Area value may contain one ("Tags, sub-accounts"). So create Area through the API, where the options are a list:
 
@@ -177,19 +177,19 @@ There is no `gh milestone` command. An existing milestone is updated with `gh ap
 
 ### 4. Plan issues
 
-One per milestone. The body is the marker line, then `00-plan.md`. A restored file that already starts with the marker is not given it twice.
+One per milestone. The body is the marker line, then `00-plan.md`. A restored file that already starts with the marker is not given it twice. The title says what closing the issue means, and is written at creation only: a plan issue that an earlier version titled "Plan: …" keeps its title.
 
 ```bash
-gh issue create --repo <repo> --title "Plan: <milestone name>" --milestone "<milestone name>" \
+gh issue create --repo <repo> --title "Complete milestone: <milestone name>" --milestone "<milestone name>" \
   --body-file <file with the marker and the plan>
 gh project item-add <n> --owner <owner> --url <issue URL> --format json --jq .id
 ```
 
 `gh issue create` prints the issue's URL. Do not use its `--project` flag: it takes a project title, which is ambiguous. Add the issue by project number as shown.
 
-### 5. Task, outline and planning issues
+### 5. Task and planning issues
 
-A planning issue is created like an outline issue: same command, same parent, same fields.
+A planning issue is created like a task issue: same command, same parent, same fields. Its title is `Plan milestone: <milestone name>`, written at creation only.
 
 In dependency order, so that every blocker has a number before the issue it blocks is created.
 
@@ -209,7 +209,7 @@ gh project item-list <n> --owner <owner> --format json --limit 1000 \
   --jq '.items[] | "\(.content.number)\t\(.id)"'
 ```
 
-For an issue that exists already:
+For an issue that exists already (leave `--title` out for a plan issue and a planning issue, whose titles are written at creation only):
 
 ```bash
 gh issue edit <number> --repo <repo> --title "<title>" --body-file <body file> --milestone "<milestone name>"
@@ -222,7 +222,7 @@ gh issue edit <plan issue number> --repo <repo> --add-sub-issue <number>
 When all issues of a milestone exist:
 
 - Fill each issue's own URL into the "Task:" line of its Design constraints block and update the body.
-- Make the plan issue blocked by every task, outline and planning issue of its milestone:
+- Make the plan issue blocked by every task and planning issue of its milestone:
 
 ```bash
 gh issue edit <plan issue number> --repo <repo> --add-blocked-by <URL>,<URL>
@@ -237,16 +237,16 @@ gh project item-edit --project-id <project id> --id <item id> \
   --field-id <field id> --single-select-option-id <option id>
 ```
 
-Set Status, Phase and Area on every task, outline and planning issue. On a plan issue set Phase to Close, no Area, and Status to Backlog while any of its sub-issues is open. Set Phase before Status, so that no item is Ready before its Phase says what it is.
+Set Phase and Area on every task and planning issue, and on a plan issue Phase Close and no Area. Then set Status, as the last write for each item, by the rule under "Status" in SKILL.md: Ready, unless the item names an unconfirmed condition or has a blocker that delivered nothing. Phase comes before Status, and the blocker links before both, so that no item is Ready before its Phase says what it is and its links say when it can start.
 
-For Status, read the blockers, not a count:
+To find a blocker that delivered nothing, read the blockers, not a count:
 
 ```bash
 gh api --paginate "repos/<repo>/issues/<number>/dependencies/blocked_by?per_page=100" \
   --jq '.[] | "\(.number) \(.state) \(.state_reason)"'
 ```
 
-A blocker is done when its `state` is `closed` and its `state_reason` is `completed`. A blocker closed for another reason did not deliver anything: keep the task in Backlog and report it. Read this list at least a few seconds after the links were written.
+A blocker is done when its `state` is `closed` and its `state_reason` is `completed`. A blocker closed for another reason did not deliver anything: set the task to Backlog and report it. An open blocker is no reason for Backlog. Read this list at least a few seconds after the links were written.
 
 ### 8. The view
 
@@ -275,40 +275,18 @@ gh project item-list <n> --owner <owner> --format json --limit 1000 \
 
 Compare with what was planned. Report the project's URL, the counts, and every difference.
 
-## Replacing outlines
+## Publishing a breakdown
 
-The steps in SKILL.md, with these commands:
+The steps in SKILL.md, with these commands. Before step 1, run the field check of "Order of writes" step 2, which adds a Phase option an older board lacks. Step 1 is "Order of writes" from step 5 on, for the new tasks: each is created with the plan issue as its parent, step 6 makes the plan issue blocked by each of them, and step 7 sets Phase, Area and, last, Status. Step 2, on a board with outlines, is in [replace-outlines.md](replace-outlines.md).
 
 ```bash
-# 2. add the new blocker to each item the outline used to block, then read it back
-gh issue edit <blocked issue number> --repo <repo> --add-blocked-by <replacing task URL>
-gh api --paginate "repos/<repo>/issues/<blocked issue number>/dependencies/blocked_by?per_page=100" --jq '.[].number'
-#    and write every body that the replacement table changed: the blocked items, and plans of other
-#    milestones that named the outline, closed ones included
-gh issue edit <issue number> --repo <repo> --body-file <body file>
-
-# 3. remove the links from the outline to what it blocked; its own blockers stay
-gh api --paginate "repos/<repo>/issues/<outline number>/dependencies/blocking?per_page=100" --jq '.[].html_url'
-gh issue edit <blocked issue number> --repo <repo> --remove-blocked-by <outline URL>
-
-# 4. detach the outline from the plan issue
-gh issue edit <plan issue number> --repo <repo> --remove-sub-issue <outline number>
-
-# 5. close it
-gh issue close <outline number> --repo <repo> --reason "not planned" \
-  --comment "Replaced by <task URLs> when the milestone was broken down."
-
-# 6. update the plan issue
+# 3. update the plan issue with the full plan
 gh issue edit <plan issue number> --repo <repo> --body-file <file with the marker and the new plan>
 
-# 7. close the milestone's planning issue, last
+# 4. close the milestone's planning issue, last
 gh issue close <planning issue number> --repo <repo> --reason completed \
   --comment "Broken down. The tasks are under <plan issue URL>."
 ```
-
-GitHub may set a closed issue's Status to Done on the board. For a retired outline that is expected: it is out of the way.
-
-The plan issue is blocked by its outlines too. Step 3 removes those links, and step 6 of "Order of writes" adds the links to the new tasks. The outline keeps its own blockers, the planning issue among them, so it never looks ready while it is open.
 
 ## Closing a milestone
 
@@ -330,11 +308,11 @@ gh issue close <plan issue number> --repo <repo> --reason completed &&
 # 4. close the repository milestone
 gh api -X PATCH repos/<repo>/milestones/<milestone number> -f state=closed --jq .state
 
-# 5. what the plan issue was blocking: candidates only. Read each one's blockers (step 7 of "Order of writes") before calling it ready
+# 5. what the plan issue was blocking: candidates only. Read each one's blockers (step 7 of "Order of writes") before calling it due
 gh api --paginate "repos/<repo>/issues/<plan issue number>/dependencies/blocking?per_page=100" --jq '.[] | "\(.number) \(.title)"'
 ```
 
-If one of the three writes fails, stop there, report which ones went through, and run the step again later: each can be repeated. An open sub-issue is unfinished work, and one closed for a reason other than "completed" delivered nothing: report it and do not close the plan issue. Retired outlines are not among the sub-issues, because replacing them detached them.
+If one of the three writes fails, stop there, report which ones went through, and run the step again later: each can be repeated. An open sub-issue is unfinished work, and one closed for a reason other than "completed" delivered nothing: report it and do not close the plan issue. The closed planning issue is among the sub-issues, closed as completed. Retired outlines of an older board are not, because replacing them detached them.
 
 In unattended mode, run the writes in this order, each only if the one before it succeeded: the body edit, the milestone `PATCH`, then `gh issue close <plan issue number> --repo <repo> --reason completed` on its own.
 
