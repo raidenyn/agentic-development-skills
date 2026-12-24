@@ -84,6 +84,8 @@ Stop and ask the person, with what you found, when the RFC and the repository di
 - a milestone that has tasks, merged work or a tracker entry that an earlier run of this skill does not explain;
 - a milestone that depends on a dropped one.
 
+An open milestone that is already broken down (it has task files, a full plan or a retired planning item) is not a reason to stop when an earlier run explains it, but steps 5 and 6 leave it out: it keeps its files, gets no new plan and no new planning item, and its work goes on with `milestone-breakdown`. Say so in the hand-over.
+
 ### 4. Fix the shared vocabulary
 
 Write down, once. It goes into every milestone's plan, and each breakdown uses it:

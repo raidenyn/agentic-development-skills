@@ -177,7 +177,7 @@ Points the template depends on:
 - **If it does not fit** tells the implementing agent when to stop and what to hand back.
 - **The pull request reports** what was learned, which is the input for reconciling the remaining tasks.
 
-Leave local choices open. If the RFC lists something under "Left to implementation", the task says the choice is open and does not make it.
+Leave local choices open. What the RFC lists under "Left to implementation" is not decided by the RFC: a choice that only one task meets stays open in that task, and a choice that several tasks or another milestone must agree on, such as the shape of a contract this milestone produces, is settled in the plan (step 3) and the tasks cite it.
 
 When a task becomes an OpenSpec change, copy the Design constraints block into the change's proposal. In a repo without OpenSpec it goes into the pull request description. Change nothing in its content, apart from filling in the task link.
 

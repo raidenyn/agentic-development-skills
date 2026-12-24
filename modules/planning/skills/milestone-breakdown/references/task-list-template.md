@@ -96,7 +96,7 @@ Tasks
 
 - No open question blocks a written task, apart from questions the person deferred, no task waits on an experiment that could have been run now, and every assumption used is cited: yes / no
 - Every task is complete: something can be used when only its pull request has merged, and its criteria pass without later tasks: yes / no
-- Every split has its reason in the Order table, and no task only enables a single other one: yes / no
+- Every split has its reason in the Order table, and no task only enables a single other one, unless it must be verified or rolled back alone: yes / no
 - <Only when the repository sets a size limit:> Every task fits it or states its exception: yes / no
 - Migrations ordered and split where data is live, and unfinished visible work guarded: yes / no / not applicable
 - A closing task exists only because something is left to prove: yes / no closing task

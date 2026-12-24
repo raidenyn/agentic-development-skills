@@ -30,7 +30,7 @@ Related behaviors of one capability stay together: the happy path with its error
 ## Signs a split went too far
 
 - The task cannot be tested for real without a sibling: its tests need stand-ins for work another task of this milestone delivers.
-- It only enables one other task: a contract, a refactoring or scaffolding with a single consumer. That work belongs in the task that uses it.
+- It only enables one other task: a contract, a refactoring or scaffolding with a single consumer. That work belongs in the task that uses it, unless it must be verified or rolled back alone, as a migration of live data must.
 - It adds an interface nothing uses yet.
 - It exists because the split followed files or layers ("the schema", "the API", "the UI").
 - Its outcome can only be stated as a step ("add the table") and not as something that works.
