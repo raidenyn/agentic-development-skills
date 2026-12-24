@@ -104,6 +104,7 @@ Batched review: 3 rounds, clean
 - The template file `outline-template.md` is renamed `planning-item-template.md`; the two test files that name it follow.
 - Apply, whole-branch review: 8 rounds with openai/gpt-6.3-astra, the cap. Findings per round (critical, high, low): 0/9/3, 1/6/1, 0/4/1, 0/3/1, 0/4/0, 0/2/0, 0/1/0, 0/1/0. Every finding of rounds 1 to 7 was fixed and seen again by the next round.
 - Apply, whole-branch review: open high: a breakdown that adds an order between two other milestones did not publish the blocker on the later milestone's planning item (`rfc-breakdown` Continue step 4). Fixed after the cap in 70782950, one sentence, because leaving a known defect helps nobody; no ninth round reviewed it, as the owner's cap forbids one.
+- Head review round 1 (reviewer: a separate child on the session's model, since the owner's eight rounds with Astra were used): one high finding in the sentence of 70782950, fixed: an added order also covers the milestone being broken down and is written into the later planning item's file before it is published. One low finding, fixed: the board readme and the Backlog option name the blocker that delivered nothing.
 
 ## Open Questions
 

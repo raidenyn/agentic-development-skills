@@ -105,7 +105,7 @@ RFC: <full URL of the RFC file in the repository>
 
 ## How to read the board
 
-- **Status.** Ready: the item is released. It starts when every issue that blocks it is closed, so a Ready item with an open blocker is not due yet. Backlog: the item is held, because a condition it names is not confirmed, or because a board automation keeps blocked items there until their blockers close.
+- **Status.** Ready: the item is released. It starts when every issue that blocks it is closed, so a Ready item with an open blocker is not due yet. Backlog: the item is held, because a condition it names is not confirmed, because an item that blocks it was closed without delivering, or because a board automation keeps blocked items there until their blockers close.
 - **Phase.** The kind of work: Feature, Foundation, Refactor, Migration, Hardening, Spike. Planning marks the one item per milestone that says "break this milestone down into tasks". Close marks a milestone's own issue.
 - **Milestone issues.** Each milestone has one issue named "Complete milestone: <milestone>". Its sub-issues are everything the milestone needs: first "Plan milestone: <milestone>", then the tasks that item writes. When all of them are closed, the milestone is due to be checked against the RFC. Closing "Complete milestone" means that check is done and the milestone is complete, and only then is the next milestone's "Plan milestone" due.
 - **The order of the work** is in the blocked-by links, not in Status.
@@ -127,7 +127,7 @@ gh project field-list <n> --owner <owner> --format json --jq '.fields[] | {name,
 gh api graphql -f query='
 mutation($field: ID!) {
   updateProjectV2Field(input: {fieldId: $field, singleSelectOptions: [
-    {name: "Backlog",     color: GRAY,   description: "Held: a condition is not confirmed, or a board automation holds it while a blocker is open"},
+    {name: "Backlog",     color: GRAY,   description: "Held: a condition is not confirmed, a blocker was closed without delivering, or a board automation holds it while a blocker is open"},
     {name: "Ready",       color: GREEN,  description: "Released: starts when its blockers are closed"},
     {id: "<existing id>", name: "In progress", color: YELLOW, description: ""},
     {name: "In Review",   color: PURPLE, description: ""},
