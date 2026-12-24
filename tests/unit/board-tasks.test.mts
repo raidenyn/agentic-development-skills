@@ -12,7 +12,7 @@ import { planningProblems, runnerProblems } from '../support/board-tasks.mts';
 const ROOT = join(import.meta.dirname, '..', '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
 const contract = JSON.parse(read('contracts/board-tasks/contract.json'));
-const OUTLINE = 'modules/planning/skills/rfc-breakdown/references/outline-template.md';
+const PLANNING_ITEM = 'modules/planning/skills/rfc-breakdown/references/planning-item-template.md';
 
 test('the planning skills write what the contract says', () => {
   assert.deepEqual(planningProblems(contract, read), []);
@@ -21,12 +21,12 @@ test('the planning skills write what the contract says', () => {
 test('a template with a run line is named', () => {
   const line = '<!-- run: rfc-breakdown -->';
   const drifted = (path: string): string =>
-    path === OUTLINE ? read(path).replace(/^(<!-- task: .*)$/m, `$1\n${line}`) : read(path);
-  assert.deepEqual(planningProblems(contract, drifted), [`planning: ${OUTLINE}: ${line}`]);
+    path === PLANNING_ITEM ? read(path).replace(/^(<!-- task: .*)$/m, `$1\n${line}`) : read(path);
+  assert.deepEqual(planningProblems(contract, drifted), [`planning: ${PLANNING_ITEM}: ${line}`]);
 });
 
-test('the outline template tells no one to keep a skill in the item', () => {
-  assert.doesNotMatch(read(OUTLINE), /names the skill that runs/);
+test('the planning item template tells no one to keep a skill in the item', () => {
+  assert.doesNotMatch(read(PLANNING_ITEM), /names the skill that runs/);
 });
 
 test('a Phase option or a settings line that differs is named with its file', () => {
@@ -96,7 +96,7 @@ test('an edit of either side or of the contract selects this test', () => {
     'contracts/board-tasks/README.md',
     'modules/execution/skills/task-run/SKILL.md',
     'modules/execution/skills/project-conductor/templates/start.md',
-    OUTLINE,
+    PLANNING_ITEM,
     'modules/execution/src/conductor/lib/run-kind.mts',
   ]) {
     const plan = planner.plan([file], 'edit');

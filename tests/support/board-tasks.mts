@@ -29,7 +29,7 @@ export interface Runner {
 type Read = (path: string) => string;
 
 const PLANNING = 'modules/planning/skills';
-const OUTLINE = `${PLANNING}/rfc-breakdown/references/outline-template.md`;
+const PLANNING_ITEM = `${PLANNING}/rfc-breakdown/references/planning-item-template.md`;
 const TASK_LIST = `${PLANNING}/milestone-breakdown/references/task-list-template.md`;
 const PUBLISHING = `${PLANNING}/task-publishing/SKILL.md`;
 const GITHUB = `${PLANNING}/task-publishing/references/github-project.md`;
@@ -90,7 +90,7 @@ function statusOptions(text: string): string[] {
 const missing = (text: string, values: string[]): string[] => values.filter((value) => !text.includes(value));
 
 function fileProblems(contract: BoardContract, path: string, text: string): string[] {
-  if (path === OUTLINE || path === TASK_LIST) {
+  if (path === PLANNING_ITEM || path === TASK_LIST) {
     const found = templates(text);
     return [
       ...(found.length === 0 ? [contract.taskKey] : []),
@@ -117,7 +117,7 @@ function fileProblems(contract: BoardContract, path: string, text: string): stri
 export function planningProblems(contract: BoardContract, read: Read): string[] {
   const named = (path: string, values: string[]): string[] => values.map((value) => `planning: ${path}: ${value}`);
   return [
-    ...[OUTLINE, TASK_LIST, PUBLISHING, GITHUB].flatMap((path) =>
+    ...[PLANNING_ITEM, TASK_LIST, PUBLISHING, GITHUB].flatMap((path) =>
       named(path, fileProblems(contract, path, read(path))),
     ),
     ...Object.entries(NEEDS).flatMap(([path, needs]) => named(path, sectionProblems(contract, read(path), needs))),

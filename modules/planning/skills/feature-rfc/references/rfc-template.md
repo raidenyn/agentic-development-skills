@@ -55,7 +55,7 @@ Before and after diagrams: the same diagram twice, with new and changed elements
 
 ## Proposal
 
-The system-level design, overview first. Only the detail needed to judge the decisions: boundaries, key flows, data model highlights. For a change to an API, CLI or workflow, show how it looks to its users, with a concrete example, an error case and the migration path.
+The system-level design, overview first. Only what is needed to judge the direction: boundaries, key flows, data model highlights. Where an example helps, mark it as an example. For a change to an API, CLI or workflow, show how it looks to its users, with a concrete example, an error case and the migration path.
 
 Argue each decision where it arises, under a short name. Mark each one:
 
@@ -69,16 +69,15 @@ One short-named heading per contract shared by two or more milestones.
 
 ### <Contract name, e.g. "OrderCreated event">
 
-- **What it is:** interface / event / data model / error model / naming / configuration.
-- **Shape:** a short snippet of the operations, fields, types, invariants and error cases.
+- **What it is for:** interface / event / data model / error model / naming / configuration, and the job it does between the milestones.
 - **Produced by:** <milestone>. **Consumed by:** <milestones>.
-- **Compatibility:** how it may evolve while work lands piece by piece (additive only, versioned, expand then contract).
-- **Stability:** frozen, or provisional until <named spike or milestone>, because <reason>.
-- **Needs your call:** what the person should check, the strongest alternative shape, and the cost of changing it later.
+- **Consumers rely on:** the few properties that must hold for the milestones to fit together, each one a sentence a test could check. Everything else about the contract is open.
+- **Illustration:** optional. A short sketch of how it could look, to make the idea concrete. It is an example, not the design.
+- **Needs your call:** what the person should check, the strongest alternative, and the cost of changing it later.
 
 ### Left to implementation
 
-Choices this RFC deliberately does not make.
+Choices this RFC deliberately does not make. For every contract above, that includes its exact fields, names, types and error cases: the milestone that produces it decides them and may extend the contract, as long as the consumers still get what they rely on.
 
 ## Alternatives
 
@@ -107,11 +106,11 @@ A line or two each, or "not applicable because …": security and privacy · fai
 |---|---|---|---|---|---|
 | <name> | | <contracts> | <contracts> | <milestones> | ~N PRs |
 
-Rules: each milestone ships on its own and leaves the main branch working. The outcome is something that can be shown working and names the capabilities or specs it touches. Cut milestones by behavior, not by layer. The first is the thinnest end-to-end path through the parts the feature touches, shaped to test the riskiest assumption. After it, riskier milestones come before safer ones. Shared contracts and the data model land early, inside the first milestone that uses them, not as a milestone of their own. No milestone consumes a contract before an earlier one produces it, and each contract has exactly one producer. A milestone that produces a contract and uses it itself lists it under Produces only. Say which milestones can run in parallel. Add a Mermaid dependency graph when there are more than three. Do not list individual tasks, and do not track progress here: the RFC is frozen once it is accepted.
+Rules: each milestone ships on its own and leaves the main branch working. The outcome is something that can be shown working and names the capabilities or specs it touches. Cut milestones by behavior, not by layer. The first is the thinnest end-to-end path through the parts the feature touches. After it, riskier milestones come before safer ones. Shared contracts and the data model land early, inside the first milestone that uses them, not as a milestone of their own. No milestone consumes a contract before an earlier one produces it, and each contract has exactly one producer. A milestone that produces a contract and uses it itself lists it under Produces only. Say which milestones can run in parallel. Add a Mermaid dependency graph when there are more than three. Size is a rough count of PRs, where a PR is a complete part of the outcome that can be tested as a whole. Do not list individual tasks, and do not track progress here: the RFC's text does not change once it is accepted.
 
 ## Decisions to approve
 
-Every decision, "needs your call" first. Each contract is one decision here, linked to its heading. A frozen contract is always "needs your call".
+Every decision, "needs your call" first. Each contract is one decision here, linked to its heading, and is always "needs your call": what the person approves is its purpose and what its consumers rely on.
 
 | Decision | In one sentence | Needs your call? | Status | Reason (once agreed) | Argued in |
 |---|---|---|---|---|---|
@@ -119,10 +118,10 @@ Every decision, "needs your call" first. Each contract is one decision here, lin
 
 ## Open questions
 
-| Question (short name) | Needs your call? | Blocks the decision? | Owner | Needed by | How it is checked |
+| Question (short name) | Needs your call? | Blocks the decision? | Owner | Why no spike could answer it | How it will be known |
 |---|---|---|---|---|---|
 
-Everything that could not be verified goes here instead of being guessed. A question that does not block the decision is an assumption the accepted RFC rests on. "Needed by" names the milestone that must check it, and "How it is checked" says by what: a test, a measurement, or a named person with what they need for it, such as a live account. The milestone does not close while it is unchecked.
+Only what cannot be known before the feature exists belongs here: how real users take it up, how it behaves on production data, an answer only another team can give. Anything a spike could answer was spiked before the design (step 3 of the skill) and is in the Appendix. A question left here is a risk the person chose to carry: "How it will be known" names the milestone whose work shows the answer and by what, such as a test, a measurement, or a named person with what they need for it.
 
 ## Decision outcome
 
@@ -134,5 +133,5 @@ One entry per review round: date, what was asked, what changed (by name), what w
 
 ## Appendix
 
-Spike findings (questions, what was and was not tested, results, link to code), raw data, detailed calculations.
+Spike findings (questions, what was and was not tested, results, link to code), raw data, detailed calculations. An unknown the person chose to carry as a risk: what it is, why it was not spiked, and what happens if it turns out badly.
 ```

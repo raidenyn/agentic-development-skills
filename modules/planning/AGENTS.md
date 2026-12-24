@@ -9,5 +9,5 @@ Owns the planning skills: `feature-rfc`, `rfc-breakdown`, `milestone-breakdown` 
 - Offers contracts: `contracts/board-tasks/`
 - Extension points: none
 - Tools: none
-- Specs: `milestone-task-sizing`, `unattended-breakdown-runs`
+- Specs: `milestone-task-sizing`, `rfc-backlog-publishing`, `rfc-design-direction`, `unattended-breakdown-runs`
 <!-- /modules:generated -->
