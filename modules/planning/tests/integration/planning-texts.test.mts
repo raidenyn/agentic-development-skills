@@ -40,11 +40,17 @@ test('rfc-breakdown writes no outline', () => {
 test('a published item is released', () => {
   const skill = read('task-publishing/SKILL.md');
   assert.ok(skill.includes('Publish a breakdown'));
+  assert.match(
+    skill,
+    /Every item this skill creates is set to Ready.*after its blocker links are written and read back/,
+  );
   assert.ok(!skill.includes('whether the board has automation'));
   assert.ok(read('task-publishing/references/replace-outlines.md').startsWith('# Replace outlines'));
 });
 
 test('an unknown is not turned into a spike task', () => {
   assert.ok(!read('feature-rfc/SKILL.md').includes('as a separate task'));
+  assert.ok(read('feature-rfc/SKILL.md').includes('Resolve the unknowns before you design'));
+  assert.ok(read('milestone-breakdown/SKILL.md').includes('Answer unknowns now'));
   assert.ok(!read('milestone-breakdown/SKILL.md').includes('the first task is a spike'));
 });

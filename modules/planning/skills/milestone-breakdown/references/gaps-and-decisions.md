@@ -22,7 +22,7 @@ An assumption never covers something a contract's consumers rely on. What the RF
 
 ### Ask a blocking question
 
-Use when the answer changes the task list, a contract, the data model, security, permissions or behavior a user would see. Also use when the RFC can be read two ways.
+Use when the RFC leaves a choice open and the answer changes the task list, what a contract's consumers rely on, the data model, security, permissions or behavior a user would see. Also use when the RFC can be read two ways. Detail of a contract that leaves what its consumers rely on intact is not a question: settle it as "Adjust detail the RFC shows" says.
 
 Ask as soon as you find it, together with other open questions where you can. Write the question with the possible readings and your recommendation. Do not write the tasks that depend on the answer until the person has answered. Tasks that do not depend on it can go ahead. Tasks written after the answer go through the same checks as the rest.
 

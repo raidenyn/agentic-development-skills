@@ -126,7 +126,7 @@ Use [references/rfc-template.md](references/rfc-template.md). It gives the secti
 - Label each important number as measured, derived, estimated or assumed, with its source and time window.
 - Refer to decisions, contracts, risks and milestones by short names and link to them. Keep a name once it has been used in discussion. If a name must change, note the old one in the review log.
 - Make sections self-contained, so each still makes sense when read on its own.
-- Do not paste full schemas or code. Show only the contract-level shape that is itself the decision, and link the rest.
+- Do not paste full schemas or code. Where a shape helps a reader see the decision, show a few lines of it as an illustration, and link the rest.
 - Keep implementation steps out. If a section has no trade-off, it is a task list and belongs later.
 - Write a condition or a check as a gate ("milestone B does not start until …", "must be confirmed before …") only when the person states it as a hard requirement. What you are unsure of is a risk or an open question, not a gate you add on their behalf.
 

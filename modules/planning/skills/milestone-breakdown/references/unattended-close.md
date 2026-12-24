@@ -25,7 +25,7 @@ Show it in full: its very first line is the first line below, and it holds every
 - the next milestone and whether its planning item would become ready, or, when this is the last milestone, that the RFC is fully built;
 - the options (yes, close; change the entry; do not close, and what to do instead) with a recommendation.
 
-**A `Close check:`** names each gap (a coverage entry not delivered or "not checked", a missing contract, scaffolding left with no place named for its removal, a child of the plan item open or closed for another reason than completed, work carried forward without which the milestone's outcome is not met, with no approved follow-up RFC) and the options (a follow-up task the owner asks for, a follow-up RFC the owner approves, wait), with no entry to agree to. An answer of "wait" is followed by a new `Close check:` question, which is the wait.
+**A `Close check:`** names each gap (a coverage entry not delivered or "not checked", unless it is work carried forward to a named receiver and the milestone's outcome is met without it, a missing contract, scaffolding left with no place named for its removal, a child of the plan item open or closed for another reason than completed, work carried forward without which the milestone's outcome is not met, with no approved follow-up RFC) and the options (a follow-up task the owner asks for, a follow-up RFC the owner approves, wait), with no entry to agree to. An answer of "wait" is followed by a new `Close check:` question, which is the wait.
 
 ## 3. The answer
 

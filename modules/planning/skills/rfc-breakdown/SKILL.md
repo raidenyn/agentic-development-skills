@@ -157,6 +157,8 @@ Stop and ask the person, with what you found, when the situation is anything els
 
 An earlier version of this skill wrote outline tasks for the milestones that could not start: placeholders with Phase "Outline", blocked by the planning item. A milestone that still has them is broken down the same way, with one addition in step 4: write a replacement table into the plan, with, for each outline key, the keys of the tasks that replace it, and for every item that was blocked by the outline, the key of the task that blocks it from now on. Apply the table to the files that named an outline. `task-publishing` then retires the outlines as part of "Publish a breakdown" (its `references/replace-outlines.md` has the steps), and step 7 moves the outline files into `retired/` too. An outline is never implemented.
 
+The short plan of such a milestone may have no vocabulary, because a separate brief held it. Then collect it before step 3 from the RFC, the plans of the milestones already broken down and the repository's instructions: the Area values, the shared names, and how a task starts in this repository. Ask the person about a name that none of them settles, before slicing.
+
 ## Rules that always hold
 
 - Never invent facts about the code or the RFC. Cite file paths and RFC sections.

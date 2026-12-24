@@ -209,7 +209,7 @@ gh project item-list <n> --owner <owner> --format json --limit 1000 \
   --jq '.items[] | "\(.content.number)\t\(.id)"'
 ```
 
-For an issue that exists already:
+For an issue that exists already (leave `--title` out for a plan issue and a planning issue, whose titles are written at creation only):
 
 ```bash
 gh issue edit <number> --repo <repo> --title "<title>" --body-file <body file> --milestone "<milestone name>"
@@ -277,7 +277,7 @@ Compare with what was planned. Report the project's URL, the counts, and every d
 
 ## Publishing a breakdown
 
-The steps in SKILL.md, with these commands. Step 1 is "Order of writes" from step 5 on, for the new tasks: each is created with the plan issue as its parent, step 6 makes the plan issue blocked by each of them, and step 7 sets Phase, Area and, last, Status. Step 2, on a board with outlines, is in [replace-outlines.md](replace-outlines.md).
+The steps in SKILL.md, with these commands. Before step 1, run the field check of "Order of writes" step 2, which adds a Phase option an older board lacks. Step 1 is "Order of writes" from step 5 on, for the new tasks: each is created with the plan issue as its parent, step 6 makes the plan issue blocked by each of them, and step 7 sets Phase, Area and, last, Status. Step 2, on a board with outlines, is in [replace-outlines.md](replace-outlines.md).
 
 ```bash
 # 3. update the plan issue with the full plan
