@@ -49,10 +49,10 @@ The RFC was approved before the code existed. Breaking a milestone down and buil
 
 Each is decided where it comes up and recorded there, so that the next session finds it:
 
-| Where it comes up | Where it is recorded |
-| --- | --- |
-| Breaking a milestone down | The milestone's plan, under what differs from the RFC, with the reason |
-| Implementing a task | The change's design notes and the pull request's report |
+| Where it comes up                     | Where it is recorded                                                   |
+| ------------------------------------- | ---------------------------------------------------------------------- |
+| Breaking a milestone down             | The milestone's plan, under what differs from the RFC, with the reason |
+| Implementing a task                   | The change's design notes and the pull request's report                |
 | A choice that will outlive the change | A decision record next to the RFC (see "Smaller decisions made later") |
 
 The test, when unsure: would the person who approved the RFC say "that is not what I approved"? If they would not, it is detail. If they might, ask them, and they say whether it is a new RFC.

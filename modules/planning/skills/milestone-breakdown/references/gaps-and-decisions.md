@@ -1,8 +1,8 @@
 # Gaps and decisions
 
-An RFC fixes the approach and the scope and leaves detail out on purpose. The breakdown is where most of the missing detail is first noticed. This file says what to do with each kind.
+An RFC fixes the direction and leaves detail out on purpose. What it does show beyond the direction, such as the shape of a contract, is an illustration. The breakdown is where most of the missing detail is first noticed, and where an illustration first meets the code. This file says what to do with each kind.
 
-## Four ways to handle a gap
+## Five ways to handle a gap
 
 Pick exactly one for every missing detail that matters to the split.
 
@@ -18,7 +18,7 @@ Use when a default is needed to draw task boundaries, the default is safe and re
 
 Each assumption has a short name, the default, why it is safe, and how to revisit it. Tasks that rely on it cite it by name and repeat the default, because a copied task does not carry the table. The person sees all assumptions in one list at review and can turn any of them into a question.
 
-An assumption never covers part of a contract the RFC gives to this milestone. A field, an operation or an error case of that contract is produced here, in the shape the RFC states, even when the data behind it only arrives with a later milestone. Leaving part of the shape out is a deferral, and a deferral of something the RFC places here needs the person and a follow-up RFC.
+An assumption never covers something a contract's consumers rely on. What the RFC says they rely on is delivered by this milestone when the RFC gives it the contract, even when the data behind it only arrives with a later milestone. Leaving it out is a deferral, and a deferral of something the RFC places here needs the person's agreement.
 
 ### Ask a blocking question
 
@@ -30,13 +30,21 @@ A question can also come up after its task was written, for example from the ind
 
 Only the person can leave a blocking question open. If they defer the answer, the task may stand on the recommended reading, on three conditions: it names the question under "Ready to start when", the plan keeps the readings and who deferred it, and nobody starts the task before the answer. A different answer sends the task back through the checks. Writing a task on your own recommendation without asking is guessing.
 
+### Adjust detail the RFC shows
+
+Use when something the RFC shows does not fit the code, and its direction still holds: a contract needs another field, operation or error case, a shape comes out differently from the illustration, a piece of work fits better in the next milestone while this one still delivers its outcome, or two milestones need an order the RFC does not state.
+
+Settle it in the plan. Record it under "Differs from the RFC" with the reason, write the tasks on it, and show the list of these to the person in the review. A choice that will outlive the milestone also gets a one-page decision record in the RFC's folder, which says what it adjusts. Work moved to another milestone names the task that receives it, or the milestone when it has no tasks yet.
+
+Check one thing first: every consumer of a contract still gets what the RFC says it relies on, and every milestone still delivers its outcome. If not, it is the next case.
+
 ### Propose a follow-up RFC
 
-Use when the RFC is wrong or cannot work given the code, or when the choice would add, remove or change scope or contradict an approach the RFC chose.
+Use when the direction does not hold: an agreed decision would have to be reversed, the milestone's outcome cannot be delivered or needs scope the RFC does not give it, a boundary would move, a hard-to-reverse step would be done differently, or a contract cannot give its consumers what they rely on.
 
-Quote the RFC text, state the problem with file paths, and propose the new text. Stop the part of the milestone it affects until the person decides. The RFC itself is frozen, so an approved change is written as a follow-up RFC (the `feature-rfc` skill covers it).
+Quote the RFC text, state the problem with file paths, and propose the new text. Stop the part of the milestone it affects until the person decides. The RFC's text is not changed, so an approved change is written as a follow-up RFC (the `feature-rfc` skill covers it).
 
-An idea for a feature the RFC did not ask for is also a proposal for a follow-up RFC. It never becomes a task on its own.
+An idea for a feature the RFC did not ask for goes to the person the same way. It never becomes a task on its own.
 
 ## Where a decision belongs
 
@@ -48,14 +56,15 @@ Three questions place any decision:
 
 A simple test: if changing the decision later would mean editing more than one task, decide it before the tasks. If it would change only the task it appears in, defer it.
 
-| Decision                                                                                                                               | Where                                                                           |
-| -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Module boundaries, interfaces between milestones, the data model, auth and error conventions, shared library choices, rollout strategy | The RFC. If missing, it is a follow-up RFC or a blocking question               |
-| An interface, event or config key shared by two tasks in this milestone                                                                | A milestone-level contract, written during the breakdown                        |
-| The name of something several tasks add to, such as a spec capability                                                                  | The plan, with the task that creates it. For a whole RFC, the shared vocabulary |
-| Acceptance criteria, verification commands, the order of migration steps, which guard covers which task                                | The breakdown                                                                   |
-| Internal structure, algorithms, local names, test cases inside a module, where to log                                                  | The implementing agent                                                          |
-| A name that appears in a public interface, a config key or a database column                                                           | Wherever the contract that holds it is decided, never the implementing agent    |
+| Decision                                                                                                          | Where                                                                           |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Module boundaries, what the milestones share and rely on, the approach to data, auth and errors, rollout strategy | The RFC. If missing, it is a blocking question, or a follow-up RFC              |
+| The exact shape of a contract a milestone produces: fields, names, types, error cases                             | The breakdown of the producing milestone, recorded in its plan                  |
+| An interface, event or config key shared by two tasks in this milestone                                           | A milestone-level contract, written during the breakdown                        |
+| The name of something several tasks add to, such as a spec capability                                             | The plan, with the task that creates it. For a whole RFC, the shared vocabulary |
+| Acceptance criteria, verification commands, the order of migration steps, which guard covers which task           | The breakdown                                                                   |
+| Internal structure, algorithms, local names, test cases inside a module, where to log                             | The implementing agent                                                          |
+| A name that appears in a public interface, a config key or a database column                                      | Wherever the contract that holds it is decided, never the implementing agent    |
 
 ## Checking for a design gap
 
@@ -77,18 +86,27 @@ If one is true, settle it first, in the lightest form that works:
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A seam between tasks                                           | A milestone-level contract: types, a schema or an error table, with one producing task, or one per part when several tasks build it. Where practical the producing task lands it in code so later tasks consume the merged thing |
 | A durable choice between alternatives, inside the RFC's bounds | A one-page decision record in the RFC's folder                                                                                                                                                                                   |
-| A question about what is feasible                              | A spike                                                                                                                                                                                                                          |
+| A question about what is feasible                              | A spike, run now (see below)                                                                                                                                                                                                     |
 | A missing example                                              | Make the first task that introduces the pattern the reference, and put it early                                                                                                                                                  |
 
-Keep the scope to this milestone. If the gap is in an RFC-level decision or a frozen contract, it needs a follow-up RFC.
+Keep the scope to this milestone. If the gap is in the RFC's direction, it needs a follow-up RFC.
 
 When one person runs the tasks one after another, a lighter path is allowed for a seam: the producing task defines it, and the consuming tasks are written after it merges.
 
 ## Spikes
 
-A spike is right when the answer would change the task list. Size it in agent effort, using the two spike budget settings:
+A spike is right when the answer would change the task list. It is run now, during the breakdown, because a task list written around an open question has to be rewritten when the answer comes, and the tasks behind it cannot start until then.
 
-- **Small question:** answer it now, during the breakdown, by reading library source or running a short script. Record what was tested and the result in the findings.
-- **Bigger question:** make it the first task. It states the questions, a stop condition and a budget. Its output is findings: what was tested, what was not, the results, and a link to the throwaway code. Its pull request is optional and may be closed unmerged.
+- **Small question:** answer it in this session, by reading library source or running a short script, inside the inline budget.
+- **Bigger question:** start a separate session for it at once, inside the standalone budget, with written questions and a stop condition. Go on with the parts of the breakdown that do not depend on it.
 
-Do not write the tasks that depend on a spike until it has reported. If it answers differently than expected, break down the rest again.
+Either way the findings go into the plan, under "Findings from the code": what was tested, what was not, the results, and a link to the throwaway code. Write the tasks that depend on the answer after it is in.
+
+**When a spike would be huge.** If it would pass the standalone budget, or needs people or an environment you cannot reach, do not make it the first task of the list. That would publish a list whose other tasks are guesses. Ask the person, as a blocking question, with the ways out you see:
+
+- a narrower question that a small spike can answer;
+- a split that does not depend on the answer;
+- running the experiment as its own piece of work, with the breakdown waiting for it;
+- going ahead on a named risk, with what changes if it turns out badly.
+
+A spike is written as a task only when the person chooses that. The tasks that depend on it stay unwritten until it has reported.

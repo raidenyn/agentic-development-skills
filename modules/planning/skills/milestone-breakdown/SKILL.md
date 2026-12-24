@@ -1,18 +1,18 @@
 ---
 name: milestone-breakdown
-description: Use when a milestone of an accepted feature RFC is next to be built and must be split into PR-sized tasks for coding agents, for example "break down milestone X" or "plan the tasks for the next milestone". Also use when a task of that milestone is about to start and must be reconciled with the merged code, when a task has merged, failed or reported spike findings and the remaining tasks need updating, or when the milestone's last task has merged and it must be checked and closed. Covers slicing, task size, gaps in the RFC, dependencies, the task descriptions and the checks. Not for splitting work that has no accepted RFC.
+description: Use when a milestone of an accepted feature RFC is next to be built and must be split into tasks for coding agents, each one pull request, for example "break down milestone X" or "plan the tasks for the next milestone". Also use when a task of that milestone is about to start and must be reconciled with the merged code, when a task has merged, failed or reported spike findings and the remaining tasks need updating, or when the milestone's last task has merged and it must be checked and closed. Covers slicing, task size, gaps in the RFC, dependencies, the task descriptions and the checks. Not for splitting work that has no accepted RFC.
 ---
 
 # Milestone breakdown
 
 Split one milestone of an accepted feature RFC into tasks, check that the tasks fit together and fit the RFC, and keep the list true while the milestone is built.
 
-One task is one fresh agent session, one pull request and, where the repo uses them, one OpenSpec change.
+One task is a complete part of the milestone that can be tested as a whole. It is one fresh agent session, one pull request and, where the repo uses them, one OpenSpec change. A milestone often needs only a few tasks, and sometimes one.
 
 The skill has three modes. Pick the one the request calls for:
 
 - **Break down** a milestone that is next (the main procedure below).
-- **Reconcile** a task with the code as it is now. Every task is reconciled before any work on it starts. The remaining tasks are reconciled when a merge, a spike or a failed task affects them.
+- **Reconcile** a task with the code as it is now. Every task is reconciled before any work on it starts. The remaining tasks are reconciled when a merge or a failed task affects them.
 - **Close** the milestone after its last task has merged.
 
 The last two are in [references/after-the-split.md](references/after-the-split.md).
@@ -20,10 +20,11 @@ The last two are in [references/after-the-split.md](references/after-the-split.m
 ## Principles
 
 - **One milestone at a time, when it is next.** Tasks written early describe code that does not exist yet. The RFC's contracts keep the milestones consistent in the meantime. No task of a milestone is written while a milestone it depends on is still open.
-- **The RFC is the authority** for decisions, contracts and scope. The code as it is now is the authority for facts about the code. The task list overrides neither.
+- **The RFC is the authority for direction:** its decisions, the milestone's outcome and scope, and what each contract's consumers rely on. Detail it shows beyond that is an illustration, and the breakdown may settle it differently where the code calls for it. The code as it is now is the authority for facts about the code.
 - **Plan here, build elsewhere.** This skill writes no production code. Implementation starts in a fresh session per task, after the person has approved the list.
-- **Never fill a gap silently.** Every detail the RFC leaves out is left to the implementer on purpose, recorded as an assumption, asked as a question, or raised as a proposal for a follow-up RFC.
-- **One behavior, one way to verify it.** Size tasks by behavior and by what the checks can verify inside one pull request, not by line count. Agents review the change, and the person accepts it on its report and evidence.
+- **Never fill a gap silently.** Every detail the RFC leaves out or only illustrates is left to the implementer on purpose, settled in the plan with its reason, recorded as an assumption, or asked as a question. Only a change of direction is raised as a proposal for a follow-up RFC.
+- **Answer unknowns now.** A question that only an experiment can answer is answered during the breakdown, before the tasks that depend on it are written. It is not handed to a task.
+- **Complete and testable.** A task is a part of the milestone that makes sense on its own and can be tested as a whole. Start from the milestone as one task and split only where a split has a reason. Agents write and review the change, so its size is not a reason.
 - **Names, not numbers.** Refer to tasks, contracts, decisions and assumptions by short names with links, so a task still makes sense after it is copied or reordered. Each task also has a key that never changes, so a tracker can recognize it after a rename.
 - **Where tasks are stored is the person's call.** An issue tracker, a project board, files in the repo: the skill does not assume one. It produces the tasks as Markdown that can be copied anywhere, and reads them back from wherever the person keeps them.
 - **English by default.** Write in another language only when the person explicitly asks.
@@ -34,14 +35,12 @@ The values below are defaults. If `openspec/design/README.md` (or the README of 
 
 | Setting                                                              | Default                                                                                |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Task size, acceptance criteria                                       | 2 to 5                                                                                 |
-| Tasks per milestone                                                  | up to about 15                                                                         |
-| Milestone size overrun                                               | about 2 times the RFC's estimate for the milestone                                     |
+| Milestone size overrun                                               | about 3 times the RFC's estimate for the milestone                                     |
 | Independent review                                                   | from 6 tasks, or when the list marks any tasks as parallel                             |
 | Independent review model                                             | ask the person, once per session                                                       |
 | Independent review rounds                                            | at most 2                                                                              |
 | How a task is started                                                | the repo's own process, read in step 2. Ask the person only when the repo does not say |
-| Tasks in flight                                                      | 2 to 3 per reviewer                                                                    |
+| Tasks in flight                                                      | every task that is not blocked, unless the person sets a cap                           |
 | Failed attempts before a task returns to planning                    | 2                                                                                      |
 | Share of remaining tasks needing edits that triggers a new breakdown | about a quarter                                                                        |
 | Inline spike budget                                                  | a handful of tool calls, at most about 20% of the session's context                    |
@@ -50,7 +49,7 @@ The values below are defaults. If `openspec/design/README.md` (or the README of 
 
 The size estimate, and any size limit the repository sets, counts code and configuration, tests included. Documents, generated files and process files (an OpenSpec change's own files, task notes, changelogs) are not counted.
 
-There is no line or file limit by default. A repository that wants one adds "Task size, lines of code" or "Task size, files" to its Settings table, and optionally "Task overrun" (default about 1.5 times the task's estimate). Then the rules in [references/task-sizing.md](references/task-sizing.md#when-the-repository-sets-a-size-limit) apply.
+There is no limit on lines, files, acceptance criteria or the number of tasks by default. A repository that wants one adds "Task size, lines of code" or "Task size, files" to its Settings table, and optionally "Task overrun" (default about 1.5 times the task's estimate). Then the rules in [references/task-sizing.md](references/task-sizing.md#when-the-repository-sets-a-size-limit) apply.
 
 ## Before you start
 
@@ -78,7 +77,7 @@ Give every entry a short name and a link to the place in the RFC it comes from. 
 
 Two rules keep an entry from hiding work:
 
-- **A contract this milestone produces is listed by its parts:** one entry per operation, group of fields or error case that could land in a different task. "The contract" as a single entry lets a partial delivery pass as delivered.
+- **A contract this milestone produces is listed by what its consumers rely on:** one entry per property the RFC names. When several tasks build the contract, each entry names the part a task could deliver alone, so that a partial delivery does not pass as delivered.
 - **Mark every "all", "every" and "each"** in the RFC text behind an entry ("all tools", "every write"). Step 2 turns each into a named list.
 
 ### 2. Read the code
@@ -106,54 +105,54 @@ Keep the findings short. They are facts the tasks need, not a summary of the cod
 
 For every missing detail that matters to the split, choose one of four actions. The full rules are in [references/gaps-and-decisions.md](references/gaps-and-decisions.md).
 
-| The gap                                                                                    | Action                                                                                                                                                   |
-| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Local, reversible, best decided with the code open                                         | Leave it to the implementing agent, as an open choice in the task                                                                                        |
-| A safe, reversible default that no behavior visible in the RFC depends on                  | Record a named assumption. Tasks that rely on it cite it                                                                                                 |
-| The answer changes the task list, a contract, the data model, security or visible behavior | Ask a blocking question as soon as you find it, with the readings and your recommendation. Do not write the tasks that depend on it until it is answered |
-| The RFC is wrong or cannot work given the code, or the choice would change scope           | Stop that part of the milestone and propose a follow-up RFC                                                                                              |
+| The gap                                                                                                                      | Action                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local, reversible, best decided with the code open                                                                           | Leave it to the implementing agent, as an open choice in the task                                                                                        |
+| A safe, reversible default that no behavior visible in the RFC depends on                                                    | Record a named assumption. Tasks that rely on it cite it                                                                                                 |
+| The answer changes the task list, a contract, the data model, security or visible behavior                                   | Ask a blocking question as soon as you find it, with the readings and your recommendation. Do not write the tasks that depend on it until it is answered |
+| Detail the RFC shows does not fit the code, and the direction still holds                                                    | Settle it in the plan, under "Differs from the RFC", with the reason. A choice that will outlive the milestone also gets a decision record               |
+| The direction does not hold: a decision, the milestone's outcome or what a contract's consumers rely on would have to change | Stop that part of the milestone and propose a follow-up RFC                                                                                              |
 
-Then check for a design gap. If two or more tasks must agree on something the RFC does not define precisely, write it down as a milestone-level contract before writing either task, with one producing task, or one per part when several tasks build it. The same goes for a name that two tasks would each have to pick, such as a spec capability, a package or a config section: fix it in the plan. If the task list depends on a question only an experiment can answer, the first task is a spike and the tasks that depend on it are written after it reports.
+Then check for a design gap. If two or more tasks must agree on something the RFC does not define precisely, write it down as a milestone-level contract before writing either task, with one producing task, or one per part when several tasks build it. The same goes for a name that two tasks would each have to pick, such as a spec capability, a package or a config section: fix it in the plan.
+
+**A question only an experiment can answer** is answered now, by a spike inside the spike budgets: in this session, or in a separate session started at once. The findings go into the plan, and the tasks are written on them. If the spike would pass the standalone budget, or needs people or an environment you cannot reach, do not write it as the first task. Ask the person, as a blocking question, with what you see as the ways out: a narrower question, a split that does not depend on the answer, running the experiment as its own work before the breakdown goes on, or going ahead on a named risk. A spike becomes a task only when they choose that.
 
 Collect the questions and ask them together where you can. Keep working on the tasks that do not depend on the answers. Tasks written after an answer go through the checks in step 7 like the others.
 
 **A question the person defers.** Only the person can leave a blocking question open. When they do, the task that waits on it may be written on the recommended reading. It names the question under "Ready to start when", the plan keeps the readings, and the task is not started until the answer is in. A different answer sends the task back through the checks. Never choose this yourself to avoid asking.
 
-A gap in an RFC decision or a frozen contract is never settled here. It needs a follow-up RFC (see "When the split contradicts the RFC").
+A gap in the direction itself is never settled here: see "When the breakdown and the RFC disagree".
 
-### 4. Decide whether to split at all
+### 4. Start from one task
 
-If the whole milestone has one outcome and fits the acceptance criteria setting, and any size limit the repository sets, it is one task. Write that one task description, run the checks that apply, and skip the rest of the slicing.
+Write the milestone down as one task first: its outcome is the milestone's outcome, and it delivers the whole coverage list. If nothing in step 5 gives a reason to split it, that is the list. Write the task description, run the checks that apply, and skip the rest of the slicing.
 
-### 5. Slice and order
+### 5. Split where there is a reason
 
-**Slice vertically.** Each task cuts through every layer it needs (data, logic, interface, tests) to deliver one behavior. Test every task with one question: _what can be shown working or checked right after this pull request merges?_ If the answer is "nothing until later tasks land", reshape it. Do not split by layer ("the schema", "the API", "the UI").
+What a task is, the reasons to split one and the signs of a split that went too far are in [references/task-sizing.md](references/task-sizing.md). Read it before you split. In short:
 
-**Enabling tasks are the exception, and they say so.** A task with no behavior of its own is fine when it creates something stable that other tasks consume: a contract, an agreed migration step, scaffolding every slice needs, a preparatory refactor, a missing check. Mark it as enabling and name what it enables. Where possible, a new interface arrives together with its first use.
+**Split only at a seam where both sides are complete.** Each side is a capability that works and can be tested as a whole right after its own pull request merges. Test every task with one question: _what can someone use, and what proves it, when only this pull request has merged?_ If the answer needs a later task, the seam is in the wrong place.
 
-**Order by learning and by dependency:**
+**Every split has a reason, and the plan names it:** an order that lets other work start, parallel work in separate areas, a step that must be verified or rolled back alone, or a size limit the repository sets. The amount of code is not a reason, and neither is the number of behaviors or of acceptance criteria.
 
-1. A spike, if step 3 called for one.
-2. Preparatory refactoring that makes the change simple, as its own task with no behavior change. Small cleanup met along the way stays in the task that meets it.
-3. The thinnest end-to-end path through everything the milestone touches, with real build, test and deploy wiring. For a new system this may take a few tasks. It is never one large foundation pull request.
-4. Tasks that produce a contract before the tasks that consume it. The producing task lands the contract in code, with contract tests where practical.
-5. The remaining slices, with what can run in parallel marked.
-6. A closing task that proves what no single task could (the whole flow, compatibility, a rollout rehearsal) and removes temporary flags and scaffolding. Each task still wires in its own behavior. The closing task never finishes feature work the slices left undone.
+**What a capability needs goes with it.** The contract it introduces, the migration it needs, the refactoring that makes room for it and its tests are part of the task that delivers it. Such work becomes a task of its own only when several tasks that could run in parallel consume it, and then it arrives together with its first use where possible. Never split by layer ("the schema", "the API", "the UI").
 
-**Wide changes go expand, migrate, contract.** A rename, a changed shared signature or a change to live data becomes: one task that adds the new form next to the old; one or more tasks that move callers or data over, each leaving the checks passing, each listing exactly what it covers and each with a check that nothing old remains in its area; one task that removes the old form, blocked by all the others. The moving tasks may run in parallel when they cover separate areas.
+**Order by dependency.** A task that produces something comes before the tasks that consume it. When the milestone is a new system, the first task is the thinnest path through everything it touches, with real build, test and deploy wiring, and the others widen it. Mark what can run in parallel.
+
+**A closing task only when something is left to prove.** If no task could prove the whole flow, compatibility or a rollout rehearsal, or temporary flags and scaffolding outlive the tasks that added them, one last task does that. It never finishes feature work the others left undone. A milestone of one or two tasks rarely needs it.
+
+**A change to live data or to callers that cannot move at once goes expand, migrate, contract:** one task adds the new form next to the old, one or more move callers or data over, one removes the old form. Each leaves the checks passing, lists exactly what it covers and has a check that nothing old remains in its area. A rename or a changed signature that one change can carry through the whole repository is one task.
 
 **Every task leaves the main branch working.** It can be merged, tested and released without the later ones. Work that users would see before the milestone is complete ships behind the guard the RFC or the repo already uses, and the task names the guard.
 
-**Size each task** by behavior and criteria. The signs of a task that is too big or too small, how to count mechanical changes, and the cases where "one task, one pull request, one session" does not fit are in [references/task-sizing.md](references/task-sizing.md). A task that is too small is as much a defect as one that is too big: each task costs a review.
+**Stack only on request.** Do not ask whether to stack pull requests. Stack them only when the person asks for it. When the repository sets a size limit and a capability cannot be split within it, the task states the size exception (see [references/task-sizing.md](references/task-sizing.md#when-the-repository-sets-a-size-limit)).
 
-**Stack only on request.** Do not ask whether to stack pull requests. Stack them only when the person asks for it. A behavior that cannot be split into parts that can each be verified alone stays one task. When the repository sets a size limit, that task states the size exception (see [references/task-sizing.md](references/task-sizing.md#when-the-repository-sets-a-size-limit)).
-
-If the split lands above the tasks-per-milestone setting or the milestone size overrun setting, stop and give the person two options. First look for a point inside the list where something shippable works and the main branch could be released, because that is where a milestone would split.
+If the list lands far above the RFC's estimate, past the milestone size overrun setting, the milestone is probably more than the RFC took it for. Stop and give the person two options. First look for a point inside the list where something shippable works and the main branch could be released, because that is where a milestone would split.
 
 - **Keep it as one milestone.** The plan records the count against the estimate, and the person's reason.
 - **Split it.** That changes the RFC's milestones, so it is a proposal for a follow-up RFC.
 
-Do not pick for them, and do not merge tasks to get under the number.
+Do not pick for them. The count is a question about the milestone, never a reason to merge or split tasks.
 
 ### 6. Describe each task
 
@@ -167,14 +166,14 @@ Write what must be true when the task is done and where to look. Do not write ho
 Points the template depends on:
 
 - **Key** is `<rfc-slug>/<milestone-slug>/<number>`, with the next unused number in the milestone when the task is first written. It is never reused and does not change when the task is renamed, reordered or copied to a tracker.
-- **Phase** says what kind of work the task is: Spike, Refactor, Foundation, Feature, Migration or Hardening. A Feature is a vertical slice of behavior. Refactor (preparation with no behavior change), Foundation (a contract, scaffolding or a missing check that others consume) and Migration (moving callers or data) are usually enabling tasks. Hardening is the closing task. Phase is a label for the board. Which checks apply depends on what the task delivers: a task with behavior of its own must pass the "what can be shown working" test whatever its Phase.
-- **Area** is the one component, module or repository the task mainly changes, from the areas found in step 2. A vertical slice touches several layers and still has one Area: the component whose behavior it delivers.
+- **Phase** says what kind of work the task mainly is: Feature, Foundation, Refactor, Migration, Hardening or Spike. Most tasks are a Feature: a capability with everything it needs. Foundation (a contract, scaffolding or a missing check), Refactor (preparation with no behavior change) and Migration (moving callers or data) are for the cases in step 5 where such work is a task of its own. Hardening is the closing task. Spike is for a spike the person chose to run as a task. Phase is a label for the board.
+- **Area** is the one component, module or repository the task mainly changes, from the areas found in step 2. A task touches several layers and still has one Area: the component whose capability it delivers.
 
 - **Out of scope** is its own field in every task: neighboring behavior that belongs to another task (named), things that must not change, no new dependencies without asking.
-- **Acceptance criteria** are observable from outside, and each names the test or command that proves it. They describe behavior that is not true before the task. If the RFC already gives a checkable criterion, link it. A criterion that only a person or a real environment can prove (a live account, production data) names who runs the check and what they record. It stays a criterion: the task does not close on "not checked".
+- **Acceptance criteria** are observable from outside, and each names the test or command that proves it. They describe behavior that is not true before the task, and together they cover the capability: its main flow and the cases that matter. There are as many as that takes. If the RFC already gives a checkable criterion, link it. A criterion that only a person or a real environment can prove (a live account, production data) names who runs the check and what they record. It stays a criterion: the task does not close on "not checked".
 - **Start** is the first thing the implementing session does, and it is the reconcile of this one task: read the code the task touches, as merged, before any design work or brainstorming. Its first two steps are the same text in every task. The third is how a task is started in this repo, from step 2.
 - **Starting points** are references that stay true: the specs that describe the behavior (the OpenSpec specs, where the repo has them), the contracts, the entry points, and the example to copy. Links into the code go stale quickly, so keep them to entry points and the example, and do not list the files to change. Say they are starting points, not the list of files allowed to change. No line numbers.
-- **Design constraints** carries the RFC into the implementation. It links the RFC and the milestone, names the decisions and contracts the task implements or uses (with each contract's stability), lists the conditions that apply, and repeats the stop rule. Generate it from the RFC. Do not retype decisions from memory.
+- **Design constraints** carries the RFC's direction into the implementation. It links the RFC and the milestone, names the decisions the task implements and, for each contract it produces or uses, what the consumers rely on, lists the conditions that apply, and repeats the rule on detail and direction. Generate it from the RFC and the plan. Do not retype decisions from memory.
 - **If it does not fit** tells the implementing agent when to stop and what to hand back.
 - **The pull request reports** what was learned, which is the input for reconciling the remaining tasks.
 
@@ -194,26 +193,24 @@ Run every check before showing the list, and report the result. The template has
 - **Each part of a contract has one producer.** This includes the milestone-level contracts from step 3. A contract may be built over several tasks, each adding a named part. Then the plan lists the parts with their tasks, a consumer depends on the task that produces the part it uses, and one task, normally the closing one, checks the complete shape against the RFC. What a later milestone consumes is complete only with that task.
 - **The order is a real order.** No cycles.
 - **Parallel tasks are safe.** Tasks marked parallel meet the three conditions in [references/task-sizing.md](references/task-sizing.md). If two tasks must touch the same hotspot, add a dependency or move the shared edit into one task.
-- **Frozen contracts are untouched.**
-- **Later milestones still work.** Whatever they consume from this one is produced by some task here, in the shape the RFC states.
+- **Later milestones still work.** Everything the RFC says a consumer relies on, in a contract this milestone produces, is delivered by some task here. Where the breakdown settled a contract's detail differently from the RFC's illustration, the plan records it under "Differs from the RFC".
 - **Nothing is hidden.** A dependency on another team, service or decision that the RFC does not mention is a finding.
 - **Start conditions are met or carried** by the tasks they block.
 
 **Coverage, both ways**
 
-- Every entry on the coverage list is delivered by at least one task, or is deferred with a reason. Deferring something the RFC places in this milestone changes the RFC's plan: it needs the person's agreement, and a follow-up RFC when the entry moves to another milestone or is dropped. A deferral names what picks the entry up: the key of the task or outline that will deliver it, or the accepted follow-up RFC that drops it. "Later" is not a place. When an accepted follow-up RFC moves the entry to a milestone that has no tasks or outlines yet, that RFC is the record, because the milestone's breakdown starts from it. When the milestone has them, the entry names the receiving key.
-- An assumption never stands in for part of an RFC contract's shape. The milestone the RFC names produces the whole shape, even when the data behind a field arrives later.
+- Every entry on the coverage list is delivered by at least one task, or is deferred with a reason. Deferring something the RFC places in this milestone needs the person's agreement. While the milestone still delivers its outcome without the entry, that agreement is enough, and the plan records it. When the outcome would not be met, or the entry is dropped, it is a change of direction and needs a follow-up RFC. A deferral names what picks the entry up: the key of the task that will deliver it, or the milestone that receives it when that milestone has no tasks yet. "Later" is not a place. The receiving milestone's breakdown reads the other plans for entries that name it.
+- An assumption never stands in for something a contract's consumers rely on. The milestone the RFC names delivers that, even when the data behind it arrives later.
 - Every "all", "every" and "each" from the RFC is a named list in the coverage table, and every item on it is in a task.
-- Every task delivers at least one entry, or is an enabling task for one. A task that traces to nothing is scope the RFC did not ask for. Remove it, or turn it into a proposal for a follow-up RFC.
+- Every task delivers at least one entry, or enables tasks that do. A task that traces to nothing is scope the RFC did not ask for. Remove it, or raise it with the person.
 
 **Tasks**
 
-- No blocking question is open for a task that was written, and every assumption used is cited. The one exception is a question the person deferred, which the task carries under "Ready to start when".
-- Every behavior task passes the "what can be shown working" test, and every enabling task says what it enables.
-- Every task can be verified alone: its criteria pass without later tasks.
-- Every task has one behavior and criteria within the setting, and none is too small. When the repository sets a size limit, every task fits it or states its exception.
+- No blocking question is open for a task that was written, no task waits on an experiment that could have been run now, and every assumption used is cited. The one exception is a question the person deferred, which the task carries under "Ready to start when".
+- Every task is complete: something can be used when only its pull request has merged, and its criteria pass without later tasks.
+- Every split has a reason the plan names, and no task shows a sign of a split that went too far. When the repository sets a size limit, every task fits it or states its exception.
 - Migrations are ordered, and split where data is live. Unfinished visible work is guarded.
-- The milestone starts with an end-to-end path and ends with the closing task, where they apply.
+- A closing task exists only when something is left to prove.
 - No task contains line numbers or step-by-step implementation.
 
 **Independent review.** When the list reaches the independent review setting and your tool can run a separate read-only session, have a reviewer that has not seen this conversation check the list against the RFC and the checks above. Before starting it, unless the independent review model setting names one, ask the person which model the reviewer should use, and name the options your tool offers. Use their answer for the rest of the session without asking again. Tell the reviewer to report only what affects correctness, coverage or parallel safety. Fix and re-check, up to the review rounds setting. If the last allowed round still reported findings, the fixes for them have had no review: say so in the Checks, list those findings, and ask the person whether to run one more round or accept your own check of the fixes. If no such review is possible, say that the checks are a self-check only.
@@ -228,7 +225,7 @@ Show the list and lead with what is expensive to get wrong:
 - what you claim can run in parallel;
 - anything outside the settings, any stacked pull requests, and where the count differs from the RFC's estimate.
 
-Adjust until they agree, and run the affected checks again after each change. They decide the final split, including merging or splitting tasks. How many tasks run at once is also their call. The tasks-in-flight setting is a starting point, because unreviewed pull requests pile up faster than agents run out of work.
+Adjust until they agree, and run the affected checks again after each change. They decide the final split, including merging or splitting tasks. How many tasks run at once is also their call: by default every task that is not blocked may start.
 
 Nothing is created in a tracker before the person approves.
 
@@ -236,24 +233,28 @@ Nothing is created in a tracker before the person approves.
 
 - Deliver the agreed list in the place and form the person asks for. If they name none, show it in your reply and ask where they keep tasks. Do not pick a place for them. Creating items in a tracker is their call and uses their tools. When the `task-publishing` skill is available, it is the way to put the tasks on a GitHub Project: write the plan to `00-plan.md` and each task to its own file in one folder for the milestone, and hand that folder over.
 - Whatever the place, the coverage list, the assumptions and answers, and the tasks must stay readable later, because reconciling and closing start from them.
-- Tell the person what keeps the list true. Every task starts with its own reconcile, which is its "Start" section. They come back when a pull request reports effects on later tasks, a spike reports or a task fails, and after the last merge so the milestone can be closed. All of it is in [references/after-the-split.md](references/after-the-split.md).
+- Tell the person what keeps the list true. Every task starts with its own reconcile, which is its "Start" section. They come back when a pull request reports effects on later tasks or a task fails, and after the last merge so the milestone can be closed. All of it is in [references/after-the-split.md](references/after-the-split.md).
 - Do not start implementing in the same step unless asked.
 
-## When the breakdown is part of a whole RFC
+## When a planning item runs the breakdown
 
-The `rfc-breakdown` skill runs this skill once per milestone, often in a session that cannot reach the person. When the request says so:
+When the RFC has a backlog from the `rfc-breakdown` skill, each milestone has a planning item, and that skill's Continue mode runs this one for the milestone. Then:
 
-- run through the checks in step 7 and stop. Steps 8 and 9 are done once for all milestones by the session that started you;
-- where this skill says to ask the person, do not ask and do not guess. Return the question with the possible readings and your recommendation, and leave unwritten the tasks that wait on it. The one exception is a question the request lists as deferred by the person, with the reading to use: that task is written as "A question the person defers" in step 3 says;
-- use the Area values, the shared names, the key format and the way a task is started that you were given, and report any Area or shared name you needed that was not on the list;
-- report the number of tasks against the RFC's estimate. When it passes the milestone size overrun setting, write the list as one milestone and return the two options as a question;
-- report whether the list reached the independent review setting, and do not start the review yourself.
+- use the Area values, the shared names and the way a task is started from the milestone's plan, and give the first task the next unused key number you were given. Report any Area or shared name you needed that is not on the list;
+- read the plans of the other milestones for work they moved into this one: every deferral and closing entry that names this milestone. Each is an entry of the coverage list;
+- run through the checks in step 7 and stop. The review with the person and the hand-over (steps 8 and 9) are steps of Continue, which also checks the list against the other milestones.
 
-## When the split contradicts the RFC
+## When the breakdown and the RFC disagree
 
-This holds at every step and in every mode. If the work shows that an RFC decision or a frozen contract is wrong, or reveals a dependency between milestones that the RFC does not show, stop. Explain what you found and propose a follow-up RFC for the person to approve (the `feature-rfc` skill covers it). Do not work around it inside the task list.
+This holds at every step and in every mode. The code will differ from what the RFC pictured. What to do depends on what differs.
 
-A provisional contract may change, but only in the way the RFC says it may. Record the change as a follow-up RFC that the person approves.
+**Detail differs, the direction holds.** A contract needs another field, operation or error case. A shape comes out differently from the RFC's illustration. A piece of work fits better in the next milestone, and this milestone still delivers its outcome. An order between two milestones is needed that the RFC does not state, and no outcome changes. Settle it in the breakdown: record it in the plan under "Differs from the RFC" with the reason, tell the person in the review, and write the tasks on it. A choice that will outlive the milestone also gets a decision record in the RFC's folder. No follow-up RFC.
+
+**The direction does not hold.** An agreed decision would have to be reversed. The milestone's outcome cannot be delivered as stated, or needs scope the RFC does not give it. A boundary would move. A hard-to-reverse step would be done differently. A contract cannot give its consumers what the RFC says they rely on. Stop that part, explain what you found, and propose a follow-up RFC for the person to approve (the `feature-rfc` skill covers it). Do not work around it inside the task list.
+
+When you cannot tell which it is, ask the person: would they say "that is not what I approved"?
+
+An RFC accepted earlier may mark a contract "frozen" or "provisional". Read either mark as "consumers rely on this", and apply the same two cases.
 
 ## Rules that always hold
 
@@ -279,7 +280,7 @@ Step 2's "how a task is started here" comes from the repository's instructions; 
 
 ### Blocking questions and follow-up findings
 
-Step 3's blocking questions, step 5's overrun choice and any finding for a follow-up RFC are asked, the waiting tasks unwritten.
+Step 3's blocking questions, a spike too large to run during the breakdown among them, step 5's overrun choice and any finding for a follow-up RFC are asked, the waiting tasks unwritten.
 
 ### The review
 
@@ -291,7 +292,7 @@ Step 9's "ask where they keep tasks" is the tracker the planning item is on, thr
 
 ### Milestone close
 
-Close step 5's "Tell the person the result. When they agree" is the close run's question and the owner's yes to it, recorded in `conductor-questions.md`. A "not checked" entry of step 1, a carry-forward of RFC-required work without an approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the run's last message. A yes counts only when the owner gives it where the run asked, after the closing entry was shown there; a yes reported from anywhere else closes nothing.
+Close step 5's "Tell the person the result. When they agree" is the close run's question and the owner's yes to it, recorded in `conductor-questions.md`. A "not checked" entry of step 1, work carried forward without which the milestone's outcome is not met, with no approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the run's last message. A yes counts only when the owner gives it where the run asked, after the closing entry was shown there; a yes reported from anywhere else closes nothing.
 
 ## Output
 

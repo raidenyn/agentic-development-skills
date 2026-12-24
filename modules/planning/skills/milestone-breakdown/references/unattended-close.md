@@ -20,12 +20,12 @@ Show it in full: its very first line is the first line below, and it holds every
 
 **A `Close question:`** holds, in full:
 
-- the proposed closing entry as it would be added to "Changes to the plan" of `00-plan.md`, verbatim between a line `--- closing entry ---` and a line `--- end of closing entry ---`: its date, which is the day of the `Close question:` that showed it, a revised entry taking its own question's day, and which is not changed at the close; that the milestone is done; each coverage entry with its evidence; the contracts; the scaffolding; and what is carried forward and where;
-- work the RFC did not require here that is carried forward, and a closing entry already in "Changes to the plan" that this run did not write, which is named in the question, neither replaced nor read as a yes;
+- the proposed closing entry as it would be added to "Changes to the plan" of `00-plan.md`, verbatim between a line `--- closing entry ---` and a line `--- end of closing entry ---`: its date, which is the day of the `Close question:` that showed it, a revised entry taking its own question's day, and which is not changed at the close; that the milestone is done; each coverage entry with its evidence; the contracts; the scaffolding; and what is carried forward and where, each entry naming the task or the milestone that receives it;
+- a closing entry already in "Changes to the plan" that this run did not write, which is named in the question, neither replaced nor read as a yes;
 - the next milestone and whether its planning item would become ready, or, when this is the last milestone, that the RFC is fully built;
 - the options (yes, close; change the entry; do not close, and what to do instead) with a recommendation.
 
-**A `Close check:`** names each gap (a coverage entry not delivered or "not checked", a missing contract, scaffolding left with no place named for its removal, a child of the plan item open or closed for another reason than completed, a carry-forward of RFC-required work without an approved follow-up RFC) and the options (a follow-up task the owner asks for, a follow-up RFC the owner approves, wait), with no entry to agree to. An answer of "wait" is followed by a new `Close check:` question, which is the wait.
+**A `Close check:`** names each gap (a coverage entry not delivered or "not checked", a missing contract, scaffolding left with no place named for its removal, a child of the plan item open or closed for another reason than completed, work carried forward without which the milestone's outcome is not met, with no approved follow-up RFC) and the options (a follow-up task the owner asks for, a follow-up RFC the owner approves, wait), with no entry to agree to. An answer of "wait" is followed by a new `Close check:` question, which is the wait.
 
 ## 3. The answer
 
@@ -33,7 +33,7 @@ Only the owner's answer counts, given where the run asked, after the entry was s
 
 - **Yes**, an unambiguous agreement to the entry as shown: go to [The close](#4-the-close).
 - **A change to the entry:** apply it, check again where it touches the check, and ask again as a `Close question:` with the revised entry in full.
-- **Anything else:** follow it under `openspec/decision-policy.md` (a carry-forward of work the RFC requires still needs an approved follow-up RFC), then check and ask again. A follow-up task the owner asks for is created by [A follow-up task](#a-follow-up-task); the run then asks again with a `Close check:` question saying the milestone waits for it, and the owner answers once it has merged.
+- **Anything else:** follow it under `openspec/decision-policy.md` (carrying forward work without which the milestone's outcome is not met still needs an approved follow-up RFC), then check and ask again. A follow-up task the owner asks for is created by [A follow-up task](#a-follow-up-task); the run then asks again with a `Close check:` question saying the milestone waits for it, and the owner answers once it has merged.
 - **Reads two ways:** ask again.
 
 The run never closes on its own; no timeout is consent.
