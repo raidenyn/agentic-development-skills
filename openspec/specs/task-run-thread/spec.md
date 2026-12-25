@@ -51,7 +51,7 @@ The mark SHALL be a JSON object with:
 - **THEN** the mark holds `run` `8a0d`
 
 ### Requirement: Stops that wait for the owner ask the owner
-In a conductor run, a stop that waits for the owner's decision, from the Reconcile steps of the task's Start section or from a gate in the plan, SHALL go through "Ask the owner in the task thread". A gate in the plan that holds only the merge is one of these stops only when it has a source ("A merge waits for the owner only with a source"). A failed branch check, a dirty worktree on a later attempt, a missing skill and a failed follow-up write SHALL be plain stops: the thread names the reason as its last message, records `waiting` when a mark exists, writes nothing more and ends the turn.
+In a conductor run, a stop that waits for the owner's decision, from the Reconcile steps of the task's Start section or from a gate in the plan, SHALL go through "Ask the owner in the task thread". A gate in the plan that holds only the merge is one of these stops only when it has a source other than the base branch ("A merge waits for the owner only with a source"). A failed branch check, a dirty worktree on a later attempt, a missing skill and a failed follow-up write SHALL be plain stops: the thread names the reason as its last message, records `waiting` when a mark exists, writes nothing more and ends the turn.
 
 #### Scenario: Reconcile stop asks the owner
 - **WHEN** the reconcile finds that the task's Ready-to-start condition is not met and the task says to stop for the owner

@@ -50,6 +50,8 @@ Batched review: 3 rounds, clean
 - Batched review: 3 rounds, clean
 - The question about a merge gate is the turn's last message, not a question tool call, so that an approval on GitHub wakes the thread (planning review, round 2).
 - The implementation gets one independent review, the head review, as in #242: the change is text in a few files.
+- Head review, run before the push: 1 round, no critical or high finding. One low finding, fixed: `SKILL.md` and the spec now except a gate that only the base branch sets.
+- The verify gate asked for an acceptance of `care-auto-merge.test.mts`, which was reformatted after its expected first failure. The reviewer accepted it: the file only gains one helper and three tests.
 
 ## Open Questions
 
