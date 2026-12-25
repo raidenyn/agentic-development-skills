@@ -40,10 +40,16 @@ Source: criteria
 - Downstream cost: holds — text in a few files, no decision that later work builds on.
 - Reversible: holds — requirements are added or modified, none removed or renamed.
 - No staged review required: holds — no Ask or Stop row covers the planned work.
+Re-check: holds
+Batched review: 3 rounds, clean
 
 ## Decided without you
 
 - Review mode: batch, by the criteria.
+- Re-check: holds
+- Batched review: 3 rounds, clean
+- The question about a merge gate is the turn's last message, not a question tool call, so that an approval on GitHub wakes the thread (planning review, round 2).
+- The implementation gets one independent review, the head review, as in #242: the change is text in a few files.
 
 ## Open Questions
 

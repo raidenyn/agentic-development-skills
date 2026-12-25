@@ -26,4 +26,5 @@ See "Design Summary" in `brainstorm.md`. The schema's auto-merge rule arms once 
 ## Risks / Trade-offs
 
 - [A clarification merges before the owner read it] → It is listed in the pull request, it changes no decision, and a change of direction still asks.
+- [While the question is open the conductor's tick sees an unarmed pull request, and sends one "continue" and later one notice] → Each comes once per state, and without a yes the thread arms nothing. The tool stays unchanged.
 - [A repository's policy lacks the row] → `task-run` states the rule itself in `care-github.md`; the row arrives with the next onboarding.

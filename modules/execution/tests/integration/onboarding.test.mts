@@ -337,11 +337,24 @@ test('a policy that holds the preamble and the rows needs nothing', async () => 
   assert.deepEqual(await compare(await policy()), []);
 });
 
-test('a policy without conductor rows gets the preamble and nine rows', async () => {
+test('a policy without conductor rows gets the preamble and ten rows', async () => {
   const out = await compare('# Decision policy\n\n| Situation | Action |\n| --- | --- |\n| No row fits | Ask |\n');
   assert.equal(out[0], 'missing preamble');
-  assert.equal(out.filter((line) => line.startsWith('missing |In a conductor run:')).length, 9);
-  assert.equal(out.length, 10);
+  assert.equal(out.filter((line) => line.startsWith('missing |In a conductor run:')).length, 10);
+  assert.equal(out.length, 11);
+});
+
+test('a policy that lacks only the row on a merge that waits is shown that row alone', async () => {
+  const out = await compare(
+    await policy((rows) =>
+      rows
+        .split('\n')
+        .filter((line) => !line.includes('would wait for the owner before its merge'))
+        .join('\n'),
+    ),
+  );
+  assert.equal(out.length, 1, out.join('\n'));
+  assert.match(out[0]!, /^missing \|In a conductor run: the pull request would wait for the owner before its merge/);
 });
 
 test('the two earlier wordings are reworded, and nothing else', async () => {

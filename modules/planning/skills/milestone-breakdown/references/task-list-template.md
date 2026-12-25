@@ -174,7 +174,7 @@ Do these in order, before any design work, brainstorming or code, and before a c
 - **Decisions this task implements:** <decision names, each linked to the RFC>
 - **Contracts:** <name, produced or consumed, each linked, with what its consumers rely on>
 - **Conditions:** <conditions the person set as hard requirements for implementing or releasing this task, or none>
-- **Rule:** Keep the RFC's direction: its agreed decisions, this milestone's outcome and what each contract's consumers rely on. Everything else the RFC or this task shows is yours to extend or adjust where the code calls for it: do it, and say what and why in the change's design and in the pull request. If the direction itself turns out wrong, stop and propose a follow-up RFC.
+- **Rule:** Keep the RFC's direction: its agreed decisions, this milestone's outcome and what each contract's consumers rely on. Everything else the RFC or this task shows is yours to extend or adjust where the code calls for it: do it, and say what and why in the change's design and in the pull request. If the direction itself turns out wrong, stop and propose a follow-up RFC. Never edit the accepted RFC, an "Amendments" section included: a result or a clarification goes into the pull request, or into a decision record beside the RFC when it will outlive the change.
 
 ### If it does not fit
 

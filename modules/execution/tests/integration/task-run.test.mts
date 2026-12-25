@@ -166,10 +166,18 @@ test('a question is asked in the thread and copied nowhere', async () => {
   assert.match(text, /`AskUserQuestion` on Claude Code, `question` on OpenCode/);
   assert.match(text, /Post no comment and set no label/);
   assert.match(text, /No timeout is consent/);
+  assert.match(text, /one that holds only the merge, when it has a source/);
+  assert.match(text, /last message, never with the tool/);
   const record = await read(REFS, 'ask-owner-github.md');
   assert.match(record, /## Questions to the owner/);
   assert.match(record, /archived `brainstorm\.md`/);
   assert.match(record, /push it only with the next fix, never on its own/);
+});
+
+test('a plan holds a merge gate only with its source', async () => {
+  const text = await section('Request the switch');
+  assert.match(text, /holds the merge for the owner only with its source quoted/);
+  assert.match(text, /\(references\/care-github\.md#what-may-hold-the-merge\)/);
 });
 
 test('Plan pushed: the hand-off is recorded, then the switch is requested, then the turn ends', async () => {

@@ -212,6 +212,8 @@ Run every check before showing the list, and report the result. The template has
 - Migrations are ordered, and split where data is live. Unfinished visible work is guarded.
 - A closing task exists only when something is left to prove.
 - No task contains line numbers or step-by-step implementation.
+- No task edits the accepted RFC, an "Amendments" section of an older RFC included. A measured result, a checked assumption or a clarification is reported in the task's pull request, and gets a decision record beside the RFC when it will outlive the change.
+- A task whose merge must wait for the person's approval says so in an acceptance criterion that names what is approved, and only when the person asked for it. Without one, its pull request merges by the repository's own rules.
 
 **Independent review.** When the list reaches the independent review setting and your tool can run a separate read-only session, have a reviewer that has not seen this conversation check the list against the RFC and the checks above. Before starting it, unless the independent review model setting names one, ask the person which model the reviewer should use, and name the options your tool offers. Use their answer for the rest of the session without asking again. Tell the reviewer to report only what affects correctness, coverage or parallel safety. Fix and re-check, up to the review rounds setting. If the last allowed round still reported findings, the fixes for them have had no review: say so in the Checks, list those findings, and ask the person whether to run one more round or accept your own check of the fixes. If no such review is possible, say that the checks are a self-check only.
 

@@ -97,6 +97,32 @@ test('the hand-off waits for auto-merge and for nothing that can be fixed', asyn
   assert.match(rule, /nothing is left to fix and a required check is unfinished[^\n]*record `waiting`/);
 });
 
+const mergeGate = async () =>
+  (await readFile(CARE, 'utf8')).split('\n### What may hold the merge\n')[1]!.split('\n#')[0]!;
+
+test('a merge gate needs a source outside the plan', async () => {
+  const rule = await mergeGate();
+  assert.match(rule, /the task's text, the owner's own message, the base branch or a written rule of the repository/);
+  assert.match(rule, /planning files and another task's precedent do not count/);
+  assert.match(rule, /\*\*No source:\*\*[^\n]*arm auto-merge/);
+  assert.match(rule, /\*\*Only the base branch:\*\*[^\n]*ask nothing/);
+  assert.match(rule, /\*\*Any other source, also beside the base branch:\*\*[^\n]*keep auto-merge off/);
+});
+
+test('a merge gate with a source is asked so that an approval on GitHub wakes the thread', async () => {
+  const rule = await mergeGate();
+  assertOrder(rule, 'watch the pull request', 'record `waiting`');
+  assert.match(rule, /last message, not with the question tool/);
+  assert.match(rule, /approving review[^\n]*counts as the yes/);
+  assert.match(rule, /A yes holds for later heads/);
+});
+
+test('the merge gate is checked before auto-merge is armed, and a wait for the owner is not pr-armed', async () => {
+  const turn = between(await readFile(CARE, 'utf8'), '## A care turn', '### A covered head');
+  assert.match(turn, /\n4\. [^\n]*Before you arm auto-merge or leave it on[^\n]*\(#what-may-hold-the-merge\)/);
+  assert.match(await beforeHandOff(), /waits for the owner's answer[^\n]*`waiting`, never `pr-armed`/);
+});
+
 test('No reviewer requested: the thread leaves the request to the tick', async () => {
   assert.match(await readFile(CARE, 'utf8'), /Request no reviewer: the conductor's tick does it once/);
 });

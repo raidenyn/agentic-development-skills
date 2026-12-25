@@ -18,7 +18,7 @@ Planning: detailed
 ## Task 1.2
 
 - `SKILL.md`, "Request the switch": a plan holds a merge gate only with its source quoted, linking the section below. "Ask the owner": "a gate in the plan" excepts a merge gate without a source.
-- `references/care-github.md`: section "What may hold the merge" after "A covered head". Item 4 of "A care turn" applies it before it arms auto-merge or leaves it on. "Before the first hand-off" item 3 says that a wait for the owner's answer is not `pr-armed`. The section also says how it is asked (last message, pull request watched, `waiting`) and whose review counts. "Ask the owner" in `SKILL.md` names this exception to the question tool.
+- `references/care-github.md`: section "What may hold the merge" after "A covered head". Item 4 of "A care turn" applies it before it arms auto-merge or leaves it on. "Before the first hand-off" item 3 says that a wait for the owner's answer is not `pr-armed`. The section also says how it is asked (last message, pull request watched, `waiting`) whose review counts, that the question offers a review only where it counts, and what a wake without a yes does. "Ask the owner" in `SKILL.md` names this exception to the question tool.
 - Tests: the texts name the sources, the two non-sources, the owner's review as a yes, a yes that holds for later heads, arming without a question when only the base branch requires approval, asking when the task requires it too, the question as last message with the pull request watched, both sentences of `SKILL.md`, that item 4 names the section, and that a wait for the owner is not `pr-armed`.
 
 ## Task 2.1
