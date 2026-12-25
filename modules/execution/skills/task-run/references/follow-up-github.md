@@ -12,10 +12,11 @@ Write every file of these steps outside the task's worktree, so that `git add -A
 
 1. Read whether the current task has a task key, and its milestone. With a key, read the keys of the repository, open and closed: the follow-up's key is `<!-- task: <rfc-slug>/<milestone-slug>/<next> -->`, with the current task's prefix and `<next>` one above the highest number under it. A task without a key gives a follow-up without one: read and invent no key.
 2. Create the issue in the same repository, and in the current task's milestone when it has one. Its body is the task format, written from the remaining work, with the current design constraints.
-3. Add it to the board of `Board`, with Status Backlog. Copy Phase and Area only when the board has that field and the current item holds a value.
+3. Add it to the board of `Board`. Copy Phase and Area only when the board has that field and the current item holds a value. Set no Status yet.
 4. Block it by the current task. Block every issue the current task blocks by it, with a key the milestone's plan issue included. Read each link back.
 5. With a key, read the keys again. If another issue holds the same key, renumber the new issue once. A second collision is asked about.
-6. Name the follow-up in the pull request under "Work discovered", and mark each unmet criterion "moved to #<follow-up>".
+6. Set its Status to Ready, as the last write. It is blocked by the current task, so a runner starts it when that task is closed, and nobody has to release it.
+7. Name the follow-up in the pull request under "Work discovered", and mark each unmet criterion "moved to #<follow-up>".
 
 ## 1. Read the current task and the keys
 
@@ -81,7 +82,7 @@ gh project item-list <board n> --owner <board owner> --limit 1000 --format json 
 
 `item-add` may answer "Content already exists in this project". That is not an error: take the item id from `item-list`.
 
-Set Status to Backlog on the follow-up. Copy Phase and Area only when the board has that field in `field-list` and the current item holds a value in it (`item-list` prints each field under its lowercase name). Take the option id of the same option name from the field's `options`. One call per field:
+Set no Status here: Ready lets a runner start an item whose blockers are closed, and the follow-up has no blocker link yet. Status is the last write (step 6). Copy Phase and Area only when the board has that field in `field-list` and the current item holds a value in it (`item-list` prints each field under its lowercase name). Take the option id of the same option name from the field's `options`. One call per field:
 
 ```bash
 gh project item-edit --project-id <project id> --id <follow-up item> \
@@ -120,4 +121,13 @@ gh issue edit <follow-up> --repo <repo> --body-file <body file>
 
 Read the keys once more. A second collision stops the task: ask the owner ([Ask the owner](../SKILL.md#ask-the-owner)).
 
-The pull request then names `#<follow-up>` under "Work discovered" and marks each unmet criterion "moved to #<follow-up>".
+## 6. Release it
+
+Set Status on the follow-up with the `item-edit` call of step 3, as the last write, after every link is read back and the key is checked:
+
+- **Ready,** in every case but one. The order comes from the link: a runner starts a Ready item only when every issue that blocks it is closed.
+- **Backlog,** when the follow-up's "Ready to start when" names a condition the owner has not confirmed. Ready on such an item reads as the confirmation.
+
+Read it back with the `item-list` read of step 3.
+
+The pull request then names `#<follow-up>` under "Work discovered" and marks each unmet criterion "moved to #<follow-up>". A follow-up left in Backlog is named there as held, with its condition.
