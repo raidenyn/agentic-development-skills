@@ -19,6 +19,7 @@ See "Design Summary" in `brainstorm.md`. The schema's auto-merge rule arms once 
 - The new row is the last of the shipped rows, because onboarding pairs the two earlier wordings with their rows by position.
 - The check belongs to item 4 of a care turn, the only place where auto-merge is turned on. The hand-off comes later, when a merge may already have happened.
 - A gate of the task holds also when the base branch requires an approval: the branch accepts any writer's review, the task asks for the owner's.
+- The question is the turn's last message, not a question tool call: an open tool call keeps the turn open, and an approval on GitHub would wake nobody.
 - The question is asked before auto-merge is armed, when the ready gate holds and the head is covered, so the owner decides on a finished pull request.
 - The planning skills already say that an accepted RFC is never edited. They now name the "Amendments" section, because older RFCs still have one and tasks kept using it.
 
