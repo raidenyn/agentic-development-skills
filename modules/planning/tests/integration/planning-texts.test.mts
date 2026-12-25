@@ -30,6 +30,14 @@ test('a task has no criteria cap and a milestone no task cap', () => {
   assert.doesNotMatch(read('milestone-breakdown/references/task-sizing.md'), /exactly one/);
 });
 
+test('a task leaves the accepted RFC unchanged and names only an approval the person asked for', () => {
+  const skill = read('milestone-breakdown/SKILL.md');
+  assert.match(skill, /No task edits the accepted RFC, an "Amendments" section of an older RFC included/);
+  assert.match(skill, /approval[^\n]*only when the person asked for it/);
+  assert.match(read('milestone-breakdown/references/task-list-template.md'), /Never edit the accepted RFC/);
+  assert.match(read('feature-rfc/references/after-acceptance.md'), /"Amendments" section/);
+});
+
 test('rfc-breakdown writes no outline', () => {
   const references = join(SKILLS, 'rfc-breakdown', 'references');
   assert.ok(!existsSync(join(references, 'outline-template.md')));

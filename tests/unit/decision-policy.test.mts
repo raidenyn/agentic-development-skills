@@ -57,19 +57,27 @@ const UNCHANGED: Array<[string, string]> = [
   ],
 ];
 
-test('the conductor ships nine rows, seven of them as the template had them', () => {
+test('the conductor ships ten rows, seven of them as the template had them', () => {
   const shipped = rows(part('Rows'));
-  assert.equal(shipped.length, 9);
+  assert.equal(shipped.length, 10);
   for (const [situation, action] of UNCHANGED) assert.ok(shipped.includes(`${situation} | ${action}`), situation);
   const earlier = rows(part('Earlier wording'));
   assert.equal(earlier.length, 2);
   for (const row of earlier) assert.ok(!shipped.includes(row), row);
 });
 
+test('a merge waits for the owner only when something outside the plan requires it', () => {
+  // Last, because onboarding pairs the two earlier wordings with the seventh and eighth row by position.
+  const row = rows(part('Rows')).at(-1)!;
+  assert.match(row, /^In a conductor run: the pull request would wait for the owner before its merge \|/);
+  assert.match(row, /planning files and another task's precedent do not count/);
+  assert.match(row, /when only the base branch does, arm auto-merge/);
+});
+
 test("this repository's policy holds every row of the template and of the conductor", () => {
   const own = rows(REPO);
   for (const row of [...rows(TEMPLATE), ...rows(part('Rows'))]) assert.ok(own.includes(row), row);
-  assert.equal(own.length, rows(TEMPLATE).length + 9, 'and no other row');
+  assert.equal(own.length, rows(TEMPLATE).length + 10, 'and no other row');
   assert.match(own.at(-1)!, /^No row fits \| Ask$/);
   const preamble = part('Preamble').replace(/^> /gm, '').trim();
   assert.ok(squeeze(REPO).includes(squeeze(preamble)));

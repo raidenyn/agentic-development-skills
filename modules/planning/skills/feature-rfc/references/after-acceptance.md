@@ -67,6 +67,7 @@ In the archive, what a record says never changes. Two things are allowed:
 Nothing else. In particular:
 
 - **Progress is not tracked in the RFC.** Whether a milestone is done is recorded where the tasks are: in the milestone's plan and in the tracker (the `milestone-breakdown` skill's close step covers it). The RFC has no "implemented" status.
+- **An older RFC may still have an "Amendments" section.** Add nothing to it: what it would have held goes where "What implementation may change" says.
 - **A clarification is not an edit.** If the RFC can be read two ways on a point of direction, ask the person. An answer that matters to more than one task is written as a decision record. One that matters to a single task stays in that task. An answer that reverses a decision needs a follow-up RFC.
 
 ## Offer two follow-ups on acceptance
