@@ -15,7 +15,7 @@ Write every file of these steps outside the task's worktree, so that `git add -A
 3. Add it to the board of `Board`. Copy Phase and Area only when the board has that field and the current item holds a value. Set no Status yet.
 4. Block it by the current task. Block every issue the current task blocks by it, with a key the milestone's plan issue included. Read each link back.
 5. With a key, read the keys again. If another issue holds the same key, renumber the new issue once. A second collision is asked about.
-6. Set its Status to Ready, as the last write. It is blocked by the current task, so a runner starts it when that task is closed, and nobody has to release it.
+6. Set its Status to Ready, as the last write. It is blocked by the current task, so a runner starts it when that task is closed, and nobody has to release it. Backlog instead when its "Ready to start when" names a condition the owner has not confirmed (section 6).
 7. Name the follow-up in the pull request under "Work discovered", and mark each unmet criterion "moved to #<follow-up>".
 
 ## 1. Read the current task and the keys
@@ -89,7 +89,7 @@ gh project item-edit --project-id <project id> --id <follow-up item> \
   --field-id <field id> --single-select-option-id <option id>
 ```
 
-Read it back with the `item-list` read above for `<follow-up>`: the fields hold the values you set, and no other.
+Read it back with the `item-list` read above for `<follow-up>`: the fields hold the values you set, and no other. Status is not compared here: step 6 sets it.
 
 ## 4. Links
 
@@ -123,7 +123,7 @@ Read the keys once more. A second collision stops the task: ask the owner ([Ask 
 
 ## 6. Release it
 
-Set Status on the follow-up with the `item-edit` call of step 3, as the last write, after every link is read back and the key is checked:
+Set Status on the follow-up with the `item-edit` call of step 3, with the Status field's id and the id of its `Ready` or `Backlog` option from `field-list`, as the last write, after every link is read back and the key is checked:
 
 - **Ready,** in every case but one. The order comes from the link: a runner starts a Ready item only when every issue that blocks it is closed.
 - **Backlog,** when the follow-up's "Ready to start when" names a condition the owner has not confirmed. Ready on such an item reads as the confirmation.

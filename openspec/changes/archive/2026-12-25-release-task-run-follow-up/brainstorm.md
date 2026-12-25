@@ -28,6 +28,7 @@ Batch, by the criteria: one requirement text and one reference file change.
 
 - The follow-up names a held condition in the pull request under "Work discovered".
 - Review: one head review on the session's model before ready.
+- Head review round 1: no critical or high finding. Three low findings in `follow-up-github.md`, fixed: the step 3 read-back does not compare Status, the Order list names the Backlog case, and section 6 names the ids to use.
 
 ## Open Questions
 
