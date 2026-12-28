@@ -466,7 +466,7 @@ function boardT3(world: ThreadWorld) {
         stdout: JSON.stringify(
           [...world.threads.values()]
             .filter((t) => !t.archived)
-            .map((t) => ({ threadId: t.id, title: t.title, projectId: PROJECT_ID })),
+            .map((t) => ({ threadId: t.id, title: t.title, projectId: PROJECT_ID, settled: t.settled })),
         ),
       }),
     ],

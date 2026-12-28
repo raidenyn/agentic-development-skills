@@ -1,17 +1,17 @@
-import { launchKeyThreads } from './board.mts';
 import { claimedBranches } from './claim.mts';
-import { CommandError, decodeJson } from './github.mts';
-import { readProjectEntry } from './projects.mts';
+import { CALLS_AT_ONCE, mapLimit } from './limit.mts';
+import { readProject } from './projects.mts';
 import { launchKey } from './run-key.mts';
 import { readThread, threadShow } from './server.mts';
 import type {
   BoardItem,
   BoardRead,
-  Caller,
   ClaimedItem,
   Deps,
   ItemThread,
   LaunchSearch,
+  ListedThread,
+  RepoProject,
   Store,
   ThreadRead,
   ThreadShow,
@@ -30,7 +30,10 @@ export interface OwnThread {
 }
 
 /** Why the thread is not the item's own; null when it is. The owner may rename a thread, so only another launch key counts. */
-export function ownThread(thread: ThreadShow, want: OwnThread): string | null {
+export function ownThread(
+  thread: Pick<ThreadShow, 'id' | 'title' | 'branch' | 'projectId' | 'archived'>,
+  want: OwnThread,
+): string | null {
   const name = `the thread ${thread.id}`;
   if (thread.id.startsWith('workflow:')) return `${name} is a hidden thread of an earlier version`;
   if (thread.archived) return `${name} is archived`;
@@ -42,13 +45,9 @@ export function ownThread(thread: ThreadShow, want: OwnThread): string | null {
   return `${name} is titled ${thread.title}, not ${want.launchKey}`;
 }
 
-/** The id of the T3 project of a folder, as its threads name it; null while it has no thread. */
-export async function projectIdOf(t3: Caller, folder: string): Promise<string | null> {
-  const name = 't3 thread list';
-  const list = decodeJson(name, await t3(['thread', 'list', '--project', folder, '--json']));
-  if (!Array.isArray(list)) throw new CommandError(`${name}: the answer is not a list`);
-  const id = (list[0] as { projectId?: unknown } | undefined)?.projectId;
-  return typeof id === 'string' ? id : null;
+/** The id of a T3 project, as its threads name it; null while it has no thread. */
+export function projectIdOf(threads: ListedThread[]): string | null {
+  return threads[0]?.projectId || null;
 }
 
 /** The one claimed branch of an item, or null when it has none or several. */
@@ -105,17 +104,44 @@ function claimedItem(item: BoardItem, agent: string, now: Date): boolean {
   return assignedTo(item, agent) && (inWork(item) || runThreadOf(item) === '');
 }
 
-/** The board's claims, each with its thread. A thread that cannot be read is `unknown`; nothing here throws for it. */
-export function readClaimed(deps: Deps, board: BoardRead, agent: string): Promise<ClaimedItem[]> {
+const repoOf = (item: BoardItem): string => item.content.repository.nameWithOwner;
+
+/**
+ * Whether nothing is left to do for the item: its issue is closed and the listing shows its own thread settled. An open
+ * issue is never finished: a tick that broke off after it settled the thread may still owe the owner a notice.
+ */
+function finished(item: BoardItem, threads: ListedThread[]): boolean {
+  const id = runThreadOf(item);
+  if (item.content.state === 'OPEN' || id === '') return false;
+  const listed = threads.find((thread) => thread.id === id);
+  if (listed === undefined || !listed.settled) return false;
+  const { projectId } = listed;
+  // The listing names no branch, and it leaves archived threads out.
+  const shown = { ...listed, branch: null, archived: false };
+  return ownThread(shown, { projectId, branch: null, launchKey: launchKeyOf(item) }) === null;
+}
+
+/** The threads of each repository that has a closed claim with a thread; a project that cannot be read has none here. */
+async function closedThreads(deps: Deps, store: Store, items: BoardItem[]): Promise<Map<string, ListedThread[]>> {
+  const closed = items.filter((item) => item.content.state !== 'OPEN' && runThreadOf(item) !== '');
+  const repos = [...new Set(closed.map(repoOf))];
+  const projects = await mapLimit(repos, CALLS_AT_ONCE, (repo) => readProject(deps, store, repo).catch(() => null));
+  return new Map(repos.map((repo, i) => [repo, projects[i]?.threads ?? []]));
+}
+
+/**
+ * The board's claims, each with its thread; an item that is finished is no claim. A thread that cannot be read is
+ * `unknown`, and a listing that fails keeps every item; nothing here throws for either.
+ */
+export async function readClaimed(deps: Deps, store: Store, board: BoardRead, agent: string): Promise<ClaimedItem[]> {
   const now = deps.now();
-  return Promise.all(
-    board.items
-      .filter((item) => claimedItem(item, agent, now))
-      .map(async (item) => {
-        const id = runThreadOf(item);
-        return { item, thread: id === '' ? null : await readThread(deps.t3, id) };
-      }),
-  );
+  const items = board.items.filter((item) => claimedItem(item, agent, now));
+  const threads = await closedThreads(deps, store, items);
+  const claims = items.filter((item) => !finished(item, threads.get(repoOf(item)) ?? []));
+  return mapLimit(claims, CALLS_AT_ONCE, async (item) => {
+    const id = runThreadOf(item);
+    return { item, thread: id === '' ? null : await readThread(deps.t3, id) };
+  });
 }
 
 /** Whether the thread an item named is no longer there; a hidden one of an earlier version counts as gone. */
@@ -123,15 +149,20 @@ export function threadGone(item: BoardItem, thread: ThreadRead): boolean {
   return thread.kind === 'missing' || thread.kind === 'archived' || runThreadOf(item).startsWith('workflow:');
 }
 
-async function searchIn(deps: Deps, folder: string, item: BoardItem, branch: string | null): Promise<LaunchSearch> {
+async function searchIn(
+  deps: Deps,
+  { threads }: RepoProject,
+  item: BoardItem,
+  branch: string | null,
+): Promise<LaunchSearch> {
   const key = launchKeyOf(item);
-  const found = await launchKeyThreads(deps.t3, folder, key);
+  const found = threads.filter((thread) => thread.title === key).map((thread) => thread.id);
   if (found.length === 0) return { kind: 'none' };
   if (found.length > 1) {
     return { kind: 'unclear', reason: `several threads have the launch key ${key}: ${found.join(', ')}` };
   }
-  const [thread, projectId] = await Promise.all([threadShow(deps.t3, found[0]!), projectIdOf(deps.t3, folder)]);
-  const foreign = ownThread(thread, { projectId: projectId ?? '', branch, launchKey: key });
+  const thread = await threadShow(deps.t3, found[0]!);
+  const foreign = ownThread(thread, { projectId: projectIdOf(threads) ?? '', branch, launchKey: key });
   return foreign === null ? { kind: 'one', thread } : { kind: 'unclear', reason: foreign };
 }
 
@@ -144,9 +175,9 @@ export async function searchThread(
 ): Promise<LaunchSearch> {
   const repo = item.content.repository.nameWithOwner;
   try {
-    const folder = await readProjectEntry(deps, store, repo);
-    if (folder === null) return { kind: 'no-project', reason: `no verified T3 project for ${repo}` };
-    return await searchIn(deps, folder, item, branch);
+    const project = await readProject(deps, store, repo);
+    if (project === null) return { kind: 'no-project', reason: `no verified T3 project for ${repo}` };
+    return await searchIn(deps, project, item, branch);
   } catch (error) {
     return { kind: 'unknown', reason: error instanceof Error ? error.message : String(error) };
   }
@@ -159,18 +190,12 @@ function earlierAttempt(item: BoardItem, title: string): boolean {
   return attempt < attemptOf(item);
 }
 
-/** Why the live thread an item names is not its own, by the project its repository has; a failed read throws. */
-export async function foreignReason(
-  deps: Deps,
-  store: Store,
-  item: BoardItem,
-  thread: ThreadShow,
-): Promise<string | null> {
+/** Why the live thread an item names is not its own, by the project its repository has; without a project it throws. */
+export function foreignReason(item: BoardItem, thread: ThreadShow, project: RepoProject | null): string | null {
   const repo = item.content.repository.nameWithOwner;
-  const folder = await readProjectEntry(deps, store, repo);
-  if (folder === null) throw new Error(`no verified T3 project for ${repo}`);
+  if (project === null) throw new Error(`no verified T3 project for ${repo}`);
   return ownThread(thread, {
-    projectId: (await projectIdOf(deps.t3, folder)) ?? '',
+    projectId: projectIdOf(project.threads) ?? '',
     branch: claimedBranch(item, repo),
     launchKey: launchKeyOf(item),
   });
@@ -182,7 +207,8 @@ export async function itemThread(ctx: Pick<TickCtx, 'deps'>, store: Store, claim
   if (thread?.kind === 'unknown') return { kind: 'unknown', reason: thread.detail };
   const named = thread === null || thread.kind === 'missing' ? null : thread.thread;
   if (named !== null && !threadGone(item, thread!) && !earlierAttempt(item, named.title)) {
-    const foreign = await foreignReason(ctx.deps, store, item, named);
+    const project = await readProject(ctx.deps, store, item.content.repository.nameWithOwner);
+    const foreign = foreignReason(item, named, project);
     return foreign === null ? { kind: 'one', thread: named } : { kind: 'refused', reason: foreign };
   }
   const branch = claimedBranch(item, item.content.repository.nameWithOwner) ?? named?.branch ?? null;

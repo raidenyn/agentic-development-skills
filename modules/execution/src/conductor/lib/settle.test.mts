@@ -40,11 +40,37 @@ test('Trusted merge: the thread is settled, the report says done and no Status i
   assert.equal(names.filter((name) => name.startsWith('organize')).length > 0, true);
 });
 
-test('an already settled thread is not settled again', async () => {
+test('Finished item: Settle takes no step and asks GitHub nothing', async () => {
   const w = close(merge(tickWorld()));
   own(w).settled = true;
+  const ctx = await tickCtx(w);
+  w.gh.calls.length = 0;
+  const { value, names } = await drivePhase(w, settle, ctx);
+  assert.deepEqual([value, names, w.gh.calls], [[], [], []]);
+});
+
+test('Listing failed while the claims were read: Settle covers the item, and settles its settled thread not again', async () => {
+  const w = close(merge(tickWorld()));
+  own(w).settled = true;
+  const { t3 } = w.deps;
+  w.deps.t3 = async (args, opts) =>
+    args[1] === 'list' ? { code: 1, stdout: '', stderr: 'locked', timedOut: false } : t3(args, opts);
+  const ctx = await tickCtx(w);
+  w.deps.t3 = t3;
+  const { value, names } = await drivePhase(w, settle, ctx);
+  assert.deepEqual(actionsOf(value), ['already-settled: a trusted merge closed the issue']);
+  assert.deepEqual(
+    names.filter((name) => name.startsWith('organize')),
+    [],
+  );
+});
+
+test('Open issue with a settled thread: the owner still gets the notice, and the thread is not settled again', async () => {
+  const w = merge(tickWorld());
+  own(w).settled = true;
   const { value, names } = await drivePhase(w, settle);
-  assert.equal(value[0]?.action, 'already-settled');
+  assert.deepEqual(actionsOf(value), ['already-settled: merged without closing its issue']);
+  assert.equal(notices(w).length, 1);
   assert.deepEqual(
     names.filter((name) => name.startsWith('organize')),
     [],

@@ -54,7 +54,7 @@ export async function tickCtx(w: RunWorld, input: TickInput = { trigger: 'timer'
     boardGaps: [],
     gapped: [],
     repoGaps: [],
-    claimed: await readClaimed(w.deps, board, 'agent-bot'),
+    claimed: await readClaimed(w.deps, w.store, board, 'agent-bot'),
     settled: new Set(),
     notes: [],
     reports: [],

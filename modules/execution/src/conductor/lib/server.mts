@@ -1,5 +1,5 @@
 import { CommandError, decodeJson, fail } from './github.mts';
-import type { Caller, RunView, ThreadPullRequest, ThreadRead, ThreadShow } from './conductor.types.mts';
+import type { Caller, ListedThread, RunView, ThreadPullRequest, ThreadRead, ThreadShow } from './conductor.types.mts';
 
 /** The task run's workflow: one run per task, admitted inside its board's lock. */
 export const TASK_WORKFLOW = 'project-conductor-task';
@@ -105,6 +105,16 @@ export async function runView(t3: Caller, runId: string): Promise<RunView> {
 export async function sendMessage(t3: Caller, thread: string, text: string): Promise<void> {
   const r = await t3(['thread', 'send', thread, '-'], { input: text, timeoutMs: SEND_TIMEOUT_MS });
   if (r.code !== 0) fail('t3 thread send', r);
+}
+
+/** The rows of a `t3 thread list` answer; an answer that is not a list throws. */
+export function listedThreads(body: unknown): ListedThread[] {
+  return rows('t3 thread list', body).map((t) => ({
+    id: String(t.threadId ?? ''),
+    title: String(t.title ?? ''),
+    projectId: String(t.projectId ?? ''),
+    settled: t.settled === true,
+  }));
 }
 
 /** The ids of the active threads of the project folder whose title is exactly `title`. */

@@ -7,7 +7,7 @@ import { type FreeInput, keptWorktree, readLocal } from './free-branch.mts';
 import { CommandError, decodeJson } from './github.mts';
 import { attemptOf, foreignReason, issueName, launchKeyOf, runThreadOf, threadGone } from './items.mts';
 import { resolveCell } from './models.mts';
-import { readProjectEntry } from './projects.mts';
+import { readProject } from './projects.mts';
 import { branchName, launchKey } from './run-key.mts';
 import { readThread } from './server.mts';
 import { readTried, stateKey } from './states.mts';
@@ -18,6 +18,7 @@ import type {
   Deps,
   ItemKind,
   PullFacts,
+  RepoProject,
   Resolved,
   RestartHint,
   RestartPlan,
@@ -59,8 +60,12 @@ async function readItem(ctx: RestartCtx, hint: RestartHint): Promise<BoardItem> 
 }
 
 /** The repository's default branch and its one T3 project. */
-async function readPlace(deps: Deps, store: Store, repo: string): Promise<{ defaultBranch: string; project: string }> {
-  const [canonical, project] = await Promise.all([readRepo(deps.gh, repo), readProjectEntry(deps, store, repo)]);
+async function readPlace(
+  deps: Deps,
+  store: Store,
+  repo: string,
+): Promise<{ defaultBranch: string; project: RepoProject }> {
+  const [canonical, project] = await Promise.all([readRepo(deps.gh, repo), readProject(deps, store, repo)]);
   if ('unreadable' in canonical) return refuse(`the repository ${repo} cannot be read`);
   if (canonical.defaultBranch === null) return refuse(`the repository ${repo} has no default branch`);
   if (!canonical.push) return refuse(`the agent has no push permission for ${repo}`);
@@ -239,20 +244,20 @@ async function decide(ctx: RestartCtx, store: Store, hint: RestartHint): Promise
   const { deps } = ctx;
   const item = await readItem(ctx, hint);
   const named = claimed(item);
-  const place = await readPlace(deps, store, item.content.repository.nameWithOwner);
+  const { defaultBranch, project } = await readPlace(deps, store, item.content.repository.nameWithOwner);
   const thread = await readOld(deps, item);
   const shown = shownOf(thread);
   const gone = thread === null || threadGone(item, thread);
   if (!gone) {
-    const foreign = await foreignReason(deps, store, item, shown!);
+    const foreign = foreignReason(item, shown!, project);
     if (foreign !== null) refuse(`${foreign}: write the id of the task's own thread to "Run thread"`);
   }
   checkAttempt(ctx, item, hint, gone, shown?.title ?? null);
-  if (hint.attempt === attemptOf(item) + 1) await checkOther(deps, item, place.project);
+  if (hint.attempt === attemptOf(item) + 1) await checkOther(deps, item, project.folder);
   if (!gone) return { do: 'continue', item, thread: runThreadOf(item), busy: doing(shown!) };
   const busy = shown === null ? null : doing(shown);
   if (busy !== null) refuse(`the old thread ${shown!.id} ${busy}: end that first`);
-  return planReplace(ctx, store, item, hint.attempt, { ...place, named });
+  return planReplace(ctx, store, item, hint.attempt, { defaultBranch, project: project.folder, named });
 }
 
 /** What the owner's restart comes to, from reads alone; a read that fails refuses it like a condition that does. */

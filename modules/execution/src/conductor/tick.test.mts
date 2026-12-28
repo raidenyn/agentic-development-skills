@@ -13,6 +13,7 @@ import {
 import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
 import { fakeItem } from '../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
+import { tickWorld } from '../../tests/support/conductor/tick-ctx.mts';
 import type { BoardResult, Op, OrdinaryInput, RunEnd, TickInput } from './lib/conductor.types.mts';
 import { ORIGIN_KEY, TRIGGERS_PREFIX } from './lib/hooks.mts';
 import { attempt, isFailure, within } from './lib/ops.mts';
@@ -139,6 +140,33 @@ test('Idle board: a timer tick writes nothing, sends no notice and starts no run
   assert.equal(w.runs.size, 0);
   assert.deepEqual(agentOps(driven.scripts[0]?.ops ?? []), []);
   assert.deepEqual(w.sent, []);
+});
+
+test('Board with only a finished closed item: the tick reads neither its thread, its pull request nor its issue', async () => {
+  const w = tickWorld();
+  Object.assign(w.state.item.issue, {
+    state: 'CLOSED',
+    stateReason: 'COMPLETED',
+    closedAt: '2026-12-13T06:50:00.000Z',
+  });
+  w.threads.get('mcp:1')!.settled = true;
+  const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+  assert.equal(end.results[0]?.failed, undefined);
+  assert.ok(end.results[0]?.phases.includes('pass'), JSON.stringify(end.results));
+  assert.deepEqual(end.results[0]?.notes, []);
+  assert.deepEqual(
+    w.t3.calls.filter((call) => call.startsWith('thread show')),
+    [],
+  );
+  assert.deepEqual(
+    w.gh.calls.filter((call) => call.startsWith('issue view') || call.includes('/pulls')),
+    [],
+  );
+  assert.deepEqual(
+    driven.scripts[0]?.names.filter((name) => name.startsWith('settle ')),
+    [],
+  );
 });
 
 test('Hand tick for one board: nothing is read or started on the other', async () => {

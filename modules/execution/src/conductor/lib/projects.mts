@@ -1,13 +1,15 @@
 import { originMatches } from './claim.mts';
-import { folderIsProject, helperModel, keeper, keeperFolder } from './keeper.mts';
+import { helperModel, keeper, keeperFolder, projectThreads } from './keeper.mts';
 import { attempt, isFailure } from './ops.mts';
 import type {
   AgentOutcome,
   BoardItem,
   Deps,
+  ListedThread,
   Op,
   ProjectGap,
   ProjectOutcome,
+  RepoProject,
   Store,
   StoreFailure,
   TickCtx,
@@ -53,25 +55,37 @@ export function projectGapMessage(repo: string, outcome: { gap: ProjectGap; name
   }
 }
 
-/** Whether a folder is a T3 project of `repo`: it exists in git, its `origin` names the repository, and `t3` lists it. */
-export async function checkFolder(deps: Deps, repo: string, folder: string): Promise<boolean> {
+/** The threads of a folder that is a T3 project of `repo`: it exists in git, its `origin` names the repository, and `t3` lists it. */
+async function checkedThreads(deps: Deps, repo: string, folder: string): Promise<ListedThread[] | null> {
   const inside = await deps.git(['-C', folder, 'rev-parse', '--show-toplevel']);
-  if (inside.code !== 0) return false;
+  if (inside.code !== 0) return null;
   const origin = await deps.git(['-C', folder, 'remote', 'get-url', 'origin']);
-  if (origin.code !== 0 || !originMatches(origin.stdout, repo)) return false;
-  return folderIsProject(deps.t3, folder);
+  if (origin.code !== 0 || !originMatches(origin.stdout, repo)) return null;
+  return projectThreads(deps.t3, folder);
+}
+
+/** Whether a folder is a T3 project of `repo`. */
+export async function checkFolder(deps: Deps, repo: string, folder: string): Promise<boolean> {
+  return (await checkedThreads(deps, repo, folder)) !== null;
 }
 
 /**
- * The stored project folder when it still passes the check, or null; a missing entry is null. A store that fails the
- * read throws, so the tick ends the board's part instead of taking the failure for a missing entry and replacing it.
+ * The stored project folder when it still passes the check, with the threads the check listed, or null; a missing entry
+ * is null. A store that fails the read throws, so the tick ends the board's part instead of taking the failure for a
+ * missing entry and replacing it.
  */
-export async function readProjectEntry(deps: Deps, store: Store, repo: string): Promise<string | null> {
+export async function readProject(deps: Deps, store: Store, repo: string): Promise<RepoProject | null> {
   const value = await store.get(projectKey(repo));
   if (isFailure(value)) throw new Error(value.failed);
   const folder = (value as { folder?: unknown } | null)?.folder;
   if (typeof folder !== 'string' || folder === '') return null;
-  return (await checkFolder(deps, repo, folder)) ? folder : null;
+  const threads = await checkedThreads(deps, repo, folder);
+  return threads === null ? null : { folder, threads };
+}
+
+/** The folder of `readProject`, for a caller that needs no thread. */
+export async function readProjectEntry(deps: Deps, store: Store, repo: string): Promise<string | null> {
+  return (await readProject(deps, store, repo))?.folder ?? null;
 }
 
 type Miss = { gap: 'no project' } | { gap: 'several projects'; named: string[] };

@@ -499,6 +499,19 @@ export interface HelperModel {
 /** Why a repository has no usable T3 project. */
 export type ProjectGap = 'no project' | 'no keeper project' | 'no helper model' | 'several projects';
 
+/** One thread as `t3 thread list` reports it; a value the answer does not hold is empty or false. */
+export interface ListedThread {
+  id: string;
+  title: string;
+  projectId: string;
+  settled: boolean;
+}
+/** A repository's verified project folder, with the threads the listing that verified it holds; T3 lists no archived one. */
+export interface RepoProject {
+  folder: string;
+  threads: ListedThread[];
+}
+
 /** The T3 project of one repository: the one folder whose origin names it, or the gap. */
 export type ProjectOutcome = { folder: string } | { gap: ProjectGap; named?: string[] };
 

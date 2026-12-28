@@ -11,7 +11,7 @@ import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './board.mts';
 import type { TickCtx } from './conductor.types.mts';
 import { parseSettings } from './settings.mts';
-import { checkFolder, projectGapMessage, projectKey, projectOf } from './projects.mts';
+import { checkFolder, projectGapMessage, projectKey, projectOf, readProject } from './projects.mts';
 
 const REPO = 'raidenyn-shadow/conductor-workflow-scratch';
 const KEEPER_KEY = 'project-conductor/keeper';
@@ -309,4 +309,20 @@ test('A remembered miss keeps the known folder, which is used again as soon as i
   gitByFolder(w, { '/work/r': 'https://github.com/raidenyn-shadow/conductor-workflow-scratch.git' });
   const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
   assert.deepEqual(done.value, { folder: '/work/r' });
+});
+
+test('the project read hands on the threads of the one listing that verified the folder', async () => {
+  const w = world();
+  w.store.values.set(projectKey(REPO), { folder: '/work/r' });
+  const row = { threadId: 't1', title: 'x', projectId: 'p1', settled: true };
+  w.deps.t3 = fakeCaller([[/^thread list --project \/work\/r --json$/, { stdout: JSON.stringify([row, {}]) }]]);
+  assert.deepEqual(await readProject(w.deps, w.store, REPO), {
+    folder: '/work/r',
+    threads: [
+      { id: 't1', title: 'x', projectId: 'p1', settled: true },
+      { id: '', title: '', projectId: '', settled: false },
+    ],
+  });
+  w.store.values.delete(projectKey(REPO));
+  assert.equal(await readProject(w.deps, w.store, REPO), null);
 });

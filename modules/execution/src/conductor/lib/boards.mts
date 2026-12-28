@@ -1,4 +1,5 @@
 import { CommandError, decodeGraphql, fail, isNotFound, redact } from './github.mts';
+import { CALLS_AT_ONCE, mapLimit } from './limit.mts';
 import { canonicalBoard } from './run-key.mts';
 import type { BoardRef, CallResult, Deps } from './conductor.types.mts';
 
@@ -97,6 +98,11 @@ function addBoards(found: Map<string, BoardRef>, nodes: unknown[]): void {
   }
 }
 
+/** Adds the boards `read` answers for each item, asking about a few items at once and adding in the items' order. */
+async function addEach<T>(found: Map<string, BoardRef>, items: T[], read: (item: T) => Promise<unknown[]>) {
+  for (const nodes of await mapLimit(items, CALLS_AT_ONCE, read)) addBoards(found, nodes);
+}
+
 /** The logins of the viewer's organizations. */
 async function orgLogins(deps: Deps): Promise<string[]> {
   const nodes = await collect(deps, VIEWER_ORGS, [], (data) => data.viewer?.organizations);
@@ -143,17 +149,17 @@ async function ownerBoardsOf(deps: Deps, login: string, kind: 'user' | 'organiza
 export async function listBoards(deps: Deps): Promise<BoardRef[]> {
   const found = new Map<string, BoardRef>();
   addBoards(found, await collect(deps, VIEWER_BOARDS, [], (data) => data.viewer?.boards));
-  for (const login of await orgLogins(deps)) {
-    addBoards(found, await collect(deps, ORG_BOARDS, ['-f', `login=${login}`], (data) => data.org?.boards));
-  }
+  await addEach(found, await orgLogins(deps), (login) =>
+    collect(deps, ORG_BOARDS, ['-f', `login=${login}`], (data) => data.org?.boards),
+  );
   const repos = await reachableRepos(deps);
-  for (const repo of repos) {
+  await addEach(found, repos, (repo) => {
     const extra = ['-f', `owner=${repo.owner}`, '-f', `name=${repo.name}`];
-    addBoards(found, await collect(deps, REPO_BOARDS, extra, (data) => data.repository?.boards));
-  }
+    return collect(deps, REPO_BOARDS, extra, (data) => data.repository?.boards);
+  });
   const owners = new Map<string, { login: string; kind: 'user' | 'organization' }>();
   for (const repo of repos) owners.set(`${repo.kind}:${repo.owner}`, { login: repo.owner, kind: repo.kind });
-  for (const owner of owners.values()) addBoards(found, await ownerBoardsOf(deps, owner.login, owner.kind));
+  await addEach(found, [...owners.values()], (owner) => ownerBoardsOf(deps, owner.login, owner.kind));
   return [...found.values()].sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
 }
 

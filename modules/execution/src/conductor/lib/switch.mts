@@ -6,7 +6,7 @@ import { claimedBranch, type OwnThread, ownThread, projectIdOf } from './items.m
 import { applyBrief, applyIn, loadTemplates, planCheckMessage } from './messages.mts';
 import { resolveCell } from './models.mts';
 import { checkPlan } from './plan-check.mts';
-import { readProjectEntry } from './projects.mts';
+import { readProject } from './projects.mts';
 import { launchKey } from './run-key.mts';
 import { sendMessage, threadShow } from './server.mts';
 import { parseSettings } from './settings.mts';
@@ -56,8 +56,8 @@ function phaseEnd(item: BoardItem): SwitchEnd | null {
 
 /** The T3 project id of the repository, or null when its folder is not known or lists no thread. */
 async function repoProject(deps: Deps, store: Store, repo: string): Promise<string | null> {
-  const folder = await readProjectEntry(deps, store, repo);
-  return folder === null ? null : projectIdOf(deps.t3, folder);
+  const project = await readProject(deps, store, repo);
+  return project === null ? null : projectIdOf(project.threads);
 }
 
 /** The claim read fresh, or how the run ends. A failed read throws. */

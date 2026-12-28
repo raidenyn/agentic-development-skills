@@ -227,9 +227,9 @@ function* openBoard(board: BoardRef, deps: Deps, result: BoardResult): Generator
     result.notes.push(`${board.url} does not name this server`);
     return null;
   }
-  const read = yield* attempt(phaseName(board.url, 'read'), async () => {
+  const read = yield* attempt(phaseName(board.url, 'read'), async (io) => {
     const [items, agent] = await Promise.all([readBoardItems(deps, board.url), agentLogin(deps.gh)]);
-    return { read: items, agent, claimed: await readClaimed(deps, items, agent) };
+    return { read: items, agent, claimed: await readClaimed(deps, io.store, items, agent) };
   });
   if (isFailure(read)) {
     failed(result, read);
@@ -259,9 +259,9 @@ type StepEnd = 'ok' | 'stopped' | StoreFailure;
 
 /** The board and its claimed items read again, so a board renamed or a claim Repair ended drives no later phase. */
 function* readAgain(ctx: TickCtx, result: BoardResult): Generator<Op, StepEnd, unknown> {
-  const again = yield* attempt(phaseName(ctx.board.ref.url, 'read-again'), async () => {
+  const again = yield* attempt(phaseName(ctx.board.ref.url, 'read-again'), async (io) => {
     const board = await readBoardItems(ctx.deps, ctx.board.ref.url);
-    return { board, claimed: await readClaimed(ctx.deps, board, ctx.agent) };
+    return { board, claimed: await readClaimed(ctx.deps, io.store, board, ctx.agent) };
   });
   if (isFailure(again)) return again;
   result.phases.push('read-again');

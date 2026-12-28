@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { BRANCH, type FakeThread, type RunWorld } from '../../../tests/support/conductor/fake-driver.mts';
-import { addThread, tickCtx, tickWorld } from '../../../tests/support/conductor/tick-ctx.mts';
+import { addItem, addThread, tickCtx, tickWorld } from '../../../tests/support/conductor/tick-ctx.mts';
 import { freshItem } from './fresh-claim.mts';
 import { inWork, itemThread, ownThread, projectIdOf } from './items.mts';
 import type { BoardItem, ThreadShow } from './conductor.types.mts';
@@ -35,10 +34,24 @@ test('an item without a claimed branch takes a thread on any branch', () => {
   assert.equal(own({ branch: 'main' }, { ...WANT, branch: null }), null);
 });
 
-test('the project id is the one the threads of the folder name', async () => {
-  const t3 = (list: unknown) => fakeCaller([[/^thread list --project \/p --json$/, { stdout: JSON.stringify(list) }]]);
-  assert.equal(await projectIdOf(t3([{ threadId: 'a', projectId: 'p1' }]), '/p'), 'p1');
-  assert.equal(await projectIdOf(t3([]), '/p'), null);
+test('the project id is the one the threads of the folder name', () => {
+  assert.equal(projectIdOf([{ id: 'a', title: 'x', projectId: 'p1', settled: false }]), 'p1');
+  assert.equal(projectIdOf([]), null);
+});
+
+/** How often the world's threads were listed. */
+const listings = (w: RunWorld): number => w.t3.calls.filter((call) => call.startsWith('thread list')).length;
+
+test('one check of a thread lists the threads of its project once, by its id and by its launch key', async () => {
+  const w = closed();
+  const ctx = await tickCtx(w);
+  w.t3.calls.length = 0;
+  assert.equal((await itemThread(ctx, w.store, ctx.claimed[0]!)).kind, 'one');
+  assert.equal(listings(w), 1);
+  const searched = { ...ctx.claimed[0]!, thread: null };
+  w.t3.calls.length = 0;
+  assert.equal((await itemThread(ctx, w.store, searched)).kind, 'one');
+  assert.equal(listings(w), 1);
 });
 
 const threadOf = async (w: RunWorld) => {
@@ -161,4 +174,99 @@ test('the check before a write accepts an item in review', async () => {
     ok: false,
     reason: 'the item is not In progress or In review',
   });
+});
+
+/** A closed issue whose own thread is settled. */
+const finished = (): RunWorld => {
+  const w = closed();
+  w.threads.get('mcp:1')!.settled = true;
+  return w;
+};
+const shows = (w: RunWorld): string[] => w.t3.calls.filter((call) => call.startsWith('thread show'));
+
+test('Finished item: a closed issue with its own settled thread is no claim, and its thread is not read', async () => {
+  const w = finished();
+  assert.deepEqual((await tickCtx(w)).claimed, []);
+  assert.deepEqual([shows(w), listings(w)], [[], 1]);
+});
+
+test('a renamed settled thread of a closed issue is finished too', async () => {
+  const w = finished();
+  w.threads.get('mcp:1')!.title = 'Greeting';
+  assert.deepEqual((await tickCtx(w)).claimed, []);
+});
+
+const project = 'project-conductor/project/o/r';
+for (const [what, change] of [
+  ['the thread is not settled', (w) => Object.assign(w.threads.get('mcp:1')!, { settled: false })],
+  ['the thread is of an earlier attempt', (w) => Object.assign(w.state.item.fields, { attempt: { number: 2 } })],
+  ['the thread is of another item', (w) => Object.assign(w.threads.get('mcp:1')!, { title: 'o/r#9 attempt 1' })],
+  ['the thread is archived, so not listed', (w) => Object.assign(w.threads.get('mcp:1')!, { archived: true })],
+  ['Run thread is empty', (w) => Object.assign(w.state.item.fields, { runThread: null })],
+  ['the repository has no known project', (w) => w.store.values.delete(project)],
+  ['the issue is open', (w) => Object.assign(w.state.item.issue, { state: 'OPEN', closedAt: null })],
+] as [string, (w: RunWorld) => unknown][]) {
+  test(`a claim is kept when ${what}`, async () => {
+    const w = finished();
+    change(w);
+    assert.equal((await tickCtx(w)).claimed.length, 1);
+  });
+}
+
+test('a closed item without a Run thread matches no listed row, not even one without an id', async () => {
+  const w = finished();
+  const item = structuredClone(w.state.item);
+  Object.assign(item, { id: 'PVTI_8' });
+  Object.assign(item.issue, { id: 'I_8', number: 8 });
+  item.fields.runThread = null;
+  addItem(w, item);
+  const { t3 } = w.deps;
+  w.deps.t3 = async (args, opts) => {
+    const r = await t3(args, opts);
+    if (args[1] !== 'list') return r;
+    return { ...r, stdout: JSON.stringify([{ title: 'x', settled: true }, ...JSON.parse(r.stdout)]) };
+  };
+  assert.deepEqual(
+    (await tickCtx(w)).claimed.map((claim) => claim.item.content.number),
+    [8],
+  );
+});
+
+test('Listing fails: the closed item stays a claim with its thread', async () => {
+  const w = finished();
+  const { t3 } = w.deps;
+  w.deps.t3 = async (args, opts) =>
+    args[1] === 'list' ? { code: 1, stdout: '', stderr: 'locked', timedOut: false } : t3(args, opts);
+  const { claimed } = await tickCtx(w);
+  assert.deepEqual(
+    claimed.map((claim) => claim.thread?.kind),
+    ['live'],
+  );
+});
+
+test('Many unsettled claims: at most four threads are read at once, and each claim gets its own', async () => {
+  const w = tickWorld();
+  for (let n = 20; n < 31; n++) {
+    addThread(w, { id: `mcp:${n}`, title: `o/r#${n} attempt 1` });
+    const item = structuredClone(w.state.item);
+    Object.assign(item, { id: `PVTI_${n}` });
+    Object.assign(item.issue, { id: `I_${n}`, number: n });
+    item.fields.runThread = { text: `mcp:${n}` };
+    addItem(w, item);
+  }
+  const { t3 } = w.deps;
+  let now = 0;
+  let most = 0;
+  w.deps.t3 = async (args, opts) => {
+    most = Math.max(most, ++now);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    now--;
+    return t3(args, opts);
+  };
+  const { claimed } = await tickCtx(w);
+  assert.equal(claimed.length, 12);
+  for (const { item, thread } of claimed) {
+    assert.equal(thread !== null && 'thread' in thread && thread.thread.id, item.runThread?.text);
+  }
+  assert.equal(most, 4);
 });
