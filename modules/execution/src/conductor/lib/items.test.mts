@@ -213,6 +213,25 @@ for (const [what, change] of [
   });
 }
 
+test('a closed item without a Run thread matches no listed row, not even one without an id', async () => {
+  const w = finished();
+  const item = structuredClone(w.state.item);
+  Object.assign(item, { id: 'PVTI_8' });
+  Object.assign(item.issue, { id: 'I_8', number: 8 });
+  item.fields.runThread = null;
+  addItem(w, item);
+  const { t3 } = w.deps;
+  w.deps.t3 = async (args, opts) => {
+    const r = await t3(args, opts);
+    if (args[1] !== 'list') return r;
+    return { ...r, stdout: JSON.stringify([{ title: 'x', settled: true }, ...JSON.parse(r.stdout)]) };
+  };
+  assert.deepEqual(
+    (await tickCtx(w)).claimed.map((claim) => claim.item.content.number),
+    [8],
+  );
+});
+
 test('Listing fails: the closed item stays a claim with its thread', async () => {
   const w = finished();
   const { t3 } = w.deps;

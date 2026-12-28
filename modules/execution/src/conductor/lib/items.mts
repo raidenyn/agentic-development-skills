@@ -111,8 +111,9 @@ const repoOf = (item: BoardItem): string => item.content.repository.nameWithOwne
  * issue is never finished: a tick that broke off after it settled the thread may still owe the owner a notice.
  */
 function finished(item: BoardItem, threads: ListedThread[]): boolean {
-  if (item.content.state === 'OPEN') return false;
-  const listed = threads.find((thread) => thread.id === runThreadOf(item));
+  const id = runThreadOf(item);
+  if (item.content.state === 'OPEN' || id === '') return false;
+  const listed = threads.find((thread) => thread.id === id);
   if (listed === undefined || !listed.settled) return false;
   const { projectId } = listed;
   // The listing names no branch, and it leaves archived threads out.

@@ -49,6 +49,22 @@ test('Finished item: Settle takes no step and asks GitHub nothing', async () => 
   assert.deepEqual([value, names, w.gh.calls], [[], [], []]);
 });
 
+test('Listing failed while the claims were read: Settle covers the item, and settles its settled thread not again', async () => {
+  const w = close(merge(tickWorld()));
+  own(w).settled = true;
+  const { t3 } = w.deps;
+  w.deps.t3 = async (args, opts) =>
+    args[1] === 'list' ? { code: 1, stdout: '', stderr: 'locked', timedOut: false } : t3(args, opts);
+  const ctx = await tickCtx(w);
+  w.deps.t3 = t3;
+  const { value, names } = await drivePhase(w, settle, ctx);
+  assert.deepEqual(actionsOf(value), ['already-settled: a trusted merge closed the issue']);
+  assert.deepEqual(
+    names.filter((name) => name.startsWith('organize')),
+    [],
+  );
+});
+
 test('Open issue with a settled thread: the owner still gets the notice, and the thread is not settled again', async () => {
   const w = merge(tickWorld());
   own(w).settled = true;

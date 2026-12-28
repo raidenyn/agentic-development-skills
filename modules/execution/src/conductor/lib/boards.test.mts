@@ -194,9 +194,12 @@ test('discovery asks about several repositories at once, never more than four, a
 
 test('One board query fails during discovery: the listing fails and asks about no further repository', async () => {
   const w = world('agent', 'agent/r');
-  const seen = manyRepos(w, 12, 'r1');
+  const seen = manyRepos(w, 12, 'r0');
   await assert.rejects(listBoards(w.deps), /holds errors/);
-  assert.ok(seen.repos.length < 12, seen.repos.join(' '));
+  // The queries that ran beside the failed one end; none may follow them.
+  for (let turn = 0; turn < 20; turn++) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(seen.now, 0);
+  assert.deepEqual(seen.repos, ['r0', 'r1', 'r2', 'r3']);
 });
 
 test('Minor 2: discovery skips closed boards and a closed linked board is not listed', async () => {
