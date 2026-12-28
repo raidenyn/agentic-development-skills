@@ -1,4 +1,5 @@
 import { claimedBranches } from './claim.mts';
+import { CALLS_AT_ONCE, mapLimit } from './limit.mts';
 import { readProject } from './projects.mts';
 import { launchKey } from './run-key.mts';
 import { readThread, threadShow } from './server.mts';
@@ -29,7 +30,10 @@ export interface OwnThread {
 }
 
 /** Why the thread is not the item's own; null when it is. The owner may rename a thread, so only another launch key counts. */
-export function ownThread(thread: ThreadShow, want: OwnThread): string | null {
+export function ownThread(
+  thread: Pick<ThreadShow, 'id' | 'title' | 'branch' | 'projectId' | 'archived'>,
+  want: OwnThread,
+): string | null {
   const name = `the thread ${thread.id}`;
   if (thread.id.startsWith('workflow:')) return `${name} is a hidden thread of an earlier version`;
   if (thread.archived) return `${name} is archived`;
@@ -100,17 +104,43 @@ function claimedItem(item: BoardItem, agent: string, now: Date): boolean {
   return assignedTo(item, agent) && (inWork(item) || runThreadOf(item) === '');
 }
 
-/** The board's claims, each with its thread. A thread that cannot be read is `unknown`; nothing here throws for it. */
-export function readClaimed(deps: Deps, board: BoardRead, agent: string): Promise<ClaimedItem[]> {
+const repoOf = (item: BoardItem): string => item.content.repository.nameWithOwner;
+
+/**
+ * Whether nothing is left to do for the item: its issue is closed and the listing shows its own thread settled. An open
+ * issue is never finished: a tick that broke off after it settled the thread may still owe the owner a notice.
+ */
+function finished(item: BoardItem, threads: ListedThread[]): boolean {
+  if (item.content.state === 'OPEN') return false;
+  const listed = threads.find((thread) => thread.id === runThreadOf(item));
+  if (listed === undefined || !listed.settled) return false;
+  const { projectId } = listed;
+  // The listing names no branch, and it leaves archived threads out.
+  const shown = { ...listed, branch: null, archived: false };
+  return ownThread(shown, { projectId, branch: null, launchKey: launchKeyOf(item) }) === null;
+}
+
+/** The threads of each repository that has a closed claim with a thread; a project that cannot be read has none here. */
+async function closedThreads(deps: Deps, store: Store, items: BoardItem[]): Promise<Map<string, ListedThread[]>> {
+  const closed = items.filter((item) => item.content.state !== 'OPEN' && runThreadOf(item) !== '');
+  const repos = [...new Set(closed.map(repoOf))];
+  const projects = await mapLimit(repos, CALLS_AT_ONCE, (repo) => readProject(deps, store, repo).catch(() => null));
+  return new Map(repos.map((repo, i) => [repo, projects[i]?.threads ?? []]));
+}
+
+/**
+ * The board's claims, each with its thread; an item that is finished is no claim. A thread that cannot be read is
+ * `unknown`, and a listing that fails keeps every item; nothing here throws for either.
+ */
+export async function readClaimed(deps: Deps, store: Store, board: BoardRead, agent: string): Promise<ClaimedItem[]> {
   const now = deps.now();
-  return Promise.all(
-    board.items
-      .filter((item) => claimedItem(item, agent, now))
-      .map(async (item) => {
-        const id = runThreadOf(item);
-        return { item, thread: id === '' ? null : await readThread(deps.t3, id) };
-      }),
-  );
+  const items = board.items.filter((item) => claimedItem(item, agent, now));
+  const threads = await closedThreads(deps, store, items);
+  const claims = items.filter((item) => !finished(item, threads.get(repoOf(item)) ?? []));
+  return mapLimit(claims, CALLS_AT_ONCE, async (item) => {
+    const id = runThreadOf(item);
+    return { item, thread: id === '' ? null : await readThread(deps.t3, id) };
+  });
 }
 
 /** Whether the thread an item named is no longer there; a hidden one of an earlier version counts as gone. */

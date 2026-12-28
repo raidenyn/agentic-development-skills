@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BRANCH, type FakeThread, type RunWorld } from '../../../tests/support/conductor/fake-driver.mts';
-import { addThread, tickCtx, tickWorld } from '../../../tests/support/conductor/tick-ctx.mts';
+import { addItem, addThread, tickCtx, tickWorld } from '../../../tests/support/conductor/tick-ctx.mts';
 import { freshItem } from './fresh-claim.mts';
 import { inWork, itemThread, ownThread, projectIdOf } from './items.mts';
 import type { BoardItem, ThreadShow } from './conductor.types.mts';
@@ -174,4 +174,80 @@ test('the check before a write accepts an item in review', async () => {
     ok: false,
     reason: 'the item is not In progress or In review',
   });
+});
+
+/** A closed issue whose own thread is settled. */
+const finished = (): RunWorld => {
+  const w = closed();
+  w.threads.get('mcp:1')!.settled = true;
+  return w;
+};
+const shows = (w: RunWorld): string[] => w.t3.calls.filter((call) => call.startsWith('thread show'));
+
+test('Finished item: a closed issue with its own settled thread is no claim, and its thread is not read', async () => {
+  const w = finished();
+  assert.deepEqual((await tickCtx(w)).claimed, []);
+  assert.deepEqual([shows(w), listings(w)], [[], 1]);
+});
+
+test('a renamed settled thread of a closed issue is finished too', async () => {
+  const w = finished();
+  w.threads.get('mcp:1')!.title = 'Greeting';
+  assert.deepEqual((await tickCtx(w)).claimed, []);
+});
+
+const project = 'project-conductor/project/o/r';
+for (const [what, change] of [
+  ['the thread is not settled', (w) => Object.assign(w.threads.get('mcp:1')!, { settled: false })],
+  ['the thread is of an earlier attempt', (w) => Object.assign(w.state.item.fields, { attempt: { number: 2 } })],
+  ['the thread is of another item', (w) => Object.assign(w.threads.get('mcp:1')!, { title: 'o/r#9 attempt 1' })],
+  ['the thread is archived, so not listed', (w) => Object.assign(w.threads.get('mcp:1')!, { archived: true })],
+  ['Run thread is empty', (w) => Object.assign(w.state.item.fields, { runThread: null })],
+  ['the repository has no known project', (w) => w.store.values.delete(project)],
+  ['the issue is open', (w) => Object.assign(w.state.item.issue, { state: 'OPEN', closedAt: null })],
+] as [string, (w: RunWorld) => unknown][]) {
+  test(`a claim is kept when ${what}`, async () => {
+    const w = finished();
+    change(w);
+    assert.equal((await tickCtx(w)).claimed.length, 1);
+  });
+}
+
+test('Listing fails: the closed item stays a claim with its thread', async () => {
+  const w = finished();
+  const { t3 } = w.deps;
+  w.deps.t3 = async (args, opts) =>
+    args[1] === 'list' ? { code: 1, stdout: '', stderr: 'locked', timedOut: false } : t3(args, opts);
+  const { claimed } = await tickCtx(w);
+  assert.deepEqual(
+    claimed.map((claim) => claim.thread?.kind),
+    ['live'],
+  );
+});
+
+test('Many unsettled claims: at most four threads are read at once, and each claim gets its own', async () => {
+  const w = tickWorld();
+  for (let n = 20; n < 31; n++) {
+    addThread(w, { id: `mcp:${n}`, title: `o/r#${n} attempt 1` });
+    const item = structuredClone(w.state.item);
+    Object.assign(item, { id: `PVTI_${n}` });
+    Object.assign(item.issue, { id: `I_${n}`, number: n });
+    item.fields.runThread = { text: `mcp:${n}` };
+    addItem(w, item);
+  }
+  const { t3 } = w.deps;
+  let now = 0;
+  let most = 0;
+  w.deps.t3 = async (args, opts) => {
+    most = Math.max(most, ++now);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    now--;
+    return t3(args, opts);
+  };
+  const { claimed } = await tickCtx(w);
+  assert.equal(claimed.length, 12);
+  for (const { item, thread } of claimed) {
+    assert.equal(thread !== null && 'thread' in thread && thread.thread.id, item.runThread?.text);
+  }
+  assert.equal(most, 4);
 });
