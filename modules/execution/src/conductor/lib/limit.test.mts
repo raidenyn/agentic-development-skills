@@ -9,10 +9,10 @@ function held() {
   let most = 0;
   const run = (item: number): Promise<string> => {
     started.push(item);
-    const { promise, resolve, reject } = Promise.withResolvers<string>();
-    open.set(item, { resolve, reject });
-    most = Math.max(most, open.size);
-    return promise;
+    return new Promise((resolve, reject) => {
+      open.set(item, { resolve, reject });
+      most = Math.max(most, open.size);
+    });
   };
   const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
   const end = async (item: number, error?: Error) => {

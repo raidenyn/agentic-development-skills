@@ -55,6 +55,14 @@ async function tick(w: RunWorld, minute = 0, ctx?: TickCtx): Promise<{ notes: st
   const driven = await drivePhase(w, threads, ctx);
   return { notes: (driven.ctx.notes ?? []).join('\n'), names: driven.names };
 }
+test('the facts of one task list the threads of its project once', async () => {
+  const w = world();
+  open(w);
+  const ctx = await tickCtx(w);
+  w.t3.calls.length = 0;
+  await tick(w, 0, ctx);
+  assert.equal(w.t3.calls.filter((call) => call.startsWith('thread list')).length, 1);
+});
 /** The next tick at the same facts, as often as given: none of them may send or write anything. */
 async function assertSilent(w: RunWorld, ...minutes: number[]): Promise<void> {
   const before = [w.sent.length, w.gh.writes().length, w.runs.size];

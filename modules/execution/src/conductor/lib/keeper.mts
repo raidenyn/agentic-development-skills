@@ -1,13 +1,14 @@
-import { CommandError, fail } from './github.mts';
+import { decodeJson } from './github.mts';
 import { render } from './messages.mts';
 import { resolveHelper } from './models.mts';
 import { agent, attempt, isFailure } from './ops.mts';
-import { threadShow } from './server.mts';
+import { listedThreads, threadShow } from './server.mts';
 import type {
   AgentOutcome,
   Deps,
   EngineModel,
   KeeperCall,
+  ListedThread,
   Op,
   Resolved,
   StoreFailure,
@@ -76,25 +77,20 @@ export function* keeper(
 const NOT_A_PROJECT = /^No T3 Code project matches(?:\s.*)?$/;
 
 /**
- * Whether `t3 thread list --project <folder> --json` answers as it does inside a T3 project, and only then. A nonzero
- * exit whose message is T3's own "no project matches" is `false`; any other failure of the command, or an answer that is
- * not a list, throws, so an operational failure never reads as missing configuration.
+ * The threads `t3 thread list --project <folder> --json` lists inside a T3 project, or null outside one. A nonzero exit
+ * whose message is T3's own "no project matches" is null; any other failure of the command, or an answer that is not a
+ * list, throws, so an operational failure never reads as missing configuration.
  */
-export async function folderIsProject(t3: Deps['t3'], folder: string): Promise<boolean> {
+export async function projectThreads(t3: Deps['t3'], folder: string): Promise<ListedThread[] | null> {
   const name = 't3 thread list';
   const r = await t3(['thread', 'list', '--project', folder, '--json']);
-  if (r.code !== 0) {
-    if (!r.timedOut && NOT_A_PROJECT.test(r.stderr.trim())) return false;
-    fail(name, r);
-  }
-  let body: unknown;
-  try {
-    body = JSON.parse(r.stdout);
-  } catch {
-    throw new CommandError(`${name}: exit 0: output is not JSON`);
-  }
-  if (!Array.isArray(body)) throw new CommandError(`${name}: exit 0: the answer is not a list`);
-  return true;
+  if (r.code !== 0 && !r.timedOut && NOT_A_PROJECT.test(r.stderr.trim())) return null;
+  return listedThreads(decodeJson(name, r));
+}
+
+/** Whether the folder is a T3 project; a failure of the command throws. */
+export async function folderIsProject(t3: Deps['t3'], folder: string): Promise<boolean> {
+  return (await projectThreads(t3, folder)) !== null;
 }
 
 /**

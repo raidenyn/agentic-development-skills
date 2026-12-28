@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { BRANCH, type FakeThread, type RunWorld } from '../../../tests/support/conductor/fake-driver.mts';
 import { addThread, tickCtx, tickWorld } from '../../../tests/support/conductor/tick-ctx.mts';
 import { freshItem } from './fresh-claim.mts';
@@ -35,10 +34,24 @@ test('an item without a claimed branch takes a thread on any branch', () => {
   assert.equal(own({ branch: 'main' }, { ...WANT, branch: null }), null);
 });
 
-test('the project id is the one the threads of the folder name', async () => {
-  const t3 = (list: unknown) => fakeCaller([[/^thread list --project \/p --json$/, { stdout: JSON.stringify(list) }]]);
-  assert.equal(await projectIdOf(t3([{ threadId: 'a', projectId: 'p1' }]), '/p'), 'p1');
-  assert.equal(await projectIdOf(t3([]), '/p'), null);
+test('the project id is the one the threads of the folder name', () => {
+  assert.equal(projectIdOf([{ id: 'a', title: 'x', projectId: 'p1', settled: false }]), 'p1');
+  assert.equal(projectIdOf([]), null);
+});
+
+/** How often the world's threads were listed. */
+const listings = (w: RunWorld): number => w.t3.calls.filter((call) => call.startsWith('thread list')).length;
+
+test('one check of a thread lists the threads of its project once, by its id and by its launch key', async () => {
+  const w = closed();
+  const ctx = await tickCtx(w);
+  w.t3.calls.length = 0;
+  assert.equal((await itemThread(ctx, w.store, ctx.claimed[0]!)).kind, 'one');
+  assert.equal(listings(w), 1);
+  const searched = { ...ctx.claimed[0]!, thread: null };
+  w.t3.calls.length = 0;
+  assert.equal((await itemThread(ctx, w.store, searched)).kind, 'one');
+  assert.equal(listings(w), 1);
 });
 
 const threadOf = async (w: RunWorld) => {

@@ -6,7 +6,7 @@ import { applyIn } from './messages.mts';
 import { openWork } from './open-work.mts';
 import { checkPlan } from './plan-check.mts';
 import { readCare } from './pr.mts';
-import { readProjectEntry } from './projects.mts';
+import { readProject } from './projects.mts';
 import { taskPulls } from './pulls.mts';
 import { threadShow } from './server.mts';
 import { isIdle } from './thread-table.mts';
@@ -17,6 +17,7 @@ import type {
   ItemFacts,
   PrRef,
   PullFacts,
+  RepoProject,
   Store,
   ThreadFacts,
   ThreadShow,
@@ -27,12 +28,14 @@ import type {
 const MESSAGES = 100;
 
 /** What the pull request reads and writes of a task need; a repository that cannot be read throws. */
-async function workOf(ctx: TickCtx, store: Store, item: BoardItem, branch: string): Promise<PullFacts> {
+async function workOf(
+  ctx: TickCtx,
+  readOwn: () => Promise<RepoProject | null>,
+  item: BoardItem,
+  branch: string,
+): Promise<PullFacts> {
   const repo = item.content.repository.nameWithOwner;
-  const [canonical, project] = await Promise.all([
-    readRepo(ctx.deps.gh, repo),
-    readProjectEntry(ctx.deps, store, repo),
-  ]);
+  const [canonical, project] = await Promise.all([readRepo(ctx.deps.gh, repo), readOwn()]);
   if ('unreadable' in canonical || canonical.defaultBranch === null) throw new CommandError(`${repo} cannot be read`);
   if (project === null) throw new CommandError(`no verified T3 project for ${repo}`);
   return {
@@ -46,7 +49,7 @@ async function workOf(ctx: TickCtx, store: Store, item: BoardItem, branch: strin
     agent: ctx.agent,
     branch,
     defaultBranch: canonical.defaultBranch,
-    project,
+    project: project.folder,
   };
 }
 
@@ -79,13 +82,19 @@ async function readClaim(ctx: TickCtx, store: Store, claim: ClaimedItem): Promis
   const repo = item.content.repository.nameWithOwner;
   const shown = shownOf(claim);
   const live = thread.kind === 'live' && !threadGone(item, thread);
+  // Read once, and only when the thread or the work needs it.
+  let project: Promise<RepoProject | null> | undefined;
+  const readOwn = () => {
+    project ??= readProject(deps, store, repo);
+    return project;
+  };
   const facts: ThreadFacts = {
     item: itemKind(item),
     runPhase: item.runPhase?.name ?? null,
     id: runThreadOf(item),
     thread,
     applySent: false,
-    foreign: live ? await foreignReason(deps, store, item, shown!) : null,
+    foreign: live ? foreignReason(item, shown!, await readOwn()) : null,
   };
   const branch = claimedBranch(item, repo) ?? shown?.branch ?? null;
   const head = branch === null ? null : await remoteHead(deps.gh, repo, branch);
@@ -93,7 +102,7 @@ async function readClaim(ctx: TickCtx, store: Store, claim: ClaimedItem): Promis
   if (facts.item !== null || facts.foreign !== null) return read;
   facts.pull = 'none';
   if (branch === null) return read;
-  const work = await workOf(ctx, store, item, branch);
+  const work = await workOf(ctx, readOwn, item, branch);
   const pulls = await taskPulls(deps, work, shown);
   facts.pull = await pullOf(deps, work, pulls);
   if (live && facts.runPhase === 'plan' && isIdle(shown!)) await addPlan(deps, facts, work, launchKeyOf(item));
