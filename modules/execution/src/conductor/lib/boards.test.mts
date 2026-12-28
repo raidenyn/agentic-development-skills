@@ -152,6 +152,53 @@ test('a failed listing throws, so the tick can end with it and write nothing', a
   await assert.rejects(listBoards(w.deps), /Server Error/);
 });
 
+/** A `gh` for an agent with `count` repositories that link no board; it counts the queries that run at once. */
+function manyRepos(w: BoardWorld, count: number, broken?: string) {
+  const { gh } = w.deps;
+  const seen = { now: 0, most: 0, repos: [] as string[] };
+  const nodes = Array.from({ length: count }, (_, i) => ({
+    nameWithOwner: `agent/r${i}`,
+    owner: { __typename: 'User', login: 'agent' },
+  }));
+  const answer = (args: readonly string[]) => {
+    const query = args.join(' ');
+    if (query.includes('viewer { repositories')) {
+      return { data: { viewer: { repositories: { pageInfo: { hasNextPage: false }, nodes } } } };
+    }
+    const name = args.find((arg) => arg.startsWith('name='))?.slice('name='.length);
+    if (name === undefined) return null;
+    seen.repos.push(name);
+    if (name === broken) return { errors: [{ message: 'broken' }] };
+    return { data: { repository: { boards: { pageInfo: { hasNextPage: false }, nodes: [] } } } };
+  };
+  w.deps.gh = async (args, opts) => {
+    seen.now++;
+    seen.most = Math.max(seen.most, seen.now);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    seen.now--;
+    const body = answer(args);
+    return body === null ? gh(args, opts) : { code: 0, stdout: JSON.stringify(body), stderr: '', timedOut: false };
+  };
+  return seen;
+}
+
+test('discovery asks about several repositories at once, never more than four, and finds the same boards', async () => {
+  const w = world('agent', 'agent/r');
+  w.state.boards = [boardAt('agent', 2), boardAt('agent', 1)];
+  const before = await listBoards(w.deps);
+  const seen = manyRepos(w, 9);
+  assert.deepEqual(await listBoards(w.deps), before);
+  assert.equal(seen.repos.length, 9);
+  assert.equal(seen.most, 4);
+});
+
+test('One board query fails during discovery: the listing fails and asks about no further repository', async () => {
+  const w = world('agent', 'agent/r');
+  const seen = manyRepos(w, 12, 'r1');
+  await assert.rejects(listBoards(w.deps), /holds errors/);
+  assert.ok(seen.repos.length < 12, seen.repos.join(' '));
+});
+
 test('Minor 2: discovery skips closed boards and a closed linked board is not listed', async () => {
   const w = world('u', 'u/r');
   const open = boardAt('u', 1);
