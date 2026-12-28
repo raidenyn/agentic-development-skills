@@ -48,18 +48,20 @@ Source: criteria
 - Downstream cost: holds — the one design choice, dropping finished items from the claims, touches one function and its two callers.
 - Reversible: holds — no removed or renamed requirement, no migration, no stored state.
 - No staged review required: holds — no Ask or Stop row of the decision policy covers the planned work.
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 1 rounds, clean
 
 ## Decided without you
 
 - Review mode: batch, by the criteria.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - The batched review named five low findings, all fixed: the restart read as a caller, the reopened issue, the "Settle step" of `conductor-tick`, the type `ownThread` takes, and the wording of a failed discovery.
 - The listing does not show a thread's branch, so a settled thread on another branch than the item's claimed one counts as finished and is no longer reported in every tick. Nothing could be settled for it.
 - The limit of simultaneous `t3 thread show` and discovery calls is four, by the measurements above.
 - A finished item no longer appears as `already-settled` in the tick's notes.
+- The session was in its own worktree, so apply made no second one.
+- Whole-branch review: 2 rounds on the session's model, no critical or high finding. Three low findings of round 1 fixed: an empty "Run thread" never matches a listed row, and two tests were sharpened.
 
 ## Open Questions
 
