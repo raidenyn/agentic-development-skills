@@ -37,7 +37,7 @@
     [
       "@semantic-release/exec",
       {
-        "verifyReleaseCmd": "node scripts/skills.mts validate",
+        "verifyReleaseCmd": "node scripts/skills.mts validate && node scripts/skills.mts scan",
         "prepareCmd": "rm -rf _release-check && node scripts/skills.mts build-pages --version ${nextRelease.version} --out _release-check"
       }
     ],

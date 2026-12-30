@@ -155,3 +155,10 @@ test('the pages job copies the ref checker out of main and checks refs before th
   assert.doesNotMatch(pages.slice(0, pages.indexOf('    steps:')), /GH_TOKEN|GITHUB_TOKEN/, 'no job-level token');
   assert.match(step(pages, 'Pick the published release to deploy'), /GH_TOKEN: \$\{\{ github\.token \}\}/);
 });
+
+test('the release scans the skills before the tag, and pnpm run check scans after the build', async () => {
+  const exec = pluginConfig('@semantic-release/exec') as Record<string, string>;
+  assert.equal(exec.verifyReleaseCmd, 'node scripts/skills.mts validate && node scripts/skills.mts scan');
+  const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.match(scripts.check, /pnpm run build && node scripts\/skills\.mts scan && /);
+});

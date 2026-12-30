@@ -48,3 +48,14 @@ test('validate job checks the installed tools against their release, with tags f
   assert.ok(install >= 0 && check > install, 'the pin check follows the install checks');
   assert.ok(status > check, 'the status report follows the pin check');
 });
+
+test('validate job scans the built skills and uploads the SARIF report also after a failure', () => {
+  const validate = job('validate');
+  const build = validate.search(/run: pnpm run build$/m);
+  const scan = validate.search(/run: node scripts\/skills\.mts scan --sarif skill-scan\.sarif$/m);
+  assert.ok(build >= 0 && scan > build, 'the scan follows the build');
+  const upload = validate.slice(scan);
+  assert.match(upload, /uses: actions\/upload-artifact@[0-9a-f]{40}/);
+  assert.match(upload, /path: skill-scan\.sarif$/m);
+  assert.match(upload, /if: \$\{\{ !cancelled\(\) \}\}$/m);
+});
