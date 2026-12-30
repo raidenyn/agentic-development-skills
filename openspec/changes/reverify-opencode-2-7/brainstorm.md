@@ -60,12 +60,14 @@ Source: criteria
 - No staged review required: holds — no Ask or Stop row of the decision policy covers the planned work, and the owner named a reviewer, not staged review.
 Re-check: holds
 Batched review: 2 rounds, clean
+Re-check: holds (apply)
 
 ## Decided without you
 
 - Review mode: batch, by the criteria.
 - Re-check: holds
 - Batched review: 2 rounds, clean
+- Re-check: holds (apply)
 - The batched review's findings were all accepted and fixed: one high (the expected live result of a blocked child) and five low.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The issue has no Start section, so there was no reconcile step to run; `main` at the branch point is what the issue describes.
