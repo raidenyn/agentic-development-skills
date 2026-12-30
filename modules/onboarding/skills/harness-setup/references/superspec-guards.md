@@ -1,7 +1,8 @@
 # Superspec guards setup
 
-Installs, updates and removes the `superspec-guards` tool: the reminder that blocks a turn end before finalize, the writable-child guard and the
-rule `superspec-finalize`. It is a plug-in of the rule engine: it has no
+Installs, updates and removes the `superspec-guards` tool: the reminder that blocks a turn end before finalize, the reminder that a
+test changed without its OpenSpec scenario, the writable-child guard and the rules `superspec-finalize` and
+`superspec-scenario`. It is a plug-in of the rule engine: it has no
 settings section and writes no host config. The `agent-harness-superspec-guards` skill describes what it does; read it when one
 of its rules, stops or denials meets you.
 
@@ -14,7 +15,7 @@ of its rules, stops or denials meets you.
 3. **Enable** what the repository wants in the `rule-engine` section of `.agents/harness.json`:
 
    ```json
-   "rule-engine": {"rules": ["superspec-finalize"], "stops": ["superspec-finalize-pending"]}
+   "rule-engine": {"rules": ["superspec-finalize", "superspec-scenario"], "stops": ["superspec-finalize-pending", "superspec-scenario-unchanged"]}
    ```
 
 4. **Write the pointer block** with `node .agents/harness/rule-engine/cli.mjs pointers`, and commit it.
@@ -22,7 +23,8 @@ of its rules, stops or denials meets you.
 6. **Verify live** after a restart of the host.
 
 Switch `superspec-finalize-pending` on only in a Superspec repository; elsewhere it would block turns with
-no finalize artifact to run. The writable-child guard is on once the tool is installed.
+no finalize artifact to run. `superspec-scenario-unchanged` needs `openspec/specs/` and tests that name its
+scenarios; without such tests it says nothing. The writable-child guard is on once the tool is installed.
 
 ## Update
 
@@ -36,6 +38,6 @@ no finalize artifact to run. The writable-child guard is on once the tool is ins
 ## Remove
 
 1. Delete `.agents/harness/superspec-guards/` and the `superspec-guards` entry in `.agents/harness/lock.json`.
-2. Take its rule and `superspec-finalize-pending` out of the `rule-engine` section, and run
+2. Take its rules, `superspec-finalize-pending` and `superspec-scenario-unchanged` out of the `rule-engine` section, and run
    `node .agents/harness/rule-engine/cli.mjs pointers`.
 3. Delete its `check` step from CI and any local call of its CLI.

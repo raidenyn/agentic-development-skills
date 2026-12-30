@@ -5,7 +5,7 @@
 
 ## 2. The reminder
 
-- [ ] 2.1 The session part of the slot, the edit notice, the comparison at root events and the stop `superspec-scenario-unchanged`, wired into the plug-in, with the rule `superspec-scenario`; the unit tests, the shipped-rules test and the test through the installed hooks pass, and `tool.json` reads 0.2.0
+- [x] 2.1 The session part of the slot, the edit notice, the comparison at root events and the stop `superspec-scenario-unchanged`, wired into the plug-in, with the rule `superspec-scenario`; the unit tests, the shipped-rules test and the test through the installed hooks pass, and `tool.json` reads 0.2.0 (evidence: guard unit, scenario-stop, shipped-rules and migrate tests failed first then passed; test:unit at 771601d1)
 
 ## 3. Skills and docs
 
