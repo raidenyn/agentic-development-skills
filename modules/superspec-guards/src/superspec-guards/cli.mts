@@ -1,9 +1,11 @@
 // superspec-guards CLI: a plug-in of the rule engine, installed, updated and checked like every plug-in (design D8).
 //   node <skill>/assets/superspec-guards/cli.mjs install|update [--repo DIR]
 //   node .agents/harness/superspec-guards/cli.mjs check [--repo DIR]
+//   node .agents/harness/superspec-guards/cli.mjs scenarios [--base REF] [--repo DIR]
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { runPluginCli } from '../../../rule-engine/api/lib/plugin-cli.mts';
+import { scenariosCommand } from './lib/scenario-cli.mts';
 
 const isScript = (() => {
   try {
@@ -14,6 +16,11 @@ const isScript = (() => {
 })();
 
 if (isScript) {
-  const options = { toolDir: import.meta.dirname, tool: 'superspec-guards', minEngine: '0.1.0' };
+  const options = {
+    toolDir: import.meta.dirname,
+    tool: 'superspec-guards',
+    minEngine: '0.1.0',
+    commands: { scenarios: scenariosCommand },
+  };
   process.exitCode = await runPluginCli(process.argv.slice(2), options);
 }

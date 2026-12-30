@@ -1,5 +1,7 @@
 // The writable-child guard's and finalize stop's session slot (design D5). Type-only: never emitted.
 
+import type { Unmatched } from './scenario-links.types.mts';
+
 // A child the session recorded (design D6c): its start's call id, its id once a launch result gives
 // it, and its role, so a continuation addressed to that id is checked as a start with the same role.
 export type KnownChild = { callId?: string; id?: string; role: 'writer' | 'review' };
@@ -22,6 +24,14 @@ export interface ChildEntry {
 // A child id whose end was seen: `turn` for a `turn.end`, `notice` for a finished or task-stop notice.
 export type EndedChild = { id: string; by: 'turn' | 'notice' };
 
+// What the scenario reminder keeps (design D5): `base` holds `<key>:<content>` of what was unmatched when
+// the session began, `pending` what its last turn end found, `told` the keys an edit notice named.
+export interface ScenarioState {
+  base: string[];
+  pending: Unmatched[];
+  told: string[];
+}
+
 export interface GuardState {
   /** The `--change` names of successful `openspec` calls, newest last, at most 20. */
   changes: string[];
@@ -33,4 +43,6 @@ export interface GuardState {
   known?: KnownChild[];
   /** The child ids whose end was seen, newest last, at most 32; the key is absent when empty. */
   ended?: EndedChild[];
+  /** The scenario reminder's part; absent until the first prompt or turn end with its stop on. */
+  scenarios?: ScenarioState;
 }

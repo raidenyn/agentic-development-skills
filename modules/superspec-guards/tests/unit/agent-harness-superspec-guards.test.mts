@@ -30,10 +30,13 @@ test('the skill warns to read the harness settings and tools of an untrusted che
   assert.ok(warning.includes('.agents/harness/'), 'the warning does not name .agents/harness/');
 });
 
-test('the skill holds the check command and both guards', () => {
+test('the skill holds the commands, both stops and the guard', () => {
   for (const text of [
     'node .agents/harness/superspec-guards/cli.mjs check',
     'superspec-finalize-pending',
+    'node .agents/harness/superspec-guards/cli.mjs scenarios',
+    'superspec-scenario-unchanged',
+    'references/scenario-reminder.md',
     'writable-child',
   ])
     assert.ok(PROSE.includes(text), `the skill lacks ${text}`);

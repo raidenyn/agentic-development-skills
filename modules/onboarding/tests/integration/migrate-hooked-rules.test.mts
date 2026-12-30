@@ -20,13 +20,14 @@ const DOC = readFileSync(
 );
 const SKILL = join(ROOT, 'dist', 'skills', 'harness-setup');
 const STOPS = ['conductor-phase-open', 'superspec-finalize-pending'];
-// The seven rules 0.17 shipped, taken from the modules that ship them now.
+// The seven rules 0.17 shipped, taken from the modules that ship them now; a newer rule is left out.
+const NEWER = ['superspec-scenario.md'];
 const RULE_FOLDERS = ['hooked-rules', 'commits', 'superspec-guards', 'execution'].map((module) =>
   join(ROOT, 'modules', module, 'rules'),
 );
 const OLD_RULES = RULE_FOLDERS.flatMap((dir) =>
   readdirSync(dir)
-    .filter((file) => file.endsWith('.md'))
+    .filter((file) => file.endsWith('.md') && !NEWER.includes(file))
     .map((file) => ({ name: file.slice(0, -'.md'.length), path: join(dir, file) })),
 );
 

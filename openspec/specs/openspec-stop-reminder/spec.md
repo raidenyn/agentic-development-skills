@@ -222,7 +222,7 @@ The plug-in `superspec-guards` SHALL ship the rule `superspec-finalize`, written
 
 #### Scenario: The rule is in the built tool
 - **WHEN** the build runs
-- **THEN** `dist/skills/harness-setup/assets/superspec-guards/rules/` holds exactly `superspec-finalize.md`
+- **THEN** `dist/skills/harness-setup/assets/superspec-guards/rules/` holds exactly `superspec-finalize.md` and `superspec-scenario.md`
 
 #### Scenario: Plug-in not installed
 - **WHEN** a repository has the engine without `superspec-guards`
