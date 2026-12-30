@@ -28,8 +28,9 @@ capabilities share stands for all of them, and an update of one is enough.
 
 - whether the test and the scenario really disagree: it asks, and the answer is a judgement;
 - a test that names no scenario, a scenario that is new on the branch, and a change in a helper or fixture the test calls;
-- a change below a line inside the test that is indented less than the test, such as text in a template literal;
+- a change below a line inside the test that is not indented deeper than the test, such as text in a template literal;
 - a test named on a line of more than 1000 characters;
+- a name in a form it does not read, such as Bats' `@test "…"`, `[Fact(DisplayName = "…")]`, GoogleTest's `TEST(Suite, Name)` or a Java method with no modifier whose return type is not `void`: put the name in a `Scenario:` comment there;
 - an annotation over several lines, or with parentheses nested more than two deep: put the name in a comment there;
 - a scenario of an OpenSpec store outside the checkout, and a subagent's edits in another worktree;
 - anything when git fails or takes too long; the `scenarios` command reports such an error.

@@ -71,7 +71,8 @@ Batched review: 4 rounds, clean
 - `task-run` runs the list command only where the installed tool has it; elsewhere the thread looks the scenarios up itself.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Apply, whole-branch review: 2 rounds, ended with no critical or high finding. Round 1's two high findings (a title on the line below the call, a test call without parentheses) are fixed.
-- Apply, whole-branch review: low findings left open: a non-`spec.md` file under `openspec/specs`, a moved submodule or an oversized fixture under `tests/` stops the whole check; one `git show` per changed test file runs at once; a notice can list a file whose named test did not change; a failing scenario write can drop the child guard's notice; a renamed requirement with new scenario text is still listed; `--base` with an unknown ref exits 0 without `openspec/specs`; the reference says "indented less" where "not indented deeper" is right; a table closing with `}])(` or with two-deep parentheses is not linked when the title is below.
+- Apply, whole-branch review: low findings left open: a non-`spec.md` file under `openspec/specs`, a moved submodule or an oversized fixture under `tests/` stops the whole check; one `git show` per changed test file runs at once; a notice can list a file whose named test did not change; a failing scenario write can drop the child guard's notice; a renamed requirement with new scenario text is still listed; `--base` with an unknown ref exits 0 without `openspec/specs`; a table closing with `}])(` or with two-deep parentheses is not linked when the title is below.
+- Head review: one low finding, fixed: the skill did not say which test forms are not read (Bats, `DisplayName =`, GoogleTest, a Java method without a modifier). It also now says "not indented deeper than the test".
 
 ## Open Questions
 
