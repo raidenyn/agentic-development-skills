@@ -10,6 +10,13 @@ const before = (patchText: unknown, subPrefix = '', base = '/repo') =>
 
 const patch = (...lines: string[]) => ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n');
 
+test('a Code Mode call is kind other and carries its source', () => {
+  const code = "return (await fetch('opencode:///api/session')).status";
+  const event = toToolEvent('tool.before', { tool: 'execute', id: 'c1', input: { code } }, '/repo');
+  assert.deepEqual(event.tool, { name: 'execute', kind: 'other', input: { code }, callId: 'c1' });
+  assert.equal('command' in event, false);
+});
+
 test('a patch names its files before it runs', () => {
   const text = patch(
     '*** Update File: a.ts',

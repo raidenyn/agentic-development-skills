@@ -12,7 +12,7 @@ once it is installed.
 
 ## Environment requirements
 
-The runtime does not depend on a particular host. It states what it needs from the agent host it runs under, and each host adapter declares, in its own module, which of these it meets. The adapters that exist are Claude Code (`claude-code`, verified on 2.1.332) and OpenCode (`opencode`, verified on 2.4.1); both meet every requirement. A new adapter only declares its own list.
+The runtime does not depend on a particular host. It states what it needs from the agent host it runs under, and each host adapter declares, in its own module, which of these it meets. The adapters that exist are Claude Code (`claude-code`, verified on 2.1.332) and OpenCode (`opencode`, verified on 2.7.0); both meet every requirement. A new adapter only declares its own list.
 
 | Id                           | What the host must do                                                                                                 | Needed by handlers of              |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
@@ -132,8 +132,8 @@ The names marked as additions are optional and extend the RFC's handler shape wi
 - **`skill`, `skillVia` and `ok`** are additions on tool events. `skill` names the invoked skill: on a `skill`-kind call it is Claude Code's `Skill` tool input `skill`, or on OpenCode the tool argument `id`, falling back to `name` (never the hook input's call id). On a plain `Read` or `read` whose real path ends in `/skills/<name>/SKILL.md` it is `<name>`, and the call keeps kind `read`. `skillVia` says which, `"call"` or `"read"`. A path that cannot be resolved has no `skill`. `ok` is set on `tool.after` and is `true` when the call completed: Claude Code `PostToolUse`, or OpenCode status `completed` and, for a shell call, exit `0`. It is `false` otherwise, for example on `PostToolUseFailure` or an OpenCode call that did not complete.
 - **`afterCompact: true`** on `session.start` means the context was compacted. Re-deliver whatever the model must not forget.
 - **`background`** is set at `turn.end`: the number of this agent's subagents still running. It is always 0 at a Claude Code subagent's turn end. A subagent's own turn end is a `turn.end` too, with `agentId` set to the subagent.
-- **`launch`** is set on a `tool.after` of the in-session subagent tool (Claude Code `Agent` or `Task`, OpenCode `subagent` or `task`) and of a Claude Code `Bash` call with `run_in_background: true`: `{ background, id? }`. `background` is true for an `async_launched` result, a backgrounded `Bash`, and an OpenCode child still running or settling; false on a failed call. `id` is the agent id, background task id or OpenCode child session id, left out when the result has none. Other tools carry no `launch`.
-- **`backgroundIds`** is set on a root `turn.end` only when the host gave the list: the ids of the background tasks still running (Claude Code: every `running` entry of the `Stop` payload's `background_tasks`; OpenCode: always, including a child that is still settling). It is never filled in as an empty list when the host gave none.
+- **`launch`** is set on a `tool.after` of the in-session subagent tool (Claude Code `Agent` or `Task`, OpenCode `subagent` or `task`) and of a Claude Code `Bash` call with `run_in_background: true`: `{ background, id? }`. `background` is true for an `async_launched` result, a backgrounded `Bash`, and an OpenCode child still running, settling or waiting; false on a failed call. `id` is the agent id, background task id or OpenCode child session id, left out when the result has none. Other tools carry no `launch`.
+- **`backgroundIds`** is set on a root `turn.end` only when the host gave the list: the ids of the background tasks still running (Claude Code: every `running` entry of the `Stop` payload's `background_tasks`; OpenCode: always, including a child that is still settling or that waits for its own background work). It is never filled in as an empty list when the host gave none.
 - **`finishedIds`** is set on a root event that delivers a background completion notice: a Claude Code `<task-notification>` prompt carries its `<task-id>`; on OpenCode a settled child's id is carried on every root event up to and including the next root `turn.end`.
 - **`waitingIds`** is set on a root `prompt` for a `<task-notification>` whose summary ends with `is waiting on its own background work`; that id is not in `finishedIds`.
 - **`repoRoot`** is the checkout the agent is in. On Claude Code, when the event's `cwd` is in another worktree of the session's repository (same git common directory), that is the worktree's top level, and the event runs from the worktree's own copy of the runtime, so its tools and `.agents/harness.json` apply. A worktree reached through a symlink keeps that spelling. Otherwise it is `$CLAUDE_PROJECT_DIR`, as given, or the git top level of `cwd` when `CLAUDE_PROJECT_DIR` is unset. On OpenCode, it is the git top level of the folder OpenCode set the plugin up for.
@@ -191,7 +191,7 @@ On Claude Code, on the first SIGTERM, SIGHUP or SIGINT, if `main()` has returned
 
 How each existing adapter meets the environment requirements:
 
-| Requirement                  | Claude Code 2.1.332                                                                                                 | OpenCode 2.4.1                                                                                                 |
+| Requirement                  | Claude Code 2.1.332                                                                                                 | OpenCode 2.7.0                                                                                                 |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `deny-tool-call`             | `PreToolUse` `hookSpecificOutput.permissionDecision: "deny"` with `permissionDecisionReason`                        | throw `Error(text)` from the `execute.before` tool hook                                                        |
 | `identify-tool-calls`        | `tool_name`, `tool_input` and `tool_use_id`; `PostToolUse` or `PostToolUseFailure`                                  | the tool, its arguments and `callID`; the `execute.after` status                                               |
@@ -202,7 +202,7 @@ How each existing adapter meets the environment requirements:
 | `context-at-session-start`   | `SessionStart` `additionalContext`                                                                                  | system text at the session's first `context` hook                                                              |
 | `redeliver-after-compaction` | `SessionStart` with `source: "compact"`, `additionalContext`                                                        | on `session.compaction.ended`, mark the session; at the next `context` hook, append the text to `input.system` |
 | `identify-subagents`         | `agent_id` in the hook input                                                                                        | `ctx.session.get` returns `parentID` for a child session                                                       |
-| `track-background-work`      | the `Agent` and backgrounded `Bash` results, the `Stop` payload's `background_tasks`, `<task-notification>` prompts | child sessions and their execution events                                                                      |
+| `track-background-work`      | the `Agent` and backgrounded `Bash` results, the `Stop` payload's `background_tasks`, `<task-notification>` prompts | child sessions, their execution events and their subagent job (`experimental.job.updated`)                     |
 
 Event mapping:
 
@@ -217,18 +217,20 @@ Event mapping:
 
 Tool kinds:
 
-| Kind    | Claude Code                                  | OpenCode                             |
-| ------- | -------------------------------------------- | ------------------------------------ |
-| `shell` | `Bash`                                       | `shell`, `bash`                      |
-| `edit`  | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | `patch`, `edit`, `write`             |
-| `read`  | `Read`, `Glob`, `Grep`                       | `read`, `glob`, `grep`               |
-| `skill` | `Skill`                                      | `skill`                              |
-| `other` | everything else, `Agent` included            | everything else, `subagent` included |
+| Kind    | Claude Code                                  | OpenCode                                                       |
+| ------- | -------------------------------------------- | -------------------------------------------------------------- |
+| `shell` | `Bash`                                       | `shell`, `bash`                                                |
+| `edit`  | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | `patch`, `edit`, `write`                                       |
+| `read`  | `Read`, `Glob`, `Grep`                       | `read`, `glob`, `grep`                                         |
+| `skill` | `Skill`                                      | `skill`                                                        |
+| `other` | everything else, `Agent` included            | everything else, `subagent` and Code Mode's `execute` included |
 
 A `Read` or `read` of a skill's `SKILL.md` stays kind `read` and carries `skill`/`skillVia: "read"`, so a handler that declares `read` sees it as before. Use `skill` in a handler's `tools` to receive skill calls, and also any such read. A handler that declares only `other` no longer receives a Skill call, because a Skill call is now kind `skill`; declare `skill` (or no `tools` list) to keep seeing it.
 
 Host behaviour to know when you write a handler:
 
+- **On OpenCode, a subagent can be idle and not finished.** One that started a background shell or its own subagent waits for it, then runs again, and the parent gets one notice after that. Until then its id is in `backgroundIds` and not in `finishedIds`, while `background` counts only subagents that are running. A shell started with `persistent: true` holds nothing back.
+- **On OpenCode, a Code Mode script is one tool call.** `execute` reaches a handler as kind `other` with the script in `tool.input.code`, and a deny stops the whole script. A `fetch()` in it, to the web or to `opencode:///api/...`, has no event of its own, so a handler cannot judge one request. The host's permissions `webfetch` and `opencode_api` do that: set them in the OpenCode config of a repository that must limit either. A catalog tool the script calls, such as `opencode_worktree_list`, does have its own events, of kind `other`.
 - **Background subagents.** A background subagent can still edit when a root turn ends, which is what `background` is for, and both hosts start a new root turn when a background subagent finishes. A Claude Code `Agent` call with `run_in_background: false` returns the subagent's result in the current turn instead, so no turn end comes while it runs.
 - **On OpenCode, a plugin copy serves only the sessions of its own folder.** One OpenCode server can host several projects, worktrees and folders of one checkout. It sets up one copy of the plugin per session folder and sends a session's hooks to that copy only, but every copy receives every session's events. A copy serves a session's turn ends and compactions only when the session's folder is the copy's folder, so each turn end runs once, in the copy OpenCode set up for that folder; a session started in a subfolder is served by the subfolder's copy, which loads the same checkout's handlers. When OpenCode reports no folder, the session is served. When the lookup fails, a copy serves a session that has hook evidence: any of its hooks reached it (its prompt, a tool call or a `context` hook), or one of a known ancestor's, since a subagent's hooks reach its parent's copy. It skips the other sessions' turn ends and compactions, and reads the record again at the session's next execution start, turn end or compaction only while ownership remains undecided; hook evidence, or a later `session.created` folder, can decide it first, and then no further read is made. A slow lookup never skips a tool hook or its deny. A nested checkout or submodule is served by its own folder's copy, not the outer one. The fix is complete on a server only once every checkout it hosts runs 0.2.2: a copy of 0.2.1 still serves every session.
 - **On OpenCode, the parent is handed every round of a blocked subagent's work.** That includes the failing round before the fix, and the round after it.

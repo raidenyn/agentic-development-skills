@@ -29,7 +29,8 @@ export interface EventPayload {
   // whether it runs on in the background, and its agent, task or child session id when known.
   launch?: { background: boolean; id?: string };
   // root turn.end: the ids of the session's background tasks still running, only when the host
-  // gave the list (on OpenCode always, settling children included).
+  // gave the list (on OpenCode always, including
+  // children that are settling or waiting for their own background work).
   backgroundIds?: string[];
   // root events: ids of background children whose completion notice arrived.
   finishedIds?: string[];

@@ -1,7 +1,9 @@
-// OpenCode 2.4.1 adapter (design D2 tool kinds, D3 event mapping, child lifecycle, superseded
+// OpenCode 2.7.0 adapter (design D2 tool kinds, D3 event mapping, child lifecycle, superseded
 // results and notice channels, D5 turn-end queue). A V2 plugin `{id, setup(ctx)}`: tool hooks
 // `execute.before`/`execute.after`, session hooks `prompt`/`context`, and the event stream. Handlers
 // are loaded once at setup and run in workers under the supervisor (runtime.mjs, supervisor.mjs).
+// A Code Mode script is one `execute` call of kind `other`; a single `fetch()` in it has no hook, so
+// the host's `webfetch` and `opencode_api` permissions guard it.
 import { readHarnessConfig } from '../../../api/lib/config.mts';
 import { errText, HOST, isId, isObject } from './opencode-event.mts';
 import { createDispatch } from './opencode-dispatch.mts';
@@ -24,7 +26,7 @@ export const DISPOSE_MS = 1000;
 // The environment requirements (requirements.mts) this adapter meets, live-verified on this version.
 export const ADAPTER: AdapterDeclaration = Object.freeze({
   host: HOST,
-  verified: '2.4.1',
+  verified: '2.7.0',
   meets: Object.freeze([
     'deny-tool-call', // throw from execute.before
     'identify-tool-calls', // tool, args and callID; execute.after status

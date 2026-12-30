@@ -193,7 +193,7 @@ test('capabilities prints the requirements and what each adapter meets, without 
   );
   for (const [host, version] of [
     ['claude-code', '2.1.332'],
-    ['opencode', '2.4.1'],
+    ['opencode', '2.7.0'],
   ]) {
     const at = lines.findIndex((l) => l.startsWith(`${host} adapter`));
     assert.ok(at >= 0, `${host} header`);

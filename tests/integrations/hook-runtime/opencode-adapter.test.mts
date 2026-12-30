@@ -206,6 +206,13 @@ test('execute.before denies by throwing an Error with the text', async () => {
   await p.hooks['execute.before'](fx('execute.before-read', p.dir));
 });
 
+test('a deny stops a Code Mode call', async () => {
+  const { handler } = recorder(['tool.before'], (e: any) => (e.tool.name === 'execute' ? { deny: 'no script' } : null));
+  const p = await plugin({ handlers: [handler] });
+  const call = { sessionID: ROOT, tool: 'execute', id: 'c1', input: { code: 'return 1' } };
+  await assert.rejects(p.hooks['execute.before'](call), (err) => err instanceof Error && err.message === 'no script');
+});
+
 test('execute.after appends context to result.content only', async () => {
   const { handler, seen } = recorder(['tool.after'], (e: any) => ({ context: `after ${e.tool.kind} ${e.command}` }));
   const p = await plugin({ handlers: [handler] });
@@ -283,7 +290,7 @@ test('patch files come from the patch text before the call and from metadata aft
   assert.equal(seen[5].e.files, undefined);
   await p.hooks['execute.after'](fx('execute.after-subagent-completed', p.dir));
   assert.equal(seen[6].e.tool.kind, 'other');
-  // OpenCode 2.4.1's native `write` and `edit` name the file `path`, relative to the session directory.
+  // OpenCode 2.7.0's native `write` and `edit` name the file `path`, relative to the session directory.
   await p.hooks['execute.after']({ ...base, tool: 'write', id: 'c3', input: { path: 'src/c.ts', content: 'x' } });
   await p.hooks['execute.after']({
     ...base,
