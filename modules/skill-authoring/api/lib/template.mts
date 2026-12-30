@@ -63,10 +63,9 @@ export function yamlLicense(license: string): string {
 export function renderTemplate(name: string, description: string, license?: string): string {
   const quoted = asciiJson(JSON.stringify(description));
   const line = license === undefined ? '' : `\nlicense: ${yamlLicense(license)}`;
-  return TEMPLATE.replace('description: {{description}}', () => `description: {{description}}${line}`)
-    .replace('name: {{name}}', () => `name: ${yamlName(name)}`)
+  return TEMPLATE.replace('name: {{name}}', () => `name: ${yamlName(name)}`)
     .replaceAll('{{name}}', () => name)
-    .replaceAll('{{description}}', () => quoted);
+    .replaceAll('{{description}}', () => `${quoted}${line}`);
 }
 
 /** The generator's description check: one message for too long or holding an angle bracket. */

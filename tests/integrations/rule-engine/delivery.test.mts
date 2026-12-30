@@ -2539,3 +2539,14 @@ test('the repository push rule applies only to a real git push', () => {
     assert.deepEqual(requiredRules([push], command), [], command);
   }
 });
+
+test('the rules that stop once deny their command', () => {
+  for (const [name, command] of [
+    ['search-first.md', 'grep -rn foo .'],
+    ['repo-harness-event-contract.md', 'node scripts/harness-contract.mts acknowledge --note "x"'],
+    ['superspec-reminder.md', 'gh pr create --fill'],
+  ]) {
+    const out = decide([repoRule(name!)], empty(), shellBefore(command));
+    assert.equal(typeof out.result?.deny, 'string', name);
+  }
+});

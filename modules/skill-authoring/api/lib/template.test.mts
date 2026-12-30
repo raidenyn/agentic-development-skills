@@ -71,3 +71,10 @@ test('a licence that is no plain word is double-quoted and reads back', () => {
   assert.equal(yamlLicense('Apache-2.0'), 'Apache-2.0');
   assert.equal(yamlLicense('0BSD'), '"0BSD"');
 });
+
+test('a licence holding a template placeholder reads back as given', () => {
+  for (const license of ['{{name}}', '{{description}}']) {
+    const read = readFrontmatter(renderTemplate('demo', 'Use when x', license));
+    assert.ok(read.ok && read.data.license === license, license);
+  }
+});
