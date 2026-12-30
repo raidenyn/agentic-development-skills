@@ -126,6 +126,18 @@ for (const [label, line] of [
   });
 }
 
+test('this repository and every skill of it are under MIT', async () => {
+  const repo = resolve(import.meta.dirname, '..', '..');
+  const text = await readFile(join(repo, 'LICENSE'), 'utf8');
+  assert.ok(text.startsWith('MIT License\n'));
+  assert.ok(text.includes('\nCopyright (c) 2026 Yuriy Nagaev\n'));
+  assert.match(await readFile(join(repo, 'README.md'), 'utf8'), /^\[MIT\]\(LICENSE\)$/m);
+  for (const { name, dir } of skillDirs(repo)) {
+    const frontmatter = readFrontmatter(await readFile(join(dir, 'SKILL.md'), 'utf8'));
+    assert.ok(frontmatter.ok && frontmatter.data.license === 'MIT', name);
+  }
+});
+
 test('name missing prints None and must match its directory', async () => {
   const repo = await make({ a: { 'SKILL.md': skill(['description: Use when testing.']) } });
   assert.deepEqual(await run(repo), {

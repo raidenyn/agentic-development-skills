@@ -1131,3 +1131,8 @@ test('a repository without groups keeps its single table', async () => {
   assert.equal(page.split('<table>').length, 2);
   assert.ok(!relativeFiles(join(out, 'opencode')).some((rel) => rel.startsWith('groups/')));
 });
+
+test('a catalog SKILL.md keeps its license line beside the release stamp', async () => {
+  const output = await builtSkillMd(DEMO_SKILL_MD);
+  assert.ok(output.includes('license: MIT\nmetadata:\n  agentic-development-skills-release: "0.9.0"\n---\n'), output);
+});

@@ -25,7 +25,7 @@ They keep every skill loadable by any agent, by claude.ai and by the Skills API,
 - Marketplace entry `source` is `./modules/<module>/skills/<name>`, or `./groups/<name>` for a group. Every skill has exactly one entry, and every other entry is a group.
 - A skill's `category` names its group, and the group's `groups/<name>/.claude-plugin/plugin.json` lists exactly those skills.
 - `description` is required, at most 1024 characters, no `<` or `>`. Start it with "Use when" and name the triggers, because it decides when an agent loads the skill.
-- Keep frontmatter to spec keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`). Claude Code-only keys work there but are rejected by claude.ai and the Skills API (warns). Declare what a skill's bundled scripts do (`process`, `network`, `write`, `credentials`) in `metadata.capabilities`; `node scripts/skills.mts scan` checks it, with other security risks, on the built skills.
+- Keep frontmatter to spec keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`). Every skill here has `license: MIT`, the repository's licence. Claude Code-only keys work there but are rejected by claude.ai and the Skills API (warns). Declare what a skill's bundled scripts do (`process`, `network`, `write`, `credentials`) in `metadata.capabilities`; `node scripts/skills.mts scan` checks it, with other security risks, on the built skills.
 - Keep `SKILL.md` under about 500 lines, so it fits an agent's context; move long material to `references/` and link it (warns).
 - Never add `version` to `.claude-plugin/marketplace.json`: users get versions only from published releases, through the generated Pages marketplace.
 
