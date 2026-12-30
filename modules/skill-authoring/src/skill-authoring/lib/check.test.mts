@@ -24,7 +24,7 @@ async function skills(files: Record<string, Record<string, string>>): Promise<st
 }
 
 const skillMd = (lines: string[], body = '# Demo\n'): string => `---\n${lines.join('\n')}\n---\n\n${body}`;
-const clean = (name: string): string => skillMd([`name: ${name}`, 'description: Use when testing.']);
+const clean = (name: string): string => skillMd([`name: ${name}`, 'description: Use when testing.', 'license: MIT']);
 
 test('a clean skill gives no finding', async () => {
   const dir = await skills({ demo: { 'SKILL.md': clean('demo') } });
@@ -67,7 +67,7 @@ test('a name that differs from its folder', async () => {
 });
 
 test('a missing name is shown as None', async () => {
-  const dir = await skills({ demo: { 'SKILL.md': skillMd(['description: Use when testing.']) } });
+  const dir = await skills({ demo: { 'SKILL.md': skillMd(['description: Use when testing.', 'license: MIT']) } });
   assert.deepEqual(
     checkSkills(dir, 'skills').findings.map((finding) => finding.message),
     ['name is required', "name 'None' must match its directory 'demo'"],
@@ -75,7 +75,10 @@ test('a missing name is shown as None', async () => {
 });
 
 test('non-spec keys are shown as a Python list, and a long file warns', async () => {
-  const text = skillMd(['name: demo', 'description: Use when testing.', 'zeta: z', 'alpha: a'], 'x\n'.repeat(500));
+  const text = skillMd(
+    ['name: demo', 'description: Use when testing.', 'zeta: z', 'alpha: a', 'license: MIT'],
+    'x\n'.repeat(499),
+  );
   const dir = await skills({ demo: { 'SKILL.md': text } });
   assert.deepEqual(checkSkills(dir, 'skills'), {
     findings: [
@@ -95,7 +98,7 @@ test('non-spec keys are shown as a Python list, and a long file warns', async ()
 });
 
 test('CRLF line ends count lines as LF does', async () => {
-  const text = `---\r\nname: demo\r\ndescription: Use when testing.\r\n---\r\n${'x\r\n'.repeat(497)}`;
+  const text = `---\r\nname: demo\r\ndescription: Use when testing.\r\nlicense: MIT\r\n---\r\n${'x\r\n'.repeat(496)}`;
   const dir = await skills({ demo: { 'SKILL.md': text } });
   assert.deepEqual(checkSkills(dir, 'skills').findings, [
     {
@@ -122,4 +125,11 @@ test('a skills folder that does not exist', () => {
     findings: [{ level: 'error', path: 'none', message: 'not a directory' }],
     skills: 0,
   });
+});
+
+test('a skill without a licence is a warning', async () => {
+  const dir = await skills({ demo: { 'SKILL.md': skillMd(['name: demo', 'description: Use when testing.']) } });
+  assert.deepEqual(checkSkills(dir, 'skills').findings, [
+    { level: 'warning', path: 'skills/demo/SKILL.md', message: 'no license; name one, for example license: MIT' },
+  ]);
 });

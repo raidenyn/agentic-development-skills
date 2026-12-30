@@ -1,6 +1,7 @@
 ---
 name: agent-harness-commits
 description: "Use when a repository's commit messages and PR titles are checked against Conventional Commits with the copied commits validator: running lint on a message file, a PR title or a commit range, explaining its output, or changing its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules)."
+license: MIT
 ---
 
 # agent-harness-commits

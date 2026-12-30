@@ -4,7 +4,7 @@
 // copy the built tool, add their own rules to the copy and install from there, so the lock is taken
 // over a tool that holds the rule; one case installs the real shipped set.
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -172,7 +172,8 @@ test('an edit of a protected path is denied through the installed entry, every t
   assert.equal(await editOf(`${r.dir}/src/a.md`), '');
 });
 
-test('the real harness-read-only denies an edit and lets update run', async () => {
+/** A repository with the real tools installed and only the harness-read-only rule on. */
+async function readOnlyRepo(): Promise<Awaited<ReturnType<typeof tempRepo>>> {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   for (const sourceDir of [ASSETS.hookRuntime, ASSETS.ruleEngine, ASSETS.hookedRules]) {
@@ -181,10 +182,29 @@ test('the real harness-read-only denies an edit and lets update run', async () =
   }
   await settings(r, { rules: ['harness-read-only'] });
   guardDeadlines(r.dir);
+  return r;
+}
+
+test('the real harness-read-only denies an edit and lets update run', async () => {
+  const r = await readOnlyRepo();
   const out = JSON.parse(await hook(r, 'PreToolUse-Edit', undefined, `${r.dir}/.agents/harness/lock.json`));
   assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
   const command = 'node .agents/harness/hooked-rules/cli.mjs update --repo .';
   assert.equal(await hook(r, 'PreToolUse-Bash', command), '');
   const update = await runNode(join(ASSETS.hookedRules, 'cli.mjs'), ['update', '--repo', r.dir], { cwd: r.dir });
   assert.equal(update.code, 0, update.stderr);
+});
+
+test('a protected file changed and restored: the step is denied, the end state is clean', async () => {
+  const r = await readOnlyRepo();
+  const path = '.agents/harness/hooked-rules/rules/harness-read-only.md';
+  const original = readFileSync(join(r.dir, path), 'utf8');
+  const out = JSON.parse(await hook(r, 'PreToolUse-Edit', undefined, join(r.dir, path)));
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  const endState = () =>
+    runNode(join(r.dir, '.agents/harness/hooked-rules/cli.mjs'), ['check', '--repo', r.dir], { cwd: r.dir });
+  await r.write(path, `${original}\nweakened\n`);
+  assert.equal((await endState()).code, 1);
+  await r.write(path, original);
+  assert.equal((await endState()).code, 0);
 });

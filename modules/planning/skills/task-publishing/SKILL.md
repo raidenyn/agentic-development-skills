@@ -1,6 +1,7 @@
 ---
 name: task-publishing
 description: Use when task files produced by a milestone or RFC breakdown must be put into a tracker, for example "create a GitHub Project for these tasks", "publish the tasks as issues" or "put the breakdown on a board". Also use when published tasks changed and the tracker must be updated, when the tasks of a milestone that has now been broken down must be published under its milestone item, when outline tasks of an older board must be retired, or when a closed milestone must be closed in the tracker. Covers GitHub Projects with issues, milestones, blocked-by links, sub-issues and the Status, Phase and Area fields. Not for deciding how work is split into tasks.
+license: MIT
 ---
 
 # Task publishing

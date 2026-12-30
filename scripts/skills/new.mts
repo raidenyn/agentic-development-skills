@@ -10,6 +10,8 @@ import { addToGroup } from './groups.mts';
 import { checkName, moduleNames, skillDirs, skillFolder } from './validate.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
+// Every skill of this repository is published under the repository's licence.
+const LICENSE = 'MIT';
 
 type MarketEntry = { name: string; source: string; description: string; category: string };
 
@@ -86,7 +88,7 @@ export async function newSkill(
   const rel = skillFolder(module, name);
   const target = join(root, rel);
   mkdirSync(target, { recursive: true });
-  await writeFile(join(target, 'SKILL.md'), renderTemplate(name, description), 'utf8');
+  await writeFile(join(target, 'SKILL.md'), renderTemplate(name, description, LICENSE), 'utf8');
   const chosen = category ?? moduleCategory(entries, module);
   await addPlugin(root, { name, source: `./${rel}`, description, category: chosen });
   await addToGroup(root, chosen, name);

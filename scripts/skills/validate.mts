@@ -6,7 +6,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { checkFrontmatter, checkName } from '../../modules/skill-authoring/api/lib/conventions.mts';
+import { checkFrontmatter, checkLicense, checkName } from '../../modules/skill-authoring/api/lib/conventions.mts';
 import type { Report } from '../../modules/skill-authoring/api/lib/conventions.types.mts';
 import { FRONTMATTER_PROBLEMS, readFrontmatter } from '../../modules/skill-authoring/api/lib/frontmatter.mts';
 import { checkGroups, isGroupEntry } from './groups.mts';
@@ -65,6 +65,7 @@ async function checkSkill(skill: SkillDir, report: Report): Promise<boolean> {
     return false;
   }
   checkFrontmatter(frontmatter.data, skill.name, where, text.replaceAll('\r\n', '\n'), report, pyStr);
+  checkLicense(frontmatter.data.license, where, report.errors);
   return true;
 }
 

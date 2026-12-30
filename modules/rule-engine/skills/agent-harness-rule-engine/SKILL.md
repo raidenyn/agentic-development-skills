@@ -1,6 +1,7 @@
 ---
 name: agent-harness-rule-engine
 description: "Use when writing, reviewing or validating rule files in .agents/hooked-rules/, when a rule file is invalid, a gate denies a command or an edit of a protected path, or the AGENTS.md pointer block is stale, or when changing the rule-engine settings or enabling a shipped rule."
+license: MIT
 ---
 
 # Agent harness rule engine

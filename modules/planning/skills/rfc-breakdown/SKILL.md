@@ -1,6 +1,7 @@
 ---
 name: rfc-breakdown
 description: Use when an accepted feature RFC must be turned into a backlog that covers all of its milestones, for example "break down the RFC into tasks", "create the tasks for this RFC", "plan the whole RFC" or "put the RFC on a board". Also use when a milestone's planning item is due, "Plan milestone ..." on the board, and its milestone must be broken down into tasks. Covers the plan and the one planning item that every milestone gets, the order between milestones, the run of a planning item, and the check across milestones. Not for slicing a milestone by itself without a backlog, and not for writing the RFC.
+license: MIT
 ---
 
 # RFC breakdown

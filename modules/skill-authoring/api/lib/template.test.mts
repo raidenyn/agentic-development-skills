@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { asciiJson, checkNewDescription, renderTemplate, TEMPLATE, yamlName } from './template.mts';
+import { readFrontmatter } from './frontmatter.mts';
+import { asciiJson, checkNewDescription, renderTemplate, TEMPLATE, yamlLicense, yamlName } from './template.mts';
 
 test('the template keeps its frontmatter and sections', () => {
   assert.ok(TEMPLATE.startsWith('---\nname: {{name}}\ndescription: {{description}}\n---\n\n# {{name}}\n'));
@@ -51,4 +52,29 @@ test('checkNewDescription has one combined message', () => {
   checkNewDescription('Use when <x>', errors);
   checkNewDescription('é'.repeat(1025), errors);
   assert.deepEqual(errors, [message, message]);
+});
+
+test('renderTemplate writes a licence after the description when one is given', () => {
+  assert.ok(
+    renderTemplate('demo', 'Use when x', 'MIT').startsWith(
+      '---\nname: demo\ndescription: "Use when x"\nlicense: MIT\n---\n',
+    ),
+  );
+  assert.ok(!renderTemplate('demo', 'Use when x').includes('\nlicense: '));
+});
+
+test('a licence that is no plain word is double-quoted and reads back', () => {
+  for (const license of ['MIT', 'Apache-2.0', 'Apache-2.0 OR MIT', '0BSD', 'no']) {
+    const read = readFrontmatter(renderTemplate('demo', 'Use when x', license));
+    assert.ok(read.ok && read.data.license === license, license);
+  }
+  assert.equal(yamlLicense('Apache-2.0'), 'Apache-2.0');
+  assert.equal(yamlLicense('0BSD'), '"0BSD"');
+});
+
+test('a licence holding a template placeholder reads back as given', () => {
+  for (const license of ['{{name}}', '{{description}}']) {
+    const read = readFrontmatter(renderTemplate('demo', 'Use when x', license));
+    assert.ok(read.ok && read.data.license === license, license);
+  }
 });

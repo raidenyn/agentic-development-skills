@@ -1,6 +1,7 @@
 ---
 name: agent-harness-hook-runtime
 description: "Use when writing a hook handler for the harness runtime (tool.before, tool.after, prompt, turn.end, compact, session.start), or checking which environment requirements an agent host must meet and which the Claude Code and OpenCode adapters meet. Also use when an agent harness hook failed and printed a notice."
+license: MIT
 ---
 
 # Agent harness hook runtime
