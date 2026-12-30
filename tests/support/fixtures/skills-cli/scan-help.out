@@ -1,0 +1,5 @@
+usage: skills.mts scan [-h] [--sarif FILE]
+
+options:
+  -h, --help    show this help message and exit
+  --sarif FILE  also write the findings as SARIF

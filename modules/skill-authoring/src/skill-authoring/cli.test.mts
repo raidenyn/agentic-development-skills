@@ -97,10 +97,84 @@ test('a warning alone exits 0', async () => {
 });
 
 test('a bad command line prints the usage and exits 2', () => {
-  for (const argv of [[], ['nope'], ['new', 'skills', 'demo'], ['check'], ['check', 'skills', '--yaml']]) {
+  for (const argv of [
+    [],
+    ['nope'],
+    ['new', 'skills', 'demo'],
+    ['check'],
+    ['check', 'skills', '--yaml'],
+    ['scan'],
+    ['scan', 'skills', '--sarif'],
+    ['scan', 'skills', '--yaml'],
+    ['scan', '--json'],
+  ]) {
     const result = run(argv);
     assert.equal(result.code, 2, JSON.stringify(argv));
     assert.equal(result.out, '');
     assert.match(result.err, /^usage: node cli\.mjs new <skills-dir> <name> <description>\n/);
   }
+});
+
+const GOOD = '---\nname: demo\ndescription: "Use when x"\n---\n\n# Demo\n';
+
+async function scanFolder(body: string): Promise<{ dir: string; shown: string }> {
+  const folder = await fresh();
+  await mkdir(join(folder.dir, 'demo'), { recursive: true });
+  await writeFile(join(folder.dir, 'demo', 'SKILL.md'), GOOD + body);
+  return folder;
+}
+
+test('scan of a clean folder prints the summary and exits 0', async () => {
+  const { dir } = await scanFolder('');
+  assert.deepEqual(run(['scan', dir]), { code: 0, out: '1 skill(s), 0 error(s), 0 warning(s)\n', err: '' });
+});
+
+test('scan prints warnings, then errors with their line and rule, and exits 1', async () => {
+  const { dir, shown } = await scanFolder('a\u200bb\n<!-- x -->\n');
+  assert.deepEqual(run(['scan', dir]), {
+    code: 1,
+    out: [
+      `warning: ${shown}/demo/SKILL.md:8: HTML comment a reader does not see [hidden-comment]`,
+      `error: ${shown}/demo/SKILL.md:7: hidden character U+200B [hidden-character]`,
+      '1 skill(s), 1 error(s), 1 warning(s)',
+      '',
+    ].join('\n'),
+    err: '',
+  });
+});
+
+test('scan with a warning alone exits 0', async () => {
+  const { dir } = await scanFolder('<!-- x -->\n');
+  assert.equal(run(['scan', dir]).code, 0);
+});
+
+test('scan --json prints the findings and no summary', async () => {
+  const { dir, shown } = await scanFolder('a\u200bb\n');
+  const result = run(['scan', dir, '--json']);
+  assert.equal(result.code, 1);
+  assert.deepEqual(JSON.parse(result.out), [
+    {
+      level: 'error',
+      rule: 'hidden-character',
+      line: 7,
+      message: 'hidden character U+200B',
+      path: `${shown}/demo/SKILL.md`,
+    },
+  ]);
+});
+
+test('scan --sarif writes the document also when the scan fails, in either option order', async () => {
+  const { dir, shown } = await scanFolder('a\u200bb\n');
+  const file = join(dir, '..', 'out.sarif');
+  assert.equal(run(['scan', dir, '--sarif', file, '--json']).code, 1);
+  const sarif = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(sarif.version, '2.1.0');
+  const [result] = sarif.runs[0].results;
+  assert.deepEqual([result.ruleId, result.level], ['hidden-character', 'error']);
+  assert.equal(result.locations[0].physicalLocation.region.startLine, 7);
+  assert.equal(result.locations[0].physicalLocation.artifactLocation.uri, `${shown}/demo/SKILL.md`);
+});
+
+test('the usage lists scan', () => {
+  assert.match(run([]).err, /cli\.mjs scan <skills-dir>/);
 });

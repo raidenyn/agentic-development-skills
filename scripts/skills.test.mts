@@ -174,6 +174,22 @@ test('build-pages takes the slug from GITHUB_REPOSITORY', async () => {
   assert.deepEqual(slugs, ['o/r', DEFAULT_SLUG]);
 });
 
+test('scan passes the SARIF file to its handler', async () => {
+  const original = commands.scan;
+  const files: (string | undefined)[] = [];
+  commands.scan = async (sarif) => {
+    files.push(sarif);
+    return 0;
+  };
+  try {
+    assert.equal((await capture(['scan', '--sarif', 'x'])).code, 0);
+    assert.equal((await capture(['scan'])).code, 0);
+  } finally {
+    commands.scan = original;
+  }
+  assert.deepEqual(files, ['x', undefined]);
+});
+
 test('a missing yaml package prints the hint and exits 1', async () => {
   const original = commands.buildPages;
   commands.buildPages = async () => {

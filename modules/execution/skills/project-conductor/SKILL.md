@@ -1,6 +1,8 @@
 ---
 name: project-conductor
 description: "Use when a GitHub Project board and its repositories must be prepared for unattended runs (\"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\", \"check that the board is ready for the loop\"), when the board's triggers must be checked (\"check the triggers\") or a repository hook registered (\"register the webhook for owner/name\"), or when the board thread is asked by its owner for the board status, to tick it, start a task or restart a claimed one. Onboarding runs in any thread: run fields, the Phase of plan items, repositories, workflows, a held settings block, a smoke run, then activation. The server's workflows then conduct the board. Not for publishing tasks."
+metadata:
+  capabilities: "process, write"
 ---
 
 # Project conductor

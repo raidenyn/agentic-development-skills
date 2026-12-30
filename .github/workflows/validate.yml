@@ -33,6 +33,18 @@ jobs:
       - name: Build the skills
         run: pnpm run build
 
+      # Fails on hidden text, unsafe bundled scripts and behaviour a skill does not declare.
+      - name: Scan the built skills for security risks
+        run: node scripts/skills.mts scan --sarif skill-scan.sarif
+
+      - name: Keep the scan report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skill-scan
+          path: skill-scan.sarif
+          if-no-files-found: ignore
+
       - name: Type-check
         run: pnpm run typecheck
 
