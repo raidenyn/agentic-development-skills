@@ -96,7 +96,8 @@ const PIPE_TO_SHELL = [
   /\b(?:curl|wget)\s[^\n;]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\/\S*\/)?(?:ba|z|da|k)?sh\b/,
   // Another interpreter runs the download only when no program argument follows it.
   /\b(?:curl|wget)\s[^\n;]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\/\S*\/)?(?:python[23]?(?:\.\d+)?|node|perl|ruby)(?=['"`]|\s*(?:$|[;&|)#<>]|\d>)|\s+-(?:$|[\s'"`;&|)]))/,
-  /(?:(?<![.\w-])(?:ba|z|da|k)?sh\s+(?:-\w+\s+(?:pipefail\s+)?)*|\beval\s+|\bsource\s+)["']?(?:<\(|\$\(|`)\s*(?:curl|wget)\s/,
+  // A shell that takes the download as its program: an argument, a redirect or a here-string.
+  /(?:(?<![.\w-])(?:ba|z|da|k)?sh\s+(?:-[\w-]*\s+(?:(?:pipefail|errexit|nounset)\s+)?)*(?:<<<\s*|<\s+)?|\beval\s+|\bsource\s+(?:\/dev\/stdin\s+<<<\s*)?)["']?(?:<\(|\$\(|`)\s*(?:curl|wget)\s/,
 ];
 
 export function scanCommands(lines: SourceLine[], unpinned: Level): RuleFinding[] {

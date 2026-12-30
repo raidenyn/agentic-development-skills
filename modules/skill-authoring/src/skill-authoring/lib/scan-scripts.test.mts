@@ -251,3 +251,36 @@ test('a greater-than sign that redirects nothing is no write', () => {
     assert.deepEqual(shown('shell', text), ['process', 'write'], text);
   }
 });
+
+test('extras of a local path, a tool flag, a flag after the package and a list expression are no package', () => {
+  for (const text of [
+    'pip install -e ".[dev]"',
+    'pip install -e .[dev]',
+    "pip install '.[dev]'",
+    "uv pip install -e '.[dev]'",
+    'npx -y http-server@14.1.1 -p 8080 .',
+    'npx -y -p typescript@5.4.0 tsc -p tsconfig.json',
+    "spawnSync('npx', ['-y', 'a@1.0.0', '-p', port])",
+    'pnpm dlx a@1.0.0 -p 8080',
+    'pip install a==1.0.0 --timeout 60',
+    'pip install a==1.0.0 --trusted-host h --only-binary :all:',
+    'npm install -g a@1.2.3 --loglevel error',
+    "subprocess.run(['pip', 'install', '-r', str(req)], check=True)",
+    "subprocess.run(['pip', 'install', 'a==1.0.0', *extra])",
+  ]) {
+    assert.deepEqual(commands(text), [], text);
+  }
+});
+
+test('a shell that reads the download through a redirect, a here-string or behind long flags is reported', () => {
+  for (const text of [
+    'bash < <(curl -s u)',
+    'bash -s -- < <(curl u)',
+    'bash <<< "$(curl u)"',
+    'source /dev/stdin <<< "$(curl u)"',
+    'bash --login -c "$(curl u)"',
+    'bash -o errexit -c "$(curl u)"',
+  ]) {
+    assert.deepEqual(commands(text), [['pipe-to-shell', 'error']], text);
+  }
+});
