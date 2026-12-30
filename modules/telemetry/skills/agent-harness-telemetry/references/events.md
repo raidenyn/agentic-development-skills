@@ -4,7 +4,7 @@
 
 ## Envelope
 
-Each event is one OTLP/HTTP JSON log record. The sender makes a `POST` to `<endpoint>/v1/logs`, where `<endpoint>` is the usable `endpoint` of `~/.config/agent-harness/telemetry.json`. The resource attribute `service.name` is `agent-harness`, the instrumentation scope is `agent-harness`, and the log record body is the event name, which the `event.name` attribute repeats. Integer attributes are encoded as `intValue`, a decimal string; string attributes use `stringValue`. `timeUnixNano` uses the `send` time for `harness.versions` and the `record` time for `harness.verify_run` and `harness.rule`, in milliseconds with `000000` appended. The contract declares the first two in `envelope` and the third in the `harness.rule` entry.
+Each event is one OTLP/HTTP JSON log record. The sender makes a `POST` to `<endpoint>/v1/logs`, where `<endpoint>` is the usable `endpoint` of `~/.config/agent-harness/telemetry.json`. The resource attribute `service.name` is `agent-harness`, the instrumentation scope is `agent-harness`, and the log record body is the event name, which the `event.name` attribute repeats. Integer attributes are encoded as `intValue`, a decimal string; string attributes use `stringValue`. `timeUnixNano` uses the `send` time for `harness.versions` and the `record` time for `harness.verify_run`, `harness.rule` and `harness.usage`, in milliseconds with `000000` appended. The contract declares the first two in `envelope` and the last two in their own entries. For `harness.usage` the record time is that of the newest response in the record.
 
 ## `harness.versions`
 
@@ -93,6 +93,39 @@ No `harness.rule` record is sent when:
 - an event expired or failed before its answer;
 - the machine has no usable endpoint in `~/.config/agent-harness/telemetry.json`;
 - a sender finds its report deadline already passed.
+
+## `harness.usage`
+
+Records of the tokens the model responses used, sent at a turn end of a root agent or a subagent, when the machine has a usable endpoint. There is one record per model, and it holds only the responses added since the record before it, so a reader sums records. On OpenCode a run that failed or was interrupted sends them too, as does a title that arrives after the turn end.
+
+| Field                | Type   | Presence | Values                    | Meaning                                                                                                                |
+| -------------------- | ------ | -------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `event.name`         | string | always   | `harness.usage`           | The record name, always this event's own name.                                                                         |
+| `event.version`      | int    | always   | `1`                       | The wire event version; it equals the contract's `eventVersion` and is sent as a decimal string.                       |
+| `session.id`         | string | always   | free                      | The root session id as the host reports it.                                                                            |
+| `agent.id`           | string | always   | free                      | `main` for a root agent, else the id of the subagent that made the responses.                                          |
+| `agent.host`         | string | always   | `claude-code`, `opencode` | The host whose record the usage was taken from.                                                                        |
+| `model`              | string | always   | free                      | The model as the host names it, or `unknown` when the host names none.                                                 |
+| `source`             | string | always   | `transcript`, `events`    | `transcript`: the Claude Code transcript. `events`: the OpenCode plugin's event stream.                                |
+| `responses`          | int    | always   | free                      | The model responses in this record.                                                                                    |
+| `input_tokens`       | int    | always   | free                      | Input neither read from nor written to a cache.                                                                        |
+| `cache_read_tokens`  | int    | always   | free                      | Input read from a cache.                                                                                               |
+| `cache_write_tokens` | int    | always   | free                      | Input written to a cache.                                                                                              |
+| `output_tokens`      | int    | always   | free                      | Output, thinking included.                                                                                             |
+| `cost_microusd`      | int    | optional | free                      | The cost the host logged, in millionths of a US dollar; present only when every response has one. It is not estimated. |
+
+The four token attributes are disjoint and add up to the record's total.
+
+### Never sent
+
+No `harness.usage` record is sent when:
+
+- a turn end adds no response to the usage ledger;
+- the ledger cannot be written;
+- the machine has no usable endpoint in `~/.config/agent-harness/telemetry.json`;
+- a sender finds its report deadline already passed.
+
+A response without a valid input or output count is left out of the record.
 
 ## Phase report
 

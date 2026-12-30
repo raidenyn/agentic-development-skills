@@ -67,7 +67,7 @@ The second key is `hook-runtime.buildFiles`: a non-empty list of repository-rela
 
 ## Telemetry
 
-The runtime can post a `harness.versions` record when a root session starts, so a team can tell which tool and skill versions run where. It also posts the records a handler reports (see `report` below). It sends nothing unless the machine's settings file gives a receiver.
+The runtime can post a `harness.versions` record when a root session starts, so a team can tell which tool and skill versions run where. It also posts the records a handler reports (see `report` below) and a `harness.usage` record of the tokens a turn's model responses used. It sends nothing unless the machine's settings file gives a receiver.
 For host wiring and what each harness metric means, see the `agent-harness-telemetry` skill.
 
 **Settings.** The address lives in `~/.config/agent-harness/telemetry.json`, under the home folder; `XDG_CONFIG_HOME` is not read. It is a user-level file outside the repository:
@@ -93,6 +93,8 @@ For host wiring and what each harness metric means, see the `agent-harness-telem
 | `build.config`   | the hash of the `hook-runtime.buildFiles` list, described under What it installs                                                                                                                                                                                                                                         | no valid list, or a listed file is missing, unreadable, not a regular file or outside the repository                            |
 
 A field whose source cannot be read is left out and the record is still sent. The record carries no prompt, command, file name, path, tool output or file contents; the build values are hashes only.
+
+**Usage ledger.** At a turn end of a root agent or a subagent the runtime adds that agent's new model responses to a ledger, whether or not a handler is installed or a receiver is set, and posts what it added. The ledger is under the git common dir, in `agent-harness/usage/<host>-<root session>/`: `session.json` names the worktree (and, on Claude Code, the transcript), and `<agent>.jsonl` holds one line per response with its id, time, model, token counts and the cost the host logged. It holds no prompt, answer or other session text. On Claude Code it is filled from the session's transcripts after the hook's output was written; on OpenCode from the plugin's event stream. A session folder unused for 90 days is deleted when a root session starts. Deleting the ledger is safe; a session still in use then records and sends its history once more. The formats were seen on Claude Code 2.1.358 and OpenCode 2.7.0. The `agent-harness-telemetry` skill describes the event.
 
 **A send never fails or blocks.** The POST times out after 900 ms, so a send stays inside the 1 s a hook may take for it; that is not a limit on the hook as a whole. Every failure — a refused connection, an error status, a receiver that never answers — is swallowed: the hook keeps its result, no notice appears and no second request is made. A dropped record is not retried, queued or written to disk. On Claude Code the send runs beside the handlers; on OpenCode no hook waits for it.
 

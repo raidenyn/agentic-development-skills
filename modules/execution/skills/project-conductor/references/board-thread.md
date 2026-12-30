@@ -16,6 +16,20 @@ A notice (`templates/board-notice.md`) is sent by the conductor's workflows, not
 
 Take the board's URL from the owner's message. When the message names none, this thread's first message is the next place to look; when neither names one, ask the owner for it, and never guess.
 
+## A task's usage
+
+When a tick settles a task, its result holds the tokens the task's worktree used after the `settle` line:
+
+```text
+usage o/r#7: 1234567 tokens = fresh input 1200 + cache read 1100000 + cache write 120000 + output 13367; subagents 300000 (24%)
+usage o/r#7 by phase: plan 400000; implement 834567
+usage o/r#7 by model: claude-opus-5-6 1000000; claude-sonnet-5-6 234567
+usage o/r#7 by host: claude-code 1234567 (transcript)
+usage o/r#7 native cost: claude-code $1.23 (partial)
+```
+
+The cost is what the host itself logged; nothing is estimated. `partial` means that some of it is missing, so the real cost is higher or unknown, and `none logged` that the host logged none. `usage o/r#7: none recorded` means the ledger holds nothing for that worktree, for example because the repository has not pinned a release that records usage. `by phase: not recorded` means the run mark does not say when the implement phase began. `not read` gives the reason the ledger could not be read; the task is settled all the same.
+
 ## The four controls
 
 | Command                                                    | When the owner asks                                        | What it does and prints                                                                                                                                                                                                                                                                                          |
