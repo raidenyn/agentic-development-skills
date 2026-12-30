@@ -10,5 +10,5 @@ Other modules import only the files `offers.api` lists.
 - Offers contracts: none
 - Extension points: none
 - Tools: `hook-runtime` (skill `harness-setup`)
-- Specs: `agent-hook-runtime`, `harness-tool-install`
+- Specs: `agent-hook-runtime`, `codex-hook-adapter`, `harness-tool-install`
 <!-- /modules:generated -->

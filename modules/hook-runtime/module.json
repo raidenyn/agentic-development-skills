@@ -16,7 +16,7 @@
     "contracts": [],
     "extensionPoints": []
   },
-  "specs": ["agent-hook-runtime", "harness-tool-install"],
+  "specs": ["agent-hook-runtime", "codex-hook-adapter", "harness-tool-install"],
   "tools": {
     "hook-runtime": {
       "skill": "harness-setup",
