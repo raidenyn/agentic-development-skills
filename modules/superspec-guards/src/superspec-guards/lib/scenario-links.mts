@@ -54,9 +54,14 @@ export function scenariosOf(capability: string, text: string): Scenario[] {
 // A call by its name, with type arguments and a table before the title: `it.each<Row>(rows)('title'`.
 const CALL =
   /(?:^|[^\w$])(?:test|it|describe|context|specify|scenario|run|DisplayName)(?:\.\w+)*(?:<[^()]*>)?(?:\((?:[^()]|\([^()]*\))*\))?\(\s*(['"`])((?:\\.|(?!\1)[^\\])+)\1/i;
-const OPEN_CALL = /(?:^|[^\w$])(?:test|it|describe|context|specify|scenario|run)(?:\.\w+)*\(\s*$/i;
-// The title after a table over several lines: `])('title', ...`.
+const OPEN_CALL =
+  /(?:^|[^\w$])(?:test|it|describe|context|specify|scenario|run)(?:\.\w+)*(?:<[^()]*>)?(?:\((?:[^()]|\([^()]*\))*\))?\(\s*$/i;
+// A call without parentheses, as in RSpec or ExUnit: `it 'title' do`.
+const BARE_CALL =
+  /^\s*(?:test|it|describe|context|specify|scenario)\s+(['"])((?:\\.|(?!\1)[^\\])+)\1(?=\s*(?:,|do\b|\{))/;
+// The title after a table over several lines: `])('title', ...`, or on the line below `])(`.
 const EACH_END = /^\s*[\])`]+\(\s*(['"`])((?:\\.|(?!\1)[^\\])+)\1/;
+const EACH_OPEN = /^\s*[\])`]+\(\s*$/;
 const FIRST_STRING = /^\s*(['"`])((?:\\.|(?!\1)[^\\])+)\1/;
 const FUNCTION = /(?:^|\s)(?:def|func|fun|fn|function|void|class)\s+(?:\([^)]*\)\s*)?(`[^`]+`|[\p{L}_][\p{L}\p{N}_]*)/u;
 // A method with another return type: `public async Task CartIsCleared(`.
@@ -77,7 +82,8 @@ function titleKeys(title: string): string[] {
 // The names a line gives to the test that starts on it.
 function titlesAt(lines: string[], at: number): string[] {
   const line = lines[at]!;
-  const call = CALL.exec(line) ?? (OPEN_CALL.test(line) ? FIRST_STRING.exec(lines[at + 1] ?? '') : null);
+  const open = OPEN_CALL.test(line) || EACH_OPEN.test(line);
+  const call = CALL.exec(line) ?? BARE_CALL.exec(line) ?? (open ? FIRST_STRING.exec(lines[at + 1] ?? '') : null);
   if (call !== null) return titleKeys(call[2]!);
   const row = EACH_END.exec(line);
   if (row !== null) return titleKeys(row[2]!);
@@ -89,7 +95,7 @@ const indentOf = (line: string): number => line.length - line.trimStart().length
 const isBlank = (line: string): boolean => line.trim() === '';
 
 // The last line of the block that starts at `at`: every blank or deeper line, over a line of the same
-// indent that only opens the body (`{`, `) {`, `):`), and the line that closes it.
+// indent that only opens the body (`{`, `) {`, `):`, `])(`), and the line that closes it.
 function blockEnd(lines: string[], at: number): number {
   const indent = indentOf(lines[at]!);
   let end = at;
@@ -101,14 +107,14 @@ function blockEnd(lines: string[], at: number): number {
     }
     if (indentOf(line) < indent || !/^\s*(?:[)}\]{`]|end\b)/.test(line)) break;
     end = i;
-    if (!/[{:]\s*$/.test(line)) break;
+    if (!/[{:(]\s*$/.test(line)) break;
   }
   return end;
 }
 
 // Where the block of a named line starts: at the line, or for the end of a table at the line that opens it.
 function blockStart(lines: string[], at: number): number {
-  if (!EACH_END.test(lines[at]!)) return at;
+  if (!EACH_END.test(lines[at]!) && !EACH_OPEN.test(lines[at]!)) return at;
   const indent = indentOf(lines[at]!);
   for (let i = at - 1; i >= 0; i--) if (!isBlank(lines[i]!) && indentOf(lines[i]!) <= indent) return i;
   return at;

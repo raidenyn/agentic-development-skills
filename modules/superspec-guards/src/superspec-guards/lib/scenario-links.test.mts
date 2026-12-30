@@ -38,6 +38,12 @@ test('Languages: the same scenario is found in each form', () => {
     typedEach: "it.each<Row>([[f(1)]])('Cart is cleared', () => {\n  a();\n});\nit('other', () => {\n  b();\n});\n",
     each: "it.each(rows)('Cart is cleared', () => {\n  a();\n});\nit('other', () => {\n  b();\n});\n",
     table: "it.each([\n  [1],\n])('Cart is cleared', () => {\n  a();\n});\nit('other', () => {\n  b();\n});\n",
+    eachTitleBelow:
+      "it.each(rows)(\n  'Cart is cleared',\n  () => {\n    a();\n  },\n);\nit('other', () => {\n  b();\n});\n",
+    tableTitleBelow:
+      "it.each([\n  [1],\n])(\n  'Cart is cleared',\n  () => {\n    a();\n  },\n);\nit('other', () => {\n  b();\n});\n",
+    rspec: "it 'Cart is cleared' do\n  a()\nend\nit 'other' do\n  b()\nend\n",
+    exunit: 'test "Cart is cleared", %{cart: cart} do\n  a()\nend\ntest "other" do\n  b()\nend\n',
     crlf: "it('Cart is cleared', () => {\r\n  a();\r\n});\r\nit('other', () => {\r\n  b();\r\n});\r\n",
     marker:
       '// Scenario: Cart is cleared\n// more words\ntest("clear", () => {\n  a();\n});\ntest("other", () => {\n  b();\n});\n',
@@ -49,6 +55,10 @@ test('Languages: the same scenario is found in each form', () => {
     assert.match(blocks[0]!, /a\(\)/, name);
     assert.doesNotMatch(blocks[0]!, /b\(\)/, name);
   }
+});
+
+test('A sentence that only starts like a call without parentheses names no test', () => {
+  assert.equal(testBlocks("it 'Cart is cleared' happens here\n", KEY).size, 0);
 });
 
 test('A signature over several lines keeps its body', () => {
