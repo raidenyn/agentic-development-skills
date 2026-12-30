@@ -32,6 +32,7 @@ const depsOf = (gh: Caller): Deps => ({
   gh,
   git: gh,
   t3: gh,
+  readDir: async () => [],
   readFile: async () => '',
   now: () => new Date('2026-12-13T05:00:00Z'),
   nonce: () => 'nonce-1',

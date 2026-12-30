@@ -821,6 +821,8 @@ export interface Deps {
   t3: Caller;
   /** Reads a UTF-8 text file. */
   readFile(path: string): Promise<string>;
+  /** The names in a directory. */
+  readDir(path: string): Promise<string[]>;
   /** Opens a file without following a symbolic link, so its identity and its bytes are the same file. */
   open(path: string): Promise<OpenedFile>;
   /** The uid of the process that runs this workflow: the webhook secret must belong to it. */

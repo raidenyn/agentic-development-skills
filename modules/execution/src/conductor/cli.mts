@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { realpathSync } from 'node:fs';
@@ -397,6 +397,7 @@ function conductorDeps(deps: CliDeps): Deps {
     git: commandCaller('git', GH_TIMEOUT_MS),
     t3: deps.t3,
     readFile: (path) => readFile(path, 'utf8'),
+    readDir: (path) => readdir(path),
     open: openSecretFile,
     uid: process.getuid?.() ?? 0,
     now: deps.now,
