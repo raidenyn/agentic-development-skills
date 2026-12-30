@@ -24,14 +24,17 @@ Below, `cli.mjs` stands for the full path to `assets/skill-authoring/cli.mjs` in
 ## Create a skill
 
 ```sh
-node cli.mjs new <skills-dir> <name> "<description>"
+node cli.mjs new <skills-dir> <name> "<description>" [--license <license>]
 ```
 
 This writes `<skills-dir>/<name>/SKILL.md` from the template, creating `<skills-dir>` when it does not exist, and prints the path it wrote. It checks everything first and writes nothing when any check fails, printing every failure as an `error:` line and exiting 1:
 
 - the name breaks the naming convention, or is reserved;
 - the description is longer than 1024 characters or contains `<` or `>`;
+- the licence is blank;
 - `<skills-dir>/<name>` already exists.
+
+Without `--license` the file has no `license` key and `check` warns about it.
 
 Then write the skill:
 
@@ -72,6 +75,7 @@ Anything else gives one error, `frontmatter uses YAML this check does not read`,
 | `name` equals the skill's folder name                                                                                                                                 | error   | Agents and catalogs find a skill by its folder; a different name loads under the wrong name or not at all.                                  |
 | `description` is required, at most 1024 characters, with no `<` or `>`                                                                                                | error   | The description is what decides when an agent loads the skill; claude.ai and the Skills API reject a longer one or one with angle brackets. |
 | `description` starts with "Use when"                                                                                                                                  | error   | It makes the description name the triggers, so an agent can tell from it alone when to load the skill.                                      |
+| `license` names the terms of use                                                                                                                                      | warning | A skill is installed alone, away from its repository; without the key nobody can tell under which terms they may use it.                    |
 | `metadata` is a map of string values                                                                                                                                  | error   | The spec allows only strings there; quote a number such as `version: "1.0"`.                                                                |
 | Frontmatter keys are only `name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools`                                                           | warning | Other keys work in Claude Code but claude.ai and the Skills API reject the skill.                                                           |
 | `SKILL.md` stays under 500 lines                                                                                                                                      | warning | The whole file enters the agent's context when the skill loads.                                                                             |

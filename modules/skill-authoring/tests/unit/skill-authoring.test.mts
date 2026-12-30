@@ -78,3 +78,8 @@ test('the held-out eval says when to add the skill and what loaded means', () =>
   assert.match(text, /in the copy before its first commit/);
   assert.match(text, /being listed as available is not enough/);
 });
+
+test('SKILL.md explains new --license and the licence convention', () => {
+  assert.match(skillMd, /cli\.mjs new .*--license/);
+  assert.match(skillMd, /^\| `license` names the terms of use/m);
+});
