@@ -1,6 +1,8 @@
 ---
 name: harness-setup
 description: "Use when onboarding, updating or removing the agent harness in a repository: the hook runtime, the verify gate, the rule engine, hooked rules, the conductor guards, the Superspec guards, the commits checker, the instruction-file check or harness telemetry; when harness-audit hands over the modules a user picked; or when a harness tool says that the hook runtime is missing or too old."
+metadata:
+  capabilities: "process, network, write"
 ---
 
 # Harness setup

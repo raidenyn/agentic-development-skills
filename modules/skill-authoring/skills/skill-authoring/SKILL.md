@@ -1,6 +1,8 @@
 ---
 name: skill-authoring
 description: "Use when creating a new Agent Skill, or when checking existing skills against the conventions (name, frontmatter keys, description, size and structure): scaffolding a skill folder from the template, reviewing a skills folder before publishing, or explaining a convention finding."
+metadata:
+  capabilities: "write"
 ---
 
 # skill-authoring

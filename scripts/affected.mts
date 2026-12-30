@@ -72,14 +72,20 @@ const STATIC_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
  * built file to modules/commits/src/commits/cli.mts, so both edges come from the commits tool plan.
  */
 export function runtimeEdges(set: ModuleSet): ReadonlyArray<readonly [string, readonly string[]]> {
-  const skill = set.modules.get('commits')?.tools.commits?.skill;
-  if (skill === undefined) return STATIC_EDGES;
-  const commitsCli = `${DIST}/${skill}/assets/commits/cli.mjs`;
-  return [
-    ...STATIC_EDGES,
-    ['scripts/skills/commit-msg.mts', [commitsCli]],
-    ['tests/integrations/scripts/skills.test.mts', [commitsCli]],
-  ];
+  const commits = builtCli(set, 'commits');
+  const scanner = builtCli(set, 'skill-authoring');
+  const edges: (readonly [string, readonly string[]])[] = [...STATIC_EDGES];
+  if (commits.length > 0) edges.push(['scripts/skills/commit-msg.mts', commits]);
+  if (scanner.length > 0) edges.push(['scripts/skills.mts', scanner]);
+  const integration = [...commits, ...scanner];
+  if (integration.length > 0) edges.push(['tests/integrations/scripts/skills.test.mts', integration]);
+  return edges;
+}
+
+/** The built CLI of the module's tool of the same name, or nothing when there is no such tool. */
+function builtCli(set: ModuleSet, name: string): string[] {
+  const skill = set.modules.get(name)?.tools[name]?.skill;
+  return skill === undefined ? [] : [`${DIST}/${skill}/assets/${name}/cli.mjs`];
 }
 
 interface Index {

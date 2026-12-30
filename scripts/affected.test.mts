@@ -521,6 +521,20 @@ test('runtimeEdges takes the commits CLI from its manifest', async () => {
   }
 });
 
+test('runtimeEdges ties the scan command to the built skill-authoring CLI', async () => {
+  const dir = await runtimeTree({ commits: { skill: 'agent-harness-commits', copy: [] } });
+  try {
+    const tools = { 'skill-authoring': { skill: 'skill-authoring', copy: [] } };
+    await putIn(dir, 'modules/skill-authoring/module.json', manifest('skill-authoring', [], tools));
+    const edges = new Map(runtimeEdges(loadModules(dir)));
+    const cli = 'dist/skills/skill-authoring/assets/skill-authoring/cli.mjs';
+    assert.deepEqual(edges.get('scripts/skills.mts'), [cli]);
+    assert.ok(edges.get('tests/integrations/scripts/skills.test.mts')!.includes(cli));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('runtimeEdges without a commits tool keeps the other edges', async () => {
   const dir = await runtimeTree({});
   try {

@@ -1,10 +1,11 @@
 usage: skills.mts [-h]
-                  {validate,new,check-commit-msg,install-hooks,build-pages} ...
+                  {validate,scan,new,check-commit-msg,install-hooks,build-pages} ...
 
 Validate and scaffold skills in this repository.
 
 Usage:
     node scripts/skills.mts validate
+    node scripts/skills.mts scan [--sarif FILE]
     node scripts/skills.mts new <skill-name> "<description>" --module <module> [--category CATEGORY]
     node scripts/skills.mts check-commit-msg [PATH] [--text TITLE]
     node scripts/skills.mts install-hooks [--force]
@@ -15,6 +16,10 @@ Agent Skills spec (https://agentskills.io/specification) and checks that
 .claude-plugin/marketplace.json lists exactly one plugin entry per skill, with
 the source ./modules/<module>/skills/<name>, plus one entry per skill group,
 with the source ./groups/<name> and a manifest that lists the group's skills.
+
+`scan` builds the skills and scans the built result for security risks with the
+skill-authoring tool, so that it reads what a release publishes; `--sarif`
+also writes the findings as a SARIF file.
 
 `new` creates a skill from the skill-authoring template in
 modules/<module>/skills/<name>/, where <module> must be an existing folder
@@ -43,8 +48,9 @@ Requires Node 26. Only `build-pages` needs the `yaml` package
 subcommand runs without it.
 
 positional arguments:
-  {validate,new,check-commit-msg,install-hooks,build-pages}
+  {validate,scan,new,check-commit-msg,install-hooks,build-pages}
     validate            validate all skills and the marketplace manifest
+    scan                build the skills and scan them for security risks
     new                 scaffold a new skill
     check-commit-msg    check a commit message or PR title
     install-hooks       point core.hooksPath at .githooks
