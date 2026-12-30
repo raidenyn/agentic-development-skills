@@ -71,6 +71,8 @@ Source: criteria
 - The published `new` gets an optional `--license`, so that a new skill can pass `check` without a warning. This repository's `new` writes `license: MIT`.
 - The published `new` refuses a blank licence. `scripts/affected.mts` selects the inventory's test on ticked tasks and at turn end only.
 - `validate` checks that a licence is named, not that it is the right one.
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Two verify-gate flags on a test changed after a failed run were accepted by a reviewer that edited nothing: `scripts/skills/new.test.mts` (Biome wrapped one assert; the expected frontmatter gained `license: MIT`), and `modules/onboarding/tests/unit/harness-audit.test.mts` (the header regex allows the cell padding Biome writes).
 
 ## Open Questions
 
