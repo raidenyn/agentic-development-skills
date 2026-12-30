@@ -51,7 +51,10 @@ function packageJson(text: string, siblings: ReadonlySet<string>): RuleFinding[]
   ];
 }
 
-const isPinned = (requirement: string): boolean => requirement.includes('==') && !requirement.includes('.*');
+function isPinned(line: string): boolean {
+  const requirement = line.split(';')[0]!;
+  return requirement.includes('==') && !requirement.includes('.*');
+}
 
 function requirements(text: string): RuleFinding[] {
   return text.split('\n').flatMap((raw, index) => {

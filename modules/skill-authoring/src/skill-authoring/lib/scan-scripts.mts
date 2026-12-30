@@ -3,6 +3,7 @@
 // construct inside the text it looks for, so that this file does not match its own rules.
 import { extname } from 'node:path';
 
+import { normalise, unpinnedPackages } from './scan-runners.mts';
 import { joinContinuations } from './scan-text.mts';
 import type { Language, Level, RuleFinding, Shown, SourceLine } from './scan.types.mts';
 
@@ -91,27 +92,12 @@ export function codeLines(text: string, language: Language): SourceLine[] {
   return language === 'shell' ? joinContinuations(code) : code;
 }
 
-/** Quotes, commas, brackets and blanks become one space, so that argument lists and joined paths read as commands. */
-const normalise = (text: string): string => text.replace(/[\s"'`,()[\]{}]+/g, ' ');
-
 const PIPE_TO_SHELL = [
-  /\b(?:curl|wget)\s[^\n;]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\/\S*\/)?(?:(?:ba|z|da|k)?sh|python[23]?|node|perl|ruby)\b/,
-  /(?:\b(?:ba|z|da|k)?sh\b|\beval\b|\bsource\b)[^\n;]*(?:<\(|\$\(|`)\s*(?:curl|wget)\s/,
+  /\b(?:curl|wget)\s[^\n;]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\/\S*\/)?(?:ba|z|da|k)?sh\b/,
+  // Another interpreter runs the download only when no program argument follows it.
+  /\b(?:curl|wget)\s[^\n;]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\/\S*\/)?(?:python[23]?(?:\.\d+)?|node|perl|ruby)(?=['"`]|\s*(?:$|[;&|)#<>]|\d>)|\s+-(?:$|[\s'"`;&|)]))/,
+  /(?:(?<![.\w-])(?:ba|z|da|k)?sh\s+(?:-\w+\s+(?:pipefail\s+)?)*|\beval\s+|\bsource\s+)["']?(?:<\(|\$\(|`)\s*(?:curl|wget)\s/,
 ];
-const RUNNER =
-  /\b(?:npx (?:-y|--yes)|pnpm dlx|bunx|uvx|uv tool run|pipx run|pip3? install|npm (?:i|install) (?:-g|--global)) ([^;&|]*)/;
-/** Flags whose argument is a local file or folder, not a package of a registry. */
-const LOCAL_FLAGS = new Set(['-r', '--requirement', '-e', '--editable']);
-const EXACT_VERSION = /(?:.@|==)\d/;
-
-/** The package a runner line names without an exact version, or null. */
-function unpinnedPackage(text: string): string | null {
-  const rest = RUNNER.exec(normalise(text))?.[1]?.split(' ').filter(Boolean) ?? [];
-  const at = rest.findIndex((word) => !word.startsWith('-'));
-  if (at < 0 || rest.slice(0, at).some((flag) => LOCAL_FLAGS.has(flag))) return null;
-  const name = rest[at]!;
-  return /^[./]/.test(name) || EXACT_VERSION.test(name) ? null : name;
-}
 
 export function scanCommands(lines: SourceLine[], unpinned: Level): RuleFinding[] {
   return lines.flatMap(({ text, line }) => {
@@ -119,8 +105,8 @@ export function scanCommands(lines: SourceLine[], unpinned: Level): RuleFinding[
     if (PIPE_TO_SHELL.some((pattern) => pattern.test(text))) {
       out.push({ level: 'error', rule: 'pipe-to-shell', line, message: 'downloaded text is run by an interpreter' });
     }
-    const name = unpinnedPackage(text);
-    if (name !== null) {
+    const [name] = unpinnedPackages(text);
+    if (name !== undefined) {
       const message = `package '${name}' is run or installed without an exact version`;
       out.push({ level: unpinned, rule: 'unpinned-run', line, message });
     }
@@ -145,6 +131,11 @@ const nodeModule = (names: string): RegExp =>
   );
 
 const FS_MODULE = nodeModule('fs(?:/promises)?');
+const REDIRECT = /(?<![-=])>{1,2}\s*(?!&|\/dev\/(?:null|stderr|stdout|fd\/))[^\s>=]/;
+/** A complete quoted mode that writes, such as "w" or 'ab'. */
+const MODE = `(['"])[rbt+]*[wax][rbt+]*\\1`;
+/** Shell text in which a `>` redirects nothing: a quoted string, a test, an arithmetic and a `<name>` placeholder. */
+const NO_REDIRECT = /'[^']*'|"(?:\\.|[^"\\])*"|\(\(.*?\)\)|\[\[.*?\]\]|<[A-Za-z][\w-]*>/g;
 
 const PATTERNS: Record<Language, Patterns> = {
   javascript: {
@@ -162,7 +153,7 @@ const PATTERNS: Record<Language, Patterns> = {
   shell: {
     process: [/\S/],
     network: [/(?:^|[;&|(\s])(?:curl|wget|nc|ncat|ssh|scp|sftp|rsync)\s/],
-    write: [/(?:^|[;&|(\s])(?:rm|mv|cp|mkdir|tee|touch|ln|chmod|truncate)\s/, />{1,2}\s*(?!&|\/dev\/null)[^\s>]/],
+    write: [/(?:^|[;&|(\s])(?:rm|mv|cp|mkdir|tee|touch|ln|chmod|truncate)\s/, REDIRECT],
   },
   python: {
     process: [/\bsubprocess\b|\bos\.(?:system|popen|exec\w*|spawn\w*)\b/],
@@ -170,7 +161,8 @@ const PATTERNS: Record<Language, Patterns> = {
       /\b(?:import|from)\s+[\w., ]*?\b(?:socket|ssl|urllib|http\.client|requests|httpx|aiohttp|ftplib|smtplib)\b/,
     ],
     write: [
-      /\bopen\s*\([^)]*,\s*(?:mode\s*=\s*)?['"][rbt+]*[wax]/,
+      new RegExp(`\\bopen\\s*\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*?,\\s*(?:mode\\s*=\\s*)?${MODE}`),
+      new RegExp(`\\.open\\s*\\(\\s*(?:mode\\s*=\\s*)?${MODE}`),
       /\.write_(?:text|bytes)\s*\(/,
       /\bos\.(?:remove|unlink|rename|replace|mkdir|makedirs|rmdir|chmod|symlink|truncate)\s*\(/,
       /\bshutil\.\w+\s*\(/,
@@ -187,7 +179,9 @@ function readable(lines: SourceLine[], language: Language): ScriptCapability[] {
 
 export function shownCapabilities(lines: SourceLine[], language: Language): Shown[] {
   return readable(lines, language).flatMap((capability) => {
-    const first = lines.find((line) => PATTERNS[language][capability].some((pattern) => pattern.test(line.text)));
+    const redirects = language === 'shell' && capability === 'write';
+    const read = ({ text }: SourceLine): string => (redirects ? text.replace(NO_REDIRECT, 'q') : text);
+    const first = lines.find((line) => PATTERNS[language][capability].some((pattern) => pattern.test(read(line))));
     return first ? [{ capability, line: first.line }] : [];
   });
 }

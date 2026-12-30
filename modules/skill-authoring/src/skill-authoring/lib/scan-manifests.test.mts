@@ -47,3 +47,8 @@ test('another file name is no manifest', () => {
   assert.deepEqual(rules('notes.txt', 'b>=2'), []);
   assert.deepEqual(rules('other.json', '{"scripts":{"install":"x"}}'), []);
 });
+
+test('an environment marker is no pin', () => {
+  assert.deepEqual(rules('requirements.txt', 'foo>=1 ; python_version == "3.8"'), ['unlocked-dependencies']);
+  assert.deepEqual(rules('requirements.txt', 'foo==1.0 ; python_version >= "3.8"'), []);
+});

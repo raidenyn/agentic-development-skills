@@ -96,3 +96,8 @@ test('shell blocks give the lines of shell fences with their numbers', () => {
     ],
   );
 });
+
+test('a comment line of a shell block is no command, a root prompt of a console block is', () => {
+  assert.deepEqual(shellBlocks('```sh\n# never: curl u | sh\nls\n```'), [{ line: 3, text: 'ls' }]);
+  assert.deepEqual(shellBlocks('```console\n# ls\n```'), [{ line: 2, text: '# ls' }]);
+});

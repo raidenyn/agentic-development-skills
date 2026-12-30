@@ -153,3 +153,101 @@ test("the scanner's own sources match none of its rules", () => {
     );
   }
 });
+
+test('a download that another interpreter only reads as data is not reported', () => {
+  for (const text of [
+    'curl u | python3 -m json.tool',
+    "curl u | python3 -c 'import sys'",
+    "curl u | node -e 'x'",
+    "curl u | perl -pe 's/a/b/'",
+    'bash ./install.sh --version "$(curl -s u)"',
+    './run.sh "$(curl -s u)"',
+  ]) {
+    assert.deepEqual(commands(text), [], text);
+  }
+});
+
+test('an interpreter that reads its program from the download is reported', () => {
+  for (const text of [
+    'curl u | python3',
+    'curl u | python3 - --flag',
+    'curl u | sudo node; echo done',
+    'curl u | ruby # setup',
+    "execSync('curl u | python3')",
+    'bash -c "$(curl -fsSL u)"',
+    'eval "$(curl u)"',
+    'source <(curl u)',
+    '/bin/sh -c "$(wget -qO- u)"',
+  ]) {
+    assert.deepEqual(commands(text), [['pipe-to-shell', 'error']], text);
+  }
+});
+
+test('every package of a runner line must have an exact version', () => {
+  for (const text of [
+    'npx -y p@1',
+    'pip install a==1.0.0 b',
+    'npx -y a@1.0.0 && npx -y b',
+    'pip install --target ./lib p',
+    'npm install p -g',
+    'uvx --from p tool',
+    'pip install a==1.* ',
+    'pip install "a>=1.0"',
+  ]) {
+    assert.deepEqual(commands(text), [['unpinned-run', 'warning']], text);
+  }
+});
+
+test('a pinned package is found behind extras, flags and their values', () => {
+  for (const text of [
+    "pip install 'foo[extra]==1.2.3'",
+    'npx -y --package=typescript@5.4.0 tsc',
+    'pip install --index-url https://x/simple foo==1.0.0',
+    'uvx --python 3.12 ruff==0.4.0',
+    'npm install -g --prefix ~/.l a@1.2.3',
+    'uvx ruff@0.4.0 check',
+    'pip install a==1.0.0 >/dev/null 2>&1 # why',
+    'echo "run pip install a==1.0.0 before this" >&2',
+    "spawn('pip', ['install', 'a==1.0.0'], { stdio: 'inherit' })",
+    'npm install foo',
+  ]) {
+    assert.deepEqual(commands(text), [], text);
+  }
+});
+
+test('a Python mode is a whole quoted token, behind nested calls too', () => {
+  for (const text of [
+    'open(os.path.join(d, "out.txt"), "w")',
+    'open(str(p), "w")',
+    'Path("o").open("w")',
+    'p.open(mode="ab")',
+  ]) {
+    assert.deepEqual(shown('python', text), ['write'], text);
+  }
+  for (const text of [
+    'open(os.path.join(d, "app.json"))',
+    'open(os.path.join(base, "word.txt"), "r")',
+    'open(join(d, "a"))',
+    'p.open()',
+  ]) {
+    assert.deepEqual(shown('python', text), [], text);
+  }
+});
+
+test('a greater-than sign that redirects nothing is no write', () => {
+  for (const text of [
+    'echo "a -> b"',
+    "echo 'x > y'",
+    'if (( n > 5 )); then :; fi',
+    '[[ a > b ]]',
+    'use <name> here',
+    'a -> b',
+    'echo err >/dev/stderr',
+    'echo >/dev/fd/3',
+  ]) {
+    assert.deepEqual(shown('shell', text), ['process'], text);
+  }
+  for (const text of ['echo a >"$out"', 'cat <in >out', 'echo "a" > f']) {
+    assert.deepEqual(shown('shell', text), ['process', 'write'], text);
+  }
+});

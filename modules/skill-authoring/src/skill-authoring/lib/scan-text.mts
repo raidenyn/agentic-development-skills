@@ -152,5 +152,7 @@ const SHELL_FENCES = new Set(['sh', 'bash', 'shell', 'zsh', 'console']);
 
 export function shellBlocks(markdown: string): SourceLine[] {
   const shell = markdownLines(markdown).filter((line) => line.lang !== null && SHELL_FENCES.has(line.lang));
-  return joinContinuations(shell.map(({ text, line }) => ({ text, line })));
+  // A `#` line is a comment, except in a console block, where it is a root prompt.
+  const commands = shell.filter(({ text, lang }) => lang === 'console' || !text.trimStart().startsWith('#'));
+  return joinContinuations(commands.map(({ text, line }) => ({ text, line })));
 }
