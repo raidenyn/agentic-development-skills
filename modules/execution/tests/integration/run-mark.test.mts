@@ -48,7 +48,9 @@ async function runMark(first: string, fill: Record<string, string>, existing?: R
 for (const phase of ['plan', 'implement']) {
   test(`the run= command writes a ${phase} mark with run`, async () => {
     const written = await runMark("run='<Run>';", { ...START_FILL, '<plan|implement>': phase });
-    assert.deepEqual(written, {
+    const { phaseStartedAt, ...rest } = written;
+    assert.match(String(phaseStartedAt), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    assert.deepEqual(rest, {
       issue: 'https://github.com/o/r/issues/7',
       launchKey: 'o/r#7 attempt 1',
       attempt: 1,
@@ -92,13 +94,13 @@ test('a launch key without an attempt keeps the old mark', async () => {
 });
 
 for (const handoff of HANDOFFS) {
-  test(`the hand-off ${handoff} is recorded and clears an answered question`, async () => {
+  test(`the hand-off ${handoff} is recorded, keeps the phase start and clears an answered question`, async () => {
     const written = await runMark(
       'handoff=<',
       { [`<${HANDOFFS.join('|')}>`]: handoff },
-      { ...MARKED, handoff: 'waiting', question: 'Which?' },
+      { ...MARKED, phaseStartedAt: '2026-12-30T10:00:00Z', handoff: 'waiting', question: 'Which?' },
     );
-    assert.deepEqual(written, { ...MARKED, handoff });
+    assert.deepEqual(written, { ...MARKED, phaseStartedAt: '2026-12-30T10:00:00Z', handoff });
   });
 }
 

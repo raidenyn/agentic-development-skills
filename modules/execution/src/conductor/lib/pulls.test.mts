@@ -86,6 +86,7 @@ async function world(over: Partial<FakePr> = {}, runPhase = 'care', wrap = (gh: 
     gh: wrap(gh),
     git: fakeCaller([]),
     t3: fakeCaller([]),
+    readDir: async () => [],
     readFile: async (path) => (path === '/t3/userdata/environment-id' ? 'env-1\n' : ''),
     now: () => new Date('2026-12-13T07:00:00Z'),
     nonce: () => 'nonce-1',

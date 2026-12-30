@@ -328,6 +328,116 @@
           "rule": "A sender that finds its report deadline already passed sends nothing."
         }
       ]
+    },
+    "harness.usage": {
+      "timeSource": "record",
+      "attributes": {
+        "event.name": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "harness.usage"
+          ],
+          "rule": "The record name, always this event's own name."
+        },
+        "event.version": {
+          "type": "int",
+          "presence": "always",
+          "values": [
+            "1"
+          ],
+          "rule": "The wire event version; it must equal the top-level eventVersion. Encoded as intValue, a decimal string."
+        },
+        "session.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "The root session id as the host reports it."
+        },
+        "agent.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "`main` for a root agent, else the id of the subagent that made the responses."
+        },
+        "agent.host": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "claude-code",
+            "opencode"
+          ],
+          "rule": "The host whose record the usage was taken from."
+        },
+        "model": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "The model as the host names it, or `unknown` when the host names none."
+        },
+        "source": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "transcript",
+            "events"
+          ],
+          "rule": "`transcript`: the Claude Code transcript. `events`: the OpenCode plugin's event stream."
+        },
+        "responses": {
+          "type": "int",
+          "presence": "always",
+          "values": null,
+          "rule": "The model responses in this record. A record holds only what was added since the record before it, so a reader sums records."
+        },
+        "input_tokens": {
+          "type": "int",
+          "presence": "always",
+          "values": null,
+          "rule": "Input neither read from nor written to a cache. The four token attributes are disjoint and add up to the record's total."
+        },
+        "cache_read_tokens": {
+          "type": "int",
+          "presence": "always",
+          "values": null,
+          "rule": "Input read from a cache. Disjoint from the other three token attributes."
+        },
+        "cache_write_tokens": {
+          "type": "int",
+          "presence": "always",
+          "values": null,
+          "rule": "Input written to a cache. Disjoint from the other three token attributes."
+        },
+        "output_tokens": {
+          "type": "int",
+          "presence": "always",
+          "values": null,
+          "rule": "Output, thinking included. Disjoint from the other three token attributes."
+        },
+        "cost_microusd": {
+          "type": "int",
+          "presence": "optional",
+          "values": null,
+          "rule": "The cost the host logged, in millionths of a US dollar. Present only when the host logged a cost for every response in the record; never estimated."
+        }
+      },
+      "notSent": [
+        {
+          "rule": "A turn end that adds no response to the usage ledger sends nothing."
+        },
+        {
+          "rule": "A ledger that cannot be written sends nothing."
+        },
+        {
+          "rule": "A response without a valid input or output count is left out."
+        },
+        {
+          "rule": "With no usable endpoint in ~/.config/agent-harness/telemetry.json nothing is sent. The endpoint is usable only when that path is a regular file, parses as an object with a string endpoint, and the value is an http(s) URL without embedded credentials."
+        },
+        {
+          "rule": "A sender that finds its report deadline already passed sends nothing."
+        }
+      ]
     }
   },
   "phaseReport": {

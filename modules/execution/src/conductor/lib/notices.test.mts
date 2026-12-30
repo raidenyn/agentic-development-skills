@@ -63,6 +63,7 @@ function world(state: FakeBoardState = boardState({ readme: README }), send: Par
     gh: fakeGitHub(state),
     git: fakeCaller([]),
     t3,
+    readDir: async () => [],
     readFile: async (path) => (path.startsWith('/t3/') ? 'env-1\n' : readFile(path, 'utf8')),
     now: fakeClock('2026-12-13T07:00:00.000Z'),
     nonce: () => 'nonce-1',

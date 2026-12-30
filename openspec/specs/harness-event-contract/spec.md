@@ -11,10 +11,11 @@ example bodies, the producer contract tests and the guard that makes a change to
 
 ### Requirement: Written wire contract
 
-The repository SHALL state the wire contract of `harness.versions`, `harness.verify_run`, `harness.rule` and the
-Verify phase report in `contracts/harness-events/contract.json`, written from what the code on `main` sends: the
-OTLP envelope, every attribute of each event with its OTLP type, its allowed values or value rule and its
-presence rule, the records that are never sent, and the phase file line and `phases` entry formats.
+The repository SHALL state the wire contract of `harness.versions`, `harness.verify_run`, `harness.rule`,
+`harness.usage` and the Verify phase report in `contracts/harness-events/contract.json`, written from what the
+code on `main` sends: the OTLP envelope, every attribute of each event with its OTLP type, its allowed values or
+value rule and its presence rule, the records that are never sent, and the phase file line and `phases` entry
+formats.
 
 #### Scenario: Every sent attribute is in the contract
 
@@ -191,3 +192,26 @@ leave `envelope`, which declares the time sources of the other two events, uncha
 - **WHEN** `check` compares the contract holding `harness.rule` with the contract before it, both with
   `eventVersion` 1, after `acknowledge`
 - **THEN** it exits zero, and `envelope` is equal in both
+
+### Requirement: Usage event
+
+The contract SHALL define `harness.usage` with the string attributes `model` and `source` (`transcript` or `events`), the int attributes `responses`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens`, all always present, and the optional int attribute `cost_microusd`. It SHALL state the event's time source in the event's own entry, as `record`, and SHALL leave `envelope` and `eventVersion` unchanged.
+
+#### Scenario: The new event is additive
+
+- **WHEN** `check` compares the contract holding `harness.usage` with the contract before it, after `acknowledge`
+- **THEN** it exits zero, `eventVersion` is 1 in both and `envelope` is equal in both
+
+#### Scenario: Subagent usage
+
+- **WHEN** the example of a subagent's usage is read
+- **THEN** its `agent.id` is the subagent's id and its `session.id` is the root session's
+
+### Requirement: Usage event: how to read it
+
+The contract SHALL state that the four token attributes of `harness.usage` are disjoint and add up to the record's total, that a record holds only the usage since the record before it, so a reader sums records, and that `cost_microusd` is present only when the host logged a cost for every response in the record.
+
+#### Scenario: Host without a cost per response
+
+- **WHEN** the Claude Code example is read
+- **THEN** it has `source` `transcript` and no `cost_microusd`

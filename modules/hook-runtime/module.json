@@ -5,7 +5,14 @@
   "uses": ["telemetry"],
   "external": [],
   "offers": {
-    "api": ["lib/config.mts", "lib/handler.types.mts", "lib/install.mts", "lib/state.mts"],
+    "api": [
+      "lib/config.mts",
+      "lib/handler.types.mts",
+      "lib/install.mts",
+      "lib/state.mts",
+      "lib/usage.mts",
+      "lib/usage.types.mts"
+    ],
     "contracts": [],
     "extensionPoints": []
   },
@@ -17,7 +24,8 @@
         "hook-runtime/api/lib/config.mts",
         "hook-runtime/api/lib/state.mts",
         "hook-runtime/api/lib/install.mts",
-        "telemetry/api/lib/telemetry.mts"
+        "telemetry/api/lib/telemetry.mts",
+        "hook-runtime/api/lib/usage.mts"
       ]
     }
   },

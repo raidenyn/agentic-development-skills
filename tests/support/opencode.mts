@@ -124,8 +124,14 @@ export function fakeOpencodeServer({ sessions = {}, synthetic }: FakeServerOptio
   let evtCounter = 0;
 
   // Events go only to subscribers registered now: no buffering and no replay for a later one.
-  const emit = (type: string, sessionID: string, data?: Record<string, unknown>, created?: number | null): void => {
-    const evt: Record<string, unknown> = { id: `evt_${++evtCounter}`, type, data: { sessionID, ...data } };
+  const emit = (
+    type: string,
+    sessionID: string,
+    data?: Record<string, unknown>,
+    created?: number | null,
+    envelope?: Record<string, unknown>,
+  ): void => {
+    const evt: Record<string, unknown> = { id: `evt_${++evtCounter}`, type, data: { sessionID, ...data }, ...envelope };
     if (created !== null) evt.created = created ?? Date.now();
     for (const subscriber of subscribers) subscriber.push(evt);
   };

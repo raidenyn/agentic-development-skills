@@ -598,6 +598,17 @@ const serveMarks = (marks: Map<string, string>) => async (path: string) => {
   return (mark === null ? undefined : marks.get(mark[1]!)) ?? serveFile(path);
 };
 
+/** `readDir` of a world whose repository has no usage ledger. */
+const noFolder = async (path: string): Promise<string[]> => {
+  throw Object.assign(new Error(`ENOENT: no such directory: ${path}`), { code: 'ENOENT' });
+};
+
+/** The three folders Settle asks a task's worktree for. */
+function usageCheckout({ marks }: GitWorld, path: string) {
+  if (!marks.has(path)) return { code: 128, stderr: `fatal: cannot change to '${path}': No such file or directory` };
+  return { stdout: `/git${path}\n${path}\n/git${path}\n` };
+}
+
 /** The `git` caller of a project folder: its origin, its local branches and their worktrees. */
 function projectGit(world: GitWorld) {
   const { localBranches, dirty, unpushed, state } = world;
@@ -605,6 +616,7 @@ function projectGit(world: GitWorld) {
     [/rev-parse --show-toplevel/, { stdout: '/work/r\n' }],
     [/rev-parse --verify refs\/heads\//, { stdout: `${HEAD}\n` }],
     [/rev-parse --absolute-git-dir HEAD$/, (args) => checkoutAt(world, args[1]!)],
+    [/rev-parse --git-common-dir --show-toplevel --absolute-git-dir$/, (args) => usageCheckout(world, args[1]!)],
     [/rev-parse --quiet --verify MERGE_HEAD$/, (args) => ({ code: world.merging.has(args[1]!) ? 0 : 1 })],
     [/remote get-url origin/, { stdout: `https://github.com/${state.repo.nameWithOwner}.git\n` }],
     [
@@ -647,6 +659,7 @@ export function boardWorld(state: FakeBoardState = boardState()): BoardWorld {
     git,
     t3,
     readFile: serveMarks(marks),
+    readDir: noFolder,
     now: fakeClock(STAMP),
     nonce: () => `nonce-${++nonce}`,
     open: missingFile,

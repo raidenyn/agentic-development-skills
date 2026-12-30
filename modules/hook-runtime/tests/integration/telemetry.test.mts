@@ -4,7 +4,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -474,6 +483,140 @@ test('claude: a FIFO at the settings path makes no request and no hang', async (
   const out = await runInstalledClaudeBounded(repo.dir, home.dir, payload);
   assert.equal(out.timedOut, false, 'the hook returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);
+});
+
+// ---- Claude Code usage ---------------------------------------------------------------------------
+
+const usageLine = (id: string): string =>
+  `${JSON.stringify({
+    type: 'assistant',
+    timestamp: '2026-12-30T10:00:00.000Z',
+    message: { id, model: 'example-model', usage: { input_tokens: 1, output_tokens: 2 } },
+  })}\n`;
+
+async function transcriptFile(...ids: string[]): Promise<string> {
+  const dir = await homeDir();
+  await dir.write('transcript.jsonl', ids.map(usageLine).join(''));
+  return join(dir.dir, 'transcript.jsonl');
+}
+
+async function usageSetup(receiving = true) {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  if (receiving) await withAddress(home, receiver.url);
+  return { repo, home, receiver };
+}
+
+const usageRequest = (requests: { path: string; body: any }[]) =>
+  requests.find((r) => attributes(r.body)['event.name'] === 'harness.usage');
+
+const ledgerFile = (repo: string, session: string, file: string) =>
+  join(repo, '.git', 'agent-harness', 'usage', `claude-code-${session}`, file);
+
+const ledgerLines = (file: string) => readFileSync(file, 'utf8').trim().split('\n');
+
+test('claude: usage of a root turn reaches the ledger and the receiver', async () => {
+  const { repo, home, receiver } = await usageSetup();
+  const payload = { ...fixture('claude', 'Stop', repo.dir), transcript_path: await transcriptFile('m1', 'm2') };
+  await runInstalledClaude(repo.dir, home.dir, payload);
+  await until(() => usageRequest(receiver.requests) !== undefined, HANG_GUARD_MS, 'the usage record');
+
+  const attrs = attributes(usageRequest(receiver.requests)?.body);
+  assert.equal(attrs.responses, '2');
+  assert.equal(attrs['session.id'], payload.session_id);
+  assert.equal(attrs['agent.id'], 'main');
+  assert.equal(ledgerLines(ledgerFile(repo.dir, payload.session_id, 'main.jsonl')).length, 2);
+});
+
+test('claude: more usage records than one send holds all reach the receiver', async () => {
+  const { repo, home, receiver } = await usageSetup();
+  const dir = await homeDir();
+  await dir.write('S.jsonl', usageLine('m0'));
+  for (let i = 0; i < 40; i++) await dir.write(`S/subagents/agent-s${i}.jsonl`, usageLine(`n${i}`));
+  const payload = { ...fixture('claude', 'Stop', repo.dir), transcript_path: join(dir.dir, 'S.jsonl') };
+  const sent = () => receiver.requests.flatMap((r) => r.body.resourceLogs[0].scopeLogs[0].logRecords).length;
+  await runInstalledClaude(repo.dir, home.dir, payload);
+  await until(() => sent() === 41, HANG_GUARD_MS, 'every usage record');
+});
+
+test('claude: a subagent’s usage names the root session', async () => {
+  const { repo, home, receiver } = await usageSetup();
+  const transcript = await transcriptFile('m3');
+  const payload = { ...fixture('claude', 'SubagentStop-agent', repo.dir), agent_transcript_path: transcript };
+  await runInstalledClaude(repo.dir, home.dir, payload);
+  await until(() => usageRequest(receiver.requests) !== undefined, HANG_GUARD_MS, 'the usage record');
+
+  const attrs = attributes(usageRequest(receiver.requests)?.body);
+  assert.equal(attrs['session.id'], payload.session_id);
+  assert.equal(attrs['agent.id'], payload.agent_id);
+  assert.equal(ledgerLines(ledgerFile(repo.dir, payload.session_id, `${payload.agent_id}.jsonl`)).length, 1);
+});
+
+test('claude: an unwritable ledger sends nothing and keeps the output', async () => {
+  const { repo, home, receiver } = await usageSetup();
+  const installed = installTool({ sourceDir: REPORT_HANDLER, repoRoot: repo.dir });
+  assert.equal(installed.code, 0, installed.messages.join('\n'));
+  const plain = fixture('claude', 'Stop', repo.dir);
+  const before = await runClaude(repo.dir, home.dir, plain);
+  await until(() => reportRequest(receiver.requests) !== undefined, HANG_GUARD_MS, 'the first report');
+  receiver.requests.length = 0;
+  await repo.write('.git/agent-harness/usage', 'a file');
+
+  const out = await runClaude(repo.dir, home.dir, { ...plain, transcript_path: await transcriptFile('m1') });
+  await until(() => reportRequest(receiver.requests) !== undefined, HANG_GUARD_MS, 'the handler report');
+
+  assert.equal(out.text, before.text);
+  assert.equal(usageRequest(receiver.requests), undefined);
+});
+
+test('claude: no endpoint still writes the ledger', async () => {
+  const { repo, home, receiver } = await usageSetup(false);
+  const payload = { ...fixture('claude', 'Stop', repo.dir), transcript_path: await transcriptFile('m1') };
+  await runInstalledClaude(repo.dir, home.dir, payload);
+  assert.equal(ledgerLines(ledgerFile(repo.dir, payload.session_id, 'main.jsonl')).length, 1);
+  assert.equal(receiver.requests.length, 0);
+});
+
+test('claude: a worktree delegation records in the common git dir', async () => {
+  const { repo, home } = await usageSetup();
+  repo.git('add', '-A');
+  repo.git('commit', '-q', '-m', 'install the runtime');
+  const worktree = await linkedWorktree(repo);
+  cleanups.push(worktree.cleanup);
+  const payload = { ...fixture('claude', 'Stop', worktree.dir), transcript_path: await transcriptFile('m1') };
+  await runInstalledClaude(repo.dir, home.dir, payload);
+
+  const session = JSON.parse(readFileSync(ledgerFile(repo.dir, payload.session_id, 'session.json'), 'utf8'));
+  assert.equal(session.worktree, realpathSync(worktree.dir));
+});
+
+// ---- old usage ledgers ---------------------------------------------------------------------------
+
+async function oldLedger(repo: string, session: string): Promise<string> {
+  const folder = join(repo, '.git', 'agent-harness', 'usage', `claude-code-${session}`);
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, 'main.jsonl');
+  writeFileSync(file, '');
+  const at = new Date(Date.now() - 200 * 24 * 3600 * 1000);
+  utimesSync(file, at, at);
+  return folder;
+}
+
+test('claude: a root session start deletes old usage ledgers, but not after a compaction or for a subagent', async () => {
+  const { repo, home } = await usageSetup();
+  const old = await oldLedger(repo.dir, 'long-ago');
+  const startup = fixture('claude', 'SessionStart-startup', repo.dir);
+  const own = await oldLedger(repo.dir, startup.session_id);
+
+  await runInstalledClaude(repo.dir, home.dir, fixture('claude', 'SessionStart-compact', repo.dir));
+  assert.equal(existsSync(old), true);
+  await runInstalledClaude(repo.dir, home.dir, { ...startup, agent_id: 'a1' });
+  assert.equal(existsSync(old), true);
+  await runInstalledClaude(repo.dir, home.dir, startup);
+  assert.equal(existsSync(old), false);
+  assert.equal(existsSync(own), true);
 });
 
 // ---- OpenCode ------------------------------------------------------------------------------------

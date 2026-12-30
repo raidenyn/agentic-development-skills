@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { HOST, isId, isObject, STREAMED, toToolEvent, unique } from './opencode-event.mts';
 import { isSubagentTool, launchFields, noteJob, noteNotice, restart, settle } from './opencode-children.mts';
+import { noteStep } from './opencode-usage.mts';
 import { detached } from './opencode-records.mts';
 import { supplyParent } from './opencode-state.mts';
 import type { EventPayload, HarnessEvent } from '../../../api/lib/handler.types.mts';
@@ -248,6 +249,7 @@ function applyLifecycle(
       state.lifecycle.set(sid, 'idle');
       state.jobs.delete(sid);
       settle(state, sid);
+      detached(dispatch.recordUsage(sid));
       break;
     case 'session.inbox.enqueued':
       noteNotice(state, sid, ev.data);
@@ -307,7 +309,11 @@ function onEvent(
   const sid = data?.sessionID;
   if (!isId(sid)) return;
   if (type === 'session.created') seedSession(host, state, records, sid, data);
+  noteStep(state, ev);
   applyLifecycle(host, state, marks, dispatch, sid, type, ev);
+  // A title arrives after the only turn end: record it then, since no other turn may follow.
+  const late = type === 'session.usage.updated' && state.usage.has(sid) && state.lifecycle.get(sid) !== 'running';
+  if (late) detached(dispatch.recordUsage(sid));
   startIfOwn(state, identity, marks, dispatch, sid, type);
 }
 

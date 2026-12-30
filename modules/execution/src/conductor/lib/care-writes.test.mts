@@ -131,6 +131,7 @@ function depsOn(s: FakeBoardState): Deps {
     gh: fakeGitHub(s),
     git: fakeCaller([]),
     t3: fakeCaller([]),
+    readDir: async () => [],
     readFile: async (path) => {
       if (path === '/t3/userdata/environment-id') return 'env-1\n';
       return '';

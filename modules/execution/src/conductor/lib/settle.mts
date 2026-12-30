@@ -4,9 +4,10 @@ import { organize } from './keeper.mts';
 import { tellOwner } from './notices.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
-import { boardKey } from './run-key.mts';
+import { boardKey, launchKey } from './run-key.mts';
 import { threadShow } from './server.mts';
 import { isIdle } from './thread-table.mts';
+import { usageNotes } from './usage-notes.mts';
 import type {
   BoardItem,
   Caller,
@@ -49,7 +50,8 @@ export function* settle(ctx: TickCtx): Generator<Op, SettleResult[], unknown> {
     const result = { issue: issueName(claim.item), ...(yield* settleOne(ctx, claim)) };
     results.push(result);
     if (result.action === 'none') continue;
-    ctx.notes = [...(ctx.notes ?? []), `settle ${result.issue}: ${result.action}: ${result.detail}`];
+    const line = `settle ${result.issue}: ${result.action}: ${result.detail}`;
+    ctx.notes = [...(ctx.notes ?? []), line, ...(result.usage ?? [])];
   }
   return results;
 }
@@ -237,7 +239,23 @@ function* settleItem(
   if (isFailure(ready)) return { action: 'unknown', detail: ready.failed };
   if (!ready.ours) return { action: 'skip', detail: 'the board no longer names this server' };
   if (!ready.idle) return { action: 'wait', detail: 'its thread still works or waits for an answer' };
+  const usage = yield* usageLines(ctx, item, thread);
   const outcome = yield* organize(ctx, thread.id);
   if (isFailure(outcome)) return { action: 'unknown', detail: outcome.failed };
-  return outcome === 'undone' ? { action: 'skip', detail: 'thread not settled' } : { action, detail };
+  return outcome === 'undone' ? { action: 'skip', detail: 'thread not settled' } : { action, detail, usage };
+}
+
+/** The notes on the tokens the item used, read while the thread's worktree is still there; a failed read is one note. */
+function* usageLines(ctx: TickCtx, item: BoardItem, thread: ThreadShow): Generator<Op, string[], unknown> {
+  const issue = issueName(item);
+  const notRead = (why: string): string[] => [`usage ${issue}: not read: ${why}`];
+  const worktree = thread.worktreePath;
+  if (!worktree) return notRead('the thread has no worktree');
+  const { repository, number } = item.content;
+  const attemptNumber = Math.trunc(item.attempt?.number ?? 1);
+  const key = launchKey(repository.nameWithOwner, number, attemptNumber);
+  const found = yield* attempt(`${settleSubject(ctx, item)} usage`, () =>
+    usageNotes(ctx.deps, { issue, launchKey: key, attempt: attemptNumber, worktree }),
+  );
+  return isFailure(found) ? notRead(found.failed) : found;
 }

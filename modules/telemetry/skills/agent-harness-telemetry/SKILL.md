@@ -1,16 +1,17 @@
 ---
 name: agent-harness-telemetry
-description: "Use when wiring a machine for harness telemetry or checking it: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions, harness.verify_run or harness.rule record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn, blocked turn ends or rule denials means and where agent-stats shows it."
+description: "Use when wiring a machine for harness telemetry or checking it: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions, harness.verify_run, harness.rule or harness.usage record, token usage and cost per session, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn, blocked turn ends or rule denials means and where agent-stats shows it."
 ---
 
 # Agent harness telemetry
 
-Each host sends its own OTLP records: Claude Code and OpenCode export session, prompt, tool and API records, and the agent harness adds three events to the same receiver — `harness.versions` at a root session start, `harness.verify_run` after a verify run and `harness.rule` when a hooked rule acts. `agent-stats` joins its session records to those events by `session.id`, so the harness events say which tool and skill versions ran a session, how often and how long verification ran, and which rules stepped in. This skill wires a machine, checks that records arrive and names the metrics; the event fields and the metric definitions are in the two references.
+Each host sends its own OTLP records: Claude Code and OpenCode export session, prompt, tool and API records, and the agent harness adds four events to the same receiver — `harness.versions` at a root session start, `harness.verify_run` after a verify run, `harness.rule` when a hooked rule acts and `harness.usage` with the tokens a turn's model responses used. `agent-stats` joins its session records to those events by `session.id`, so the harness events say which tool and skill versions ran a session, how often and how long verification ran, and which rules stepped in. This skill wires a machine, checks that records arrive and names the metrics; the event fields and the metric definitions are in the two references.
 
 ## When to use
 
 - A machine should send harness telemetry and you need the host keys and the settings file.
-- A `harness.versions`, `harness.verify_run` or `harness.rule` record is missing, or records should be confirmed.
+- A `harness.versions`, `harness.verify_run`, `harness.rule` or `harness.usage` record is missing, or records should be confirmed.
+- You need the tokens or cost of a session or a run.
 - A verify command should report how long its phases take.
 - You need to know what a harness metric means and where `agent-stats` shows it.
 
@@ -109,11 +110,12 @@ A record that is still missing after a new session is one of the cases under **W
 - a verify run is untimed, or was aborted by the hook deadline;
 - a sender finds its report deadline already passed;
 - the run was started by hand with `node .agents/harness/verify-gate/cli.mjs run`, or it is the `verify-pass` proof;
+- a turn end adds no response to the usage ledger, or the ledger cannot be written: no `harness.usage`;
 - the receiver is down or unreachable: the request times out, and nothing is retried, queued or written to disk.
 
 [Harness events](references/events.md) lists every never-sent rule per event.
 
 ## Reference
 
-- [Harness events](references/events.md): the three events, every attribute, the values never sent and the Verify phase report. `contracts/harness-events/contract.json` is authoritative.
-- [Harness metrics](references/metrics.md): the seven metrics, the cohorts and run placement, the `agent-stats` section that shows each, and what `harness.rule` records show.
+- [Harness events](references/events.md): the four events, every attribute, the values never sent and the Verify phase report. `contracts/harness-events/contract.json` is authoritative.
+- [Harness metrics](references/metrics.md): the seven metrics, the cohorts and run placement, the `agent-stats` section that shows each, what `harness.rule` records show and how to read usage.

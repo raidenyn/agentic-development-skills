@@ -1,7 +1,7 @@
 # Harness event contract
 
-This folder is the checked-in wire contract of the three events the harness sends to the telemetry
-receiver, `harness.versions`, `harness.verify_run` and `harness.rule`, and of the Verify phase report the verify
+This folder is the checked-in wire contract of the four events the harness sends to the telemetry
+receiver, `harness.versions`, `harness.verify_run`, `harness.rule` and `harness.usage`, and of the Verify phase report the verify
 command writes for the gate. It is written from the code on `main`, which wins over the RFC: see
 `openspec/changes/archive/2026-12-04-prove-harness-event-contract/rfc-differences.md`.
 
@@ -38,7 +38,9 @@ The time is per event, and `contract.json` names each event's source:
 - `harness.rule` (`timeSource` `record`): the host's event time when finite and positive, else the
   receipt time when that is, else the clock at record build.
 
-`harness.rule` states its source in its own event entry and not in `envelope.timeUnixNano.sources`: a
+- `harness.usage` (`timeSource` `record`): the time of the newest model response in the record.
+
+`harness.rule` and `harness.usage` state their source in their own event entry and not in `envelope.timeUnixNano.sources`: a
 changed envelope key needs a raised `eventVersion`, and adding an event must not.
 
 In every case `postRecords` truncates the record's `timeMs` and substitutes its own send time when the
@@ -92,6 +94,23 @@ means a free value governed by its rule.
 | `moment`  | string | always   | `skill`, `command`, `gate`, `proof`, `protect`, `stop` | `gate` is a gate without `requires`, `proof` a gate with it.                                                                                                                   |
 | `outcome` | string | always   | `delivered`, `denied`, `passed`, `blocked`             | `skill`, `command`: `delivered`. `gate`, `proof`: `denied` or `passed` (this rule let the command go). `protect`: `denied`. `stop`: `blocked` (a host may still supersede it). |
 
+### `harness.usage`
+
+One record per model for the responses a turn end added to the local usage ledger. Each record holds only what was added since the record before it, so a reader sums records.
+
+| Attribute            | Type   | Presence | Rule                                                                                                        |
+| -------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------- |
+| `model`              | string | always   | The model as the host names it, or `unknown`.                                                               |
+| `source`             | string | always   | `transcript` (Claude Code) or `events` (OpenCode).                                                          |
+| `responses`          | int    | always   | The model responses in this record.                                                                         |
+| `input_tokens`       | int    | always   | Input neither read from nor written to a cache.                                                             |
+| `cache_read_tokens`  | int    | always   | Input read from a cache.                                                                                    |
+| `cache_write_tokens` | int    | always   | Input written to a cache.                                                                                   |
+| `output_tokens`      | int    | always   | Output, thinking included.                                                                                  |
+| `cost_microusd`      | int    | optional | The cost the host logged, in millionths of a US dollar; absent unless every response in the record has one. |
+
+The four token attributes are disjoint and add up to the record's total.
+
 ## Never sent
 
 The `notSent` array of each event lists records the code builds or decides not to build but never
@@ -121,6 +140,13 @@ posts. Each entry is `{rule, values?}`.
 - a rule that did not act: no match, already delivered, or left out by the text cap, in a stop block too;
 - a plug-in guard's denial, because no rule made it;
 - an event that expired or failed before its answer;
+- no usable endpoint, or a report deadline already passed, as above.
+
+`harness.usage`:
+
+- a turn end that adds no response to the usage ledger;
+- a ledger that cannot be written;
+- a response without a valid input or output count, which is left out;
 - no usable endpoint, or a report deadline already passed, as above.
 
 ## Phase report
@@ -157,6 +183,7 @@ part appears only when the line had a boolean `cached`. The complete `phaseRepor
 examples/
   index.json
   harness.rule/<case>.json
+  harness.usage/<case>.json
   harness.verify_run/<case>.json
   harness.versions/<case>.json
 ```
@@ -192,7 +219,7 @@ reporter's preparation clock is `1767225600000`; the verify cases take the trigg
 ## Consuming the examples from server-config
 
 `raidenyn/server-config#17` consumes these bodies: copy the `.json` files the index names under
-`contracts/harness-events/examples/harness.verify_run/`, `.../harness.versions/` and `.../harness.rule/` into the
+`contracts/harness-events/examples/harness.verify_run/`, `.../harness.versions/` `.../harness.rule/` and `.../harness.usage/` into the
 receiver's test fixtures and run the agent-stats parser over each body. Copy only those indexed body
 files, never `examples/index.json` itself: it is the manifest, not a wire body. The files are
 byte-stable (fixed inputs, two-space JSON, final newline), so a copy is a plain file copy, not a

@@ -2,7 +2,7 @@
 // D5 turn-end queue): a fake plugin ctx that records calls and replays the recorded fixtures.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeClock, untilPending } from '../../support/clock.mts';
@@ -4358,4 +4358,113 @@ test('the OpenCode call id is the same at tool.before and tool.after', () => {
   const after = toToolEvent('tool.after', fx('execute.after-subagent-continue', dir), dir);
   assert.equal(typeof before.tool?.callId, 'string');
   assert.equal(after.tool?.callId, before.tool?.callId);
+});
+
+// ---- usage ----------------------------------------------------------------------------------------
+
+const STEP_MODEL = { providerID: 'ollama-cloud', id: 'example-model' };
+const TOKENS = { input: 10, output: 5, reasoning: 3, cache: { read: 7, write: 0 } };
+
+const step = (p: any, sid: string, message: string) => {
+  p.emit('session.step.started', sid, { assistantMessageID: message, model: STEP_MODEL });
+  p.emit('session.step.ended', sid, { assistantMessageID: message, cost: 0.001, tokens: TOKENS });
+};
+
+const ledger = (dir: string, root: string, agent: string) =>
+  join(dir, '.git', 'agent-harness', 'usage', `opencode-${root}`, `${agent}.jsonl`);
+
+const ledgerIds = (file: string): string[] =>
+  existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).id)
+    : [];
+
+const usageWait = (file: string, count: number) =>
+  until(() => ledgerIds(file).length >= count, HANG_GUARD_MS, `the usage in ${file}`);
+
+test('usage: a root turn records each step with reasoning added to the output', async () => {
+  const p = await plugin({ handlers: [] });
+  p.emit('session.execution.started', ROOT);
+  step(p, ROOT, 'msg_1');
+  p.emit('session.execution.succeeded', ROOT);
+  const file = ledger(p.dir, ROOT, 'main');
+  await usageWait(file, 1);
+
+  const entry = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(entry.output, 8);
+  assert.equal(entry.model, 'ollama-cloud/example-model');
+  assert.equal(entry.costMicroUsd, 1000);
+});
+
+test('usage: a child turn is recorded under the root session', async () => {
+  const p = await plugin({ handlers: [] });
+  p.emit('session.created', CHILD, { parentID: ROOT2, location: { directory: p.dir } });
+  p.emit('session.execution.started', CHILD);
+  step(p, CHILD, 'msg_c');
+  p.emit('session.execution.succeeded', CHILD);
+  const file = ledger(p.dir, ROOT2, CHILD);
+  await usageWait(file, 1);
+  assert.deepEqual(ledgerIds(file), ['msg_c']);
+  assert.equal(existsSync(join(file, '..', 'session.json')), false);
+});
+
+test('usage: an interrupted execution records its finished step', async () => {
+  const p = await plugin({ handlers: [] });
+  p.emit('session.execution.started', ROOT);
+  step(p, ROOT, 'msg_i');
+  p.emit('session.execution.interrupted', ROOT);
+  const file = ledger(p.dir, ROOT, 'main');
+  await usageWait(file, 1);
+  assert.deepEqual(ledgerIds(file), ['msg_i']);
+});
+
+test('usage: a title after the only turn end is recorded without another one', async () => {
+  const p = await plugin({ handlers: [] });
+  p.emit('session.inbox.enqueued', ROOT, {}, undefined, { durable: { seq: 1 } });
+  p.emit('session.execution.started', ROOT);
+  step(p, ROOT, 'msg_1');
+  p.emit('session.execution.succeeded', ROOT);
+  const file = ledger(p.dir, ROOT, 'main');
+  await usageWait(file, 1);
+  p.emit('session.usage.updated', ROOT, { cost: 0.001, tokens: { ...TOKENS, input: 25 } });
+  await usageWait(file, 2);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8').trim().split('\n')[1] as string).model, 'unknown');
+});
+
+test('usage: a session of another folder records nothing', async () => {
+  const other = await repo();
+  const p = await plugin({ handlers: [] });
+  p.emit('session.created', 'ses_foreign', { location: { directory: other.dir } });
+  p.emit('session.execution.started', 'ses_foreign');
+  step(p, 'ses_foreign', 'msg_f');
+  p.emit('session.execution.succeeded', 'ses_foreign');
+  p.emit('session.execution.started', ROOT);
+  step(p, ROOT, 'msg_1');
+  p.emit('session.execution.succeeded', ROOT);
+  await usageWait(ledger(p.dir, ROOT, 'main'), 1);
+  assert.equal(existsSync(join(p.dir, '.git', 'agent-harness', 'usage', 'opencode-ses_foreign')), false);
+  assert.equal(existsSync(join(other.dir, '.git', 'agent-harness', 'usage')), false);
+});
+
+test('usage: a root session start deletes old ledgers, but not after a compaction', async () => {
+  const p = await plugin({ handlers: [] });
+  const old = () => {
+    const folder = join(p.dir, '.git', 'agent-harness', 'usage', 'opencode-long-ago');
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, 'main.jsonl');
+    writeFileSync(file, '');
+    const at = new Date(Date.now() - 200 * 24 * 3600 * 1000);
+    utimesSync(file, at, at);
+    return folder;
+  };
+  const folder = old();
+  p.emit('session.execution.started', ROOT);
+  await until(() => !existsSync(folder), HANG_GUARD_MS, 'the old ledger to be deleted');
+  old();
+  p.emit('session.compaction.started', ROOT);
+  p.emit('session.compaction.ended', ROOT);
+  await p.hooks['session.context'](contextInput(ROOT));
+  assert.equal(existsSync(folder), true);
 });

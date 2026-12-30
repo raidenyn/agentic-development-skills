@@ -6,7 +6,7 @@ Other modules import only the files `offers.api` lists.
 <!-- modules:generated -->
 - Uses: `telemetry`
 - External: none
-- Offers api: `lib/config.mts`, `lib/handler.types.mts`, `lib/install.mts`, `lib/state.mts`
+- Offers api: `lib/config.mts`, `lib/handler.types.mts`, `lib/install.mts`, `lib/state.mts`, `lib/usage.mts`, `lib/usage.types.mts`
 - Offers contracts: none
 - Extension points: none
 - Tools: `hook-runtime` (skill `harness-setup`)

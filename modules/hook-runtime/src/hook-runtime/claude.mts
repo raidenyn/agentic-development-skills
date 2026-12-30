@@ -7,6 +7,7 @@ import { existsSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ADAPTER, CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mts';
+import { claudeUsage, pruneClaudeUsage } from './lib/claude-usage.mts';
 import { requirementNotice } from './lib/requirements.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mts';
 import { startSender } from './lib/send-start.mts';
@@ -33,6 +34,8 @@ export interface MainResult {
   cleanupDeadline: number;
   // The reports of this dispatch, sent after the output was written (design D3a).
   reports?: Report[];
+  // Records the usage of a turn end once the output was written, and returns what to send.
+  usage?: () => Report[];
 }
 type MainState = {
   merged: DispatchResult | undefined;
@@ -541,6 +544,25 @@ async function failureResult(
   return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline, reports };
 }
 
+// The usage recording a result carries: read after the output was written, on success and failure.
+function withUsage(
+  result: MainResult,
+  opts: {
+    mapped: { event: EventPayload; sessionId: string; agentId: string } | null;
+    payload: Record<string, unknown>;
+    repoRoot: string;
+    env: NodeJS.ProcessEnv;
+    now: () => number;
+  },
+): MainResult {
+  const { mapped, ...turn } = opts;
+  if (!mapped) return result;
+  const { event, sessionId, agentId } = mapped;
+  if (event.type === 'turn.end') return { ...result, usage: () => claudeUsage({ ...turn, sessionId, agentId }) };
+  if (event.type !== 'session.start' || agentId !== 'main' || event.afterCompact) return result;
+  return { ...result, usage: () => pruneClaudeUsage(turn.repoRoot, sessionId, turn.now()) };
+}
+
 // main({stdin, cwd, env, spawn, now, adapter}) -> {text, ack, release, cleanupDeadline}. `ack`
 // is called once `text` was written, `release` when it could not be; both are bounded by
 // cleanupDeadline.
@@ -587,6 +609,8 @@ export async function main({
   // One record for the values the catch reads. `type` starts as the generic event name; handlers are
   // orphaned only between the load and the runtime that owns them.
   const state: MainState = { merged: undefined, type: 'event', orphaned: undefined, handlers: undefined };
+  // The turn end whose usage is recorded, once the event is mapped to this copy's checkout.
+  const turn: Parameters<typeof withUsage>[1] = { mapped: null, payload, repoRoot: '', env, now };
   try {
     const found =
       resolved && env.CLAUDE_PROJECT_DIR
@@ -602,6 +626,7 @@ export async function main({
     }
     const skipped = skipUnsubscribed(repoRoot, state.type, mapped.event, { start, env, now, empty });
     if (skipped) return skipped;
+    Object.assign(turn, { mapped, repoRoot });
     const handlersLoadedAt = await dispatchEvent(state, {
       repoRoot,
       event: mapped.event,
@@ -612,7 +637,7 @@ export async function main({
       now,
       start,
     });
-    return await toMainResult(state, {
+    const done = await toMainResult(state, {
       name,
       start,
       handlersLoadedAt,
@@ -622,8 +647,9 @@ export async function main({
       cleanupDeadline,
       adapter,
     });
+    return withUsage(done, turn);
   } catch (err) {
-    return await failureResult(state, { err, empty, name, cleanupDeadline });
+    return withUsage(await failureResult(state, { err, empty, name, cleanupDeadline }), turn);
   }
 }
 
@@ -631,6 +657,13 @@ async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c);
   return Buffer.concat(chunks).toString('utf8');
+}
+
+// The handler reports go out first; reading transcripts afterwards cannot make their deadline pass.
+function sendAll(result: Pick<MainResult, 'reports' | 'usage'>): void {
+  startSender(result.reports);
+  // One sender per usage report: each already holds no more than one send takes.
+  for (const report of result.usage?.() ?? []) startSender([report]);
 }
 
 async function runAsScript(): Promise<void> {
@@ -656,7 +689,11 @@ async function runAsScript(): Promise<void> {
   };
   for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.on(sig, onSignalEvent);
 
-  let result: Pick<MainResult, 'text' | 'ack' | 'release' | 'reports'> = { text: '', ack: null, release: null };
+  let result: Pick<MainResult, 'text' | 'ack' | 'release' | 'reports' | 'usage'> = {
+    text: '',
+    ack: null,
+    release: null,
+  };
   try {
     result = await main({ stdin: await readStdin(), processStart: performance.timeOrigin });
   } catch (err) {
@@ -684,13 +721,13 @@ async function runAsScript(): Promise<void> {
   };
   if (!result.text) {
     // Nothing to write is still a delivered (empty) result: the reports go out after it.
-    if (!signalled) startSender(result.reports);
+    if (!signalled) sendAll(result);
     return finish();
   }
   try {
     emit(result.text);
     // The result reached the host: the detached sender starts now, before the ack runs (design D3a).
-    if (!signalled) startSender(result.reports);
+    if (!signalled) sendAll(result);
     finish();
   } catch (err) {
     finish(err);

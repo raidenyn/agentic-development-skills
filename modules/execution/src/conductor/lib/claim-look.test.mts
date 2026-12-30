@@ -385,6 +385,7 @@ function deps(origin: string, threads: unknown[] | 'fail' = []): { deps: Deps; g
     gh: fakeGitHub(state),
     git,
     t3,
+    readDir: async () => [],
     readFile: async (path) => {
       if (path.endsWith('environment-id')) return 'env-1\n';
       return JSON.stringify({ providers: [] });

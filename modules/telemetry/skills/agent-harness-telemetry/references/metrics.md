@@ -89,6 +89,26 @@ These come from `harness.rule` records and are apart from the seven metrics abov
 - A block a host superseded is still reported.
 - A retry that could not be recorded because the ledger lock was lost can report `passed` again.
 
+## Usage
+
+These come from `harness.usage` records and are apart from the metrics above. `agent-stats` does not show them yet: query the records at the receiver.
+
+**Totals.** Sum the records. A record holds only what was added since the one before it, and `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens` add up to its total. A run is the sum over its sessions.
+
+**Subagent share.** The tokens of the records whose `agent.id` is not `main`, divided by the tokens of all records of that `session.id`.
+
+**Source and cost.** `source` is `transcript` on Claude Code and `events` on OpenCode. OpenCode logs a cost per response, so its records can carry `cost_microusd`. Claude Code logs its cost per session and not per response, so its records have none; the conductor's roll-up reads the session's cost from the transcript.
+
+**Conductor roll-up.** When the project conductor settles a task, it prints the tokens its worktree used, by phase, model and host, with the native cost, in the tick's result. It reads the usage ledger, not the receiver, so it works without one.
+
+**Limits.**
+
+- A Claude Code turn the user interrupted is recorded only at the next turn end; if there is none, it is missing.
+- A session of its own that ran in another worktree is not in a task's roll-up.
+- Calls no transcript shows, such as Claude Code's internal compaction, are not counted as tokens; they are part of its native cost.
+- On OpenCode, a call without a step, such as a compaction, is missed when it is the first one seen of a session that was running before the plugin loaded.
+- A lost send is not repeated, so the receiver's sum is then short.
+
 ## See also
 
 - [Harness events](events.md): every field with its type, presence and fixed values, the never-sent cases and the phase line format.

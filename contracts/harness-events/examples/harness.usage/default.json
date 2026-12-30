@@ -1,0 +1,105 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "agent-harness"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "agent-harness"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1767225600000000000",
+              "body": {
+                "stringValue": "harness.usage"
+              },
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "harness.usage"
+                  }
+                },
+                {
+                  "key": "event.version",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
+                  "key": "session.id",
+                  "value": {
+                    "stringValue": "ses-example"
+                  }
+                },
+                {
+                  "key": "agent.id",
+                  "value": {
+                    "stringValue": "main"
+                  }
+                },
+                {
+                  "key": "agent.host",
+                  "value": {
+                    "stringValue": "claude-code"
+                  }
+                },
+                {
+                  "key": "model",
+                  "value": {
+                    "stringValue": "example-model"
+                  }
+                },
+                {
+                  "key": "source",
+                  "value": {
+                    "stringValue": "transcript"
+                  }
+                },
+                {
+                  "key": "responses",
+                  "value": {
+                    "intValue": "2"
+                  }
+                },
+                {
+                  "key": "input_tokens",
+                  "value": {
+                    "intValue": "3"
+                  }
+                },
+                {
+                  "key": "cache_read_tokens",
+                  "value": {
+                    "intValue": "300"
+                  }
+                },
+                {
+                  "key": "cache_write_tokens",
+                  "value": {
+                    "intValue": "30"
+                  }
+                },
+                {
+                  "key": "output_tokens",
+                  "value": {
+                    "intValue": "12"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

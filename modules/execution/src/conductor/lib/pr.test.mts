@@ -94,6 +94,7 @@ function careWorld(over: Partial<FakePr> = {}, setup: (s: FakeBoardState) => voi
     gh,
     git,
     t3: fakeCaller([]),
+    readDir: async () => [],
     readFile: async () => '',
     open: async () => {
       throw new Error('no secret file');

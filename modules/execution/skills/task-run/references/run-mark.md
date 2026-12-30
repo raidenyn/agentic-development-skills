@@ -11,6 +11,7 @@ The mark is a JSON object:
 - `phase`: `plan` for the start and the item instruction, `implement` for the apply instruction. It stays `implement` while the pull request is cared for.
 - `reviewModel`: the `Review model` cell as written, `null` for `none`.
 - `reviewRounds`: the `Review rounds` number.
+- `phaseStartedAt`: the time this phase's mark was written, in UTC; hand-offs keep it.
 - `handoff`: `null` when the mark is written, else one of the values below.
 - `question`: the short text of a plain-text question while `handoff` is `waiting` for its answer, otherwise `null`.
 
@@ -40,7 +41,7 @@ jq -n --arg issue '<Issue>' --arg key '<Launch key>' --arg run "$run" --arg phas
   '{issue: $issue, launchKey: $key,
     attempt: (($key | match("attempt ([0-9]+)$").captures[0].string | tonumber) // error("launch key has no attempt")),
     run: $run, phase: $phase, reviewModel: (if $model == "none" then null else $model end),
-    reviewRounds: $rounds, handoff: null, question: null}' > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
+    reviewRounds: $rounds, phaseStartedAt: (now | todate), handoff: null, question: null}' > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
 ```
 
 Record a hand-off:

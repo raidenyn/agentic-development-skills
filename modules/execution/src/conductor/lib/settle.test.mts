@@ -312,3 +312,63 @@ test('Board renamed between read and write: no helper turn runs and no notice is
   assert.equal(own(w).title, KEY);
   assert.equal(own(w).branch, BRANCH);
 });
+
+const WT = '/work/wt';
+/** The item's thread has a worktree whose repository holds no usage ledger. */
+function inWorktree(w: RunWorld): RunWorld {
+  own(w).worktreePath = WT;
+  w.marks.set(WT, '');
+  return w;
+}
+const noneRecorded = 'usage o/r#7: none recorded';
+const usageNotesOf = (notes: string[] = []): string[] => notes.filter((note) => note.startsWith('usage '));
+const usageSteps = (names: string[]): string[] =>
+  names.filter((name) => name.startsWith('settle o/r#7') && name.endsWith(' usage'));
+
+for (const [what, world, line] of [
+  ['A trusted merge', () => close(merge(tickWorld())), 'settle o/r#7: done: '],
+  ['A closed issue', () => close(tickWorld()), 'settle o/r#7: cancelled: '],
+] as const) {
+  test(`${what}: the usage is read before the thread is settled and noted after the item's line`, async () => {
+    const { ctx, names } = await drivePhase(inWorktree(world()), settle);
+    const at = ctx.notes!.findIndex((note) => note.startsWith(line));
+    assert.equal(at >= 0, true);
+    assert.equal(ctx.notes![at + 1], noneRecorded);
+    const step = usageSteps(names);
+    assert.equal(step.length, 1);
+    assert.equal(names.indexOf(step[0]!) < names.findIndex((name) => name.startsWith('organize')), true);
+  });
+}
+
+test('Helper turn does not settle: no usage note; the next tick, which settles, adds it once', async () => {
+  const w = inWorktree(close(tickWorld()));
+  const settling = w.answers.agent;
+  w.answers.agent = new Proxy({}, { get: () => ({ outcome: 'failed', reason: 'off' }), has: () => true });
+  assert.deepEqual(usageNotesOf((await drivePhase(w, settle)).ctx.notes), []);
+  w.answers.agent = settling;
+  assert.deepEqual(usageNotesOf((await drivePhase(w, settle)).ctx.notes), [noneRecorded]);
+});
+
+test('Usage cannot be read: the note says why and the thread is settled all the same', async () => {
+  const w = close(tickWorld());
+  own(w).worktreePath = '/work/gone';
+  const { value, ctx } = await drivePhase(w, settle);
+  assert.match(actionsOf(value)[0]!, /^cancelled/);
+  assert.deepEqual(settledOnes(w), ['mcp:1']);
+  const [note = ''] = usageNotesOf(ctx.notes);
+  assert.match(note, /^usage o\/r#7: not read: git rev-parse: exit 128: fatal/);
+});
+
+test('Thread without a worktree: the note says so', async () => {
+  const { ctx } = await drivePhase(close(tickWorld()), settle);
+  assert.deepEqual(usageNotesOf(ctx.notes), ['usage o/r#7: not read: the thread has no worktree']);
+});
+
+test('A settled thread or one that works: no usage step', async () => {
+  for (const over of [{ settled: true }, { activeRunId: 'turn-1', status: 'running' }]) {
+    const w = inWorktree(close(tickWorld()));
+    Object.assign(own(w), over);
+    const { ctx, names } = await drivePhase(w, settle);
+    assert.deepEqual([usageSteps(names), usageNotesOf(ctx.notes)], [[], []]);
+  }
+});

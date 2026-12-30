@@ -778,3 +778,14 @@ An approving review on the pull request by the account that owns the repository 
 #### Scenario: Planning a task without a gate
 - **WHEN** the planning session finds nothing that requires the owner's approval before the merge
 - **THEN** the planning files hold no gate on the merge
+
+### Requirement: Run mark: phase start time
+Whenever the thread writes the whole run mark, at a start, apply or item instruction, the mark SHALL also hold `phaseStartedAt`, the current time in UTC as ISO 8601. Recording a hand-off or a question, and going on with task work, SHALL keep it.
+
+#### Scenario: Apply instruction
+- **WHEN** the apply instruction arrives and the thread rewrites the mark with phase `implement`
+- **THEN** `phaseStartedAt` is the time of that write
+
+#### Scenario: Hand-off
+- **WHEN** the thread records a hand-off
+- **THEN** `phaseStartedAt` is unchanged
