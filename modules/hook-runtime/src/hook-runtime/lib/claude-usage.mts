@@ -8,7 +8,7 @@ import type { UsageOwner } from '../../../api/lib/usage.types.mts';
 import { isRegularFile } from '../../../../telemetry/api/lib/telemetry.mts';
 import { HOST } from './claude-adapter.mts';
 import { usageReport } from './usage-event.mts';
-import { agentLedger, claimSession, recordUsage } from './usage-ledger.mts';
+import { agentLedger, claimSession, pruneUsage, recordUsage } from './usage-ledger.mts';
 
 export interface ClaudeTurn {
   payload: Record<string, unknown>;
@@ -80,6 +80,12 @@ function rootReports(turn: ClaudeTurn): Report[] {
   if (!transcript || !isRegularFile(transcript)) return [];
   claimSession(turn.repoRoot, { host: HOST, session: turn.sessionId }, transcript);
   return [...safely(() => reportsFor(turn, 'main', transcript)), ...subagentReports(turn, transcript)];
+}
+
+/** Deletes old ledgers when a root session starts; there is nothing to send. */
+export function pruneClaudeUsage(repoRoot: string, sessionId: string, now: number): Report[] {
+  pruneUsage(repoRoot, { host: HOST, session: sessionId }, now);
+  return [];
 }
 
 /** Records the usage of one mapped turn end and returns what to send; never throws. */

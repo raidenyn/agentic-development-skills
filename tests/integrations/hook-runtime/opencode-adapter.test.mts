@@ -2,7 +2,7 @@
 // D5 turn-end queue): a fake plugin ctx that records calls and replays the recorded fixtures.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeClock, untilPending } from '../../support/clock.mts';
@@ -4445,4 +4445,25 @@ test('usage: a session of another folder records nothing', async () => {
   await usageWait(ledger(p.dir, ROOT, 'main'), 1);
   assert.equal(existsSync(join(p.dir, '.git', 'agent-harness', 'usage', 'opencode-ses_foreign')), false);
   assert.equal(existsSync(join(other.dir, '.git', 'agent-harness', 'usage')), false);
+});
+
+test('usage: a root session start deletes old ledgers, but not after a compaction', async () => {
+  const p = await plugin({ handlers: [] });
+  const old = () => {
+    const folder = join(p.dir, '.git', 'agent-harness', 'usage', 'opencode-long-ago');
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, 'main.jsonl');
+    writeFileSync(file, '');
+    const at = new Date(Date.now() - 200 * 24 * 3600 * 1000);
+    utimesSync(file, at, at);
+    return folder;
+  };
+  const folder = old();
+  p.emit('session.execution.started', ROOT);
+  await until(() => !existsSync(folder), HANG_GUARD_MS, 'the old ledger to be deleted');
+  old();
+  p.emit('session.compaction.started', ROOT);
+  p.emit('session.compaction.ended', ROOT);
+  await p.hooks['session.context'](contextInput(ROOT));
+  assert.equal(existsSync(folder), true);
 });

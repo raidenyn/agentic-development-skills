@@ -8,6 +8,7 @@ import { isSettledRoot } from './opencode-identity.mts';
 import { callBounded, detached } from './opencode-records.mts';
 import { sendReports } from './opencode-send.mts';
 import { takeUsage } from './opencode-usage.mts';
+import { pruneUsage } from './usage-ledger.mts';
 import { failureNotice, writeTrace } from './runtime.mts';
 import { reportSessionStart } from './versions.mts';
 import type { EventPayload } from '../../../api/lib/handler.types.mts';
@@ -165,6 +166,7 @@ export async function sessionStart(
       agentId: who.agentId,
       afterCompact,
     });
+    if (!afterCompact) pruneUsage(host.repoRoot, { host: HOST, session: who.sessionId }, host.now());
   }
   const problems = Array.isArray(host.runtime.problems) ? host.runtime.problems : [];
   queueSystem(state, sid, merged.context, merged.notices, problems, requirementNotice(host.adapter, host.handlers));

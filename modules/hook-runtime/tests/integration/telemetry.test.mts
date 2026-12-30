@@ -4,7 +4,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -570,6 +579,33 @@ test('claude: a worktree delegation records in the common git dir', async () => 
 
   const session = JSON.parse(readFileSync(ledgerFile(repo.dir, payload.session_id, 'session.json'), 'utf8'));
   assert.equal(session.worktree, realpathSync(worktree.dir));
+});
+
+// ---- old usage ledgers ---------------------------------------------------------------------------
+
+async function oldLedger(repo: string, session: string): Promise<string> {
+  const folder = join(repo, '.git', 'agent-harness', 'usage', `claude-code-${session}`);
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, 'main.jsonl');
+  writeFileSync(file, '');
+  const at = new Date(Date.now() - 200 * 24 * 3600 * 1000);
+  utimesSync(file, at, at);
+  return folder;
+}
+
+test('claude: a root session start deletes old usage ledgers, but not after a compaction or for a subagent', async () => {
+  const { repo, home } = await usageSetup();
+  const old = await oldLedger(repo.dir, 'long-ago');
+  const startup = fixture('claude', 'SessionStart-startup', repo.dir);
+  const own = await oldLedger(repo.dir, startup.session_id);
+
+  await runInstalledClaude(repo.dir, home.dir, fixture('claude', 'SessionStart-compact', repo.dir));
+  assert.equal(existsSync(old), true);
+  await runInstalledClaude(repo.dir, home.dir, { ...startup, agent_id: 'a1' });
+  assert.equal(existsSync(old), true);
+  await runInstalledClaude(repo.dir, home.dir, startup);
+  assert.equal(existsSync(old), false);
+  assert.equal(existsSync(own), true);
 });
 
 // ---- OpenCode ------------------------------------------------------------------------------------

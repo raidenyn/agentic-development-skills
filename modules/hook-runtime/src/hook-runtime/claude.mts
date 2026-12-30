@@ -7,7 +7,7 @@ import { existsSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ADAPTER, CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mts';
-import { claudeUsage } from './lib/claude-usage.mts';
+import { claudeUsage, pruneClaudeUsage } from './lib/claude-usage.mts';
 import { requirementNotice } from './lib/requirements.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mts';
 import { startSender } from './lib/send-start.mts';
@@ -556,9 +556,11 @@ function withUsage(
   },
 ): MainResult {
   const { mapped, ...turn } = opts;
-  if (mapped?.event.type !== 'turn.end') return result;
-  const { sessionId, agentId } = mapped;
-  return { ...result, usage: () => claudeUsage({ ...turn, sessionId, agentId }) };
+  if (!mapped) return result;
+  const { event, sessionId, agentId } = mapped;
+  if (event.type === 'turn.end') return { ...result, usage: () => claudeUsage({ ...turn, sessionId, agentId }) };
+  if (event.type !== 'session.start' || agentId !== 'main' || event.afterCompact) return result;
+  return { ...result, usage: () => pruneClaudeUsage(turn.repoRoot, sessionId, turn.now()) };
 }
 
 // main({stdin, cwd, env, spawn, now, adapter}) -> {text, ack, release, cleanupDeadline}. `ack`
