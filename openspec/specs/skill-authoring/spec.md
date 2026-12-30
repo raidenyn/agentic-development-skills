@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The module, skill and tool that create an Agent Skill from a template and check skill folders against the conventions in any repository, and the shared convention code and frontmatter reader that this repository uses as well.
+The module, skill and tool that create an Agent Skill from a template and check skill folders against the conventions in any repository, scan them for security risks and describe how to measure a skill before a release, and the shared convention code and frontmatter reader that this repository uses as well.
 
 ## Requirements
 
