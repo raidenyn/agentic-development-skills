@@ -75,6 +75,8 @@ Batched review: 2 rounds, clean
 - Apply, the pilot: all 9 runs passed, so both differences are 0 points in every bucket; with 1 run per task and arm the set could not tell the arms apart. Decision: none needed. Cost about 10 USD.
 - Apply, corrections from the pilot (c47d167d): run an untouched copy's check alone before calling it broken; a run that read another run's files is not counted; remove the parent session's CLAUDE variables; write `no skill` in the loaded column. The entry is marked outdated by that commit.
 - Apply: the module list in the root AGENTS.md is written by hand, so it was updated by hand.
+- Apply, whole-branch review round 1: 0 critical, 2 high, 5 low; both high findings fixed (0be9beac): the skill goes into a copy before its first commit, and "loaded" means the agent opened it. Low findings deferred.
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 
 ## Questions to the owner
 
