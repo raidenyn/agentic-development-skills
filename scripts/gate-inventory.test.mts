@@ -1,10 +1,11 @@
 // The check of tests/gate-inventory.md: each kind of problem has a fixture that goes red.
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { tempDir } from '../tests/support/temp.mts';
-import { installedGates, inventoryProblems, parseInventory } from './gate-inventory.mts';
+import { INVENTORY, installedGates, inventoryProblems, parseInventory } from './gate-inventory.mts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const HEAD = '| Gate | Compares | Effect | When | Goes red in | Passes without seeing |\n|--|--|--|--|--|--|\n';
@@ -161,4 +162,12 @@ test('the gates of this repository are found', () => {
   ]) {
     assert.ok(ids.includes(id), id);
   }
+});
+
+test('every gate of this repository has a row whose test exists', () => {
+  const read = (path: string): string | null =>
+    existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path), 'utf8') : null;
+  const installed = installedGates(ROOT);
+  const inventory = parseInventory(readFileSync(join(ROOT, INVENTORY), 'utf8'));
+  assert.deepEqual([...installed.problems, ...inventoryProblems(inventory, installed.ids, read)], []);
 });
