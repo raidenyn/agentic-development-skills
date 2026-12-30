@@ -7,6 +7,7 @@ import { afterRootEvent, attachFinished, isActive, settle } from './opencode-chi
 import { isSettledRoot } from './opencode-identity.mts';
 import { callBounded, detached } from './opencode-records.mts';
 import { sendReports } from './opencode-send.mts';
+import { takeUsage } from './opencode-usage.mts';
 import { failureNotice, writeTrace } from './runtime.mts';
 import { reportSessionStart } from './versions.mts';
 import type { EventPayload } from '../../../api/lib/handler.types.mts';
@@ -358,6 +359,35 @@ async function deliverCurrent(
   return held;
 }
 
+// Records what the session's events gave since its last recording, and sends it without waiting.
+function recordTurn(host: Host, state: State, sid: string, who: Who): void {
+  void sendReports(takeUsage(host, state, sid, who));
+}
+
+// Usage of a session this instance will not dispatch is never recorded.
+function dropUsage(state: State, sid: string): false {
+  state.usage.delete(sid);
+  return false;
+}
+
+// The usage of a session whose turn did not end normally, or that arrived when no execution runs.
+async function recordUsageNow(
+  host: Host,
+  state: State,
+  records: Records,
+  identity: Identity,
+  marks: Marks,
+  sid: string,
+): Promise<void> {
+  if (!state.usage.has(sid)) return;
+  const gate = await begin(host, state, records, identity, marks, sid, 'event');
+  if (!gate || state.disposed || identity.foreignNow(sid)) {
+    dropUsage(state, sid);
+    return;
+  }
+  recordTurn(host, state, sid, gate.who);
+}
+
 // Dispatches one queued turn end; true when the session keeps settling (a resume was sent, or a
 // block was held back for its running children).
 async function dispatchTurnEnd(
@@ -371,10 +401,10 @@ async function dispatchTurnEnd(
   slot: Slot,
 ): Promise<boolean> {
   const gate = await begin(host, state, records, identity, marks, sid, 'event');
-  if (!gate || state.disposed) return false;
+  if (!gate || state.disposed) return dropUsage(state, sid);
   // A session that turned foreign while `begin` awaited must not dispatch its turn end: no trace
   // line, no state write, no synthetic message.
-  if (identity.foreignNow(sid)) return false;
+  if (identity.foreignNow(sid)) return dropUsage(state, sid);
   const who = gate.who;
   const event: EventPayload = { type: 'turn.end', host: HOST, background: background(state, sid) };
   // A root lists its running, settling and waiting children; a child's turn end lists none.
@@ -382,7 +412,8 @@ async function dispatchTurnEnd(
   // The run owns the post-dispatch ownership check: the session can also turn foreign while the
   // handler runs, and then its result is dropped with no trace line and no delivery at all.
   const merged = await run(host, state, identity, sid, event, who, host.now(), entry.received); // the budget starts at dequeue
-  if (!merged) return false;
+  if (!merged) return dropUsage(state, sid);
+  recordTurn(host, state, sid, who);
   // A newer session.execution.started supersedes this result: not delivered as a block, its
   // release is called, and its stale text may still be shown as a notice.
   if (state.disposed || (state.generations.get(sid) ?? 0) !== entry.generation) {
@@ -438,6 +469,7 @@ export function createDispatch(host: Host, state: State, records: Records, ident
     ensureStarted: (sid, who, gen) => ensureStarted(host, state, identity, marks, sid, who, gen),
     enqueueTurnEnd: (sid, received) => enqueueTurnEnd(host, state, records, identity, marks, sid, received),
     compact: (sid) => compact(host, state, records, identity, marks, sid),
+    recordUsage: (sid) => recordUsageNow(host, state, records, identity, marks, sid),
     queueSystem: (sid, ...texts) => queueSystem(state, sid, ...texts),
     flush: (sid, input) => flush(state, sid, input),
   };

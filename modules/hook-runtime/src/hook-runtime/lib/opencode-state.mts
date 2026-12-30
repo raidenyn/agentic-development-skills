@@ -31,6 +31,8 @@ export function createState(): State {
     records: new Map(), // session id -> the first read or last settled result
     rereads: new Map(), // session id -> the retry read, never awaited by a hook
     prefixes: new Map(), // session folder -> its prefix below the repo root
+    steps: new Map(), // step message id -> the model of its start
+    usage: new Map(), // session id -> usage not yet recorded
     disposed: false,
   };
 }
@@ -84,4 +86,5 @@ export function dropForeign(state: State, sid: string): void {
   state.compacted.delete(sid);
   state.pending.delete(sid);
   state.unwritten.delete(sid);
+  state.usage.delete(sid);
 }

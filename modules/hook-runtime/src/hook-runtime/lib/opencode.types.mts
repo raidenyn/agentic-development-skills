@@ -1,5 +1,6 @@
 // Type-only declarations for the OpenCode adapter split. This file is never emitted by the build.
 import type { DispatchResult, EventPayload, Handler } from '../../../api/lib/handler.types.mts';
+import type { UsageCounts } from '../../../api/lib/usage.types.mts';
 import type { AdapterDeclaration } from './requirements.types.mts';
 import type { Runtime } from './runtime.mts';
 
@@ -52,6 +53,9 @@ export type Host = {
 // root event up to and including the root's next turn end.
 export type Finished = 'withheld' | 'delivering';
 
+// One response's usage as the event stream gave it, not yet recorded.
+export type StepUsage = { id: unknown; at: unknown; model: string; costUsd: unknown; counts: UsageCounts };
+
 // One shared mutable store; every module reads and writes it directly, synchronously.
 export type State = {
   identities: Map<string, Promise<Who>>;
@@ -78,6 +82,9 @@ export type State = {
   records: Map<string, Entry>;
   rereads: Map<string, Entry>;
   prefixes: Map<string, string>;
+  // step message id -> model of its start; session id -> usage not yet recorded
+  steps: Map<string, string>;
+  usage: Map<string, StepUsage[]>;
   disposed: boolean;
 };
 
@@ -116,6 +123,7 @@ export type Dispatch = {
   ensureStarted(sid: string, who?: Who, gen?: number): Promise<void>;
   enqueueTurnEnd(sid: string, received: Received): void;
   compact(sid: string): Promise<void>;
+  recordUsage(sid: string): Promise<void>;
   queueSystem(sid: string, ...texts: unknown[]): void;
   flush(sid: string, input: HostObject): void;
 };

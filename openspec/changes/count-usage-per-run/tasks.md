@@ -9,7 +9,7 @@
 
 ## 3. Capture on the hosts
 
-- [ ] 3.1 Record and send usage on Claude Code after the hook's output was written. Outcome: an integration test runs the built hook for `Stop` and `SubagentStop` and finds the ledger lines and the received records; one with an unwritable ledger finds no request and an unchanged output.
+- [x] 3.1 Record and send usage on Claude Code after the hook's output was written. Outcome: an integration test runs the built hook for `Stop` and `SubagentStop` and finds the ledger lines and the received records; one with an unwritable ledger finds no request and an unchanged output. (evidence: telemetry.test.mts 27/27 and claude-usage.test.mts 5/5 at ea8f3f04)
 - [ ] 3.2 Record and send usage on OpenCode from the step events. Outcome: adapter tests cover a root, a child, reasoning tokens, an interrupted execution, a title after the turn end and a foreign session.
 - [ ] 3.3 Prune old ledger folders at a root session start on both hosts, and bump the version in `tool.json`. Outcome: a test on each host shows the call at a root start and none after a compaction or for a subagent.
 
