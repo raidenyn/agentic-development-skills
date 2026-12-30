@@ -69,15 +69,18 @@ Source: criteria
 - Reversible: holds — the change only adds, and removing `.codex/hooks.json` turns it off, and no requirement is removed or renamed.
 - No staged review required: holds — no Ask or Stop row covers the planned work, and the owner asked for no staged review.
 Re-check: holds
+Re-check: holds (apply)
 Batched review: 3 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch` (criteria).
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 3 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The issue has no Start section, so its steps 1 and 2 could not be followed; the issue text itself was taken as the input.
 - `PermissionRequest` maps to no runtime event (Key Decision 3).
 - `--dangerously-bypass-hook-trust` is documented for isolated runs only (Key Decision 4).
