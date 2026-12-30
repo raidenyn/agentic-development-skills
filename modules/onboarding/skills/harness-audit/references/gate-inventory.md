@@ -1,6 +1,6 @@
 # Gate inventory
 
-For item C17. A green gate says that its form holds. It does not say that the work is right: in one study of injected faults (own research, arXiv 2612.40769), the gates caught 3 of 2,862 faults of meaning and 629 of 691 faults of form. The inventory makes each gate say what it compares, and a negative control proves that it can fail.
+For item C17. A green gate says that its form holds. It does not say that the work is right: in one study of injected faults (arXiv 2612.40769), the gates caught 3 of 2,862 faults of meaning and 629 of 691 faults of form. The inventory makes each gate say what it compares, and a negative control proves that it can fail.
 
 ## The table
 
