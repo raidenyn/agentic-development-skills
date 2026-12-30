@@ -70,5 +70,7 @@ Every gate this repository installs, what it compares and the test that feeds it
 ## Faults no gate catches
 
 - A test weakened before any failing run: the gate that compares test files knows only what a failed run saw.
-- An OpenSpec scenario that was not updated with the code: nothing compares a scenario with the behaviour.
+- An OpenSpec scenario that was not updated with the code: nothing compares a scenario with the behaviour. The
+  `superspec-scenario` reminder of `superspec-guards`, which looks only at tests named after a scenario, is not
+  switched on here.
 - A conclusion in a report or a review that its sources do not support.

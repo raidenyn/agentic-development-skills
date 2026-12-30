@@ -55,6 +55,8 @@ The apply instruction starts this phase, usually in the thread that planned. One
 
 Read the change folder and implement it with the OpenSpec skill, through the schema's ship flow. Where the files and the earlier conversation differ, the files count, except for the owner's newer messages. An archived change is read where it is: unarchive nothing, plan nothing, add no folder, and resume at the first step not done of `openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else of `finalize` in `openspec/schemas/superspec/schema.yaml`.
 
+**Scenarios of changed tests.** Before the pull request, and before each push that changes a test, run `node .agents/harness/superspec-guards/cli.mjs scenarios` where it is installed; without it, or when it fails, look up the scenario each changed test names yourself. For every scenario listed, update it in the same commit, or list under "Decided without you" why it still holds, which puts it in the pull request; when the test may be the wrong one, ask the owner.
+
 **One branch, one pull request.** Work only on `Branch`, never force-push, and open exactly one pull request, its body holding `Closes <owner>/<repo>#<n>`. An open pull request of the branch that closes the issue is that one: update it. From the draft on, count fixes by [Fix attempts](references/care-github.md#fix-attempts) before every push of a fix.
 
 ## Watch the pull request

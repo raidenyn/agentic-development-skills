@@ -1,13 +1,14 @@
 ---
 name: agent-harness-superspec-guards
-description: "Use when a turn end is blocked for a missing finalize receipt, when a second writable child agent is denied, or when asking how the Superspec guards behave."
+description: "Use when a turn end is blocked for a missing finalize receipt or for a test that changed without its OpenSpec scenario, when a second writable child agent is denied, or when asking how the Superspec guards behave."
 license: MIT
 ---
 
 # Agent harness Superspec guards
 
 What guards the Superspec workflow in an agent session: a reminder that blocks a turn end while an applied
-change is not finalized, and a guard that denies a second writable child agent.
+change is not finalized, a reminder that a test changed without the OpenSpec scenario it names, and a guard that
+denies a second writable child agent.
 
 Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
 once it is installed.
@@ -23,15 +24,17 @@ The `superspec-guards` tool is a plug-in of the rule engine (skill `agent-harnes
 its rules on in the `rule-engine` settings, without copying them:
 
 ```json
-"rule-engine": {"rules": ["superspec-finalize"], "stops": ["superspec-finalize-pending"]}
+"rule-engine": {"rules": ["superspec-finalize", "superspec-scenario"], "stops": ["superspec-finalize-pending", "superspec-scenario-unchanged"]}
 ```
 
-| Rule                 | What it does                                                                                                | What it needs                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `superspec-finalize` | Reminds the model to reread the apply instruction after the last task and blocks a turn end before finalize | Superspec; stop `superspec-finalize-pending` |
+| Rule                 | What it does                                                                                                | What it needs                                 |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `superspec-finalize` | Reminds the model to reread the apply instruction after the last task and blocks a turn end before finalize | Superspec; stop `superspec-finalize-pending`  |
+| `superspec-scenario` | Asks for the scenario a changed test names, in the same commit                                              | OpenSpec; stop `superspec-scenario-unchanged` |
 
 Switch `superspec-finalize-pending` on only in a Superspec repository, whose apply and finalize flow the
-reminder names; elsewhere it would block turns with no finalize artifact to run.
+reminder names; elsewhere it would block turns with no finalize artifact to run. `superspec-scenario-unchanged`
+needs only `openspec/specs/`, whatever schema the repository uses.
 
 ## Stop reminder
 
@@ -77,6 +80,18 @@ per phase until the agent runs verify and finalize.
   record stays, which misses one reminder rather than repeating it.
 - **Store-scoped changes.** An OpenSpec store keeps its changes outside the checkout's
   `openspec/changes/`, so the predicate does not see them and never blocks for them.
+
+## Scenario reminder
+
+With `superspec-scenario-unchanged` switched on, the plug-in compares the checkout with the merge base of the
+default branch: a test that names an OpenSpec scenario changed, and the scenario did not. A notice after the edit
+names both, and one turn end is blocked for each such scenario. Update the scenario in the same commit, ask the
+owner when the test may be the wrong one, or say why the scenario still holds. How a test names a scenario, what
+counts as an update and what the reminder does not see are in
+[references/scenario-reminder.md](references/scenario-reminder.md).
+
+`node .agents/harness/superspec-guards/cli.mjs scenarios [--base REF]` lists them for the whole branch, also with
+the stop off.
 
 ## Writable-child guard
 
