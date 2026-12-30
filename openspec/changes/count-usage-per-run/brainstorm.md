@@ -74,6 +74,10 @@ Batched review: 3 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Contract note: adds the event `harness.usage`. `eventVersion` stays 1 and stored events stay valid. The agent-stats parser in `raidenyn/server-config` does not know the event until a parser is added there, and a reader must sum the records, since each holds only the usage since the one before.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- OpenCode 2.7.0 gives a plugin no usage event for a session title, so the adapter records what the session's running total holds beyond the steps. A session not seen from its start, imported or moved takes its first total as the base.
+- Whole-branch review: round 1 found 0 critical, 2 high, 4 low; the highs (an imported or moved OpenCode session counted twice) are fixed; round 2 of 5 is clean.
+- Deferred low findings: the OpenCode running total depends on event order; a subagent transcript line flushed between the read and the ledger append is skipped; a response in two subagent transcripts is sent twice in `harness.usage` (the roll-up keeps one); a missing comma in `contracts/harness-events/README.md`.
+- A session's ledger is claimed only when its root transcript is a file, so a turn with nothing to read leaves no folder.
 
 ## Open Questions
 
