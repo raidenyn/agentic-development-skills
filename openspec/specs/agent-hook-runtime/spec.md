@@ -2,7 +2,7 @@
 
 ## Purpose
 
-One hook runtime that connects Claude Code and OpenCode to installed handlers. It turns host events into six normalized events, runs each handler in a worker under a supervisor with deadlines so a failing handler never blocks the host, resolves named proofs, and reports which host capabilities are available.
+One hook runtime that connects Claude Code, OpenCode and Codex CLI to installed handlers. It turns host events into six normalized events, runs each handler in a worker under a supervisor with deadlines so a failing handler never blocks the host, resolves named proofs, and reports which host capabilities are available.
 
 ## Requirements
 
