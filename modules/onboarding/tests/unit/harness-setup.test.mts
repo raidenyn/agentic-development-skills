@@ -3,7 +3,7 @@
 // warning. It reads the checked-in files, so a renamed section, a lost link or an install that would
 // need another tool fails here.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -159,4 +159,38 @@ test('the verify gate reference covers testFiles at onboarding and on update', (
   const update = section(setup, 'Update');
   assert.match(update, /testFiles/);
   assert.ok(update.includes('`[]`'), 'the update does not say how to turn the guard off');
+});
+
+test('the hook runtime reference explains Codex trust and the unattended run', () => {
+  const text = read('hook-runtime');
+  for (const part of [
+    '/hooks',
+    '.codex/hooks.json',
+    'hash',
+    'untrusted',
+    'worktree',
+    'CODEX_HOME',
+    '--dangerously-bypass-hook-trust',
+    'isolated',
+  ]) {
+    assert.ok(text.includes(part), `the reference does not mention ${part}`);
+  }
+});
+
+test('every untrusted-checkout warning that names the Claude Code settings names the Codex hook file', () => {
+  const modules = join(import.meta.dirname, '..', '..', '..');
+  let found = 0;
+  for (const module of readdirSync(modules, { withFileTypes: true })) {
+    const skills = join(modules, module.name, 'skills');
+    if (!module.isDirectory() || !existsSync(skills)) continue;
+    for (const skill of readdirSync(skills)) {
+      const warning = readFileSync(join(skills, skill, 'SKILL.md'), 'utf8')
+        .split(/\n\s*\n/)
+        .find((p) => p.includes('Before starting an agent in') && p.includes('.claude/settings.json'));
+      if (!warning) continue;
+      found++;
+      assert.ok(warning.includes('.codex/hooks.json'), `${skill} does not name .codex/hooks.json`);
+    }
+  }
+  assert.ok(found >= 6, `only ${found} warnings found`);
 });

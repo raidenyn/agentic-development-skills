@@ -12,7 +12,7 @@ that keep an unreviewed pull request head from being marked ready or merged.
 Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
 once it is installed.
 
-Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`,
+Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `.codex/hooks.json`, `opencode.json`,
 `.agents/harness.json` and `.agents/harness/`, its `.agents/hooked-rules/`, and the scripts the
 `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, and rule
 text is injected into the model's context.

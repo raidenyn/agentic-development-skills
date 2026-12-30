@@ -40,6 +40,10 @@ In the user's `~/.claude/settings.json`, under `env`:
 
 The receiver needs `OTEL_LOG_TOOL_DETAILS` and `OTEL_METRICS_INCLUDE_REPOSITORY` as shown.
 
+### Codex CLI
+
+Codex CLI sends the harness events except `harness.usage`, with `agent.host` `codex`; they use the same settings file. Codex's own OpenTelemetry export is not covered here.
+
 ### OpenCode
 
 In the user's `~/.config/opencode/opencode.jsonc`, make the plugin entry in `plugins`:

@@ -1,6 +1,6 @@
 {
   "name": "hook-runtime",
-  "description": "Wires agent hooks for Claude Code and OpenCode and offers the install, config and state code every harness tool shares.",
+  "description": "Wires agent hooks for Claude Code, OpenCode and Codex CLI and offers the install, config and state code every harness tool shares.",
   "layer": "foundation",
   "uses": ["telemetry"],
   "external": [],
