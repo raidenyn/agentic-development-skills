@@ -49,15 +49,23 @@ export function yamlName(name: string): string {
   return /^[a-z]/.test(name) && !YAML_WORDS.has(name) ? name : JSON.stringify(name);
 }
 
+/** A licence written plain when it starts with a letter, holds only word-like characters and is no YAML word. */
+export function yamlLicense(license: string): string {
+  const plain = /^[A-Za-z][A-Za-z0-9.+-]*$/.test(license) && !YAML_WORDS.has(license.toLowerCase());
+  return plain ? license : asciiJson(JSON.stringify(license));
+}
+
 /**
  * The template with the frontmatter name as yamlName writes it, the heading name as it is and the
- * description as ASCII JSON. Replacement functions keep `$` sequences in the values literal.
+ * description as ASCII JSON; a licence, when given, follows the description. Replacement functions
+ * keep `$` sequences in the values literal.
  */
-export function renderTemplate(name: string, description: string): string {
+export function renderTemplate(name: string, description: string, license?: string): string {
   const quoted = asciiJson(JSON.stringify(description));
+  const line = license === undefined ? '' : `\nlicense: ${yamlLicense(license)}`;
   return TEMPLATE.replace('name: {{name}}', () => `name: ${yamlName(name)}`)
     .replaceAll('{{name}}', () => name)
-    .replaceAll('{{description}}', () => quoted);
+    .replaceAll('{{description}}', () => `${quoted}${line}`);
 }
 
 /** The generator's description check: one message for too long or holding an angle bracket. */

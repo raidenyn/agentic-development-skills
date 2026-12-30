@@ -275,4 +275,4 @@ The dry run shows the next version and notes; it needs a token with push access 
 
 ## License
 
-[AGPL-3.0](LICENSE)
+[MIT](LICENSE)

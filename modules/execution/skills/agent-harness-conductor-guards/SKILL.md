@@ -1,6 +1,7 @@
 ---
 name: agent-harness-conductor-guards
 description: "Use when a conductor run's turn end is blocked or its subagent call is denied, when gh pr ready or gh pr merge is denied for a missing Head review line, or when adding the head-review check or its workflow."
+license: MIT
 ---
 
 # Agent harness conductor guards

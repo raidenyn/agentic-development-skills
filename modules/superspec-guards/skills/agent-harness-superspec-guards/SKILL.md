@@ -1,6 +1,7 @@
 ---
 name: agent-harness-superspec-guards
 description: "Use when a turn end is blocked for a missing finalize receipt or for a test that changed without its OpenSpec scenario, when a second writable child agent is denied, or when asking how the Superspec guards behave."
+license: MIT
 ---
 
 # Agent harness Superspec guards

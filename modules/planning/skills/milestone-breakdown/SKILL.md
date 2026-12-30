@@ -1,6 +1,7 @@
 ---
 name: milestone-breakdown
 description: Use when a milestone of an accepted feature RFC is next to be built and must be split into tasks for coding agents, each one pull request, for example "break down milestone X" or "plan the tasks for the next milestone". Also use when a task of that milestone is about to start and must be reconciled with the merged code, when a task has merged, failed or reported spike findings and the remaining tasks need updating, or when the milestone's last task has merged and it must be checked and closed. Covers slicing, task size, gaps in the RFC, dependencies, the task descriptions and the checks. Not for splitting work that has no accepted RFC.
+license: MIT
 ---
 
 # Milestone breakdown

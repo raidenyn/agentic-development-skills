@@ -50,7 +50,7 @@ interface CaptureRepo {
 
 /** A valid SKILL.md for a skill directory of the same name. */
 function skillMd(name: string): string {
-  return `---\nname: ${name}\ndescription: Use when testing.\n---\n# Demo\n`;
+  return `---\nname: ${name}\ndescription: Use when testing.\nlicense: MIT\n---\n# Demo\n`;
 }
 
 /** A marketplace manifest listing the given skills with one sorted entry each. */

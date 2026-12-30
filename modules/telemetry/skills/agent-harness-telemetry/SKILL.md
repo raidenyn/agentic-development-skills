@@ -1,6 +1,7 @@
 ---
 name: agent-harness-telemetry
 description: "Use when wiring a machine for harness telemetry or checking it: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions, harness.verify_run, harness.rule or harness.usage record, token usage and cost per session, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn, blocked turn ends or rule denials means and where agent-stats shows it."
+license: MIT
 ---
 
 # Agent harness telemetry

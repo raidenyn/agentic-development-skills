@@ -1,6 +1,7 @@
 ---
 name: harness-audit
 description: Use when auditing a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) to produce a prioritized TODO list of harness improvements for that repo, and to offer to set up the modules that cover its findings.
+license: MIT
 ---
 
 # Harness audit
@@ -34,11 +35,14 @@ Audit the current repository against a validated checklist of agentic-coding har
    ## Phases
    Phase 1 (P0) · Phase 2 (P1) · Phase 3 (P2/P3) — item IDs in suggested order
 
+   ## Gate inventory
+   The table of C17, one row for each gate; a gate without a test is `unverified`.
+
    ## Already good
    ## Not applicable
    ```
 
-   Sort TODOs by priority, then effort. Show the report in chat. Write it to a file only if the user asks (suggested path `docs/harness-audit-<date>.md`).
+   A green run is reported as "form checked", not as proof that the result is right. Sort TODOs by priority, then effort. Show the report in chat. Write it to a file only if the user asks (suggested path `docs/harness-audit-<date>.md`).
 7. **Offer setup.** After the report, list the setup targets that cover a TODO of it, each with the TODO IDs it covers and the part of each item it covers; [references/setup-modules.md](references/setup-modules.md) has the map and the order. Ask which of them to set up. For the harness targets the user picks, hand over to the `harness-setup` skill and follow its install order; `superspec-setup` comes last. This audit itself installs nothing, a pick does not change the variants a TODO offers, and `harness-setup` also sets up the commits checker on request.
 
 **Legend.** Priority: P0 = do first, every repo · P1 = high value soon · P2 = conditional, when scale demands · P3 = advanced, only at large scale or after foundations. "Backed by": C = Claude, G = Gemini, D = DeepSeek, O = GPT report. An item may name its own source instead ("own research"), when the practice is not from one of the four reports.
@@ -286,7 +290,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Detect:** Review skill/subagent; CI agent review; documented step.
 - **Add:** A `review-change` skill/subagent; required step before human review for medium+ risk changes.
 - **Applies when:** all except trivial fixes. P1.
-- **Backed by:** C, G, O · **Confidence:** High (Anthropic "Harness design for long-running apps", 2026-03-24: agents "reliably skew positive when grading their own work").
+- **Backed by:** C, G, O · **Confidence:** High (Anthropic "Harness design for long-running apps", 2026-03-24: agents "reliably skew positive when grading their own work"). A reviewer who sees that every gate is green still has to judge the meaning; [references/gate-inventory.md](references/gate-inventory.md) describes a separate audit for it.
 
 ### C14. Edit-time diagnostics and read-before-edit guards
 
@@ -318,6 +322,14 @@ Audit the current repository against a validated checklist of agentic-coding har
   3. **Make that job a required status check** in the forge's branch rules.
 - **Applies when:** agents open and merge PRs after a review step. P1.
 - **Backed by:** own research, Dec 2026 (unreviewed fixes merged after the last review round) · **Confidence:** Med.
+
+### C17. Gates proven on bad input
+
+- **What:** For every gate it is written down what it compares, whether it blocks and when it looks, and a test exists in which a known-bad input makes it fail.
+- **Detect:** List the gates (hooks, verify command, CI jobs, release checks, commit hooks) and fill in the table of [references/gate-inventory.md](references/gate-inventory.md); look for the test of each. Read the tests and run none. `Present` when every blocking gate has a negative control, `Partial` when some have, `Missing` when none has.
+- **Add:** The missing tests, first for gates that block a merge or a release; a fix for each gate that can pass without looking; the inventory in the repository when it has more than a few gates.
+- **Applies when:** any repository whose gates decide whether agent work is accepted. P1.
+- **Backed by:** own research, Dec 2026 (arXiv 2612.40769) · **Confidence:** Med.
 
 ---
 

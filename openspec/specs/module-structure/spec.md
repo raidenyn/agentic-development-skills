@@ -38,7 +38,7 @@ The repository's own machinery SHALL stay outside `modules/` as the repo group, 
 
 #### Scenario: The repo group's specs
 - **WHEN** `modules/repo.json` is read
-- **THEN** it lists `code-quality-checks`, `harness-source-build`, `node-package-management`, `node-test-suites`, `repo-script-tooling`, `skill-distribution-catalogs`, `skill-release-pipeline`, `commit-message-convention`, `board-ready-sync`, `unattended-run-setup`, `superspec-ship-proof`, `superspec-migration-proof`, `module-structure`, `module-boundary-checks`, `harness-release-pin` and `board-task-contract`
+- **THEN** it lists `code-quality-checks`, `harness-source-build`, `node-package-management`, `node-test-suites`, `repo-script-tooling`, `skill-distribution-catalogs`, `skill-release-pipeline`, `commit-message-convention`, `board-ready-sync`, `unattended-run-setup`, `superspec-ship-proof`, `superspec-migration-proof`, `module-structure`, `module-boundary-checks`, `harness-release-pin`, `board-task-contract` and `gate-inventory`
 
 ### Requirement: Module manifest
 Each `modules/<name>/module.json` SHALL be a JSON object with exactly these fields:

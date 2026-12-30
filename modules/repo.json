@@ -15,6 +15,7 @@
     "module-structure",
     "module-boundary-checks",
     "harness-release-pin",
-    "board-task-contract"
+    "board-task-contract",
+    "gate-inventory"
   ]
 }

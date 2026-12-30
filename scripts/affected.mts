@@ -98,6 +98,8 @@ interface Index {
   sourceCopies: Map<string, string[]>;
   unitTests: string[];
   integrationTests: string[];
+  /** The test files tests/gate-inventory.md names; empty without the file. */
+  inventoryTests: Set<string>;
 }
 
 interface AssetRoots {
@@ -314,7 +316,20 @@ function readIndex(root: string): Index {
     sourceCopies,
     unitTests,
     integrationTests,
+    inventoryTests: inventoryTests(root),
   };
+}
+
+// The test of tests/gate-inventory.md reads the gates and the test files the inventory names, which the
+// import graph cannot see. It is read here as text: the planner must load no package.
+const INVENTORY = 'tests/gate-inventory.md';
+const INVENTORY_TEST = 'scripts/gate-inventory.test.mts';
+const INVENTORY_SIDES = /^(tests\/gate-inventory\.md$|\.agents\/(harness\.json$|hooked-rules\/|harness\/))/;
+
+function inventoryTests(root: string): Set<string> {
+  const path = join(root, INVENTORY);
+  if (!existsSync(path)) return new Set();
+  return new Set([...readFileSync(path, 'utf8').matchAll(/`([^`]+\.test\.mts)`/g)].map((match) => match[1]!));
 }
 
 /** Everything a test reaches through imports, loaded assets and generated source edges. */
@@ -603,7 +618,13 @@ const BOARD_TASKS_TEST = 'tests/unit/board-tasks.test.mts';
 const BOARD_TASKS_SIDES =
   /^(contracts\/board-tasks\/|modules\/planning\/skills\/|modules\/execution\/skills\/(task-run|project-conductor)\/)/;
 
-function selectTests(graph: Graph, paths: string[]): { unit: string[]; integration: string[] } {
+/** Adds the inventory test on a full run when a gate or a test the inventory names changed. */
+function addInventoryTest(index: Index, path: string, mode: Mode, unit: Set<string>, integration: Set<string>): void {
+  if (mode !== 'full') return;
+  if (INVENTORY_SIDES.test(path) || index.inventoryTests.has(path)) addTest(index, unit, integration, INVENTORY_TEST);
+}
+
+function selectTests(graph: Graph, paths: string[], mode: Mode): { unit: string[]; integration: string[] } {
   const { index, reverse, importers, preload } = graph;
   const unit = new Set<string>();
   const integration = new Set<string>();
@@ -612,6 +633,7 @@ function selectTests(graph: Graph, paths: string[]): { unit: string[]; integrati
     for (const test of toolTests(graph, path)) addTest(index, unit, integration, test);
     if (BOARD_TASKS_SIDES.test(path)) addTest(index, unit, integration, BOARD_TASKS_TEST);
     if (POLICY_SIDES.test(path)) addTest(index, unit, integration, POLICY_TEST);
+    addInventoryTest(index, path, mode, unit, integration);
   }
   return { unit: sort(unit), integration: sort(integration) };
 }
@@ -768,7 +790,7 @@ function quickPlan(paths: string[], mode: Mode, root: string): string[][] | null
 }
 
 function graphPlan(graph: Graph, paths: string[], mode: Mode, root: string): string[][] {
-  const tests = selectTests(graph, paths);
+  const tests = selectTests(graph, paths, mode);
   const editTests = mode === 'edit' && !paths.some((file) => graph.index.integrationTests.includes(file));
   const checks = staticChecks(paths, mode, root);
   for (const check of testChecks(editTests ? { unit: tests.unit, integration: [] } : tests)) add(checks, check);

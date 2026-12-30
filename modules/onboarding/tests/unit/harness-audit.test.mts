@@ -110,3 +110,122 @@ test('SKILL.md links the map and offers setup after the report', () => {
   assert.ok(SKILL.includes('**Offer setup.**'), 'the Procedure has no Offer setup step');
   assert.match(SKILL, /^description: .*set up/m, 'the description does not say that the audit offers setup');
 });
+
+const BASE_HEADINGS = [
+  'A1. Short root instruction file (AGENTS.md) that acts as a map',
+  'A2. Nested per-package instruction files',
+  'A3. Path-scoped language rules',
+  'A4. Repo docs as system of record',
+  'A5. Instruction hygiene and periodic audit',
+  'A6. Skills for repeatable procedures',
+  'A7. Vendored references for fast-moving dependencies',
+  'A8. Session-start context pre-hydration',
+  'B1. One spec system, validated in CI',
+  'B2. Every task carries its own verification command',
+  'B3. TDD gate during apply',
+  'B4. Archive and sync before merge',
+  'B5. Spec→task→PR traceability',
+  'B6. Ceremony scaled to risk',
+  'B7. Golden principles + scheduled cleanup',
+  'C1. One verify entrypoint used everywhere',
+  'C2. Fast, strict per-language checks',
+  'C3. Compact, machine-readable check output',
+  'C4. Error messages that tell the agent how to fix',
+  'C5. Progressive verification ladder',
+  'C6. Deterministic, model-free merge gate',
+  'C7. Affected/change-impact computation (merge-base)',
+  'C8. Build caches, read-only for untrusted jobs',
+  'C9. Cross-language contracts with breaking-change gates',
+  'C10. Architectural boundary sensors',
+  'C11. Security sensors',
+  'C12. Trustworthy agent-written tests',
+  'C13. Independent evaluator in a fresh context',
+  'C14. Edit-time diagnostics and read-before-edit guards',
+  'C15. Function complexity and length limits',
+  'C16. Review covers the merged head',
+  'D1. Committed permission rules',
+  'D2. Lifecycle hooks as enforced policy',
+  'D3. Org-level managed settings',
+  'D4. Capability tiers and credential separation',
+  'D5. Untrusted-input handling (prompt injection)',
+  'E1. One task, one worktree (sparse in big repos)',
+  'E2. Worktree bootstrap',
+  'E3. Sandbox the agent',
+  'E4. Reproducible, CI-identical environment',
+  'E5. Bootable app per worktree + runtime visibility',
+  'E6. Path for non-Linux builds',
+  'E7. Secrets outside the sandbox',
+  'F1. Layered code retrieval',
+  'F2. Small, curated MCP/tool surface',
+  'F3. Context budget and compaction policy',
+  'G1. Durable progress and handoff artifacts',
+  'G2. Persistent project memory system',
+  'H1. Repo-local agent eval suite',
+  'H2. Harness change log with expected effect',
+  'H3. Agent telemetry',
+  'H4. Scaffolding pruning after model upgrades',
+  'I1. Dependency automation',
+  'I2. Guarded autonomous agent workflows',
+  'I3. CI retry cap for agent branches',
+  'I4. Small slices: stacked PRs / merge queue',
+  'I5. Multi-agent task DAG with ownership leases',
+  'I6. Host-neutral harness',
+  'I7. Route tasks to models by difficulty',
+];
+
+const REFERENCE = join(SKILL_DIR, 'references', 'gate-inventory.md');
+const referenceText = (): string => readFileSync(REFERENCE, 'utf8');
+
+test('the gate inventory reference has the table, its parts and no repository path', () => {
+  const text = referenceText();
+  assert.match(text, /^\| Gate +\| Compares +\| Effect +\| When +\| Goes red in +\| Passes without seeing +\|/m);
+  for (const heading of [
+    '## The table',
+    '## What a gate compares',
+    '## Ways to pass without looking',
+    '## Negative controls',
+    '## Wording',
+    '## Meaning audit',
+  ])
+    assert.ok(text.includes(`\n${heading}\n`), `no heading ${heading}`);
+  for (const phrase of [
+    'form checked',
+    'allow-list',
+    'exits 0',
+    'weakened test',
+    'licence',
+    'scenario',
+    'about 1%',
+    'advisory',
+  ])
+    assert.ok(text.includes(phrase), `the reference does not say "${phrase}"`);
+  assert.ok(!text.includes('modules/') && !text.includes('scripts/'), 'the reference names a repository path');
+});
+
+/** The item headings in SKILL.md and the checklist, in file order. */
+const itemHeadings = (): string[] =>
+  [...`${SKILL}\n${CHECKLIST}`.matchAll(/^### ([A-I]\d+\. .*)$/gm)].map((match) => match[1]!);
+
+test('C17 follows C16, links the reference and is in the report and the procedure', () => {
+  const headings = itemHeadings();
+  const at = headings.indexOf('C16. Review covers the merged head');
+  assert.deepEqual(headings.slice(at, at + 3), [
+    'C16. Review covers the merged head',
+    'C17. Gates proven on bad input',
+    'D1. Committed permission rules',
+  ]);
+  const item = SKILL.slice(SKILL.indexOf('### C17.'), SKILL.indexOf('### D1.'));
+  assert.ok(item.includes('](references/gate-inventory.md)'), 'C17 does not link the reference');
+  assert.ok(item.includes('P1'), 'C17 has no priority');
+  assert.ok(SKILL.indexOf('## Gate inventory') < SKILL.indexOf('## Already good'), 'no Gate inventory section');
+  assert.ok(SKILL.includes('form checked'), 'the Procedure does not word a green run');
+  assert.ok(SKILL.slice(SKILL.indexOf('### C13.'), SKILL.indexOf('### C14.')).includes('every gate is green'));
+  assert.ok(SKILL.split('\n').length <= 500);
+});
+
+test('the item ids and titles before C17 are unchanged', () => {
+  assert.deepEqual(
+    itemHeadings().filter((heading) => !heading.startsWith('C17.')),
+    BASE_HEADINGS,
+  );
+});

@@ -1,6 +1,7 @@
 ---
 name: superspec-setup
 description: "Use when setting up or updating spec-driven development in a repository with OpenSpec and the Superspec schema: onboarding a repository that has no openspec/ directory or no Superspec schema, installing v6 from the raidenyn/superspec fork with its decision policy and reminder, updating a stamped Superspec copy from the fork, migrating an unstamped, older or hand-edited Superspec copy onto the fork, or when asked how to install, enable, update or migrate superspec or openspec in a repo."
+license: MIT
 ---
 
 # Superspec setup
