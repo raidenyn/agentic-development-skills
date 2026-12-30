@@ -55,3 +55,7 @@ test('the held-out eval names its arms, its files and its rules', () => {
   ])
     assert.ok(text.includes(phrase), `held-out-eval.md does not say "${phrase}"`);
 });
+
+test('the description names measuring a skill', () => {
+  assert.match(skillMd, /^description: .*measuring whether a skill helps/m);
+});

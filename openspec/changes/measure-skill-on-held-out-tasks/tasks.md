@@ -1,6 +1,6 @@
 ## 1. The procedure
 
-- [ ] 1.1 Write `references/held-out-eval.md` and link it from `SKILL.md`, with the unit tests first. Outcome: the new tests in `modules/skill-authoring/tests/unit/skill-authoring.test.mts` pass, and the reference covers every point of the three requirements.
+- [x] 1.1 Write `references/held-out-eval.md` and link it from `SKILL.md`, with the unit tests first. Outcome: the new tests in `modules/skill-authoring/tests/unit/skill-authoring.test.mts` pass, and the reference covers every point of the three requirements. (evidence: skill-authoring unit tests and cli check at 7dc398ea)
 - [ ] 1.2 Name measuring in the skill's description, its marketplace entry, its README row and the module's description, and add the release step and the `agent-evals/` row to the README. Outcome: `node scripts/skills.mts validate`, `node scripts/modules.mts check` and `claude plugin validate .` pass, and the module map is regenerated.
 
 ## 2. The pilot
