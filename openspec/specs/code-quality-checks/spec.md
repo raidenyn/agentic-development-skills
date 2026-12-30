@@ -257,7 +257,7 @@ A runtime module load the static scanner cannot see SHALL be listed as an explic
 - **THEN** the plan includes `scripts/skills/commit-msg.test.mts`, `scripts/skills.test.mts` and `tests/integrations/scripts/skills.test.mts`
 
 ### Requirement: The verify gate runs related tests: Markdown and skill files
-A changed Markdown file that `pnpm run lint` covers SHALL run Biome on that file; a changed `modules/*/skills/**` path or `.claude-plugin/marketplace.json` SHALL run `node scripts/skills.mts validate`; a changed path under `modules/<module>/skills/<name>/` SHALL also run the unit test `modules/<module>/tests/unit/<name>.test.mts` when that file exists; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; an instruction path (a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` at any depth, including under `openspec/` and `modules/`, or `.agents/harness.json`, or any path under `.agents/harness/instruction-files/`, `.agents/rules/` or `.claude/`) SHALL also run the instruction-file check (`node .agents/harness/instruction-files/cli.mjs lint`); a path under `modules/` and any path under `openspec/specs/` or an active change's `specs/` folder SHALL also run the boundary check (Requirement: The verify gate runs the boundary check); other Markdown and other `openspec/**` paths SHALL run no further check.
+A changed Markdown file that `pnpm run lint` covers SHALL run Biome on that file; a changed `modules/*/skills/**` path or `.claude-plugin/marketplace.json` SHALL run `node scripts/skills.mts validate`; a changed path under `modules/<module>/skills/<name>/` SHALL also run the unit test `modules/<module>/tests/unit/<name>.test.mts` when that file exists; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; an instruction path (a file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` at any depth, including under `openspec/` and `modules/`, or `.agents/harness.json`, or any path under `.agents/harness/instruction-files/`, `.agents/rules/` or `.claude/`) SHALL also run the instruction-file check (`node .agents/harness/instruction-files/cli.mjs lint`); a path under `modules/` and any path under `openspec/specs/` or an active change's `specs/` folder SHALL also run the boundary check (Requirement: The verify gate runs the boundary check); `tests/gate-inventory.md` and the paths it lists gates from SHALL also run the inventory's unit test (capability `gate-inventory`, Requirement: The verify command selects the inventory check); other Markdown and other `openspec/**` paths SHALL run no further check.
 
 #### Scenario: Docs-only change
 - **WHEN** the changed list contains `modules/planning/skills/feature-rfc/SKILL.md`, or `AGENTS.md`, or only `README.md`
@@ -274,6 +274,10 @@ A changed Markdown file that `pnpm run lint` covers SHALL run Biome on that file
 #### Scenario: A scoped rule file
 - **WHEN** the changed list contains only `.agents/rules/repo-x.md`
 - **THEN** the plan contains the instruction-file check and no test
+
+#### Scenario: The gate inventory
+- **WHEN** a turn end's changed list contains only `tests/gate-inventory.md`
+- **THEN** the plan contains Biome on that file and the unit runner with `scripts/gate-inventory.test.mts`
 
 ### Requirement: The verify gate runs related tests: preload, deleted and unknown paths
 A change to `tests/support/unit-preload.mts` or any path in its import closure SHALL run every unit test. A deleted path SHALL NOT become a Biome argument; the type check still runs, and the build still runs when the deleted path is a build input. A changed path the mapping does not know, a fixture, and a full run with no changed list SHALL run `FULL_CHECKS`.
