@@ -21,7 +21,7 @@
   "tools": {
     "conductor": {
       "skill": "project-conductor",
-      "copy": []
+      "copy": ["hook-runtime/api/lib/usage.mts"]
     },
     "conductor-guards": {
       "skill": "harness-setup",
