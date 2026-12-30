@@ -77,6 +77,7 @@ Batched review: 2 rounds, clean
 - Apply: the module list in the root AGENTS.md is written by hand, so it was updated by hand.
 - Apply, whole-branch review round 1: 0 critical, 2 high, 5 low; both high findings fixed (0be9beac): the skill goes into a copy before its first commit, and "loaded" means the agent opened it. Low findings deferred.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Head review round 1: 0 critical, 0 high, 2 low, both fixed in the results file (the entry says where its commits live; the table is formatted). `agent-evals/` stays outside the lint paths.
 
 ## Questions to the owner
 
