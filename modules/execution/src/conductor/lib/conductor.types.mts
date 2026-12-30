@@ -463,6 +463,8 @@ export interface SettleResult {
   action: 'done' | 'cancelled' | 'already-settled' | 'wait' | 'none' | 'skip' | 'unknown';
   /** The merge, close reason, thread or error the action names. */
   detail?: string;
+  /** The notes on the tokens the item used, when this tick settled its thread. */
+  usage?: string[];
 }
 
 /** Start's answer: its report, or the failure that ended the board's part. */
