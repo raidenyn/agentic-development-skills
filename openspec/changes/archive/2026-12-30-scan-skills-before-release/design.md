@@ -82,7 +82,7 @@ Capabilities are read from:
 
 - JavaScript: `process` from the modules `child_process` and `cluster`; `network` from `http`, `https`, `http2`, `net`, `tls`, `dgram`, a bare `fetch(`, `globalThis.fetch`, `new WebSocket` and `new EventSource`; `write` from a call of a writing `fs` function in a file that names the `fs` or `fs/promises` module. A module counts in `from`, `import`, `import()`, `require()` and `getBuiltinModule()`, with or without `node:`.
 - Shell: `process` always; `network` from `curl wget nc ncat ssh scp sftp rsync`; `write` from `rm mv cp mkdir tee touch ln chmod truncate` and a redirect to anything but `/dev/null` or a descriptor.
-- Python: `process` from `subprocess`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`; `network` from `socket`, `ssl`, `urllib`, `http.client`, `requests`, `httpx`, `aiohttp`, `ftplib`, `smtplib`; `write` from `open` with a `w`, `a` or `x` mode, `write_text`, `write_bytes`, the writing `os` functions and `shutil` calls.
+- Python: `process` from `subprocess`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`; `network` from `socket`, `ssl`, `urllib.request`, `urllib3`, `http.client`, `requests`, `httpx`, `aiohttp`, `ftplib`, `smtplib`; `write` from `open` with a `w`, `a` or `x` mode, `write_text`, `write_bytes`, the writing `os` functions and `shutil` calls.
 
 `process` means the script starts programs, whatever those do: `project-conductor` reaches GitHub through `gh` and declares `process`. A capability gives one finding per skill, at its first place in file and line order.
 

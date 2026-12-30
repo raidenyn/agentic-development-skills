@@ -77,12 +77,15 @@ function afterComments(text: string, open: boolean): { rest: string | null; open
 function javascriptLines(lines: SourceLine[]): SourceLine[] {
   const out: SourceLine[] = [];
   let open = false;
-  for (const { text, line } of lines) {
+  let opened = 0;
+  for (const [index, { text, line }] of lines.entries()) {
     const result = afterComments(text, open);
+    if (result.open && !open) opened = index;
     open = result.open;
     if (result.rest !== null) out.push({ text: result.rest, line });
   }
-  return out;
+  // A comment that never closes was none, such as a `/*.log` line of a template: what follows is code.
+  return open ? [...out, ...lines.slice(opened)] : out;
 }
 
 export function codeLines(text: string, language: Language): SourceLine[] {
@@ -116,7 +119,7 @@ export function scanCommands(lines: SourceLine[], unpinned: Level): RuleFinding[
 }
 
 const CREDENTIAL =
-  /\.(?:ssh)[/ ]+(?:id_|identity\b|config\b)|\.(?:aws)[/ ]+credentials\b|\.(?:netrc|npmrc|git-credentials|pypirc)\b|\.(?:docker)[/ ]+config\.json|\.(?:kube)[/ ]+config\b|\.(?:gnupg)[/ ]|\bgh[/ ]+hosts\.yml|\bfind-(?:generic|internet)-password\b/;
+  /\.(?:ssh)[/ ]+(?:(?:id_|identity\b)(?![\w-]*\.pub\b)|config\b)|\.(?:aws)[/ ]+credentials\b|\.(?:netrc|npmrc|git-credentials|pypirc)\b|\.(?:docker)[/ ]+config\.json|\.(?:kube)[/ ]+config\b|\.(?:gnupg)[/ ]|\bgh[/ ]+hosts\.yml|\bfind-(?:generic|internet)-password\b/;
 
 export function credentialReads(lines: SourceLine[]): { line: number }[] {
   return lines.filter((line) => CREDENTIAL.test(normalise(line.text))).map(({ line }) => ({ line }));
@@ -148,6 +151,7 @@ const PATTERNS: Record<Language, Patterns> = {
       /\bnew\s+(?:WebSocket|EventSource)\b/,
     ],
     write: [
+      /(?<!\w)open(?:Sync)?\s*\([^)]*,\s*['"`](?:[wa]|r\+)/,
       /(?<!\w)(?:writeFile|appendFile|mkdir|mkdtemp|rename|rm|rmdir|unlink|copyFile|cp|chmod|symlink|truncate|createWriteStream)(?:Sync)?\s*\(/,
     ],
   },
@@ -159,12 +163,15 @@ const PATTERNS: Record<Language, Patterns> = {
   python: {
     process: [/\bsubprocess\b|\bos\.(?:system|popen|exec\w*|spawn\w*)\b/],
     network: [
-      /\b(?:import|from)\s+[\w., ]*?\b(?:socket|ssl|urllib|http\.client|requests|httpx|aiohttp|ftplib|smtplib)\b/,
+      // Only an import statement counts, and of urllib only what opens a connection.
+      /(?:^|;)\s*(?:import|from)\s+[\w., ]*?\b(?:socket|ssl|urllib3|urllib\.request|http\.client|requests|httpx|aiohttp|ftplib|smtplib)\b/,
+      /(?:^|;)\s*from\s+urllib\s+import\s+[\w, ()]*\brequest\b/,
+      /\burllib\.request\.\w+\s*\(/,
     ],
     write: [
       new RegExp(`\\bopen\\s*\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*?,\\s*(?:mode\\s*=\\s*)?${MODE}`),
       new RegExp(`\\.open\\s*\\(\\s*(?:mode\\s*=\\s*)?${MODE}`),
-      /\.write_(?:text|bytes)\s*\(/,
+      /\.(?:write_text|write_bytes|unlink|mkdir|rmdir|touch)\s*\(/,
       /\bos\.(?:remove|unlink|rename|replace|mkdir|makedirs|rmdir|chmod|symlink|truncate)\s*\(/,
       /\bshutil\.\w+\s*\(/,
     ],

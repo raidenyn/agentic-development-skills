@@ -284,3 +284,47 @@ test('a shell that reads the download through a redirect, a here-string or behin
     assert.deepEqual(commands(text), [['pipe-to-shell', 'error']], text);
   }
 });
+
+test('a Python module that opens nothing, and its name in prose, is no network', () => {
+  for (const text of [
+    'from urllib.parse import urlparse, quote',
+    'import urllib.parse',
+    'p.add_argument("f", help="read ids from pending requests")',
+    '    Reads requests from the queue.',
+  ]) {
+    assert.deepEqual(shown('python', text), [], text);
+  }
+  for (const text of [
+    'from urllib import request',
+    'import urllib.request',
+    'urllib.request.urlopen(u)',
+    'import urllib3',
+    'x = 1; import socket',
+    '    import requests',
+  ]) {
+    assert.deepEqual(shown('python', text), ['network'], text);
+  }
+});
+
+test('a line that only looks like the start of a block comment hides no code', () => {
+  const code = codeLines("const ignore = `\n/*.log\n`;\nimport x from 'node:child_process';", 'javascript');
+  assert.deepEqual(
+    shownCapabilities(code, 'javascript').map((s) => s.capability),
+    ['process'],
+  );
+});
+
+test('a public key is no credential', () => {
+  assert.equal(credentialReads(lines('cat ~/.ssh/id_ed25519.pub')).length, 0);
+  assert.equal(credentialReads(lines('cat ~/.ssh/id_ed25519')).length, 1);
+});
+
+test('a file opened to write and a path method that changes files are writes', () => {
+  const fs = "import fs from 'node:fs';";
+  assert.deepEqual(shown('javascript', fs, 'fs.openSync("x", "w")'), ['write']);
+  assert.deepEqual(shown('javascript', fs, "await open(p, 'a')"), ['write']);
+  assert.deepEqual(shown('javascript', fs, 'fs.openSync(p, "r")'), []);
+  for (const text of ['Path("x").unlink()', 'Path("y").mkdir()', 'p.touch()', 'p.rmdir()']) {
+    assert.deepEqual(shown('python', text), ['write'], text);
+  }
+});
