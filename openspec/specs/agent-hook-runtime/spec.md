@@ -48,7 +48,7 @@ On OpenCode, the host SHALL import the plugin `.agents/harness/hook-runtime/open
 - **THEN** handlers receive `session.start` for that session before the `prompt`
 
 ### Requirement: Running subagents
-A `turn.end` SHALL carry `background`, the number of the ending agent's subagents still running. On Claude Code it SHALL be read from a `Stop` payload's `background_tasks`, and SHALL be 0 at a `SubagentStop`. On OpenCode it SHALL come from each child's own lifecycle events, in arrival order, with the `subagent` launch result used only for a child whose lifecycle has not been seen yet, or, for a child that had gone idle, not since the root's call that continues it.
+A `turn.end` SHALL carry `background`, the number of the ending agent's subagents still running. On Claude Code it SHALL be read from a `Stop` payload's `background_tasks`, and SHALL be 0 at a `SubagentStop`. On Codex, whose payloads name no running subagents, it SHALL always be 0. On OpenCode it SHALL come from each child's own lifecycle events, in arrival order, with the `subagent` launch result used only for a child whose lifecycle has not been seen yet, or, for a child that had gone idle, not since the root's call that continues it.
 
 #### Scenario: Running subagents are counted
 - **WHEN** a `Stop` payload lists one `background_tasks` entry of type `subagent` with status `running`
@@ -57,6 +57,10 @@ A `turn.end` SHALL carry `background`, the number of the ending agent's subagent
 #### Scenario: A fast child
 - **WHEN** a child's `session.execution.succeeded` is processed before the launch result that reports it running
 - **THEN** the child counts as idle
+
+#### Scenario: Subagent running on Codex
+- **WHEN** a `Stop` arrives on Codex while a subagent still runs
+- **THEN** handlers receive `turn.end` with `background: 0`
 
 ### Requirement: Handler loading and dispatch
 The runtime SHALL load `handler.mjs` from `.agents/harness/<tool>/` for each tool in `.agents/harness/lock.json` whose `tool.json` declares `"handler": true`. When it loads handlers, it SHALL skip, with a reported failure, a handler whose copied files do not match the lock. It SHALL call handlers in process, in name order, only for the events they list, and on `tool.before` and `tool.after` only for the tool kinds they declare.
@@ -154,7 +158,7 @@ When an OpenCode turn-end result is superseded, its merged `stale` is not empty,
 - **THEN** nothing is sent and its `release` is called
 
 ### Requirement: Re-delivery after compaction
-After a compaction, the runtime SHALL dispatch `session.start` with `afterCompact: true` before the model's next request and deliver its context. On OpenCode it SHALL record the compaction in the session's state folder on `session.compaction.ended` for a session it serves, or, while it cannot yet tell whether it serves the session, keep the mark in memory and record it once it serves the session; it SHALL dispatch and deliver once, at the next `context` hook call for that session.
+After a compaction, the runtime SHALL dispatch `session.start` with `afterCompact: true` before the model's next request and deliver its context. On OpenCode it SHALL record the compaction in the session's state folder on `session.compaction.ended` for a session it serves, or, while it cannot yet tell whether it serves the session, keep the mark in memory and record it once it serves the session; it SHALL dispatch and deliver once, at the next `context` hook call for that session. On Codex this SHALL hold for the root agent only, because the host runs no `SessionStart` hook after a subagent's compaction.
 
 #### Scenario: OpenCode re-delivery
 - **WHEN** `session.compaction.ended` arrives for a session and a handler returns `{context: "rule"}` for `session.start` with `afterCompact`
@@ -353,6 +357,10 @@ The runtime SHALL state one host-neutral list of environment requirements, each 
 - **WHEN** a handler subscribes to `turn.end` and the running adapter does not declare `block-turn-end`
 - **THEN** the `session.start` context names the handler, `block-turn-end` and `turn.end`
 
+#### Scenario: Codex in the report
+- **WHEN** `capabilities` runs in an onboarded repo
+- **THEN** it also prints the `codex` adapter with its verified version, `track-background-work` as not met and every other requirement as met
+
 ### Requirement: Claude Code follows the agent's checkout
 When the payload's `cwd` is in a different worktree of the same repository as `CLAUDE_PROJECT_DIR` (equal git common directory and a different git top level, compared as real paths), the Claude Code entry SHALL hand the event to that worktree's own `.agents/harness/hook-runtime/claude.mjs`, so its handlers, `.agents/harness.json`, state and `context.repoRoot` are used. Without a `cwd`, with `cwd` equal to `CLAUDE_PROJECT_DIR`, or without `CLAUDE_PROJECT_DIR`, the entry SHALL behave as before.
 
@@ -489,7 +497,7 @@ Only a path whose text ends in `SKILL.md` SHALL be resolved. A path that cannot 
 - **THEN** the event carries no `skill`
 
 ### Requirement: Tool call outcome
-Every `tool.after` SHALL carry `ok`. On Claude Code `ok` SHALL be `true` for `PostToolUse` and `false` for `PostToolUseFailure`. On OpenCode `ok` SHALL be `true` exactly when the call's `status` is `completed` and, for a shell call, its `result.metadata.exit` is `0`.
+Every `tool.after` SHALL carry `ok`, except a Codex shell call whose exit code the host's transcript does not give. On Claude Code `ok` SHALL be `true` for `PostToolUse` and `false` for `PostToolUseFailure`. On OpenCode `ok` SHALL be `true` exactly when the call's `status` is `completed` and, for a shell call, its `result.metadata.exit` is `0`. On Codex the capability `codex-hook-adapter` (Requirement: Codex call outcome) SHALL decide `ok`.
 
 #### Scenario: Failed Bash call on Claude Code
 - **WHEN** `claude.mjs` receives a `PostToolUseFailure` for `Bash`
@@ -498,6 +506,10 @@ Every `tool.after` SHALL carry `ok`. On Claude Code `ok` SHALL be `true` for `Po
 #### Scenario: Non-zero exit on OpenCode
 - **WHEN** `execute.after` runs for `shell` with status `completed` and `result.metadata.exit: 1`
 - **THEN** handlers receive `tool.after` with `ok: false`
+
+#### Scenario: Unknown exit code on Codex
+- **WHEN** `codex.mjs` receives a `PostToolUse` for `Bash` and the transcript holds no record of that call
+- **THEN** handlers receive `tool.after` without `ok`
 
 ### Requirement: OpenCode serves only its own folder's sessions
 On OpenCode, a plugin instance SHALL serve a session only when the session's folder (`location.directory`) equals the instance's folder (`ctx.location.directory`) after path normalization (symlinks are not resolved; the host resolves them before it picks an instance). For a session found to be in another folder, it SHALL NOT dispatch events, write state, marks or traces, deny a tool call, append tool-result content, add `system` text or send a synthetic message.
@@ -685,7 +697,7 @@ When a root session starts and the settings give an address, the runtime SHALL p
 - **THEN** one record is sent, built from that worktree
 
 ### Requirement: Harness versions record content
-The record SHALL have the resource attribute `service.name` = `agent-harness` and the attributes `event.name` = `harness.versions`, `event.version` = 1, `session.id` (the root session, as the host reports it), `agent.id` = `main`, `agent.host` (`claude-code` or `opencode`), `harness.tools` and `harness.config`. `harness.tools` SHALL be the lock's tools as `name@version`, sorted by name, comma separated. `harness.config` SHALL be the first 12 hex digits of the sha256 of `.agents/harness.json`.
+The record SHALL have the resource attribute `service.name` = `agent-harness` and the attributes `event.name` = `harness.versions`, `event.version` = 1, `session.id` (the root session, as the host reports it), `agent.id` = `main`, `agent.host` (`claude-code`, `opencode` or `codex`), `harness.tools` and `harness.config`. `harness.tools` SHALL be the lock's tools as `name@version`, sorted by name, comma separated. `harness.config` SHALL be the first 12 hex digits of the sha256 of `.agents/harness.json`.
 
 #### Scenario: Two tools
 - **WHEN** the lock lists `verify-gate` 0.4.0 and `hook-runtime` 0.5.0
@@ -1049,7 +1061,7 @@ An OpenCode `execute` call SHALL reach handlers as one `tool.before` and one `to
 - **THEN** the call fails with the deny text
 
 ### Requirement: Usage recorded at turn end
-At every turn end of a root agent or a subagent, the runtime SHALL record the usage of the model responses the host itself recorded since that agent's last recording, whether or not a handler is installed or a telemetry receiver is set. The runtime SHALL estimate no count and no cost.
+On Claude Code and OpenCode, at every turn end of a root agent or a subagent, the runtime SHALL record the usage of the model responses the host itself recorded since that agent's last recording, whether or not a handler is installed or a telemetry receiver is set. The runtime SHALL estimate no count and no cost. On Codex it SHALL record no usage.
 
 #### Scenario: Root turn
 - **WHEN** a root turn with two model responses ends
@@ -1062,6 +1074,10 @@ At every turn end of a root agent or a subagent, the runtime SHALL record the us
 #### Scenario: Nothing new
 - **WHEN** a turn end finds no response that is not in the ledger
 - **THEN** nothing is written and no `harness.usage` record is sent
+
+#### Scenario: Turn end on Codex
+- **WHEN** a root turn ends on Codex
+- **THEN** no ledger entry is written and no `harness.usage` record is sent
 
 ### Requirement: Usage recorded at turn end: entry
 Each recorded response SHALL carry its id, time, model, root session, agent, and four disjoint counts: fresh input, cache read, cache write, and output with thinking included. A response whose input or output count is missing or is no integer of at least 0 SHALL be left out.
