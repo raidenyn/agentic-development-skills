@@ -5,8 +5,8 @@
 
 ## 2. The pilot
 
-- [ ] 2.1 Have a separate agent pick the held-out set, three tasks in three buckets, into `agent-evals/skills/skill-authoring/tasks.md`. Outcome: the file follows the reference's form, each check fails on its untouched starting copy, and the set is committed before any run.
-- [ ] 2.2 Run the 9 runs, score them and write `agent-evals/skills/skill-authoring/results.md`. Outcome: 9 counted runs, both differences per bucket, a decision line, and the note that one run per arm is only an indication.
+- [x] 2.1 Have a separate agent pick the held-out set, three tasks in three buckets, into `agent-evals/skills/skill-authoring/tasks.md`. Outcome: the file follows the reference's form, each check fails on its untouched starting copy, and the set is committed before any run. (evidence: untouched-copy checks and set committed at 52565d23)
+- [x] 2.2 Run the 9 runs, score them and write `agent-evals/skills/skill-authoring/results.md`. Outcome: 9 counted runs, both differences per bucket, a decision line, and the note that one run per arm is only an indication. (evidence: 9 counted runs, results.md at ff6df684)
 - [ ] 2.3 Correct the reference where the pilot showed that a step cannot be followed as written. Outcome: each correction, or that none was needed, is listed under "Decided without you" in `brainstorm.md`, and `pnpm run check` passes.
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

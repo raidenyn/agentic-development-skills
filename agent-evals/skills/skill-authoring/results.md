@@ -29,3 +29,4 @@ One run per task and arm: an indication, not a measurement. All arms scored the 
 
 Runs not counted: none
 Decision: none needed
+Outdated by c47d167d: the reference's steps for preparing the copies, counting runs and noting a loaded skill were made more exact; the next eval measures that text.

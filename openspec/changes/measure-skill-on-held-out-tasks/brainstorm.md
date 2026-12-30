@@ -72,6 +72,9 @@ Batched review: 2 rounds, clean
 - The issue has no Start section, so there was no reconcile step to run.
 - The eval files live in `agent-evals/skills/<skill>/`, the folder name the harness audit already looks for (item H1).
 - The three feasibility probe runs (Haiku, about $0.02 together) came before the pilot and are not part of its 9 runs.
+- Apply, the pilot: all 9 runs passed, so both differences are 0 points in every bucket; with 1 run per task and arm the set could not tell the arms apart. Decision: none needed. Cost about 10 USD.
+- Apply, corrections from the pilot (c47d167d): run an untouched copy's check alone before calling it broken; a run that read another run's files is not counted; remove the parent session's CLAUDE variables; write `no skill` in the loaded column. The entry is marked outdated by that commit.
+- Apply: the module list in the root AGENTS.md is written by hand, so it was updated by hand.
 
 ## Questions to the owner
 
