@@ -20,3 +20,15 @@ export function skillFromPath(path: unknown, base: string): string | null {
   }
   return SKILL_FILE.exec(real)?.[1] ?? null;
 }
+
+// The words of a command: split at white space, quotes and shell operators.
+const WORD_BREAK = /[\s'"`;|&<>()]+/;
+
+// A skill file read through the shell: the name the first word that resolves to a SKILL.md gives.
+export function skillFromCommand(command: string, base: string): string | null {
+  for (const word of command.split(WORD_BREAK)) {
+    const skill = skillFromPath(word, base);
+    if (skill) return skill;
+  }
+  return null;
+}

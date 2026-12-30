@@ -1,0 +1,9 @@
+{
+  "session_id": "01a2c8af-c927-7950-aca9-03d4e687d800",
+  "turn_id": "01a2c8af-c967-74d3-b35e-3bfe1ee360a5",
+  "transcript_path": "/HOME/sessions/2026/12/30/rollout-2026-12-30T20-41-33-01a2c8af-c927-7950-aca9-03d4e687d800.jsonl",
+  "cwd": "/REPO",
+  "hook_event_name": "PreCompact",
+  "model": "gpt-5.5",
+  "trigger": "auto"
+}

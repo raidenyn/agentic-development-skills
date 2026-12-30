@@ -1,6 +1,6 @@
 // Claude Code adapter (design D2 tool kinds, D3 event mapping and result delivery): hook payload to
 // normalized event, and merged dispatch result to the host's hook JSON.
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { repoRelative } from './patch-paths.mts';
 import { skillFromPath } from './skill-path.mts';
 import type { AdaptedEvent, EventPayload, HarnessEvent, ToolKind } from '../../../api/lib/handler.types.mts';
 import type { AdapterDeclaration } from './requirements.types.mts';
@@ -63,14 +63,6 @@ const KINDS: Record<string, ToolKind> = {
 };
 
 const isObject = (v: unknown): v is Record<string, any> => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-// Repo-relative path with forward slashes, or null when it lies outside the root.
-function repoRelative(path: unknown, repoRoot: string, base: string): string | null {
-  if (typeof path !== 'string' || !path) return null;
-  const rel = relative(repoRoot, resolve(base, path));
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
-  return rel.split(sep).join('/');
-}
 
 function editFiles(input: Record<string, unknown>, repoRoot: string, base: string): string[] {
   const paths = [input.file_path, input.notebook_path].filter((p) => typeof p === 'string');
