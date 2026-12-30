@@ -46,6 +46,10 @@ export function usageRecords(
     }));
 }
 
+/** When a usage report stops being worth sending, counted from now. */
+export const usageDeadline = (clock: { now: number; env: NodeJS.ProcessEnv }): number =>
+  Math.trunc(clock.now + sendBudgetMs(clock.env, SEND_TIMEOUT_MS));
+
 /** The report to send, or null for no entry. */
 export function usageReport(
   entries: readonly UsageEntry[],
@@ -56,6 +60,6 @@ export function usageReport(
   if (entries.length === 0) return null;
   return {
     records: usageRecords(entries, owner, source),
-    deadlineAt: Math.trunc(clock.now + sendBudgetMs(clock.env, SEND_TIMEOUT_MS)),
+    deadlineAt: usageDeadline(clock),
   };
 }

@@ -530,6 +530,17 @@ test('claude: usage of a root turn reaches the ledger and the receiver', async (
   assert.equal(ledgerLines(ledgerFile(repo.dir, payload.session_id, 'main.jsonl')).length, 2);
 });
 
+test('claude: more usage records than one send holds all reach the receiver', async () => {
+  const { repo, home, receiver } = await usageSetup();
+  const dir = await homeDir();
+  await dir.write('S.jsonl', usageLine('m0'));
+  for (let i = 0; i < 40; i++) await dir.write(`S/subagents/agent-s${i}.jsonl`, usageLine(`n${i}`));
+  const payload = { ...fixture('claude', 'Stop', repo.dir), transcript_path: join(dir.dir, 'S.jsonl') };
+  const sent = () => receiver.requests.flatMap((r) => r.body.resourceLogs[0].scopeLogs[0].logRecords).length;
+  await runInstalledClaude(repo.dir, home.dir, payload);
+  await until(() => sent() === 41, HANG_GUARD_MS, 'every usage record');
+});
+
 test('claude: a subagent’s usage names the root session', async () => {
   const { repo, home, receiver } = await usageSetup();
   const transcript = await transcriptFile('m3');

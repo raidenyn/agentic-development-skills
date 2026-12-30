@@ -78,6 +78,7 @@ Batched review: 3 rounds, clean
 - Whole-branch review: round 1 found 0 critical, 2 high, 4 low; the highs (an imported or moved OpenCode session counted twice) are fixed; round 2 of 5 is clean.
 - Deferred low findings: the OpenCode running total depends on event order; a subagent transcript line flushed between the read and the ledger append is skipped; a response in two subagent transcripts is sent twice in `harness.usage` (the roll-up keeps one); a missing comma in `contracts/harness-events/README.md`.
 - A session's ledger is claimed only when its root transcript is a file, so a turn with nothing to read leaves no folder.
+- Head review, round 1: 0 critical, 1 high, 1 low, both fixed. A slow scan of many subagent transcripts could drop the root's usage record, and more than 32 records were cut from one send: the report deadline now starts after the reading, the records are sent in batches, and the ledger folder is looked up once.
 
 ## Open Questions
 

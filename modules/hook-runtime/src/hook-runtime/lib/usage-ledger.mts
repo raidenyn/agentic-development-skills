@@ -29,8 +29,15 @@ const clean = (id: string): string => {
 
 const folderName = ({ host, session }: SessionName): string => `${clean(host)}-${clean(session)}`;
 
+// Asked of git once per checkout: a turn end asks for the folder once for each agent it has seen.
+const roots = new Map<string, string>();
+
 export function usageRoot(repoRoot: string): string {
-  return join(gitCommonDir(repoRoot), 'agent-harness', 'usage');
+  const known = roots.get(repoRoot);
+  if (known !== undefined) return known;
+  const root = join(gitCommonDir(repoRoot), 'agent-harness', 'usage');
+  roots.set(repoRoot, root);
+  return root;
 }
 
 const sessionFolder = (repoRoot: string, name: SessionName): string => join(usageRoot(repoRoot), folderName(name));

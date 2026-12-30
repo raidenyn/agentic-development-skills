@@ -662,7 +662,8 @@ async function readStdin(): Promise<string> {
 // The handler reports go out first; reading transcripts afterwards cannot make their deadline pass.
 function sendAll(result: Pick<MainResult, 'reports' | 'usage'>): void {
   startSender(result.reports);
-  if (result.usage) startSender(result.usage());
+  // One sender per usage report: each already holds no more than one send takes.
+  for (const report of result.usage?.() ?? []) startSender([report]);
 }
 
 async function runAsScript(): Promise<void> {

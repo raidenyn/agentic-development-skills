@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeRepo, tempDir } from '../../../../../tests/support/temp.mts';
 import type { TempDir } from '../../../../../tests/support/temp.mts';
+import { setGitLookup } from '../../../api/lib/state.mts';
 import { parseLedger } from '../../../api/lib/usage.mts';
 import { claudeUsage } from './claude-usage.mts';
 import { usageRoot } from './usage-ledger.mts';
@@ -16,13 +17,15 @@ const line = (id: string): string =>
     message: { id, model: 'm', usage: { input_tokens: 1, output_tokens: 2 } },
   })}\n`;
 
+type Reports = { records: { agentId: string }[]; deadlineAt: number }[];
+
 interface World {
   repo: TempDir;
   logs: TempDir;
   transcript: string;
   subagent(agent: string, ...ids: string[]): string;
   ids(agent: string): string[];
-  run(payload: Record<string, unknown>, agentId?: string): { records: { agentId: string }[] }[];
+  run(payload: Record<string, unknown>, agentId?: string, now?: () => number): Reports;
   cleanup(): Promise<void>;
 }
 
@@ -49,8 +52,8 @@ async function world(): Promise<World> {
         return [];
       }
     },
-    run: (payload, agentId = 'main') =>
-      claudeUsage({ payload, repoRoot: repo.dir, sessionId: 'S', agentId, now: () => 1000, env: {} }),
+    run: (payload, agentId = 'main', now = () => 1000) =>
+      claudeUsage({ payload, repoRoot: repo.dir, sessionId: 'S', agentId, now, env: {} }),
     cleanup: async () => {
       await repo.cleanup();
       await logs.cleanup();
@@ -129,6 +132,61 @@ test('a transcript that cannot be read records nothing', async () => {
     assert.deepEqual(w.run({ hook_event_name: 'Stop' }), []);
     assert.deepEqual(w.run(stop(w, { transcript_path: w.logs.dir })), []);
     assert.throws(() => statSync(usageRoot(w.repo.dir)), 'no ledger folder for a turn with nothing to read');
+  } finally {
+    await w.cleanup();
+  }
+});
+
+const manySubagents = (w: World, count: number) => {
+  for (let i = 0; i < count; i++) w.subagent(`s${i}`, `n${i}`);
+};
+
+test('the deadline starts after every transcript is read, so a slow scan drops no record', async () => {
+  const w = await world();
+  try {
+    manySubagents(w, 3);
+    let time = 0;
+    const [report, ...rest] = w.run(stop(w), 'main', () => (time += 5000));
+    assert.deepEqual([time, rest.length, report?.records.length], [5000, 0, 4]);
+    assert.equal(report?.records[0]?.agentId, 'main');
+    assert.equal(report?.deadlineAt, 5900);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test('more records than one send holds are split into reports', async () => {
+  const w = await world();
+  try {
+    manySubagents(w, 40);
+    const reports = w.run(stop(w));
+    assert.deepEqual(
+      reports.map((r) => r.records.length),
+      [32, 9],
+    );
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test('one turn end looks the ledger folder up once, however many subagents it has', async () => {
+  const w = await world();
+  try {
+    let lookups = 0;
+    const restore = setGitLookup({
+      gitCommonDir: (root) => {
+        lookups++;
+        return join(root, '.git');
+      },
+    });
+    try {
+      manySubagents(w, 5);
+      w.run(stop(w));
+      w.run(stop(w));
+    } finally {
+      restore();
+    }
+    assert.equal(lookups, 1);
   } finally {
     await w.cleanup();
   }
