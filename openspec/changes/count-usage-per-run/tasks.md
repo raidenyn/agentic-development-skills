@@ -15,9 +15,9 @@
 
 ## 4. Roll-up at settle
 
-- [ ] 4.1 Write `phaseStartedAt` in the whole-mark command of `run-mark.md` and describe the field. Outcome: the run-mark integration test finds the time after a write, and the same value after a hand-off.
-- [ ] 4.2 Add `readDir` to `Deps` and `modules/execution/src/conductor/lib/usage-notes.mts`, which reads the ledger of a worktree and formats the notes. Outcome: unit tests cover every scenario of the "Settle reports the usage of the run" requirements that needs no settle, and `pnpm run build` passes.
-- [ ] 4.3 Call it from Settle. Outcome: settle tests show the notes for `done` and `cancelled`, none for a thread that was not settled, and an unchanged outcome when the read fails.
+- [x] 4.1 Write `phaseStartedAt` in the whole-mark command of `run-mark.md` and describe the field. Outcome: the run-mark integration test finds the time after a write, and the same value after a hand-off. (evidence: run-mark.test.mts 10/10 at d92f46fd)
+- [x] 4.2 Add `readDir` to `Deps` and `modules/execution/src/conductor/lib/usage-notes.mts`, which reads the ledger of a worktree and formats the notes. Outcome: unit tests cover every scenario of the "Settle reports the usage of the run" requirements that needs no settle, and `pnpm run build` passes. (evidence: usage-notes.test.mts 9/9 and build at d92f46fd)
+- [x] 4.3 Call it from Settle. Outcome: settle tests show the notes for `done` and `cancelled`, none for a thread that was not settled, and an unchanged outcome when the read fails. (evidence: settle.test.mts 37/37, typecheck and lint at 7dc13979)
 
 ## 5. Documentation and proof
 
