@@ -1,6 +1,6 @@
 ---
 name: skill-authoring
-description: "Use when creating a new Agent Skill, checking existing skills against the conventions (name, frontmatter keys, description, size and structure), or scanning skills for security risks: scaffolding a skill folder, reviewing a skills folder or an outside skill before installing or publishing it, or explaining a finding."
+description: "Use when creating a new Agent Skill, checking existing skills against the conventions (name, frontmatter keys, description, size and structure), scanning skills for security risks, or when measuring whether a skill helps before it is released: scaffolding a skill folder, reviewing a skills folder or an outside skill before installing or publishing it, explaining a finding, or comparing a skill with its previous release and with no skill on held-out tasks."
 metadata:
   capabilities: "write"
 ---
@@ -18,6 +18,7 @@ Below, `cli.mjs` stands for the full path to `assets/skill-authoring/cli.mjs` in
 - A `check` finding needs explaining or fixing: find its convention below.
 - A skill is about to be released, or a skill from elsewhere is about to be installed: run `scan` on it.
 - A `scan` finding needs explaining or fixing: find its rule below.
+- A skill is about to be released and it is not known whether it helps: measure it on held-out tasks, see below.
 
 ## Create a skill
 
@@ -73,6 +74,10 @@ Anything else gives one error, `frontmatter uses YAML this check does not read`,
 | `metadata` is a map of string values                                                                                                                                  | error   | The spec allows only strings there; quote a number such as `version: "1.0"`.                                                                |
 | Frontmatter keys are only `name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools`                                                           | warning | Other keys work in Claude Code but claude.ai and the Skills API reject the skill.                                                           |
 | `SKILL.md` stays under 500 lines                                                                                                                                      | warning | The whole file enters the agent's context when the skill loads.                                                                             |
+
+## Measure a skill before a release
+
+The task that motivated a skill cannot show that it helps on others. Before a release that changes what a skill tells an agent, run a few held-out tasks with the new skill, with its previous release and with no skill, and compare. A negative difference blocks the release or goes to the owner to accept. Read [references/held-out-eval.md](references/held-out-eval.md) before you pick a task or start a run.
 
 ## Keeping a skill small
 
@@ -135,3 +140,4 @@ A clean scan is no proof that a skill is safe. It does not follow code built at 
 1. Run `check` on the skills folder and fix every error.
 2. Run `scan` on the folder that ships, after any build step, and fix every error. In CI, run `scan <skills-dir> --sarif <file>` and keep the file also when the step fails.
 3. Read each description against what the skill's bundled scripts do and against `metadata.capabilities`: a user decides from the description whether to load the skill.
+4. When the release changes what a skill tells an agent, measure it on held-out tasks, see "Measure a skill before a release".

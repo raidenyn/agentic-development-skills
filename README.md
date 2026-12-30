@@ -58,9 +58,9 @@ Install it to run planned work unattended from a project board.
 
 These belong to no group.
 
-| Skill                                                                        | What it is for                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md) | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, check a skills folder against those conventions, and scan it for security risks, in any repository. |
+| Skill                                                                        | What it is for                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md) | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, check a skills folder against those conventions, scan it for security risks, and measure whether a skill helps before a release, in any repository. |
 
 What each skill does step by step is in its `SKILL.md`.
 
@@ -162,6 +162,7 @@ Copies do not update themselves. For claude.ai, zip the skill folder and upload 
 | `modules/<module>/rules/`               | Repository rules a module ships, so a repository can enable them by name and have them delivered at the moment they apply instead of copying them.                                                                                     |
 | `dist/`                                 | Build output (git-ignored): the built skills with their tools, which the release publishes as the built tag.                                                                                                                           |
 | `scripts/`                              | Repository tooling: scaffolding and validating skills, building the tools and the release catalogs, and the verify command the agent hooks run.                                                                                        |
+| `agent-evals/`                          | What each measured skill did on tasks it was not written for, so the next release can be compared with the last; never published.                                                                                                      |
 | `tests/`                                | Tests that span modules, and those of the scripts; each module keeps its own tests under `modules/<module>/`.                                                                                                                          |
 | `contracts/`                            | The harness telemetry event contract, which receivers rely on, guarded against unannounced breaking changes.                                                                                                                           |
 | `openspec/`                             | Specs and change history for this repository's own behaviour, with its decision policy.                                                                                                                                                |
@@ -236,7 +237,8 @@ node scripts/skills.mts install-hooks
 ### Running a release
 
 1. Merge your PRs to `main` and wait for the Validate workflow to pass.
-2. In GitHub, go to Actions → Release → Run workflow, on `main`.
+2. Read the newest entry in `agent-evals/skills/<skill>/results.md` of each skill that changed. One whose decision is "blocks the release" stops the release until it is settled. No check does this for you, and whether to measure a changed skill is your call, since it costs agent runs.
+3. In GitHub, go to Actions → Release → Run workflow, on `main`.
 
 The run works out the version and notes, refuses to tag unless the skills validate and the catalogs build, then publishes the GitHub release. It then pushes `dist-v<version>`, a commit on no branch that holds the complete built skills under `skills/<name>/` and the groups under `groups/<name>/`, and deploys that release's catalogs to GitHub Pages. The built skills are never committed to `main`: the built tag is how a release carries them. The generated Claude Code marketplace installs each plugin from that tag, and Pages checks that every tag it names exists before it uploads, so tool skills are installed from a release and never from `main`. The built tag is made only when the release tag's commit has a published GitHub release, and an existing tag is never moved. Runs never overlap; if `main` moved while a run was starting, it skips the release, so start a new run.
 
