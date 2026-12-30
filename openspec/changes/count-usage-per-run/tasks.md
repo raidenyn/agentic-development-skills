@@ -1,7 +1,7 @@
 ## 1. Shared usage module
 
 - [x] 1.1 Add `modules/hook-runtime/api/lib/usage.mts` with its types: entry validation, ledger parsing, Claude Code transcript and `cost-state` reading, and sums; offer it in `module.json` and copy it into `hook-runtime` and `conductor`. Outcome: unit tests cover repeated lines, forked copies, synthetic messages, invalid counts and partial cost, and `pnpm run check:modules` passes. (evidence: usage.test.mts 11/11 and check:modules at 223ed314)
-- [ ] 1.2 Add the ledger writer `modules/hook-runtime/src/hook-runtime/lib/usage-ledger.mts` (`recordUsage`, `claimSession`, `pruneUsage`). Outcome: unit tests show that a second recording appends nothing, `session.json` is never rewritten, a failed append returns no entry, and only folders older than 90 days are deleted, never the starting session's own.
+- [x] 1.2 Add the ledger writer `modules/hook-runtime/src/hook-runtime/lib/usage-ledger.mts` (`recordUsage`, `claimSession`, `pruneUsage`). Outcome: unit tests show that a second recording appends nothing, `session.json` is never rewritten, a failed append returns no entry, and only folders older than 90 days are deleted, never the starting session's own. (evidence: usage-ledger.test.mts 9/9 at af7d8aac)
 
 ## 2. Event contract
 

@@ -10,6 +10,9 @@ import { dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
 import { outcomeRecords } from '../../modules/rule-engine/src/rule-engine/lib/outcomes.mts';
 import type { RuleOutcome } from '../../modules/rule-engine/src/rule-engine/lib/outcomes.types.mts';
+import { usageRecords } from '../../modules/hook-runtime/src/hook-runtime/lib/usage-event.mts';
+import type { UsageSource } from '../../modules/hook-runtime/src/hook-runtime/lib/usage-event.mts';
+import type { UsageEntry, UsageOwner } from '../../modules/hook-runtime/api/lib/usage.types.mts';
 import { reportSessionStart } from '../../modules/hook-runtime/src/hook-runtime/lib/versions.mts';
 import type { GateResult } from '../../modules/verify-gate/src/verify-gate/lib/gate.mts';
 import {
@@ -118,6 +121,15 @@ interface RuleCase {
   ctx?: Partial<HandlerContext>;
   /** The time the case produces; the default is the receipt time FIXED_MS. */
   timeMs?: number;
+}
+
+interface UsageCase {
+  file: string;
+  event: 'harness.usage';
+  proves: Proves[];
+  owner?: Partial<UsageOwner>;
+  source?: UsageSource;
+  entries: Array<Partial<UsageEntry>>;
 }
 
 interface WireAttribute {
@@ -409,6 +421,78 @@ const ruleCases: RuleCase[] = [
   },
 ];
 
+const usageEntryOf = (owner: UsageOwner, i: number, over: Partial<UsageEntry>): UsageEntry => ({
+  v: 1,
+  id: `m${i}`,
+  at: FIXED_MS,
+  ...owner,
+  model: 'example-model',
+  input: 1,
+  cacheRead: 0,
+  cacheWrite: 0,
+  output: 1,
+  ...over,
+});
+
+function usageCaseRecords(c: UsageCase) {
+  const owner = { host: 'claude-code', session: SESSION, agent: 'main', ...c.owner };
+  const entries = c.entries.map((over, i) => usageEntryOf(owner, i, over));
+  return usageRecords(entries, owner, c.source ?? 'transcript');
+}
+
+async function usageBody(c: UsageCase): Promise<Posted> {
+  const [record] = usageCaseRecords(c);
+  assert.ok(record, `${c.file} built no record`);
+  const cap = capture();
+  await postRecords(ENDPOINT, [record], cap.send);
+  return { url: cap.url(), body: cap.body(), timeMs: FIXED_MS, source: 'record' };
+}
+
+const usageCases: UsageCase[] = [
+  {
+    file: 'harness.usage/default.json',
+    event: 'harness.usage',
+    entries: [
+      { at: FIXED_MS - 5, input: 2, cacheRead: 100, cacheWrite: 30, output: 8 },
+      { at: FIXED_MS, input: 1, cacheRead: 200, cacheWrite: 0, output: 4 },
+    ],
+    proves: [
+      { field: 'event.name', value: 'harness.usage' },
+      { field: 'event.version', value: '1' },
+      { field: 'session.id', value: SESSION },
+      { field: 'agent.id', value: 'main' },
+      { field: 'agent.host', value: 'claude-code' },
+      { field: 'model', value: 'example-model' },
+      { field: 'source', value: 'transcript' },
+      { field: 'responses', value: '2' },
+      { field: 'input_tokens', value: '3' },
+      { field: 'cache_read_tokens', value: '300' },
+      { field: 'cache_write_tokens', value: '30' },
+      { field: 'output_tokens', value: '12' },
+      { field: 'cost_microusd', absent: true },
+    ],
+  },
+  {
+    file: 'harness.usage/agent.host-opencode.json',
+    event: 'harness.usage',
+    owner: { host: 'opencode' },
+    source: 'events',
+    entries: [{ costMicroUsd: 2302 }],
+    proves: [
+      { field: 'agent.host', value: 'opencode' },
+      { field: 'source', value: 'events' },
+      { field: 'cost_microusd', value: '2302' },
+    ],
+  },
+  {
+    file: 'harness.usage/agent.id-agent-example.json',
+    event: 'harness.usage',
+    owner: { agent: 'agent-example' },
+    entries: [{}],
+    proves: [{ field: 'agent.id', value: 'agent-example' }],
+  },
+];
+
 const versionsCases: VersionsCase[] = [
   {
     file: 'harness.versions/all-fields.json',
@@ -633,6 +717,7 @@ const CASES: Case[] = [
   ...versionsCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => versionsBody(c) })),
   ...verifyCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => verifyBody(c) })),
   ...ruleCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => ruleBody(c) })),
+  ...usageCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => usageBody(c) })),
 ];
 
 async function buildAll(): Promise<Map<string, Posted>> {
@@ -697,7 +782,7 @@ function assertExamples(posted: Map<string, Posted>): void {
   }
 }
 
-const EVENT_DIRS = ['harness.versions', 'harness.verify_run', 'harness.rule'];
+const EVENT_DIRS = ['harness.versions', 'harness.verify_run', 'harness.rule', 'harness.usage'];
 
 /** Every file under examples/, as a POSIX path relative to examples/. */
 function exampleFiles(): string[] {
@@ -852,6 +937,7 @@ function assertEnvelope(posted: Map<string, Posted>, contract: Contract): void {
   assert.equal(time.sources['harness.verify_run'], 'record', DUTY);
   assert.deepEqual(Object.keys(time.sources).sort(), ['harness.verify_run', 'harness.versions'], DUTY);
   assert.equal(contract.events['harness.rule']?.timeSource, 'record', DUTY);
+  assert.equal(contract.events['harness.usage']?.timeSource, 'record', DUTY);
   for (const [file, { url, body, timeMs, source }] of posted) {
     assert.equal(
       new URL(url).pathname,
@@ -988,6 +1074,24 @@ test('every example is the body the real code posts, and every index row is true
   assertPhaseLine(contract);
   assertRowsTrue(rows, contract);
   assertEventVersion(posted, contract);
+});
+
+test('usage records: one per model, sorted, with a cost only when every entry has one', () => {
+  const owner = { host: 'opencode', session: SESSION, agent: 'main' };
+  const entries = [
+    usageEntryOf(owner, 0, { model: 'b', costMicroUsd: 5 }),
+    usageEntryOf(owner, 1, { model: 'a', costMicroUsd: 5 }),
+    usageEntryOf(owner, 2, { model: 'b' }),
+  ];
+  const records = usageRecords(entries, owner, 'events');
+  assert.deepEqual(
+    records.map((r) => [r.fields.model, r.fields.responses, r.fields.cost_microusd]),
+    [
+      ['a', 1, 5],
+      ['b', 2, undefined],
+    ],
+  );
+  assert.deepEqual(usageRecords([], owner, 'events'), []);
 });
 
 test('an unattempted, contended or untimed run builds no record', () => {

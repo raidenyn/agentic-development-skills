@@ -420,6 +420,108 @@
     "value": "agent-example"
   },
   {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "event.name",
+    "value": "harness.usage"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "event.version",
+    "value": "1"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "session.id",
+    "value": "ses-example"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "agent.id",
+    "value": "main"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "agent.host",
+    "value": "claude-code"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "model",
+    "value": "example-model"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "source",
+    "value": "transcript"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "responses",
+    "value": "2"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "input_tokens",
+    "value": "3"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "cache_read_tokens",
+    "value": "300"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "cache_write_tokens",
+    "value": "30"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "output_tokens",
+    "value": "12"
+  },
+  {
+    "file": "harness.usage/default.json",
+    "event": "harness.usage",
+    "field": "cost_microusd",
+    "absent": true
+  },
+  {
+    "file": "harness.usage/agent.host-opencode.json",
+    "event": "harness.usage",
+    "field": "agent.host",
+    "value": "opencode"
+  },
+  {
+    "file": "harness.usage/agent.host-opencode.json",
+    "event": "harness.usage",
+    "field": "source",
+    "value": "events"
+  },
+  {
+    "file": "harness.usage/agent.host-opencode.json",
+    "event": "harness.usage",
+    "field": "cost_microusd",
+    "value": "2302"
+  },
+  {
+    "file": "harness.usage/agent.id-agent-example.json",
+    "event": "harness.usage",
+    "field": "agent.id",
+    "value": "agent-example"
+  },
+  {
     "file": null,
     "event": "harness.verify_run",
     "field": "status",
