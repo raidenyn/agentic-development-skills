@@ -59,3 +59,9 @@ test('the held-out eval names its arms, its files and its rules', () => {
 test('the description names measuring a skill', () => {
   assert.match(skillMd, /^description: .*measuring whether a skill helps/m);
 });
+
+test('the held-out eval says when to add the skill and what loaded means', () => {
+  const text = readFileSync(join(SKILL, 'references', 'held-out-eval.md'), 'utf8');
+  assert.match(text, /in the copy before its first commit/);
+  assert.match(text, /being listed as available is not enough/);
+});
