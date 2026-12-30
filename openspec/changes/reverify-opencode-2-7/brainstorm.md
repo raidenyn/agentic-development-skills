@@ -70,6 +70,7 @@ Re-check: holds (apply)
 - Re-check: holds (apply)
 - The batched review's findings were all accepted and fixed: one high (the expected live result of a blocked child) and five low.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The issue has no Start section, so there was no reconcile step to run; `main` at the branch point is what the issue describes.
 - The issue assumed the bookkeeping might still match. It does not for a waiting child, so the change corrects it (policy: an assumption contradicted by the code, with an obvious fix inside scope).
 - Code Mode `fetch` and `opencode_api` requests stay `other`, with the host permission as the only guard of a single request.
