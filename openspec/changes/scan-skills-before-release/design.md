@@ -74,6 +74,10 @@ Comments do not count: a whole line starting with `//` (JavaScript) or `#` (shel
 
 Credential paths and unpinned runs are searched in a normalised copy of the line, in which each run of quotes, commas, brackets and blanks is one space, and a path separator in a pattern is a slash or a space. `join(home, '.aws', 'credentials')` and `spawn('npx', ['-y', 'p'])` are therefore found like their shell forms, as long as they stand on one line.
 
+A runner line is read as its runner reads it. The flags of a tool that is run belong to that tool, so reading stops at its name. An install lists its packages up to the first flag after one of them. In a list of quoted arguments, or an install named inside a string, only the first package is read, since what follows may be an expression or prose. A package named later is missed; reading every word reported flags' values and variables as packages.
+
+A download is run by another interpreter than a shell only when that interpreter takes no program argument, so that `| python3 -m json.tool` is data. A `>` in a quoted string, a test, an arithmetic expression or a `<name>` placeholder is no redirect.
+
 Capabilities are read from:
 
 - JavaScript: `process` from the modules `child_process` and `cluster`; `network` from `http`, `https`, `http2`, `net`, `tls`, `dgram`, a bare `fetch(`, `globalThis.fetch`, `new WebSocket` and `new EventSource`; `write` from a call of a writing `fs` function in a file that names the `fs` or `fs/promises` module. A module counts in `from`, `import`, `import()`, `require()` and `getBuiltinModule()`, with or without `node:`.

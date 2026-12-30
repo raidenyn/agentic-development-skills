@@ -68,6 +68,8 @@ Re-check: holds (apply)
 - Left out, from the issue's comments: checking pairs of skills and other components together, and a lock file with hashes and signatures. Both are separate features.
 - The scan is not part of the verify gate's run on edits; CI, `pnpm run check` and the release run it.
 - The session was in its own worktree, so apply made no second one.
+- Reviewer: claude-opus-5-6 (or opus) for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply review: 3 rounds. Ten high findings, all false positives or misses of the pattern rules, all fixed. Low findings deferred: in a list of arguments, or behind a flag that follows a package, later packages are not read; an unlisted value flag before a package (`pip install --timeout 60 a==1.0.0`) is a false `unpinned-run`; a one-line code fence hides the next shell block; one unreadable file or an unwritable `--sarif` path loses the report; `--sarif --json` writes a file named `--json`; `scan` of a single skill folder reads as clean; other languages such as Go pass; some patterns are slow on very long lines; a few rare download forms are not reported.
 
 ## Open Questions
 
