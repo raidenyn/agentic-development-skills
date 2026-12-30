@@ -1,9 +1,10 @@
 // Unit tests for the changed-file planner: which checks and which tests a set of changed
 // paths selects. The planner only reads the file system; no outside program starts here.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test, { after } from 'node:test';
 
 import {
@@ -811,4 +812,73 @@ test('an edit under contracts/harness-events runs the contract unit test but not
 
 test('a README edit does not run the contract check', () => {
   assert.ok(!hasCheck(planChecks(['README.md'], 'edit', root), CONTRACT_CHECK));
+});
+
+// -- the gate inventory -------------------------------------------------------------------------
+
+const root3 = await mkdtemp(join(tmpdir(), 'affected-'));
+
+after(async () => {
+  await rm(root3, { recursive: true, force: true });
+});
+
+const INVENTORY_TEST = 'scripts/gate-inventory.test.mts';
+const NAMED = 'modules/m/tests/integration/a.test.mts';
+const DELETED = 'modules/m/src/tool/gone.test.mts';
+
+for (const [relPath, text] of Object.entries({
+  ...fixture,
+  [INVENTORY_TEST]: '// reads the inventory\n',
+  'tests/gate-inventory.md': `| \`${NAMED}\`: \`a\`; \`${DELETED}\`: \`gone\` |\n`,
+}))
+  await putIn(root3, relPath, text);
+
+const runsInventory = (plan: string[][] | null): boolean =>
+  (plan ?? []).some((argv) => argv[1] === 'scripts/unit-tests.mts' && argv.includes(INVENTORY_TEST));
+
+test('a change to a gate or to a named test selects the inventory test on a full run', () => {
+  for (const file of [
+    'tests/gate-inventory.md',
+    '.agents/harness.json',
+    '.agents/hooked-rules/x.md',
+    '.agents/harness/t/cli.mjs',
+    NAMED,
+    DELETED,
+  ])
+    assert.ok(runsInventory(planChecks([file], 'full', root3)), file);
+});
+
+test('the inventory alone selects the lint and that test', () => {
+  assert.deepEqual(planChecks(['tests/gate-inventory.md'], 'full', root3), [
+    [BIOME, 'check', 'tests/gate-inventory.md'],
+    UNIT([INVENTORY_TEST]),
+  ]);
+});
+
+test('an unnamed test and an edit do not select the inventory test', () => {
+  assert.ok(!runsInventory(planChecks(['modules/m/tests/integration/b.test.mts'], 'full', root3)));
+  assert.ok(!runsInventory(planChecks([NAMED], 'edit', root3)));
+  assert.ok(!runsInventory(planChecks(['tests/gate-inventory.md'], 'edit', root3)));
+});
+
+test('a repository without an inventory plans as before', () => {
+  const plan = planChecks(['.agents/harness.json'], 'full', root);
+  assert.ok(!runsInventory(plan));
+});
+
+test('the planner loads no yaml', () => {
+  const repo = resolve(import.meta.dirname, '..');
+  const specifier = /(?:\bfrom\s*|\bimport\s*|import\s*\(\s*)(['"])([^'"\n]+)\1/g;
+  const seen = new Set<string>();
+  const stack = [join(repo, 'scripts', 'affected.mts')];
+  while (stack.length > 0) {
+    const file = stack.pop()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const [, , name] of readFileSync(file, 'utf8').matchAll(specifier)) {
+      assert.notEqual(name, 'yaml', file);
+      if (name!.startsWith('.')) stack.push(resolve(dirname(file), name!));
+    }
+  }
+  assert.ok(seen.size > 1, 'the walk follows the imports');
 });
