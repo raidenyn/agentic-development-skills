@@ -89,6 +89,16 @@ Batched review: 3 rounds, clean
 - Contract extension, additive: `agent.host` of `harness.versions`, `harness.verify_run` and `harness.rule` also allows `codex`. Stored events stay valid. The agent-stats parser in `raidenyn/server-config` may drop or misgroup records if it knows only the two old hosts.
 - The exit code of a shell call is read from Codex's transcript, whose format is not a documented interface (Key Decision 6).
 
+## Live check
+
+2026-12-30, Codex CLI 0.180.0, the built `hook-runtime` and `verify-gate` installed in a scratch repository, the four probe scenarios against its mock Responses API. Codex exited 0 in all four and no `hook ... failed` text appeared.
+
+- `edit`: the model was sent the `PROBE-VERIFY` failure after the edit and again at turn end; `trace.jsonl` lists `session.start`, `prompt`, `tool.before`, `tool.after` and `turn.end`.
+- `shell`: two shell calls, one of them with exit code 3, each with `tool.before` and `tool.after`.
+- `subagent`: two `turn.end` lines.
+- `compact`: a `compact` line and a second `session.start`.
+- Each session got the notice that `verify-gate` needs `track-background-work`, which Codex does not meet (Key Decision 8).
+
 ## Open Questions
 
 None.
