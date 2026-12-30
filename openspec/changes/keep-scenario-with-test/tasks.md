@@ -1,0 +1,19 @@
+## 1. The check
+
+- [ ] 1.1 `lib/scenario-links.mts`: words, test paths, scenarios of a spec, tests by the scenario they name, changed tests and updated scenarios; its unit tests pass for each language form in the plan
+- [ ] 1.2 `lib/scenario-check.mts` over a git runner and the command `cli.mjs scenarios [--base REF]`; the integration test of the built command passes in a real repository
+
+## 2. The reminder
+
+- [ ] 2.1 The session part of the slot, the edit notice, the comparison at root events and the stop `superspec-scenario-unchanged`, wired into the plug-in, with the rule `superspec-scenario`; the unit tests, the shipped-rules test and the test through the installed hooks pass, and `tool.json` reads 0.2.0
+
+## 3. Skills and docs
+
+- [ ] 3.1 The `agent-harness-superspec-guards` skill with `references/scenario-reminder.md`, the setup reference, the audit table, `README.md` and the module's own files describe the reminder; `check:modules`, `validate` and `scan` pass
+- [ ] 3.2 `task-run` settles the scenarios of changed tests before the pull request; its text test passes and `SKILL.md` stays within 85 lines
+
+## 4. Whole change
+
+- [ ] 4.1 `pnpm run check`, `claude plugin validate .` and `openspec validate keep-scenario-with-test` pass
+
+After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
