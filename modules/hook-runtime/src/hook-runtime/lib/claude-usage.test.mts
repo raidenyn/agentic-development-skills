@@ -110,8 +110,10 @@ test('a subagent file no newer than its ledger is not read', async () => {
   try {
     const file = w.subagent('a1', 'm2');
     w.run(stop(w));
-    const at = statSync(join(usageRoot(w.repo.dir), 'claude-code-S', 'a1.jsonl')).mtime;
+    // A whole second, which both file times hold exactly.
+    const at = new Date('2026-12-30T12:00:00Z');
     w.subagent('a1', 'm2', 'm3');
+    utimesSync(join(usageRoot(w.repo.dir), 'claude-code-S', 'a1.jsonl'), at, at);
     utimesSync(file, at, at);
     w.run(stop(w));
     assert.deepEqual(w.ids('a1'), ['m2']);
