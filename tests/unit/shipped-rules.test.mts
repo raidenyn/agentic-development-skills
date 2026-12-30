@@ -2,12 +2,12 @@
 // predicates, that the two stop-gated ones need their switch, and that this repository enables
 // shipped rules instead of keeping copies of them.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseRule } from '../../modules/rule-engine/src/rule-engine/lib/rules.mts';
 
-const STOPS = ['conductor-phase-open', 'superspec-finalize-pending'];
+const STOPS = ['conductor-phase-open', 'superspec-finalize-pending', 'superspec-scenario-unchanged'];
 const REPO = join(import.meta.dirname, '..', '..');
 const MODULES = join(REPO, 'modules');
 
@@ -49,6 +49,7 @@ test('the modules ship exactly these rules', () => {
     'push-verified',
     'search-first',
     'superspec-finalize',
+    'superspec-scenario',
   ]);
 });
 
@@ -59,15 +60,25 @@ test('every shipped rule parses with its stops on', () => {
 });
 
 test('the stop-gated rules throw while their predicate is off', () => {
-  for (const name of ['conductor-run', 'superspec-finalize']) {
+  for (const name of ['conductor-run', 'superspec-finalize', 'superspec-scenario']) {
     assert.throws(() => parseRule(name, read(rules.get(name)!), { stops: [] }), rules.get(name));
   }
 });
 
-test('this repository enables shipped rules and keeps no copy of them', () => {
+// The installed release may ship fewer rules than the source: a new rule is enabled with the pin that brings it.
+function installedRules(): string[] {
+  const harness = join(REPO, '.agents', 'harness');
+  return readdirSync(harness, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(harness, entry.name, 'rules')))
+    .flatMap((entry) => readdirSync(join(harness, entry.name, 'rules')))
+    .map((file) => file.slice(0, -3))
+    .sort();
+}
+
+test('this repository enables the rules its installed tools ship and keeps no copy of a shipped rule', () => {
   const config = JSON.parse(read(join(REPO, '.agents', 'harness.json')));
   const enabled: string[] = config['rule-engine'].rules;
-  assert.deepEqual([...enabled].sort(), [...rules.keys()].sort());
+  assert.deepEqual([...enabled].sort(), installedRules());
   const own = readdirSync(OWN_RULES);
   for (const name of rules.keys()) {
     assert.ok(!own.includes(`${name}.md`) && !own.includes(`repo-${name}.md`), `${name} is shipped, not copied`);

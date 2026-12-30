@@ -3,6 +3,7 @@
 // `recordGuardState` is pure; `parseGuardState` holds a stored slot to what a write produces.
 import { promptSkill } from '../../../../rule-engine/api/lib/prompt.mts';
 import type { EventPayload } from '../../../../hook-runtime/api/lib/handler.types.mts';
+import { readScenarios } from './scenario-state.mts';
 import type { ChildEntry, EndedChild, GuardState, KnownChild } from './session.types.mts';
 
 const CHANGE_CAP = 20; // the newest change names kept
@@ -134,7 +135,9 @@ export function parseGuardState(value: unknown): GuardState | null {
   }
   if (typeof value.applied !== 'boolean') return null;
   const lists = readChildLists(value);
-  return lists === null ? null : { changes, applied: value.applied, ...lists };
+  if (lists === null) return null;
+  const scenarios = readScenarios(value.scenarios);
+  return { changes, applied: value.applied, ...lists, ...(scenarios === undefined ? {} : { scenarios }) };
 }
 
 /** A slot without empty child lists, so a session that never met a child keeps the small shape. */
