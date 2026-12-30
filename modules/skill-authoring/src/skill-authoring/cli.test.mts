@@ -39,6 +39,22 @@ test('new then check: the file is created and checks clean', async () => {
   assert.deepEqual(run(['check', dir]), { code: 0, out: '1 skill(s), 0 error(s), 0 warning(s)\n', err: '' });
 });
 
+test('new --license writes the licence', async () => {
+  const { dir } = await fresh();
+  assert.equal(run(['new', dir, 'demo', 'Use when x', '--license', 'MIT']).code, 0);
+  assert.match(readFileSync(join(dir, 'demo', 'SKILL.md'), 'utf8'), /\nlicense: MIT\n/);
+});
+
+test('new with --license and no value, or an unknown fourth argument, prints the usage', async () => {
+  const { dir } = await fresh();
+  for (const extra of [['--license'], ['MIT'], ['--licence', 'MIT']]) {
+    const result = run(['new', dir, 'demo', 'Use when x', ...extra]);
+    assert.equal(result.code, 2);
+    assert.ok(result.err.startsWith('usage: '), result.err);
+  }
+  assert.equal(existsSync(dir), false);
+});
+
 test('new prints every failure and exits 1', async () => {
   const { dir } = await fresh();
   assert.deepEqual(run(['new', dir, 'claude-helper', 'Use when <x>']), {
@@ -111,7 +127,7 @@ test('a bad command line prints the usage and exits 2', () => {
     const result = run(argv);
     assert.equal(result.code, 2, JSON.stringify(argv));
     assert.equal(result.out, '');
-    assert.match(result.err, /^usage: node cli\.mjs new <skills-dir> <name> <description>\n/);
+    assert.match(result.err, /^usage: node cli\.mjs new <skills-dir> <name> <description> \[--license <license>\]\n/);
   }
 });
 

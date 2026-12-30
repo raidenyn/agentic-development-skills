@@ -48,6 +48,12 @@ test('a reserved name and a description with < give two messages and write nothi
   assert.equal(existsSync(dir), false);
 });
 
+test('a blank licence is refused and nothing is written', async () => {
+  const dir = await fresh();
+  assert.deepEqual(newSkill(dir, 'demo', 'Use when x', ' '), { code: 1, messages: ['license must not be blank'] });
+  assert.equal(existsSync(dir), false);
+});
+
 test('a name ending with a line break is refused', async () => {
   const dir = await fresh();
   assert.deepEqual(newSkill(dir, 'demo\n', 'Use when x'), {

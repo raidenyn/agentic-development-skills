@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
+import { renderTemplate } from '../../modules/skill-authoring/api/lib/template.mts';
 import { DEFAULT_MODULE, makeRepo, skillRel, writeGroups } from '../../tests/support/skills-repo.mts';
 import { newSkill } from './new.mts';
 import { validate } from './validate.mts';
@@ -54,7 +55,8 @@ test('scaffolds and lists', async () => {
   const body = await readFile(skillPath(repo, 'alpha'), 'utf8');
   assert.ok(!body.includes('{{name}}'), 'every {{name}} is replaced');
   assert.ok(!body.includes('{{description}}'), 'every {{description}} is replaced');
-  assert.match(body, /^---\nname: alpha\ndescription: "Use when testing \\u2014 it lists\."\n---\n/);
+  assert.match(body, /^---\nname: alpha\ndescription: "Use when testing \\u2014 it lists\."\nlicense: MIT\n---\n/);
+  assert.equal(body, renderTemplate('alpha', description, 'MIT'));
   const raw = await readFile(marketplacePath(repo), 'utf8');
   assert.ok(raw.endsWith('\n'), 'the marketplace ends with a newline');
   assert.ok(raw.includes('—'), 'the marketplace keeps raw non-ASCII');
@@ -138,6 +140,7 @@ test('the generated SKILL.md is the template filled in', async () => {
     `---
 name: alpha
 description: "Use when testing."
+license: MIT
 ---
 
 # alpha
@@ -169,7 +172,10 @@ test('a name YAML would not read as a string is written in double quotes', async
   for (const name of ['3d-tools', '1e3', 'yes', 'on']) {
     assert.equal((await run(repo, name, 'Use when testing.')).code, 0);
     const body = await readFile(skillPath(repo, name), 'utf8');
-    assert.ok(body.startsWith(`---\nname: "${name}"\ndescription: "Use when testing."\n---\n\n# ${name}\n`), body);
+    assert.ok(
+      body.startsWith(`---\nname: "${name}"\ndescription: "Use when testing."\nlicense: MIT\n---\n\n# ${name}\n`),
+      body,
+    );
   }
 });
 
@@ -183,7 +189,7 @@ test('a description with $ sequences is written as given', async () => {
   for (const [name, description] of cases) {
     assert.equal((await run(repo, name, description)).code, 0);
     const body = await readFile(skillPath(repo, name), 'utf8');
-    assert.ok(body.startsWith(`---\nname: ${name}\ndescription: "${description}"\n---\n`), body);
+    assert.ok(body.startsWith(`---\nname: ${name}\ndescription: "${description}"\nlicense: MIT\n---\n`), body);
   }
 });
 

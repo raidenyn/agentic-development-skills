@@ -1,6 +1,6 @@
 // skill-authoring CLI: creates a skill from the template, checks skills folders against the Agent Skills
 // conventions and scans them for security risks. It runs from the skill folder; nothing is installed.
-//   node <skill>/assets/skill-authoring/cli.mjs new <skills-dir> <name> <description>
+//   node <skill>/assets/skill-authoring/cli.mjs new <skills-dir> <name> <description> [--license <license>]
 //   node <skill>/assets/skill-authoring/cli.mjs check <skills-dir> [--json]
 //   node <skill>/assets/skill-authoring/cli.mjs scan <skills-dir> [--json] [--sarif <file>]
 import { realpathSync, writeFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { RULES, scanSkills } from './lib/scan.mts';
 import type { ScanFinding } from './lib/scan.types.mts';
 
 const USAGE = [
-  'usage: node cli.mjs new <skills-dir> <name> <description>',
+  'usage: node cli.mjs new <skills-dir> <name> <description> [--license <license>]',
   '       node cli.mjs check <skills-dir> [--json]',
   '       node cli.mjs scan <skills-dir> [--json] [--sarif <file>]',
 ];
@@ -25,8 +25,8 @@ const print = (write: (s: string) => unknown, lines: string[]): void => {
   for (const line of lines) write(`${line}\n`);
 };
 
-function runNew([dir, name, description]: string[], io: Io): number {
-  const result = newSkill(dir!, name!, description!);
+function runNew([dir, name, description, , license]: string[], io: Io): number {
+  const result = newSkill(dir!, name!, description!, license);
   if (result.code === 0) print(io.out, result.messages);
   else
     print(
@@ -92,6 +92,9 @@ function scanCommand([command, dir, ...rest]: string[], io: Io): number | null {
   return options === null ? null : runScan(dir, options, io);
 }
 
+/** `new <dir> <name> <description>`, alone or followed by `--license <license>`. */
+const isNew = (rest: string[]): boolean => rest.length === 3 || (rest.length === 5 && rest[3] === '--license');
+
 /** Runs one command; exit 0 on success, 1 on a refused skill or an error finding, 2 on a bad command line. */
 export function main(
   argv: string[],
@@ -99,7 +102,7 @@ export function main(
 ): number {
   const io: Io = { out, err };
   const [command, ...rest] = argv;
-  if (command === 'new' && rest.length === 3) return runNew(rest, io);
+  if (command === 'new' && isNew(rest)) return runNew(rest, io);
   const json = rest[1] === '--json';
   if (command === 'check' && rest.length >= 1 && rest.length === (json ? 2 : 1)) return runCheck(rest[0]!, json, io);
   const scanned = scanCommand(argv, io);
