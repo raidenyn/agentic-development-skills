@@ -91,16 +91,44 @@ test('a failed step counts only with tokens', async () => {
   }
 });
 
-test('title usage is kept by event id, and a running total is ignored', async () => {
+const total = (input: number, output: number, over: Record<string, unknown> = {}) =>
+  event(
+    'session.usage.updated',
+    { cost: 0, tokens: { input, output, reasoning: 0, cache: { read: 0, write: 0 } } },
+    over.id as string,
+  );
+/** The first durable event of a session: only a new session has it. */
+const first = () => ({ ...event('session.inbox.enqueued', {}), durable: { seq: 1 } });
+const counted = (entries: { id: string; model: string; input: number; output: number }[]) =>
+  entries.map((e) => [e.id, e.model, e.input, e.output]);
+
+test('what a new session total holds beyond its steps is recorded: the title', async () => {
   const w = await world();
   try {
-    w.note(event('session.usage.recorded', { source: 'title', ...usage() }, 'evt_9'));
-    w.note(event('session.usage.updated', usage()));
+    w.note(first(), total(254, 98, { id: 'evt_title' }), started(), ended());
+    w.note(total(264, 222, { id: 'evt_step' }));
+    takeUsage(w.host, w.state, 'root', WHO);
+    assert.deepEqual(counted(w.entries()), [
+      ['evt_title', 'unknown', 254, 98],
+      ['msg_1', 'ollama-cloud/deepseek-v4.1-flash:1214', 10, 124],
+    ]);
+  } finally {
+    await w.repo.cleanup();
+  }
+});
+
+test('the history of a session that was not seen from its start is not counted again', async () => {
+  const w = await world();
+  try {
+    w.note(started(), ended(), total(5000, 900, { id: 'evt_a' }));
     takeUsage(w.host, w.state, 'root', WHO);
     assert.deepEqual(
-      w.entries().map((e) => [e.id, e.model]),
-      [['evt_9', 'unknown']],
+      w.entries().map((e) => e.id),
+      ['msg_1'],
     );
+    w.note(total(5100, 920, { id: 'evt_b' }));
+    takeUsage(w.host, w.state, 'root', WHO);
+    assert.deepEqual(counted(w.entries()).at(-1), ['evt_b', 'unknown', 100, 20]);
   } finally {
     await w.repo.cleanup();
   }

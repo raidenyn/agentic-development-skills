@@ -312,7 +312,8 @@ function onEvent(
   noteStep(state, ev);
   applyLifecycle(host, state, marks, dispatch, sid, type, ev);
   // A title arrives after the only turn end: record it then, since no other turn may follow.
-  if (type === 'session.usage.recorded' && state.lifecycle.get(sid) !== 'running') detached(dispatch.recordUsage(sid));
+  const late = type === 'session.usage.updated' && state.usage.has(sid) && state.lifecycle.get(sid) !== 'running';
+  if (late) detached(dispatch.recordUsage(sid));
   startIfOwn(state, identity, marks, dispatch, sid, type);
 }
 

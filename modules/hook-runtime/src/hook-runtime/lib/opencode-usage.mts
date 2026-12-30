@@ -6,9 +6,10 @@ import type { Report } from '../../../api/lib/handler.types.mts';
 import { HOST, isId } from './opencode-event.mts';
 import { usageReport } from './usage-event.mts';
 import { claimSession, recordUsage } from './usage-ledger.mts';
-import type { Host, HostObject, State, StepUsage, Who } from './opencode.types.mts';
+import type { Host, HostObject, SessionTotal, State, StepUsage, Who } from './opencode.types.mts';
 
-const USAGE_EVENTS = new Set(['session.step.ended', 'session.step.failed', 'session.usage.recorded']);
+const STEP_EVENTS = new Set(['session.step.ended', 'session.step.failed']);
+const NO_USAGE: SessionTotal = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: 0 };
 
 // The model the start of a step named, forgotten once the step's usage was taken.
 function takeModel(state: State, messageID: unknown): string {
@@ -22,14 +23,35 @@ function takeModel(state: State, messageID: unknown): string {
 const withReasoning = (output: unknown, reasoning: unknown): unknown =>
   typeof output === 'number' ? output + Number(reasoning ?? 0) : output;
 
-function stepUsage(state: State, ev: HostObject): StepUsage | null {
+// Tokens as the host gives them, for one step and for a session's running total alike.
+function totalOf(data: HostObject): SessionTotal {
+  const { tokens, cost } = data;
+  return {
+    input: Number(tokens.input ?? 0),
+    cacheRead: Number(tokens.cache?.read ?? 0),
+    cacheWrite: Number(tokens.cache?.write ?? 0),
+    output: Number(tokens.output ?? 0) + Number(tokens.reasoning ?? 0),
+    costUsd: Number(cost ?? 0),
+  };
+}
+
+const combine = (a: SessionTotal, b: SessionTotal, sign: 1 | -1): SessionTotal => ({
+  input: a.input + sign * b.input,
+  cacheRead: a.cacheRead + sign * b.cacheRead,
+  cacheWrite: a.cacheWrite + sign * b.cacheWrite,
+  output: a.output + sign * b.output,
+  costUsd: a.costUsd + sign * b.costUsd,
+});
+
+function stepUsage(state: State, sid: string, ev: HostObject): StepUsage | null {
   const { assistantMessageID, tokens, cost } = ev.data;
   if (!tokens) return null;
-  const titled = ev.type === 'session.usage.recorded';
+  const known = state.totals.get(sid);
+  if (known) state.totals.set(sid, combine(known, totalOf(ev.data), 1));
   return {
-    id: titled ? ev.id : assistantMessageID,
+    id: assistantMessageID,
     at: ev.created,
-    model: titled ? 'unknown' : takeModel(state, assistantMessageID),
+    model: takeModel(state, assistantMessageID),
     costUsd: cost,
     counts: {
       input: tokens.input,
@@ -38,6 +60,29 @@ function stepUsage(state: State, ev: HostObject): StepUsage | null {
       output: withReasoning(tokens.output, tokens.reasoning),
     },
   };
+}
+
+// What the host's running total of the session holds beyond the steps seen: a title or another call
+// the host streams no step for. A session not seen from its start takes its first total as the base,
+// so its history is not counted again.
+function unexplained(state: State, sid: string, ev: HostObject): StepUsage | null {
+  if (!ev.data.tokens) return null;
+  const total = totalOf(ev.data);
+  const known = state.totals.get(sid);
+  state.totals.set(sid, total);
+  if (!known) return null;
+  const rest = combine(total, known, -1);
+  const [input, cacheRead, cacheWrite, output] = [rest.input, rest.cacheRead, rest.cacheWrite, rest.output].map((n) =>
+    Math.max(0, n),
+  );
+  if (!input && !cacheRead && !cacheWrite && !output) return null;
+  const counts = { input, cacheRead, cacheWrite, output };
+  return { id: ev.id, at: ev.created, model: 'unknown', costUsd: Math.max(0, rest.costUsd), counts };
+}
+
+function usageOf(state: State, sid: string, ev: HostObject): StepUsage | null {
+  if (STEP_EVENTS.has(ev.type)) return stepUsage(state, sid, ev);
+  return ev.type === 'session.usage.updated' ? unexplained(state, sid, ev) : null;
 }
 
 function noteStart(state: State, data: HostObject): void {
@@ -50,11 +95,13 @@ function noteStart(state: State, data: HostObject): void {
 export function noteStep(state: State, ev: HostObject): void {
   const sid = ev?.data?.sessionID;
   if (!isId(sid) || state.owned.get(sid) === 'foreign') return;
+  // A session's first durable event: its running total starts at nothing.
+  if (ev.durable?.seq <= 1) state.totals.set(sid, NO_USAGE);
   if (ev.type === 'session.step.started') {
     noteStart(state, ev.data);
     return;
   }
-  const usage = USAGE_EVENTS.has(ev.type) ? stepUsage(state, ev) : null;
+  const usage = usageOf(state, sid, ev);
   if (!usage) return;
   const list = state.usage.get(sid);
   if (list) list.push(usage);

@@ -4422,12 +4422,13 @@ test('usage: an interrupted execution records its finished step', async () => {
 
 test('usage: a title after the only turn end is recorded without another one', async () => {
   const p = await plugin({ handlers: [] });
+  p.emit('session.inbox.enqueued', ROOT, {}, undefined, { durable: { seq: 1 } });
   p.emit('session.execution.started', ROOT);
   step(p, ROOT, 'msg_1');
   p.emit('session.execution.succeeded', ROOT);
   const file = ledger(p.dir, ROOT, 'main');
   await usageWait(file, 1);
-  p.emit('session.usage.recorded', ROOT, { source: 'title', cost: 0, tokens: TOKENS });
+  p.emit('session.usage.updated', ROOT, { cost: 0.001, tokens: { ...TOKENS, input: 25 } });
   await usageWait(file, 2);
   assert.equal(JSON.parse(readFileSync(file, 'utf8').trim().split('\n')[1] as string).model, 'unknown');
 });

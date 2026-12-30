@@ -33,6 +33,7 @@ export function createState(): State {
     prefixes: new Map(), // session folder -> its prefix below the repo root
     steps: new Map(), // step message id -> the model of its start
     usage: new Map(), // session id -> usage not yet recorded
+    totals: new Map(), // session id -> the running total the usage seen so far adds up to
     disposed: false,
   };
 }
@@ -87,4 +88,5 @@ export function dropForeign(state: State, sid: string): void {
   state.pending.delete(sid);
   state.unwritten.delete(sid);
   state.usage.delete(sid);
+  state.totals.delete(sid);
 }

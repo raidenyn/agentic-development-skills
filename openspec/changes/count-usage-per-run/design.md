@@ -52,14 +52,16 @@ interface UsageSession { v: 1; host: string; session: string; worktree: string; 
 | | Claude Code | OpenCode |
 |---|---|---|
 | Source value | `transcript` | `events` |
-| Record | transcript line with `type` `assistant` and `message.usage` | `session.step.ended`, or `session.step.failed` that has `tokens`; `session.usage.recorded` for titles and compaction |
-| `id` | `message.id` | `assistantMessageID`; the event id for `session.usage.recorded` |
+| Record | transcript line with `type` `assistant` and `message.usage` | `session.step.ended`, or `session.step.failed` that has `tokens`; for calls without a step (titles, compaction), what `session.usage.updated`, the session's running total, holds beyond the steps |
+| `id` | `message.id` | `assistantMessageID`; the event id for a part of the running total |
 | `at` | `timestamp` | the event's `created` |
 | `model` | `message.model` | `<providerID>/<id>` from `session.step.started` of the same message |
 | Fresh input | `input_tokens` | `tokens.input` |
 | Cache read, write | `cache_read_input_tokens`, `cache_creation_input_tokens` | `tokens.cache.read`, `tokens.cache.write` |
 | Output | `output_tokens` | `tokens.output` + `tokens.reasoning` |
 | Cost | none per response | `cost` in USD, times 1 000 000, rounded |
+
+OpenCode 2.7.0 streams no usage of its own for a title to a plugin: the live proof showed only the running total move. So the adapter keeps the total the usage seen so far adds up to, and records what a new total holds beyond it. A session whose first durable event (sequence 1) was seen starts at zero; any other takes its first total as the base, so a resumed session's history is never counted again.
 
 An unknown model is `unknown`. A missing cache or reasoning count is 0. A response whose input or output is no safe integer of at least 0 is left out. On Claude Code a line with `forkedFrom` or the model `<synthetic>` is left out.
 
@@ -76,7 +78,7 @@ The whole transcript is read and compared with the ids the agent's ledger file a
 
 `onEvent` keeps the model by message id at `session.step.started` and appends an entry to a per-session list at the events of D3, synchronously. Sessions already known as foreign are not kept.
 
-The list is taken out and recorded, with the session's resolved identity, in the turn-end dispatch after the handlers ran, after `session.execution.failed` and `session.execution.interrupted`, and at a `session.usage.recorded` while the session's lifecycle state is not `running`. The last case is a title that arrives after the only turn end. When ownership says the session is foreign or stays undecided, the list is dropped. A child session is recorded under its root session with its own id as the agent, as every other event is.
+The list is taken out and recorded, with the session's resolved identity, in the turn-end dispatch after the handlers ran, after `session.execution.failed` and `session.execution.interrupted`, and at a `session.usage.updated` that added usage while the session's lifecycle state is not `running`. The last case is a title that arrives after the only turn end. When ownership says the session is foreign or stays undecided, the list is dropped. A child session is recorded under its root session with its own id as the agent, as every other event is.
 
 ### D6. From entries to the event
 
@@ -131,6 +133,8 @@ With no entry the one line is `usage o/r#7: none recorded`. A failed read gives 
 - [`Stop` and `SubagentStop` of one agent overlap] → both could append the same line. The roll-up keeps one per id; the event could count it twice. Rare and accepted.
 - [Large transcripts at every turn end] → 0.35 s for 48 MB, after the output was written.
 - [A last `cost-state` is written only after the turn] → the cost is marked `partial` instead of being presented as complete.
+
+- [OpenCode: the first call of a session the plugin did not see from its start has no step, such as a compaction] → it becomes the base and is not counted. Accepted: counting it could count the whole history twice.
 
 ## Migration Plan
 

@@ -49,8 +49,12 @@ On Claude Code the runtime SHALL read the transcripts that the hook payload name
 On OpenCode the runtime SHALL take the usage from the step events the host streams to the plugin, with the model of the step's start, and from its usage events for titles, compaction and generated text, with the model `unknown`. It SHALL add reasoning tokens to the output and SHALL record the cost the host gives. It SHALL record nothing for a session that is not this instance's own.
 
 #### Scenario: Title usage
-- **WHEN** the host streams the usage of a session title, which names no model
-- **THEN** its entry has the model `unknown` and the event's id
+- **WHEN** a new session's running total holds usage that no step explains, as a title's does
+- **THEN** that difference is an entry with the model `unknown` and the event's id
+
+#### Scenario: A resumed session
+- **WHEN** the plugin first sees a session after it began, and its running total holds earlier responses
+- **THEN** the first total is the base and no entry repeats that history
 
 #### Scenario: Step with reasoning
 - **WHEN** a step ends with `output` 58 and `reasoning` 66

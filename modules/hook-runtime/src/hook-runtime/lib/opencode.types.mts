@@ -56,6 +56,9 @@ export type Finished = 'withheld' | 'delivering';
 // One response's usage as the event stream gave it, not yet recorded.
 export type StepUsage = { id: unknown; at: unknown; model: string; costUsd: unknown; counts: UsageCounts };
 
+// A session's tokens and cost so far, the reasoning tokens inside the output.
+export type SessionTotal = { input: number; cacheRead: number; cacheWrite: number; output: number; costUsd: number };
+
 // One shared mutable store; every module reads and writes it directly, synchronously.
 export type State = {
   identities: Map<string, Promise<Who>>;
@@ -85,6 +88,7 @@ export type State = {
   // step message id -> model of its start; session id -> usage not yet recorded
   steps: Map<string, string>;
   usage: Map<string, StepUsage[]>;
+  totals: Map<string, SessionTotal>;
   disposed: boolean;
 };
 

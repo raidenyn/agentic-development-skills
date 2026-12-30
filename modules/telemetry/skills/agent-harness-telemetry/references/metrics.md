@@ -106,6 +106,7 @@ These come from `harness.usage` records and are apart from the metrics above. `a
 - A Claude Code turn the user interrupted is recorded only at the next turn end; if there is none, it is missing.
 - A session of its own that ran in another worktree is not in a task's roll-up.
 - Calls no transcript shows, such as Claude Code's internal compaction, are not counted as tokens; they are part of its native cost.
+- On OpenCode, a call without a step, such as a compaction, is missed when it is the first one seen of a session that was running before the plugin loaded.
 - A lost send is not repeated, so the receiver's sum is then short.
 
 ## See also
