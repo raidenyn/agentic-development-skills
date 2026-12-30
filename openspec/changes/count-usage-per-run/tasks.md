@@ -5,7 +5,7 @@
 
 ## 2. Event contract
 
-- [ ] 2.1 Add `usageRecords` in the hook runtime, the `harness.usage` entry in `contract.json`, its examples and index rows, and the contract README. Outcome: `tests/unit/harness-contract.test.mts` passes with cases for both sources, both hosts, a subagent, and a present and an absent cost.
+- [x] 2.1 Add `usageRecords` in the hook runtime, the `harness.usage` entry in `contract.json`, its examples and index rows, and the contract README. Outcome: `tests/unit/harness-contract.test.mts` passes with cases for both sources, both hosts, a subagent, and a present and an absent cost. (evidence: harness-contract.test.mts 3/3 and usage-event.test.mts 2/2 at 4484a79c)
 
 ## 3. Capture on the hosts
 
