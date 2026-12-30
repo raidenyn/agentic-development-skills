@@ -94,9 +94,12 @@ function noteStart(state: State, data: HostObject): void {
 /** Keeps a step's model or usage; synchronous; ignores every other event. */
 export function noteStep(state: State, ev: HostObject): void {
   const sid = ev?.data?.sessionID;
-  if (!isId(sid) || state.owned.get(sid) === 'foreign') return;
-  // A session's first durable event: its running total starts at nothing.
-  if (ev.durable?.seq <= 1) state.totals.set(sid, NO_USAGE);
+  if (!isId(sid)) return;
+  // Moved: another instance may count the usage from here on, so the next total is a new base.
+  if (ev.type === 'session.moved') state.totals.delete(sid);
+  if (state.owned.get(sid) === 'foreign') return;
+  // Only a session created here has a sequence 1; an import's 0 comes with the imported totals.
+  if (ev.durable?.seq === 1) state.totals.set(sid, NO_USAGE);
   if (ev.type === 'session.step.started') {
     noteStart(state, ev.data);
     return;

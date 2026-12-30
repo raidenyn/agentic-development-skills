@@ -134,6 +134,34 @@ test('the history of a session that was not seen from its start is not counted a
   }
 });
 
+const durable = (type: string, seq: number) => ({ ...event(type, {}), durable: { seq } });
+
+test('an imported session, whose first event is sequence 0, does not count its history', async () => {
+  const w = await world();
+  try {
+    w.note(durable('session.created', 0), durable('session.inbox.enqueued', 41));
+    w.note(started(), ended(), total(1_000_010, 50_124, { id: 'evt_a' }));
+    takeUsage(w.host, w.state, 'root', WHO);
+    assert.deepEqual(
+      w.entries().map((e) => e.id),
+      ['msg_1'],
+    );
+  } finally {
+    await w.repo.cleanup();
+  }
+});
+
+test('after a move the next total is the base, so usage made elsewhere is not counted again', async () => {
+  const w = await world();
+  try {
+    w.note(first(), total(10, 5, { id: 'evt_a' }), durable('session.moved', 7), total(910, 95, { id: 'evt_b' }));
+    takeUsage(w.host, w.state, 'root', WHO);
+    assert.deepEqual(counted(w.entries()), [['evt_a', 'unknown', 10, 5]]);
+  } finally {
+    await w.repo.cleanup();
+  }
+});
+
 test('a subagent is recorded under the root and claims nothing', async () => {
   const w = await world();
   try {

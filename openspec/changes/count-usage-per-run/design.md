@@ -61,7 +61,7 @@ interface UsageSession { v: 1; host: string; session: string; worktree: string; 
 | Output | `output_tokens` | `tokens.output` + `tokens.reasoning` |
 | Cost | none per response | `cost` in USD, times 1 000 000, rounded |
 
-OpenCode 2.7.0 streams no usage of its own for a title to a plugin: the live proof showed only the running total move. So the adapter keeps the total the usage seen so far adds up to, and records what a new total holds beyond it. A session whose first durable event (sequence 1) was seen starts at zero; any other takes its first total as the base, so a resumed session's history is never counted again.
+OpenCode 2.7.0 streams no usage of its own for a title to a plugin: the live proof showed only the running total move. So the adapter keeps the total the usage seen so far adds up to, and records what a new total holds beyond it. A session whose first durable event (sequence 1) was seen starts at zero; any other takes its first total as the base, so a resumed session's history is never counted again. An imported session starts at sequence 0 with its totals already set, so only sequence 1 starts at zero. A `session.moved` drops the total, so the next one is a new base and usage counted in the other worktree is not repeated.
 
 An unknown model is `unknown`. A missing cache or reasoning count is 0. A response whose input or output is no safe integer of at least 0 is left out. On Claude Code a line with `forkedFrom` or the model `<synthetic>` is left out.
 
