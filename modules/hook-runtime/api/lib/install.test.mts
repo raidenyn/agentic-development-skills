@@ -11,6 +11,7 @@ import {
   installHookRuntime,
   installTool,
   mergeClaudeSettings,
+  mergeCodexHooks,
   mergeOpencodeConfig,
   readLock,
   requireNode24,
@@ -20,6 +21,7 @@ import type { InstallMode, InstallResult } from './install.mts';
 const COMMAND = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
 const PLUGIN = './.agents/harness/hook-runtime/opencode';
 const EVENTS = { PreToolUse: 30, Stop: 1800 };
+const CODEX_COMMAND = 'node ".agents/harness/hook-runtime/codex.mjs"';
 
 test('requireNode24 accepts the 24.0.0 floor', () => {
   assert.equal(requireNode24('24.0.0'), null);
@@ -212,6 +214,66 @@ test('check reports a differing byte, a missing file and an extra file', async (
   assert.match(problems, /a\.mjs/);
   assert.match(problems, /lib\/b\.mjs/);
   assert.match(problems, /extra\.mjs/);
+  await r.cleanup();
+});
+
+test('mergeCodexHooks writes one entry per event, and a second run leaves the bytes', async () => {
+  const r = await fakeRepo();
+  assert.equal(mergeCodexHooks(r.dir, CODEX_COMMAND, EVENTS).code, 0);
+  const file = join(r.dir, '.codex/hooks.json');
+  const { hooks } = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(hooks, {
+    PreToolUse: [{ hooks: [{ type: 'command', command: CODEX_COMMAND, timeout: 30 }] }],
+    Stop: [{ hooks: [{ type: 'command', command: CODEX_COMMAND, timeout: 1800 }] }],
+  });
+  const bytes = readFileSync(file);
+  assert.deepEqual(mergeCodexHooks(r.dir, CODEX_COMMAND, EVENTS).messages, []);
+  assert.deepEqual(readFileSync(file), bytes);
+  await r.cleanup();
+});
+
+test('mergeCodexHooks keeps foreign entries first', async () => {
+  const foreign = { hooks: [{ type: 'command', command: 'other' }] };
+  const r = await fakeRepo({
+    files: { '.codex/hooks.json': JSON.stringify({ description: 'mine', hooks: { Stop: [foreign] } }) },
+  });
+  assert.equal(mergeCodexHooks(r.dir, CODEX_COMMAND, EVENTS).code, 0);
+  const file = join(r.dir, '.codex/hooks.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(config.description, 'mine');
+  assert.deepEqual(config.hooks.Stop[0], foreign);
+  assert.equal(config.hooks.Stop[1].hooks[0].command, CODEX_COMMAND);
+  await r.cleanup();
+});
+
+test('mergeCodexHooks refuses text that is not JSON', async () => {
+  const text = '{\n  // comment\n}\n';
+  const r = await fakeRepo({ files: { '.codex/hooks.json': text } });
+  const res = mergeCodexHooks(r.dir, CODEX_COMMAND, EVENTS);
+  assert.equal(res.code, 1);
+  assert.match(res.messages.join('\n'), /codex\.mjs/);
+  assert.equal(readFileSync(join(r.dir, '.codex/hooks.json'), 'utf8'), text);
+  await r.cleanup();
+});
+
+test('a refused Codex hook file leaves the other host configs alone', async () => {
+  const { r, src } = await setup();
+  await r.write('.codex/hooks.json', '{nope');
+  const res = installHookRuntime({
+    sourceDir: src('a', '0.1.0'),
+    repoRoot: r.dir,
+    events: EVENTS,
+    codexEvents: EVENTS,
+  });
+  assert.equal(res.code, 1);
+  assert.equal(existsSync(join(r.dir, '.claude')), false);
+  await r.cleanup();
+});
+
+test('without codexEvents no .codex folder is made', async () => {
+  const { r, src } = await setup();
+  assert.equal(installHookRuntime({ sourceDir: src('a', '0.1.0'), repoRoot: r.dir, events: EVENTS }).code, 0);
+  assert.equal(existsSync(join(r.dir, '.codex')), false);
   await r.cleanup();
 });
 

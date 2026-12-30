@@ -1,14 +1,21 @@
 // The copied hook-runtime CLI's update and check against installed copies. Integration only: it
 // spawns the built cli.mjs in a temp repo.
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { DEFAULT_CLAUDE_COMMAND, installHookRuntime } from '../../api/lib/install.mts';
+import {
+  DEFAULT_CLAUDE_COMMAND,
+  DEFAULT_CODEX_COMMAND,
+  installHookRuntime,
+  installTool,
+} from '../../api/lib/install.mts';
 import { CLAUDE_EVENTS } from '../../src/hook-runtime/lib/claude-adapter.mts';
 import { ASSETS } from '../../../../tests/support/assets.mts';
-import { runNode } from '../../../../tests/support/process.mts';
-import { tempRepo } from '../../../../tests/support/temp.mts';
+import { codexPayload } from '../../../../tests/support/codex-payloads.mts';
+import { directSpawn, guardDeadlines, runNode } from '../../../../tests/support/process.mts';
+import { linkedWorktree, tempDir, tempRepo } from '../../../../tests/support/temp.mts';
+import { slowClockEnv } from '../../../../tests/support/test-clock.mts';
 
 // The real runtime installed in a temp repo, so the copied cli.mjs runs update and check there.
 async function runtimeRepo() {
@@ -112,4 +119,96 @@ test('update asks for a session restart', async () => {
     out.stdout + out.stderr,
   );
   await r.cleanup();
+});
+
+const TRUST_LINE = /Codex skips new and changed hooks until you trust them.*\.codex\/hooks\.json in \/hooks/;
+const hookFile = (r: any) => join(r.dir, '.codex', 'hooks.json');
+
+async function editCodexHooks(r: any, edit: (hooks: any) => void) {
+  const config = JSON.parse(readFileSync(hookFile(r), 'utf8'));
+  edit(config.hooks);
+  await r.write('.codex/hooks.json', JSON.stringify(config));
+}
+
+test('install writes the Codex hook file and says to trust it, once', async () => {
+  const r = await runtimeRepo();
+  const first = await runtimeCli(r, 'install');
+  assert.equal(first.code, 0, first.stderr);
+  assert.match(first.stdout, /\.codex\/hooks\.json/);
+  assert.match(first.stdout, TRUST_LINE);
+  const bytes = readFileSync(hookFile(r));
+  for (const command of ['install', 'update']) {
+    const out = await runtimeCli(r, command);
+    assert.doesNotMatch(out.stdout, TRUST_LINE, command);
+    assert.deepEqual(readFileSync(hookFile(r)), bytes, command);
+  }
+  await r.cleanup();
+});
+
+test('check fails on a wrong Codex timeout, and update says to trust the hook again', async () => {
+  const r = await runtimeRepo();
+  assert.equal((await runtimeCli(r, 'update')).code, 0);
+  await editCodexHooks(r, (hooks) => {
+    hooks.Stop[0].hooks[0].timeout = 60;
+  });
+  const out = await runtimeCli(r, 'check');
+  assert.equal(out.code, 1);
+  for (const part of ['.codex/hooks.json', 'Stop', '60', '1800', 'node .agents/harness/hook-runtime/cli.mjs update'])
+    assert.ok(out.stderr.includes(part), `${part} in:\n${out.stderr}`);
+  const update = await runtimeCli(r, 'update');
+  assert.match(update.stdout, TRUST_LINE);
+  assert.doesNotMatch(update.stdout, /restart Claude Code/);
+  assert.equal((await runtimeCli(r, 'check')).code, 0);
+  await r.cleanup();
+});
+
+test('check passes without the Codex hook file and fails on one that is not JSON', async () => {
+  const r = await runtimeRepo();
+  assert.equal((await runtimeCli(r, 'check')).code, 0);
+  await r.write('.codex/hooks.json', '{nope');
+  const out = await runtimeCli(r, 'check');
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /\.codex\/hooks\.json: cannot parse/);
+  await r.cleanup();
+});
+
+// The installed command as Codex runs it: through a shell, from the session's folder.
+const shell = (cwd: string, root: string) =>
+  directSpawn(['/bin/sh', '-c', `printf '%s' "$PAYLOAD" | (${DEFAULT_CODEX_COMMAND})`], {
+    cwd,
+    env: { ...slowClockEnv(), PAYLOAD: JSON.stringify(codexPayload('Stop', root)) },
+  });
+
+async function installRoot(dir: string) {
+  assert.equal(installHookRuntime({ sourceDir: ASSETS.hookRuntime, repoRoot: dir, events: CLAUDE_EVENTS }).code, 0);
+  const src = join(dir, '.agents', 'src-block');
+  mkdirSync(src, { recursive: true });
+  writeFileSync(join(src, 'tool.json'), JSON.stringify({ name: 'block', version: '0.1.0', handler: true }));
+  writeFileSync(
+    join(src, 'handler.mjs'),
+    "export default { name: 'block', events: ['turn.end'], handle: (e, c) => ({ block: c.repoRoot }) };\n",
+  );
+  assert.equal(installTool({ sourceDir: src, repoRoot: dir }).code, 0);
+  guardDeadlines(dir);
+}
+
+test('the installed command runs the checkout it is started in', async () => {
+  const r = await tempRepo();
+  const wt = await linkedWorktree(r);
+  const bare = await linkedWorktree(r, { branch: 'bare' });
+  const outside = await tempDir();
+  await installRoot(r.dir);
+  await installRoot(wt.dir);
+  mkdirSync(join(r.dir, 'sub'));
+  const block = (out: { stdout: string }) => JSON.parse(out.stdout).reason;
+  assert.equal(block(await shell(join(r.dir, 'sub'), r.dir)), r.dir);
+  assert.equal(block(await shell(wt.dir, wt.dir)), wt.dir);
+  for (const [cwd, root] of [
+    [bare.dir, bare.dir],
+    [outside.dir, outside.dir],
+  ]) {
+    const out = await shell(cwd as string, root as string);
+    assert.deepEqual([out.code, out.stdout], [0, ''], cwd);
+  }
+  for (const done of [wt, bare, outside, r]) await done.cleanup();
 });
