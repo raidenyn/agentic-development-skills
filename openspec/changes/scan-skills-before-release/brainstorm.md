@@ -50,11 +50,13 @@ Source: criteria
 - No staged review required: holds — the Ask rows were answered in brainstorm; no Ask or Stop row covers the planned work.
 Re-check: holds
 Batched review: 3 rounds, clean
+Re-check: holds (apply)
 
 ## Decided without you
 
 - Review mode: batch, by the criteria.
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 3 rounds, clean. Four high findings, all fixed: rules that matched their own source, unreadable Markdown that only warned, native binaries without an extension, and symbolic links. The low findings are fixed too.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Issue #240 has no Start section and is no task file of an accepted RFC, so its open choices were asked and not taken as approved.
@@ -65,6 +67,7 @@ Batched review: 3 rounds, clean
 - SARIF is uploaded as a workflow artifact, not to GitHub code scanning, which needs a write permission the workflow does not have.
 - Left out, from the issue's comments: checking pairs of skills and other components together, and a lock file with hashes and signatures. Both are separate features.
 - The scan is not part of the verify gate's run on edits; CI, `pnpm run check` and the release run it.
+- The session was in its own worktree, so apply made no second one.
 
 ## Open Questions
 
