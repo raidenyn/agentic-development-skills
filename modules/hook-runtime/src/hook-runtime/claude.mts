@@ -1,12 +1,12 @@
 // Claude Code entry: one command for every hook event (design D3). It reads the hook payload from
 // stdin, dispatches it to the installed handlers and prints the host's hook JSON. It exits 0 on
 // every path: a hook never blocks the host on its own failure.
-import { spawn as spawnChild } from 'node:child_process';
 import { channel } from 'node:diagnostics_channel';
 import { existsSync, readFileSync, realpathSync, writeSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ADAPTER, CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mts';
+import { compareCheckouts, defaultSpawn, findRepoRoot, type Spawn } from './lib/checkout.mts';
 import { claudeUsage, pruneClaudeUsage } from './lib/claude-usage.mts';
 import { requirementNotice } from './lib/requirements.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mts';
@@ -16,17 +16,6 @@ import type { Clock } from './lib/runtime.types.mts';
 import type { DispatchResult, EventPayload, Report } from '../../api/lib/handler.types.mts';
 import type { AdapterDeclaration } from './lib/requirements.types.mts';
 
-interface SpawnRun {
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-  pgid?: number;
-}
-type Spawn = (
-  argv: string[],
-  opts?: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number },
-) => Promise<SpawnRun>;
 export interface MainResult {
   text: string;
   ack: (() => Promise<void>) | null;
@@ -45,7 +34,6 @@ type MainState = {
 };
 
 const HOST_MARGIN_MS = 7000; // work deadline = host deadline - 7 s (cleanup 6 s + output 1 s)
-const GIT_TIMEOUT_MS = 2000;
 // Published with {handler, phase} when a handler's tool.before call holds an armed deny, at its arm
 // and at its result. It costs nothing without a subscriber; the runtime itself never subscribes.
 export const ARM_CHANNEL_NAME = 'agent-harness:hook-runtime:arm';
@@ -132,6 +120,8 @@ function configuredTimeout(name: string, env: NodeJS.ProcessEnv): number | undef
   return smallest;
 }
 
+export { defaultSpawn };
+
 // Close every runtime this process created, and the delegated copy's runtimes too. One failure does
 // not skip the others; the caller only needs them settled.
 export async function closeAll(opts: CleanupOpts = {}): Promise<void> {
@@ -184,77 +174,6 @@ export async function onSignal({
   exit(0);
 }
 
-// spawn(argv, {cwd, env, timeoutMs}) -> Promise<{code, signal, stdout, stderr, pgid}>
-export function defaultSpawn(
-  argv: string[],
-  { cwd, env, timeoutMs }: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
-): Promise<SpawnRun> {
-  return new Promise((resolve, reject) => {
-    const child = spawnChild(argv[0] as string, argv.slice(1), {
-      cwd,
-      env: env ? { ...process.env, ...env } : process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    const t = timeoutMs ? setTimeout(() => child.kill('SIGKILL'), timeoutMs) : null;
-    child.stdout.on('data', (d: Buffer) => {
-      stdout += d;
-    });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr += d;
-    });
-    child.on('error', (err) => {
-      if (t) clearTimeout(t);
-      reject(err);
-    });
-    child.on('close', (code, signal) => {
-      if (t) clearTimeout(t);
-      resolve({ code, signal, stdout, stderr, pgid: child.pid });
-    });
-  });
-}
-
-// Without CLAUDE_PROJECT_DIR: the top level of the git checkout around payload.cwd, else that folder.
-async function findRepoRoot(payload: any, { cwd, spawn }: { cwd: string; spawn: Spawn }): Promise<string> {
-  const start = typeof payload?.cwd === 'string' && payload.cwd ? payload.cwd : cwd;
-  try {
-    const r = await spawn(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: GIT_TIMEOUT_MS });
-    const top = r.code === 0 ? r.stdout.trim() : '';
-    if (top) return top;
-  } catch {}
-  return start;
-}
-
-type GitDirs = { ok: true; top: string; common: string } | { ok: false; exited: boolean };
-
-// `git rev-parse --show-toplevel --git-common-dir` in dir, as real paths. No --path-format: older git
-// echoes an unknown option and exits 0. The common dir prints relative in a main checkout.
-async function gitDirs(dir: string, spawn: Spawn): Promise<GitDirs> {
-  let r: SpawnRun;
-  try {
-    r = await spawn(['git', 'rev-parse', '--show-toplevel', '--git-common-dir'], {
-      cwd: dir,
-      timeoutMs: GIT_TIMEOUT_MS,
-    });
-  } catch {
-    return { ok: false, exited: false };
-  }
-  if (r.signal || r.code === null) return { ok: false, exited: false };
-  if (r.code !== 0) return { ok: false, exited: true };
-  const lines = r.stdout.split('\n').filter((l) => l !== '');
-  if (lines.length !== 2) return { ok: false, exited: false };
-  try {
-    return {
-      ok: true,
-      top: realpathSync(resolve(dir, lines[0] as string)),
-      common: realpathSync(resolve(dir, lines[1] as string)),
-    };
-  } catch {
-    return { ok: false, exited: false };
-  }
-}
-
 // The checkout this event belongs to (design D1): CLAUDE_PROJECT_DIR as given while the agent is in
 // that checkout, the top level of payload.cwd when it is another worktree of the same repository,
 // and `skip` when cwd is outside any checkout or in another repository. Whenever git cannot answer,
@@ -267,22 +186,9 @@ async function resolveCheckout(
   if (!project) return { root: await findRepoRoot(payload, { cwd, spawn }) };
   const at = typeof payload?.cwd === 'string' && payload.cwd ? payload.cwd : '';
   if (!at || at === project) return { root: project };
-  const [here, home] = await Promise.all([gitDirs(at, spawn), gitDirs(project, spawn)]);
-  if (!home.ok) return { root: project };
-  if (!here.ok) return here.exited ? { skip: true } : { root: project };
-  if (here.common !== home.common) return { skip: true };
-  return here.top === home.top ? { root: project } : { root: spelledAs(at, here.top) };
-}
-
-// The ancestor of `at` whose real path is `top`, so a worktree reached through a symlink keeps the
-// agent's spelling (edit paths are made repo-relative by string); `top` when none matches.
-function spelledAs(at: string, top: string): string {
-  for (let dir = resolve(at); ; dir = dirname(dir)) {
-    try {
-      if (realpathSync(dir) === top) return dir;
-    } catch {}
-    if (dirname(dir) === dir) return top;
-  }
+  const found = await compareCheckouts(at, project, spawn);
+  if ('skip' in found) return found;
+  return { root: 'other' in found ? found.other : project };
 }
 
 // Resolves once fn() settles or the deadline passes, whichever is first; never rejects.

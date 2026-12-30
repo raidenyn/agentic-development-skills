@@ -68,16 +68,6 @@
       }
     },
     {
-      "includes": ["modules/hook-runtime/src/hook-runtime/lib/claude-adapter.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 20 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["modules/hook-runtime/src/hook-runtime/lib/runtime.mts"],
       "linter": {
         "rules": {
