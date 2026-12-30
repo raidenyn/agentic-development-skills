@@ -27,3 +27,31 @@ test('SKILL.md names its tool and both commands', () => {
 test('the description starts with Use when', () => {
   assert.match(skillMd, /^---\nname: skill-authoring\ndescription: "?Use when /);
 });
+
+test('SKILL.md links the held-out eval', () => {
+  assert.match(skillMd, /\]\(references\/held-out-eval\.md\)/);
+});
+
+test('the held-out eval names its arms, its files and its rules', () => {
+  const text = readFileSync(join(SKILL, 'references', 'held-out-eval.md'), 'utf8');
+  for (const phrase of [
+    'new skill',
+    'previous release',
+    'no skill',
+    'no previous release',
+    'agent-evals/skills/<skill>/tasks.md',
+    'agent-evals/skills/<skill>/results.md',
+    'new − previous',
+    'new − none',
+    'percentage points',
+    'any bucket',
+    'verify command',
+    'reviewer',
+    'loaded',
+    'user-level',
+    'blocks the release',
+    'accepted by the owner',
+    'Retired tasks',
+  ])
+    assert.ok(text.includes(phrase), `held-out-eval.md does not say "${phrase}"`);
+});
