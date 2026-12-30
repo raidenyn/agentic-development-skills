@@ -1,6 +1,7 @@
 ---
 name: agent-harness-hooked-rules
 description: "Use when a repository wants the ready-made generic rules (push-verified, search-first, harness-read-only) delivered to an agent, or when asking what one of them does, needs or why it denies a command."
+license: MIT
 ---
 
 # Agent harness hooked rules

@@ -1,6 +1,7 @@
 ---
 name: feature-rfc
 description: Use when a feature is too big or too risky for a single change and needs a system-level design approved first, or when asked to write or review a feature RFC or feature design doc, or to change a design that is already accepted. Covers milestones and shared contracts, settled before the work is split into tasks, OpenSpec changes and PRs. Not for the proposal or design of a single change.
+license: MIT
 ---
 
 # Feature RFC

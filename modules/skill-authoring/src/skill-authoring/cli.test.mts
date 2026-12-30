@@ -30,7 +30,7 @@ async function fresh(): Promise<{ dir: string; shown: string }> {
 
 test('new then check: the file is created and checks clean', async () => {
   const { dir } = await fresh();
-  assert.deepEqual(run(['new', dir, 'demo', 'Use when testing the generator']), {
+  assert.deepEqual(run(['new', dir, 'demo', 'Use when testing the generator', '--license', 'MIT']), {
     code: 0,
     out: `Created ${join(dir, 'demo', 'SKILL.md')}\n`,
     err: '',
@@ -72,8 +72,11 @@ test('new prints every failure and exits 1', async () => {
 async function badFolder(): Promise<{ dir: string; shown: string }> {
   const folder = await fresh();
   await mkdir(join(folder.dir, 'demo'), { recursive: true });
-  const long = 'x\n'.repeat(500);
-  await writeFile(join(folder.dir, 'demo', 'SKILL.md'), `---\nname: other\ndescription: Use when x\n---\n${long}`);
+  const long = 'x\n'.repeat(499);
+  await writeFile(
+    join(folder.dir, 'demo', 'SKILL.md'),
+    `---\nname: other\ndescription: Use when x\nlicense: MIT\n---\n${long}`,
+  );
   return folder;
 }
 
@@ -193,4 +196,15 @@ test('scan --sarif writes the document also when the scan fails, in either optio
 
 test('the usage lists scan', () => {
   assert.match(run([]).err, /cli\.mjs scan <skills-dir>/);
+});
+
+test('check warns about a skill without a licence and exits 0', async () => {
+  const { dir, shown } = await fresh();
+  await mkdir(join(dir, 'demo'), { recursive: true });
+  await writeFile(join(dir, 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Use when x\n---\n# Demo\n');
+  assert.deepEqual(run(['check', dir]), {
+    code: 0,
+    out: `warning: ${shown}/demo/SKILL.md: no license; name one, for example license: MIT\n1 skill(s), 0 error(s), 1 warning(s)\n`,
+    err: '',
+  });
 });

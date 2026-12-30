@@ -1,6 +1,7 @@
 ---
 name: agent-harness-instruction-files
 description: "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, or when its lint output needs explaining."
+license: MIT
 ---
 
 # agent-harness-instruction-files

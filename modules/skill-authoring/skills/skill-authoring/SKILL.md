@@ -1,6 +1,7 @@
 ---
 name: skill-authoring
 description: "Use when creating a new Agent Skill, checking existing skills against the conventions (name, frontmatter keys, description, size and structure), scanning skills for security risks, or when measuring whether a skill helps before it is released: scaffolding a skill folder, reviewing a skills folder or an outside skill before installing or publishing it, explaining a finding, or comparing a skill with its previous release and with no skill on held-out tasks."
+license: MIT
 metadata:
   capabilities: "write"
 ---

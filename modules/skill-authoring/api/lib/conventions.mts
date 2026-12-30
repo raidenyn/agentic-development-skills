@@ -56,6 +56,13 @@ export function checkMetadata(meta: unknown, where: string, errors: string[]): v
   if (!stringValues) errors.push(`${where}: metadata must be a map of string values (quote numbers)`);
 }
 
+/** A skill installed alone needs its terms of use named; the caller decides the level. */
+export function checkLicense(license: unknown, where: string, out: string[]): void {
+  if (typeof license !== 'string' || license.trim() === '') {
+    out.push(`${where}: no license; name one, for example license: MIT`);
+  }
+}
+
 /** Every check of one parsed frontmatter and its file text; `show` formats the non-string values. */
 export function checkFrontmatter(
   fm: Record<string, unknown>,

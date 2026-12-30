@@ -27,12 +27,15 @@ const read = (dir: string, name: string): string => readFileSync(join(dir, name,
 test('a new skill passes checkSkills, and a missing skills folder is created', async () => {
   const dir = await fresh();
   const path = join(dir, 'demo', 'SKILL.md');
-  assert.deepEqual(newSkill(dir, 'demo', 'Use when testing the generator'), {
+  assert.deepEqual(newSkill(dir, 'demo', 'Use when testing the generator', 'MIT'), {
     code: 0,
     messages: [`Created ${path}`],
     path,
   });
-  assert.match(read(dir, 'demo'), /^---\nname: demo\ndescription: "Use when testing the generator"\n---\n/);
+  assert.match(
+    read(dir, 'demo'),
+    /^---\nname: demo\ndescription: "Use when testing the generator"\nlicense: MIT\n---\n/,
+  );
   assert.deepEqual(checkSkills(dir, 'skills'), { findings: [], skills: 1 });
 });
 
@@ -82,7 +85,7 @@ test('a description with a non-ASCII character is written as renderTemplate writ
 for (const name of ['3d-tools', '1e3', 'yes', 'on']) {
   test(`the name ${name} is written in double quotes and checks clean`, async () => {
     const dir = await fresh();
-    assert.equal(newSkill(dir, name, 'Use when x').code, 0);
+    assert.equal(newSkill(dir, name, 'Use when x', 'MIT').code, 0);
     assert.ok(read(dir, name).startsWith(`---\nname: "${name}"\n`));
     assert.deepEqual(checkSkills(dir, 'skills'), { findings: [], skills: 1 });
   });

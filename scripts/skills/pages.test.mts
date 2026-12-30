@@ -26,7 +26,7 @@ import {
 import { pyRepr } from './pyformat.mts';
 import { loadYaml } from './yaml.mts';
 
-const DEMO_SKILL_MD = '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n';
+const DEMO_SKILL_MD = '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\n---\n# Demo\n';
 const yaml = await loadYaml();
 
 const root = await mkdtemp(join(tmpdir(), 'pages-'));
@@ -253,7 +253,7 @@ test('stamps a skill without metadata', async () => {
   const stamped = join(out, 'opencode', 'demo-skill', 'SKILL.md');
   assert.equal(
     readFileSync(stamped, 'utf8'),
-    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\nmetadata:\n' +
       '  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n',
   );
   const frontmatter = readFrontmatter(readFileSync(stamped, 'utf8'));
@@ -264,7 +264,7 @@ test('stamps a skill without metadata', async () => {
 
 test('stamps block metadata as its first entry', async () => {
   const source =
-    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n    owner: team\n---\n# Demo\n';
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\nmetadata:\n    owner: team\n---\n# Demo\n';
   const output = await builtSkillMd(source);
   assert.ok(output.includes('metadata:\n    agentic-development-skills-release: "0.9.0"\n    owner: team\n'), output);
   assert.equal(
@@ -277,7 +277,8 @@ test('stamps block metadata as its first entry', async () => {
 });
 
 test('keeps CRLF line endings', async () => {
-  const source = '---\r\nname: demo-skill\r\ndescription: Use when testing build-pages.\r\n---\r\n# Demo\r\n';
+  const source =
+    '---\r\nname: demo-skill\r\ndescription: Use when testing build-pages.\r\nlicense: MIT\r\n---\r\n# Demo\r\n';
   const output = await builtSkillMd(source);
   const stampLines = 'metadata:\r\n  agentic-development-skills-release: "0.9.0"\r\n';
   assert.ok(output.includes(stampLines), output);
@@ -286,21 +287,22 @@ test('keeps CRLF line endings', async () => {
 
 test('ignores metadata in the body', async () => {
   const source =
-    '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n\nmetadata:\n  owner: docs\n';
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\n---\n# Demo\n\nmetadata:\n  owner: docs\n';
   const output = await builtSkillMd(source);
   assert.equal(
     output,
-    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\nmetadata:\n' +
       '  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n\nmetadata:\n  owner: docs\n',
   );
 });
 
 test('stamps a mixed-line-ending skill', async () => {
-  const source = '---\nname: demo-skill\ndescription: Use when testing build-pages.\r\n---\r\n# Demo\r\n';
+  const source =
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\r\nlicense: MIT\r\n---\r\n# Demo\r\n';
   const output = await builtSkillMd(source);
   assert.equal(
     output,
-    '---\nname: demo-skill\ndescription: Use when testing build-pages.\r\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\r\nlicense: MIT\r\nmetadata:\n' +
       '  agentic-development-skills-release: "0.9.0"\n---\r\n# Demo\r\n',
   );
 });
@@ -308,7 +310,10 @@ test('stamps a mixed-line-ending skill', async () => {
 test('keeps body bytes that are not UTF-8', async () => {
   const repo = await demoRepo();
   const source = Buffer.concat([
-    Buffer.from('---\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n', 'latin1'),
+    Buffer.from(
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\n---\n# Demo\n',
+      'latin1',
+    ),
     Buffer.from([0x80, 0x0a]),
   ]);
   writeFileSync(join(repo, skillRel('demo-skill'), 'SKILL.md'), source);
@@ -337,7 +342,7 @@ test('copies other files byte for byte', async () => {
 
 test('stampSkill stamps a metadata block behind a byte order mark without a duplicate key', async () => {
   const source =
-    '---\n\uFEFFmetadata:\n  owner: team\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n';
+    '---\n\uFEFFmetadata:\n  owner: team\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\n---\n# Demo\n';
   await assertBuildRefused('byte order mark', source);
   const output = stampText(source);
   assert.equal(output, source.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'));
@@ -347,23 +352,25 @@ test('stampSkill stamps a metadata block behind a byte order mark without a dupl
     metadata: { 'agentic-development-skills-release': '0.9.0', owner: 'team' },
     name: 'demo-skill',
     description: 'Use when testing build-pages.',
+    license: 'MIT',
   });
 });
 
 test('stampSkill places the stamp after multi-byte frontmatter text', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing — with an em dash.\n---\n# Demo\n';
+  const text = '---\nname: demo-skill\ndescription: Use when testing — with an em dash.\nlicense: MIT\n---\n# Demo\n';
   const output = stampText(text);
   assert.equal(output, text.replace('\n---\n', '\nmetadata:\n  agentic-development-skills-release: "0.9.0"\n---\n'));
   assert.deepEqual(stampedFrontmatter(output), {
     name: 'demo-skill',
     description: 'Use when testing — with an em dash.',
+    license: 'MIT',
     metadata: { 'agentic-development-skills-release': '0.9.0' },
   });
 });
 
 test('stampSkill rejects a stamp brought in by a merge', () => {
   assertStampFails(
-    '---\nname: demo-skill\ndescription: Use when testing.\nbase: &base\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nbase: &base\n' +
       '  agentic-development-skills-release: "0.1.0"\nmetadata:\n  <<: *base\n  owner: team\n---\n# Demo\n',
     'demo-skill',
   );
@@ -372,7 +379,7 @@ test('stampSkill rejects a stamp brought in by a merge', () => {
 test('stampSkill rejects flow-style metadata', () => {
   for (const value of ['{owner: team}', '{}']) {
     assertStampFails(
-      `---\nname: demo-skill\ndescription: Use when testing.\nmetadata: ${value}\n---\n# Demo\n`,
+      `---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata: ${value}\n---\n# Demo\n`,
       'demo-skill',
     );
   }
@@ -380,7 +387,7 @@ test('stampSkill rejects flow-style metadata', () => {
 
 test('stampSkill rejects an already stamped skill', () => {
   assertStampFails(
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n' +
       '  agentic-development-skills-release: "0.1.0"\n---\n# Demo\n',
     'demo-skill',
   );
@@ -391,16 +398,17 @@ test('stampSkill rejects text without frontmatter', () => {
 });
 
 test('stampSkill treats a commented metadata line as block style', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\nmetadata: # note\n---\n# Demo\n';
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata: # note\n---\n# Demo\n';
   assert.equal(
     stampText(text),
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata: # note\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata: # note\n' +
       '  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n',
   );
 });
 
 test('stampSkill places the stamp after the header, before comments', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  # note\n\n    owner: team\n---\n';
+  const text =
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n  # note\n\n    owner: team\n---\n';
   assert.equal(
     stampText(text),
     text.replace('metadata:\n', 'metadata:\n    agentic-development-skills-release: "0.9.0"\n'),
@@ -417,7 +425,7 @@ test('stampSkill ignores the stamp key in a block scalar', () => {
 
 test('stampSkill ignores an indented stamp key outside metadata', () => {
   const text =
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  owner: team\nnotes: |\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n  owner: team\nnotes: |\n' +
     '  agentic-development-skills-release: "1.0.0"\n---\n';
   assert.equal(
     stampText(text),
@@ -427,10 +435,10 @@ test('stampSkill ignores an indented stamp key outside metadata', () => {
 
 test('stampSkill recognizes a quoted metadata key', () => {
   for (const key of ['"metadata"', "'metadata'"]) {
-    const text = `---\nname: demo-skill\ndescription: Use when testing.\n${key}:\n  owner: team\n---\n# Demo\n`;
+    const text = `---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n${key}:\n  owner: team\n---\n# Demo\n`;
     assert.equal(
       stampText(text),
-      `---\nname: demo-skill\ndescription: Use when testing.\n${key}:\n` +
+      `---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n${key}:\n` +
         '  agentic-development-skills-release: "0.9.0"\n  owner: team\n---\n# Demo\n',
       key,
     );
@@ -440,7 +448,7 @@ test('stampSkill recognizes a quoted metadata key', () => {
 test('stampSkill rejects a quoted existing stamp', () => {
   for (const key of ['"agentic-development-skills-release"', "'agentic-development-skills-release'"]) {
     assertStampFails(
-      `---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  ${key}: "0.1.0"\n---\n# Demo\n`,
+      `---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n  ${key}: "0.1.0"\n---\n# Demo\n`,
       'demo-skill',
     );
   }
@@ -448,19 +456,19 @@ test('stampSkill rejects a quoted existing stamp', () => {
 
 test('stampSkill rejects an escaped metadata key', () => {
   assertKeyRefused(
-    '---\nname: demo-skill\ndescription: Use when testing.\n"metadat\\x61":\n  owner: team\n---\n# Demo\n',
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n"metadat\\x61":\n  owner: team\n---\n# Demo\n',
   );
 });
 
 test('stampSkill rejects a two-line explicit metadata key', () => {
   assertKeyRefused(
-    '---\nname: demo-skill\ndescription: Use when testing.\n?\n  metadata\n:\n  owner: team\n---\n# Demo\n',
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n?\n  metadata\n:\n  owner: team\n---\n# Demo\n',
   );
 });
 
 test('stampSkill rejects an escaped existing stamp', () => {
   assertStampFails(
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n' +
       '  "agentic-development-skills-releas\\x65": "0.1.0"\n---\n# Demo\n',
     'demo-skill',
   );
@@ -468,7 +476,7 @@ test('stampSkill rejects an escaped existing stamp', () => {
 
 test('stampSkill keeps a standalone anchor property line', () => {
   const text =
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  &details\n  owner: team\n---\n# Demo\n';
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n  &details\n  owner: team\n---\n# Demo\n';
   const output = stampText(text);
   assert.equal(output, text.replace('  &details\n', '  &details\n  agentic-development-skills-release: "0.9.0"\n'));
   assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
@@ -476,7 +484,7 @@ test('stampSkill keeps a standalone anchor property line', () => {
 
 test('stampSkill keeps a standalone tag property line', () => {
   const text =
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  !!map\n  owner: team\n---\n# Demo\n';
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n  !!map\n  owner: team\n---\n# Demo\n';
   const output = stampText(text);
   assert.equal(output, text.replace('  !!map\n', '  !!map\n  agentic-development-skills-release: "0.9.0"\n'));
   assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
@@ -484,30 +492,32 @@ test('stampSkill keeps a standalone tag property line', () => {
 
 test('stampSkill rejects a populated explicit metadata key', () => {
   assertKeyRefused(
-    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n  owner: team\n---\n# Demo\n',
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n? metadata\n:\n  owner: team\n---\n# Demo\n',
   );
 });
 
 test('stampSkill rejects an empty explicit metadata key', () => {
-  assertKeyRefused('---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n---\n# Demo\n');
+  assertKeyRefused('---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n? metadata\n:\n---\n# Demo\n');
 });
 
 test('stampSkill rejects a compact explicit metadata value', () => {
-  assertKeyRefused('---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: owner: team\n---\n# Demo\n');
   assertKeyRefused(
-    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: owner: team\n  size: 3\n---\n# Demo\n',
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n? metadata\n: owner: team\n---\n# Demo\n',
+  );
+  assertKeyRefused(
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n? metadata\n: owner: team\n  size: 3\n---\n# Demo\n',
   );
 });
 
 test('stampSkill rejects a CRLF compact explicit metadata value', () => {
   assertKeyRefused(
-    '---\r\nname: demo-skill\r\ndescription: Use when testing.\r\n? metadata\r\n: owner: team\r\n---\r\n# Demo\r\n',
+    '---\r\nname: demo-skill\r\ndescription: Use when testing.\r\nlicense: MIT\r\n? metadata\r\n: owner: team\r\n---\r\n# Demo\r\n',
   );
 });
 
 test('stampSkill keeps an anchor or tag on the metadata header', () => {
   for (const header of ['metadata: &details', 'metadata: !!map', 'metadata: &a !!map']) {
-    const text = `---\nname: demo-skill\ndescription: Use when testing.\n${header}\n  owner: team\n---\n# Demo\n`;
+    const text = `---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n${header}\n  owner: team\n---\n# Demo\n`;
     const output = stampText(text);
     assert.equal(
       output,
@@ -521,7 +531,7 @@ test('stampSkill keeps an anchor or tag on the metadata header', () => {
 test('stampSkill rejects a property on a compact metadata key', () => {
   for (const entry of ['&own owner: team', '!!str owner: team']) {
     assertStampFails(
-      `---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: ${entry}\n  size: "3"\n---\n# Demo\n`,
+      `---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n? metadata\n: ${entry}\n  size: "3"\n---\n# Demo\n`,
       'demo-skill',
     );
   }
@@ -529,31 +539,34 @@ test('stampSkill rejects a property on a compact metadata key', () => {
 
 test('stampSkill rejects an explicit existing stamp', () => {
   assertStampFails(
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n' +
       '  ? agentic-development-skills-release\n  : "0.1.0"\n---\n# Demo\n',
     'demo-skill',
   );
 });
 
 test('stampSkill keeps a single-line explicit child key valid', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  ? owner\n  : team\n---\n# Demo\n';
+  const text =
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n  ? owner\n  : team\n---\n# Demo\n';
   const output = stampText(text);
   assert.equal(output, text.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'));
   assert.deepEqual(stampedFrontmatter(output), {
     name: 'demo-skill',
     description: 'Use when testing.',
+    license: 'MIT',
     metadata: { 'agentic-development-skills-release': '0.9.0', owner: 'team' },
   });
 });
 
 test('stampSkill keeps a multiline explicit child key valid', () => {
   const text =
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  ?\n    owner\n  : team\n---\n# Demo\n';
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n  ?\n    owner\n  : team\n---\n# Demo\n';
   const output = stampText(text);
   assert.equal(output, text.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'));
   assert.deepEqual(stampedFrontmatter(output), {
     name: 'demo-skill',
     description: 'Use when testing.',
+    license: 'MIT',
     metadata: { 'agentic-development-skills-release': '0.9.0', owner: 'team' },
   });
 });
@@ -561,28 +574,28 @@ test('stampSkill keeps a multiline explicit child key valid', () => {
 test('stampSkill rejects a non-mapping metadata value', () => {
   for (const value of ['null', '~', 'foo', '[a, b]']) {
     assertStampFails(
-      `---\nname: demo-skill\ndescription: Use when testing.\nmetadata: ${value}\n---\n# Demo\n`,
+      `---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata: ${value}\n---\n# Demo\n`,
       'demo-skill',
     );
   }
 });
 
 test('stampSkill rejects a delimiter prefix as the closing line', () => {
-  assertStampFails('---\nname: demo-skill\ndescription: Use when testing.\n---junk\n', 'demo-skill');
+  assertStampFails('---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n---junk\n', 'demo-skill');
 });
 
 test('stampSkill accepts whitespace after the closing delimiter', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\n---  \n# Demo\n';
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n---  \n# Demo\n';
   assert.equal(
     stampText(text),
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n' +
       '  agentic-development-skills-release: "0.9.0"\n---  \n# Demo\n',
   );
 });
 
 test('stampSkill ignores the stamp key in a metadata block scalar', () => {
   const text =
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  note: |\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\nmetadata:\n  note: |\n' +
     '    agentic-development-skills-release: "1.0.0"\n---\n# Demo\n';
   assert.equal(
     stampText(text),
@@ -591,17 +604,17 @@ test('stampSkill ignores the stamp key in a metadata block scalar', () => {
 });
 
 test('stampSkill preserves mixed line endings', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\r\n---\r\n# Demo\r\n';
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\r\nlicense: MIT\r\n---\r\n# Demo\r\n';
   assert.equal(
     stampText(text),
-    '---\nname: demo-skill\ndescription: Use when testing.\r\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing.\r\nlicense: MIT\r\nmetadata:\n' +
       '  agentic-development-skills-release: "0.9.0"\n---\r\n# Demo\r\n',
   );
 });
 
 test('stampSkill keeps every source byte', () => {
   const source = Buffer.concat([
-    Buffer.from('---\nname: demo-skill\ndescription: Use when testing.\n---\n# Demo\n', 'latin1'),
+    Buffer.from('---\nname: demo-skill\ndescription: Use when testing.\nlicense: MIT\n---\n# Demo\n', 'latin1'),
     Buffer.from([0x80, 0x0a]),
   ]);
   const close = source.indexOf('\n---') + 1;
@@ -627,7 +640,7 @@ test('checkStamps rejects a stamp that does not read back', async () => {
 
 test('a stamp failure leaves no catalog', async () => {
   const source =
-    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n' +
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\nmetadata:\n' +
     '  agentic-development-skills-release: "0.1.0"\n---\n# Demo\n';
   const out = await outDir();
   const result = await build('0.9.0', out, 'o/r', await demoRepo({ 'SKILL.md': source }));
@@ -640,18 +653,21 @@ test('metadata that validate does not read never reaches the stamp, which refuse
   const cases: [string, string][] = [
     [
       'flow',
-      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata: {owner: team}\n---\n# Demo\n',
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\nmetadata: {owner: team}\n---\n# Demo\n',
     ],
-    ['prefix', '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---junk\n'],
-    ['null', '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata: null\n---\n# Demo\n'],
+    ['prefix', '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\n---junk\n'],
+    [
+      'null',
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\nmetadata: null\n---\n# Demo\n',
+    ],
     [
       'merge',
-      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nbase: &base\n' +
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\nbase: &base\n' +
         '  agentic-development-skills-release: "0.1.0"\nmetadata:\n  <<: *base\n  owner: team\n---\n# Demo\n',
     ],
     [
       'compact-anchor',
-      '---\nname: demo-skill\ndescription: Use when testing build-pages.\n? metadata\n' +
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\n? metadata\n' +
         ': &own owner: team\n  size: "3"\n---\n# Demo\n',
     ],
   ];
@@ -665,22 +681,22 @@ test('rejects frontmatter layouts the stamp cannot place', async () => {
   const cases: [string, string, string][] = [
     [
       'indented',
-      '---\n  name: demo-skill\n  description: Use when testing build-pages.\n---\n# Demo\n',
+      '---\n  name: demo-skill\n  description: Use when testing build-pages.\n  license: MIT\n---\n# Demo\n',
       'unsupported frontmatter layout: the mapping must start at column 0 and must not use a document end marker',
     ],
     [
       'end-marker',
-      '---\nname: demo-skill\ndescription: Use when testing build-pages.\n...\n---\n# Demo\n',
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\n...\n---\n# Demo\n',
       'unsupported frontmatter layout: the mapping must start at column 0 and must not use a document end marker',
     ],
     [
       'flow',
-      '---\n{name: demo-skill, description: Use when testing build-pages.}\n---\n# Demo\n',
+      '---\n{name: demo-skill, description: Use when testing build-pages., license: MIT}\n---\n# Demo\n',
       'unsupported frontmatter layout: the mapping must be written in block style',
     ],
     [
       'duplicate',
-      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n  owner: team\n' +
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nlicense: MIT\nmetadata:\n  owner: team\n' +
         'metadata:\n  other: y\n---\n# Demo\n',
       "frontmatter has more than one 'metadata' key",
     ],
@@ -709,7 +725,7 @@ test('the runtime reads the stamp the build writes', async () => {
 });
 
 test('finds skills in every module and publishes them flat, sorted by name', async () => {
-  const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Use when testing.\n---\n`;
+  const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Use when testing.\nlicense: MIT\n---\n`;
   const repo = await makeRepo(await mkdtemp(join(root, 'repo-')), {
     'planning/alpha': { 'SKILL.md': skillMd('alpha') },
     'onboarding/beta': { 'SKILL.md': skillMd('beta'), 'references/b.md': 'b\n' },
@@ -1033,7 +1049,7 @@ test('BuildError is an Error subclass', () => {
 
 /** A repo with skills a, b and c, where a and b are in the group g. */
 async function groupedRepo(): Promise<string> {
-  const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Use when testing.\n---\n`;
+  const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Use when testing.\nlicense: MIT\n---\n`;
   const repo = await makeRepo(await mkdtemp(join(root, 'repo-')), {
     a: { 'SKILL.md': skillMd('a'), 'references/r.md': 'r\n' },
     b: { 'SKILL.md': skillMd('b') },

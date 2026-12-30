@@ -1,6 +1,7 @@
 ---
 name: harness-audit
 description: Use when auditing a repository's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals) to produce a prioritized TODO list of harness improvements for that repo, and to offer to set up the modules that cover its findings.
+license: MIT
 ---
 
 # Harness audit

@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { checkFrontmatter } from '../../../api/lib/conventions.mts';
+import { checkFrontmatter, checkLicense } from '../../../api/lib/conventions.mts';
 import type { Report } from '../../../api/lib/conventions.types.mts';
 import { FRONTMATTER_PROBLEMS, readFrontmatter } from '../../../api/lib/frontmatter.mts';
 import type { Finding } from './check.types.mts';
@@ -52,6 +52,7 @@ function checkSkill(dir: string, name: string, shown: string, out: Finding[]): b
   }
   const report: Report = { errors: [], warnings: [] };
   checkFrontmatter(frontmatter.data, name, where, text.replaceAll('\r\n', '\n'), report, show);
+  checkLicense(frontmatter.data.license, where, report.warnings);
   out.push(...findings(report, where));
   return true;
 }

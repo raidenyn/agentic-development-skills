@@ -18,7 +18,8 @@ after(async () => {
 
 /** A SKILL.md whose frontmatter is the given lines. */
 function skill(fields: string[], body = '# Demo\n'): string {
-  return `---\n${fields.join('\n')}\n---\n\n${body}`;
+  const licensed = fields.some((field) => field.startsWith('license')) ? fields : [...fields, 'license: MIT'];
+  return `---\n${licensed.join('\n')}\n---\n\n${body}`;
 }
 
 /** Writes a test repo under the shared temp root. */
@@ -93,7 +94,7 @@ for (const [label, fields] of [
 }
 
 test('CRLF line endings are read, and counted as an LF file', async () => {
-  const text = `---\nname: a\ndescription: Use when testing.\n---\n${'x\n'.repeat(495)}`;
+  const text = `---\nname: a\ndescription: Use when testing.\nlicense: MIT\n---\n${'x\n'.repeat(494)}`;
   const repo = await make({ a: { 'SKILL.md': text.replaceAll('\n', '\r\n') } });
   assert.deepEqual(await run(repo), { code: 0, lines: ['1 skill(s), 0 error(s), 0 warning(s)'] });
 });
@@ -107,6 +108,23 @@ test('every skill of this repository is read, with its name equal to its folder'
     assert.equal(frontmatter.data.name, name);
   }
 });
+
+for (const [label, line] of [
+  ['no', []],
+  ['a blank', ['license: ""']],
+] as const) {
+  test(`a skill with ${label} licence is an error`, async () => {
+    const lines = ['name: a', 'description: Use when testing.', ...line];
+    const repo = await make({ a: { 'SKILL.md': `---\n${lines.join('\n')}\n---\n` } });
+    assert.deepEqual(await run(repo), {
+      code: 1,
+      lines: [
+        'error: modules/demo/skills/a/SKILL.md: no license; name one, for example license: MIT',
+        '1 skill(s), 1 error(s), 0 warning(s)',
+      ],
+    });
+  });
+}
 
 test('name missing prints None and must match its directory', async () => {
   const repo = await make({ a: { 'SKILL.md': skill(['description: Use when testing.']) } });
@@ -223,7 +241,7 @@ test('non-spec keys are a sorted warning', async () => {
 });
 
 test('more than 500 lines is a warning', async () => {
-  const text = `---\nname: a\ndescription: Use when testing.\n---\n${'x\n'.repeat(496)}`;
+  const text = `---\nname: a\ndescription: Use when testing.\nlicense: MIT\n---\n${'x\n'.repeat(495)}`;
   const repo = await make({ a: { 'SKILL.md': text } });
   assert.deepEqual(await run(repo), {
     code: 0,

@@ -203,7 +203,9 @@ const categoryOf = async (repo: string, name: string): Promise<string> =>
 
 test("a new skill joins the group its module's skills share", async () => {
   // validate() is run below, so beta's description follows the convention.
-  const repo = await make({ beta: { 'SKILL.md': '---\nname: beta\ndescription: Use when testing.\n---\n' } });
+  const repo = await make({
+    beta: { 'SKILL.md': '---\nname: beta\ndescription: Use when testing.\nlicense: MIT\n---\n' },
+  });
   await writeGroups(repo, { g: ['beta'] });
   assert.equal((await run(repo, 'alpha', 'Use when testing.')).code, 0);
   assert.equal(await categoryOf(repo, 'alpha'), 'g');

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  checkLicense,
   checkDescription,
   checkFrontmatter,
   checkMetadata,
@@ -128,4 +129,15 @@ test('a long SKILL.md warns', () => {
 test('a clean frontmatter has no finding', () => {
   const fm = { name: 'demo', description: 'Use when x', license: 'MIT', metadata: { owner: 'me' } };
   assert.deepEqual(frontmatter(fm), { errors: [], warnings: [] });
+});
+
+test('checkLicense reports a missing, blank or non-string licence', () => {
+  for (const license of [undefined, null, '', '  ', { a: 'b' }]) {
+    const out: string[] = [];
+    checkLicense(license, 'x/SKILL.md', out);
+    assert.deepEqual(out, ['x/SKILL.md: no license; name one, for example license: MIT']);
+  }
+  const out: string[] = [];
+  checkLicense('MIT', 'x/SKILL.md', out);
+  assert.deepEqual(out, []);
 });
