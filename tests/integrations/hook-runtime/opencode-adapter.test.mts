@@ -4273,6 +4273,18 @@ test('a finished child the root continues launches in the background', async () 
   assert.deepEqual(k.root('tool.after').at(-1).launch, { background: true, id: C1 });
 });
 
+// The order the host gives a continued child: the launch result first, its `running` job after it.
+test('a continued child launches in the background before its job event arrives', async () => {
+  const { k, p } = await withChild();
+  turn(p.emit, C1);
+  await childSettled(k, C1);
+  await p.hooks['execute.before']({ sessionID: ROOT2, tool: 'subagent', id: 'c2', input: { sessionID: C1 } });
+  const launched = launchResult(p, C1);
+  launched.result.metadata.status = 'running';
+  await p.hooks['execute.after'](launched);
+  assert.deepEqual(k.root('tool.after').at(-1).launch, { background: true, id: C1 });
+});
+
 test('a blocked child whose job completed stays withheld until its next round settles', async () => {
   const { k, p } = await withChild();
   job(p, C1, 'running');

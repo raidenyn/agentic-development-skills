@@ -85,7 +85,7 @@ The job's status against the other cases:
 | Child with a `persistent: true` shell | notice and `completed` at the child's first idle; the shell does not hold it |
 | Child blocked at its turn end | `completed` at the first idle, no job during the resumed round |
 | Resumed child, or a child prompted directly, that starts a background shell | a new `running` just before its `session.execution.succeeded`, then notice and `completed` as above |
-| Finished child continued by the root | `running` before the launch result, before the child's `session.execution.started`; the adapter gave `launch.background: false` |
+| Finished child continued by the root | `running` before the launch result, before the child's `session.execution.started`; the adapter gave `launch.background: false`. The plugin receives that `running` after its `tool.after` hook has run |
 | Running child interrupted | `cancelled`, then `session.execution.interrupted`, then the notice |
 | Waiting child interrupted (`POST /api/session/{id}/interrupt`) | accepted, but no event followed: the job stayed `running`, the shell ended, and the child ran again and reported as in the second row |
 | Waiting child's job cancelled | notice (`state: "cancelled"`), then `cancelled`; no execution event of the child |

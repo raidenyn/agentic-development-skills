@@ -55,6 +55,13 @@ function toolEvent(
   return event;
 }
 
+// A call that continues a child that went idle starts a new round, so what was seen before it says
+// nothing about that round (the host reports the new job only after the launch result).
+function forgetRound(state: State, input: HostObject): void {
+  const child = isSubagentTool(input.tool) ? input.input?.sessionID : undefined;
+  if (isId(child) && state.lifecycle.get(child) === 'idle') state.lifecycle.delete(child);
+}
+
 // A subagent launch result marks the child running only if none of its own events was seen.
 function noteLaunch(host: Host, state: State, input: HostObject): void {
   if (!isSubagentTool(input.tool) || input.status !== 'completed') return;
@@ -87,6 +94,7 @@ async function toolBefore(
     const enteredAt = host.now();
     const id = toolGuard(state, input);
     if (!id) return;
+    forgetRound(state, input);
     if (state.disposed) return;
     const gate = await dispatch.begin(id, 'hook');
     if (!gate) return;

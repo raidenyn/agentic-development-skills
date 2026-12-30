@@ -23,7 +23,7 @@ A waiting child SHALL be listed in its root's `backgroundIds`, SHALL count as ru
 - **THEN** no root event before the job's end carries `c1`, and the root's next event after it carries `finishedIds: ["c1"]`
 
 #### Scenario: Finished child continued by the root
-- **WHEN** a finished child's job is reported `running` again and the launch result that continues it is built before the child's `session.execution.started`
+- **WHEN** the root continues a finished child and the launch result, with status `running`, is built before any event of the child's new round, its `running` job included
 - **THEN** handlers receive `tool.after` with `launch.background` true
 
 #### Scenario: Waiting child fails
