@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/253-hook-runtime-re-verify-the-opencode-adap`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/254`
+- **Archive**: `openspec/changes/archive/2026-12-30-reverify-opencode-2-7/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/feat-253-hook-runtime-r-a72dcc250b7d8bee`
