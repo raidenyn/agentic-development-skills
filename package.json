@@ -12,7 +12,7 @@
     "lint": "biome check --error-on-warnings modules scripts tests contracts .agents/hooked-rules README.md CLAUDE.md",
     "format": "biome check --write modules scripts tests contracts .agents/hooked-rules README.md CLAUDE.md",
     "test": "pnpm run test:unit && pnpm run test:integration",
-    "check": "pnpm run build && pnpm run check:modules && pnpm run typecheck && pnpm run lint && pnpm test && pnpm run contract:check",
+    "check": "pnpm run build && node scripts/skills.mts scan && pnpm run check:modules && pnpm run typecheck && pnpm run lint && pnpm test && pnpm run contract:check",
     "check:modules": "node scripts/modules.mts check",
     "contract:check": "node scripts/harness-contract.mts check",
     "test:unit": "node scripts/unit-tests.mts \"modules/*/src/**/*.test.mts\" \"modules/*/api/**/*.test.mts\" \"modules/*/tests/unit/**/*.test.mts\" \"modules/*/tests/support/**/*.test.mts\" \"scripts/**/*.test.mts\" \"tests/unit/**/*.test.mts\" \"tests/support/**/*.test.mts\"",

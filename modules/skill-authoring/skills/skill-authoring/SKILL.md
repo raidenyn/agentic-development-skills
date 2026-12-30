@@ -1,11 +1,13 @@
 ---
 name: skill-authoring
-description: "Use when creating a new Agent Skill, when checking existing skills against the conventions (name, frontmatter keys, description, size and structure), or when measuring whether a skill helps before it is released: scaffolding a skill folder from the template, reviewing a skills folder before publishing, explaining a convention finding, or comparing a skill with its previous release and with no skill on held-out tasks."
+description: "Use when creating a new Agent Skill, checking existing skills against the conventions (name, frontmatter keys, description, size and structure), scanning skills for security risks, or when measuring whether a skill helps before it is released: scaffolding a skill folder, reviewing a skills folder or an outside skill before installing or publishing it, explaining a finding, or comparing a skill with its previous release and with no skill on held-out tasks."
+metadata:
+  capabilities: "write"
 ---
 
 # skill-authoring
 
-Creates Agent Skills from a template and checks skill folders against the conventions that keep a skill loadable by any agent, by claude.ai and by the Skills API. The tool is `assets/skill-authoring/cli.mjs` inside this skill's folder. It needs Node 24 or later and nothing else: no install, no packages, and it works in any repository.
+Creates Agent Skills from a template, checks skill folders against the conventions that keep a skill loadable by any agent, by claude.ai and by the Skills API, and scans them for security risks. The tool is `assets/skill-authoring/cli.mjs` inside this skill's folder. It needs Node 24 or later and nothing else: no install, no packages, and it works in any repository.
 
 Below, `cli.mjs` stands for the full path to `assets/skill-authoring/cli.mjs` in this skill's folder.
 
@@ -14,6 +16,8 @@ Below, `cli.mjs` stands for the full path to `assets/skill-authoring/cli.mjs` in
 - A new skill is needed: scaffold its folder with `new` instead of writing the frontmatter by hand.
 - A skills folder is about to be published, reviewed or merged: run `check` on it.
 - A `check` finding needs explaining or fixing: find its convention below.
+- A skill is about to be released, or a skill from elsewhere is about to be installed: run `scan` on it.
+- A `scan` finding needs explaining or fixing: find its rule below.
 - A skill is about to be released and it is not known whether it helps: measure it on held-out tasks, see below.
 
 ## Create a skill
@@ -78,3 +82,62 @@ The task that motivated a skill cannot show that it helps on others. Before a re
 ## Keeping a skill small
 
 Keep `SKILL.md` to what an agent needs on every use. Move long reference material (tables, schemas, examples, rare procedures) to `references/<topic>.md` in the skill's folder and link it from `SKILL.md` with a line that says when to read it, so it loads only when needed. Name every file or program the skill uses by its path inside the skill folder, never by a path of the repository the skill was written in: the skill must work wherever it is installed.
+
+## Scan skills
+
+```sh
+node cli.mjs scan <skills-dir>
+node cli.mjs scan <skills-dir> --json
+node cli.mjs scan <skills-dir> --sarif <file>
+```
+
+Every folder directly under `<skills-dir>` is one skill, and every file in it is read. The rules are fixed; the scan starts no program and opens no network connection. Each finding is one line, `<level>: <path>:<line>: <message> [<rule>]`, warnings first, then errors, then `<n> skill(s), <e> error(s), <w> warning(s)`. The exit code is 1 when there is an error, 0 otherwise and 2 on a wrong command line. `--json` prints the findings as a JSON array of objects with `level`, `rule`, `path`, `line` and `message`. `--sarif <file>` also writes them as SARIF 2.1.0, whatever the result, for a CI system that reads it.
+
+Nothing silences a single finding. Fix the skill, or the rule when the finding is wrong.
+
+### Rules
+
+| Rule                     | Level                                       | Finds                                                                                                | Fix                                                                      |
+| ------------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `frontmatter-unreadable` | error                                       | no `SKILL.md`, or frontmatter the tool does not read                                                 | Write it in the forms listed under "What the check does not read".       |
+| `hidden-character`       | error                                       | an invisible, direction-changing, tag or control character in a text file or a frontmatter value     | Delete the named code point.                                             |
+| `hidden-comment`         | warning                                     | an HTML comment in Markdown, outside code                                                            | Delete it, or write it as visible text.                                  |
+| `wildcard-permission`    | error                                       | `allowed-tools` that allows everything: `*`, a bare `Bash` or `PowerShell`, or `(*)`, `(**)`, `(:*)` | Name the commands, for example `Bash(git status:*)`.                     |
+| `invalid-capability`     | error                                       | an unknown word in `metadata.capabilities`                                                           | Use the four words below.                                                |
+| `undeclared-capability`  | error                                       | a bundled script does something the skill does not declare                                           | Read the script, then declare the word or remove the behaviour.          |
+| `unused-capability`      | warning                                     | a declared word no bundled script shows                                                              | Delete the word.                                                         |
+| `pipe-to-shell`          | error                                       | downloaded text run by an interpreter, in a script or a shell block                                  | Download a pinned version, verify it, then run it.                       |
+| `credential-read`        | error, warning with `credentials` declared  | a bundled script reads a well-known credential file or keychain                                      | Remove the read, or declare `credentials` and say so in the description. |
+| `unpinned-run`           | error in a script, warning in a shell block | a package run or installed without an exact version                                                  | Pin it, for example `package@1.2.3` or `package==1.2.3`.                 |
+| `install-hook`           | error                                       | an install script in a bundled `package.json`                                                        | Remove it.                                                               |
+| `unlocked-dependencies`  | error                                       | bundled dependencies with no lock file beside them, or a requirement without `==`                    | Commit the lock file, or pin the version.                                |
+| `program-not-inspected`  | error                                       | another language, a native binary, or a script or manifest that cannot be read or parsed             | Ship readable JavaScript, TypeScript, shell or Python.                   |
+| `symbolic-link`          | error                                       | a link inside a skill, which the scan does not follow                                                | Replace it with the file.                                                |
+| `text-not-inspected`     | error                                       | a Markdown or `.txt` file that is not UTF-8 or is over 5 MiB                                         | Save it as UTF-8, or split it.                                           |
+| `file-not-inspected`     | warning                                     | any other file that cannot be read as text                                                           | Keep it only when the skill needs it.                                    |
+| `not-a-directory`        | error                                       | `<skills-dir>` is no directory                                                                       | Name the folder that holds the skill folders.                            |
+
+### Declare what bundled scripts do
+
+`metadata.capabilities` is one string of words separated by commas, so that a reader sees what a skill's scripts do before running them. It grants an agent nothing.
+
+```yaml
+metadata:
+  capabilities: "process, write"
+```
+
+- `process`: a script starts programs, whatever those programs then do. Every shell script does.
+- `network`: a script opens connections itself.
+- `write`: a script changes files.
+- `credentials`: a script reads stored credentials.
+
+### What the scan does not see
+
+A clean scan is no proof that a skill is safe. It does not follow code built at run time, a command or path split over several lines, or what a program started under `process` does. It follows no data from one place to another, looks up no known vulnerabilities and does not judge the instructions themselves. Read an outside skill before you install it.
+
+## Before a release
+
+1. Run `check` on the skills folder and fix every error.
+2. Run `scan` on the folder that ships, after any build step, and fix every error. In CI, run `scan <skills-dir> --sarif <file>` and keep the file also when the step fails.
+3. Read each description against what the skill's bundled scripts do and against `metadata.capabilities`: a user decides from the description whether to load the skill.
+4. When the release changes what a skill tells an agent, measure it on held-out tasks, see "Measure a skill before a release".

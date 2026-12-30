@@ -2,12 +2,13 @@
 // util.parseArgs. Help, usage and error text are hardcoded from the argparse golden files under
 // tests/support/fixtures/skills-cli/, which are the authority for this wording. The repo root is
 // derived from this file, so the CLI works from any directory; unit tests call main() in process.
-// validate, new and build-pages are imported only when one of them runs, so check-commit-msg and
+// validate, scan, new and build-pages are imported only when one of them runs, so check-commit-msg and
 // install-hooks work in a copy that holds scripts/ and the installed commits tool alone.
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { BuildError, writeBuild } from './build.mts';
+import { BuildError, DIST, writeBuild } from './build.mts';
 import { checkCommitMsgCli } from './skills/commit-msg.mts';
 import { installHooksCli } from './skills/hooks.mts';
 
@@ -15,21 +16,22 @@ const ROOT = resolve(import.meta.dirname, '..');
 
 export const DEFAULT_SLUG = 'raidenyn/agentic-development-skills';
 
-const COMMAND_NAMES = ['validate', 'new', 'check-commit-msg', 'install-hooks', 'build-pages'] as const;
+const COMMAND_NAMES = ['validate', 'scan', 'new', 'check-commit-msg', 'install-hooks', 'build-pages'] as const;
 
 const TOP_USAGE = [
   'usage: skills.mts [-h]',
-  '                  {validate,new,check-commit-msg,install-hooks,build-pages} ...',
+  '                  {validate,scan,new,check-commit-msg,install-hooks,build-pages} ...',
 ].join('\n');
 
 const TOP_HELP = [
   'usage: skills.mts [-h]',
-  '                  {validate,new,check-commit-msg,install-hooks,build-pages} ...',
+  '                  {validate,scan,new,check-commit-msg,install-hooks,build-pages} ...',
   '',
   'Validate and scaffold skills in this repository.',
   '',
   'Usage:',
   '    node scripts/skills.mts validate',
+  '    node scripts/skills.mts scan [--sarif FILE]',
   '    node scripts/skills.mts new <skill-name> "<description>" --module <module> [--category CATEGORY]',
   '    node scripts/skills.mts check-commit-msg [PATH] [--text TITLE]',
   '    node scripts/skills.mts install-hooks [--force]',
@@ -40,6 +42,10 @@ const TOP_HELP = [
   '.claude-plugin/marketplace.json lists exactly one plugin entry per skill, with',
   'the source ./modules/<module>/skills/<name>, plus one entry per skill group,',
   "with the source ./groups/<name> and a manifest that lists the group's skills.",
+  '',
+  '`scan` builds the skills and scans the built result for security risks with the',
+  'skill-authoring tool, so that it reads what a release publishes; `--sarif`',
+  'also writes the findings as a SARIF file.',
   '',
   '`new` creates a skill from the skill-authoring template in',
   'modules/<module>/skills/<name>/, where <module> must be an existing folder',
@@ -68,8 +74,9 @@ const TOP_HELP = [
   'subcommand runs without it.',
   '',
   'positional arguments:',
-  '  {validate,new,check-commit-msg,install-hooks,build-pages}',
+  '  {validate,scan,new,check-commit-msg,install-hooks,build-pages}',
   '    validate            validate all skills and the marketplace manifest',
+  '    scan                build the skills and scan them for security risks',
   '    new                 scaffold a new skill',
   '    check-commit-msg    check a commit message or PR title',
   '    install-hooks       point core.hooksPath at .githooks',
@@ -96,6 +103,18 @@ const SPECS: Record<string, CommandSpec> = {
     help: ['usage: skills.mts validate [-h]', '', 'options:', '  -h, --help  show this help message and exit'].join(
       '\n',
     ),
+  },
+  scan: {
+    options: [{ name: '--sarif', takesValue: true }],
+    positionals: [],
+    usage: 'usage: skills.mts scan [-h] [--sarif FILE]',
+    help: [
+      'usage: skills.mts scan [-h] [--sarif FILE]',
+      '',
+      'options:',
+      '  -h, --help    show this help message and exit',
+      '  --sarif FILE  also write the findings as SARIF',
+    ].join('\n'),
   },
   new: {
     // --module is not a parser-required option: newSkill reports a missing one with the module list.
@@ -338,6 +357,8 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv, roo
   switch (cmd) {
     case 'validate':
       return commands.validate();
+    case 'scan':
+      return await commands.scan(state.values['--sarif'] as string | undefined);
     case 'new':
       return commands.new(
         state.positionals[0],
@@ -361,12 +382,36 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv, roo
 
 export const commands = {
   validate: async () => (await import('./skills/validate.mts')).validate(ROOT),
+  scan: (sarif: string | undefined) => buildThenScan(sarif, ROOT),
   new: async (name: string, description: string, category: string | undefined, module: string, root: string) =>
     (await import('./skills/new.mts')).newSkill(name, description, category, root, module),
   checkCommitMsg: (path: string | undefined, text: string | undefined) => checkCommitMsgCli(path, text),
   installHooks: (force: boolean) => installHooksCli(force),
   buildPages: (version: string, out: string, slug: string) => buildThenPages(version, out, slug, ROOT),
 };
+
+/** Builds the skills into dist/skills/; false after printing why the build failed. */
+function buildSkills(root: string): boolean {
+  try {
+    writeBuild(root);
+    return true;
+  } catch (error) {
+    if (!(error instanceof BuildError)) throw error;
+    console.error(`build: ${error.message}`);
+    return false;
+  }
+}
+
+/** The built tool of the skill-authoring skill, so that the scan reads what ships with what ships. */
+const SCANNER = `${DIST}/skill-authoring/assets/skill-authoring/cli.mjs`;
+
+/** Builds the skills, then runs the built scan over them. */
+async function buildThenScan(sarif: string | undefined, root: string): Promise<number> {
+  if (!buildSkills(root)) return 1;
+  const { main: scanner } = await import(pathToFileURL(resolve(root, SCANNER)).href);
+  const options = sarif === undefined ? [] : ['--sarif', resolve(sarif)];
+  return scanner(['scan', resolve(root, DIST), ...options]);
+}
 
 /**
  * Builds the skills into dist/skills/, then writes the catalogs from that build. yaml is loaded first: the
@@ -375,13 +420,7 @@ export const commands = {
 async function buildThenPages(version: string, out: string, slug: string, root: string): Promise<number> {
   const { loadYaml } = await import('./skills/yaml.mts');
   await loadYaml();
-  try {
-    writeBuild(root);
-  } catch (error) {
-    if (!(error instanceof BuildError)) throw error;
-    console.error(`build: ${error.message}`);
-    return 1;
-  }
+  if (!buildSkills(root)) return 1;
   const { buildPages } = await import('./skills/pages.mts');
   return buildPages(version, out, slug, root);
 }

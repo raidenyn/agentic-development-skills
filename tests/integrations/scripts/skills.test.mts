@@ -655,3 +655,17 @@ test('build-pages publishes the four groups of this repository', async (t) => {
     'harness-onboarding': ['harness-audit', 'harness-setup', 'superspec-setup'],
   });
 });
+
+test('scan finds no error on the built skills of this repository and writes SARIF', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'skills-scan-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 's.sarif');
+  const result = await runNode(CLI, ['scan', '--sarif', file], { cwd: ROOT });
+  assert.equal(result.code, 0, result.stdout);
+  assert.match(result.stdout.trimEnd().split('\n').at(-1)!, /, 0 error\(s\), /);
+  const sarif = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(
+    sarif.runs[0].results.filter((found: { level: string }) => found.level === 'error'),
+    [],
+  );
+});

@@ -58,9 +58,9 @@ Install it to run planned work unattended from a project board.
 
 These belong to no group.
 
-| Skill                                                                        | What it is for                                                                                                                                                                                                              |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md) | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, and check a skills folder against those conventions in any repository, and measure whether a skill helps before a release. |
+| Skill                                                                        | What it is for                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md) | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, check a skills folder against those conventions, scan it for security risks, and measure whether a skill helps before a release, in any repository. |
 
 What each skill does step by step is in its `SKILL.md`.
 
@@ -177,6 +177,7 @@ The Node tooling uses [pnpm](https://pnpm.io) at the version pinned in `package.
 node scripts/skills.mts new --module planning my-skill "Use when ... (what triggers it, what it produces)."
 # write modules/planning/skills/my-skill/SKILL.md and add a row to its group's table above
 node scripts/skills.mts validate
+node scripts/skills.mts scan       # security risks in the built skills
 claude plugin validate .
 pnpm run format
 pnpm run check
@@ -239,7 +240,7 @@ node scripts/skills.mts install-hooks
 2. Read the newest entry in `agent-evals/skills/<skill>/results.md` of each skill that changed. One whose decision is "blocks the release" stops the release until it is settled. No check does this for you, and whether to measure a changed skill is your call, since it costs agent runs.
 3. In GitHub, go to Actions → Release → Run workflow, on `main`.
 
-The run works out the version and notes, refuses to tag unless the skills validate and the catalogs build, then publishes the GitHub release. It then pushes `dist-v<version>`, a commit on no branch that holds the complete built skills under `skills/<name>/` and the groups under `groups/<name>/`, and deploys that release's catalogs to GitHub Pages. The built skills are never committed to `main`: the built tag is how a release carries them. The generated Claude Code marketplace installs each plugin from that tag, and Pages checks that every tag it names exists before it uploads, so tool skills are installed from a release and never from `main`. The built tag is made only when the release tag's commit has a published GitHub release, and an existing tag is never moved. Runs never overlap; if `main` moved while a run was starting, it skips the release, so start a new run.
+The run works out the version and notes, refuses to tag unless the skills validate, the built skills pass the security scan and the catalogs build, then publishes the GitHub release. It then pushes `dist-v<version>`, a commit on no branch that holds the complete built skills under `skills/<name>/` and the groups under `groups/<name>/`, and deploys that release's catalogs to GitHub Pages. The built skills are never committed to `main`: the built tag is how a release carries them. The generated Claude Code marketplace installs each plugin from that tag, and Pages checks that every tag it names exists before it uploads, so tool skills are installed from a release and never from `main`. The built tag is made only when the release tag's commit has a published GitHub release, and an existing tag is never moved. Runs never overlap; if `main` moved while a run was starting, it skips the release, so start a new run.
 
 ### Previewing locally
 
