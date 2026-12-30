@@ -56,6 +56,13 @@ test('Skill length: SKILL.md stays within 85 lines and holds one section per ste
   );
 });
 
+test('Changed test before the pull request: the implement phase checks its scenario first', async () => {
+  const implement = await section('Implement');
+  assertOrder(implement, 'superspec-guards/cli.mjs scenarios', '**One branch, one pull request.**');
+  for (const text of ['where it is installed', 'in the same commit', 'Decided without you', 'ask the owner'])
+    assert.ok(implement.includes(text), text);
+});
+
 test('Step results are gone: no file names a result, a signal or a hand-off of the hidden run', async () => {
   for (const [name, text] of await skillFiles()) {
     assert.doesNotMatch(

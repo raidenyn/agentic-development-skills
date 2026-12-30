@@ -9,7 +9,7 @@
 
 ## 3. Skills and docs
 
-- [ ] 3.1 The `agent-harness-superspec-guards` skill with `references/scenario-reminder.md`, the setup reference, the audit table, `README.md` and the module's own files describe the reminder; `check:modules`, `validate` and `scan` pass
+- [x] 3.1 The `agent-harness-superspec-guards` skill with `references/scenario-reminder.md`, the setup reference, the audit table, `README.md` and the module's own files describe the reminder; `check:modules`, `validate` and `scan` pass (evidence: unit test failed first then 5/5; check:modules, skills validate and scan 0 errors; lint at 251a7253)
 - [ ] 3.2 `task-run` settles the scenarios of changed tests before the pull request; its text test passes and `SKILL.md` stays within 85 lines
 
 ## 4. Whole change
