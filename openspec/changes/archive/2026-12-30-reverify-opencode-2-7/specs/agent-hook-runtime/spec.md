@@ -72,3 +72,14 @@ A child SHALL count as settled at once when its notice arrives after its settlin
 #### Scenario: Turn end finishes while the child waits
 - **WHEN** `c1`'s id is withheld, its turn-end dispatch returns with no block, and its job is still `running`
 - **THEN** the root's next event carries no `finishedIds`
+
+### Requirement: Running subagents
+A `turn.end` SHALL carry `background`, the number of the ending agent's subagents still running. On Claude Code it SHALL be read from a `Stop` payload's `background_tasks`, and SHALL be 0 at a `SubagentStop`. On OpenCode it SHALL come from each child's own lifecycle events, in arrival order, with the `subagent` launch result used only for a child whose lifecycle has not been seen yet, or, for a child that had gone idle, not since the root's call that continues it.
+
+#### Scenario: Running subagents are counted
+- **WHEN** a `Stop` payload lists one `background_tasks` entry of type `subagent` with status `running`
+- **THEN** handlers receive `turn.end` with `background: 1`
+
+#### Scenario: A fast child
+- **WHEN** a child's `session.execution.succeeded` is processed before the launch result that reports it running
+- **THEN** the child counts as idle

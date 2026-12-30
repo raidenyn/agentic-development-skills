@@ -48,7 +48,7 @@ On OpenCode, the host SHALL import the plugin `.agents/harness/hook-runtime/open
 - **THEN** handlers receive `session.start` for that session before the `prompt`
 
 ### Requirement: Running subagents
-A `turn.end` SHALL carry `background`, the number of the ending agent's subagents still running. On Claude Code it SHALL be read from a `Stop` payload's `background_tasks`, and SHALL be 0 at a `SubagentStop`. On OpenCode it SHALL come from each child's own lifecycle events, in arrival order, with the `subagent` launch result used only for a child whose lifecycle has not been seen yet.
+A `turn.end` SHALL carry `background`, the number of the ending agent's subagents still running. On Claude Code it SHALL be read from a `Stop` payload's `background_tasks`, and SHALL be 0 at a `SubagentStop`. On OpenCode it SHALL come from each child's own lifecycle events, in arrival order, with the `subagent` launch result used only for a child whose lifecycle has not been seen yet, or, for a child that had gone idle, not since the root's call that continues it.
 
 #### Scenario: Running subagents are counted
 - **WHEN** a `Stop` payload lists one `background_tasks` entry of type `subagent` with status `running`

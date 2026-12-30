@@ -81,3 +81,4 @@ Re-check: holds (apply)
 None.
 - Apply: the live probe showed a continued child launching with `background: false`, because OpenCode runs the call's `tool.after` before the plugin receives the child's new `running` job. Fixed with a test first; the spec scenario and `design.md` were amended.
 - Apply, whole-branch review (1 round, clean): 0 critical, 0 high, 4 low, all deferred: a child that goes idle during the continuing call itself can still launch with `background: false`; the malformed job event is tested at unit level only; no test for a denied or failed continuing call; a short wrapped line in a `handler.types.mts` comment.
+- Head review: 0 critical, 0 high, 2 low, both stale wording and both fixed: "Running subagents" in the main spec, and a comment in `opencode-dispatch.mts`.

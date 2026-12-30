@@ -377,7 +377,7 @@ async function dispatchTurnEnd(
   if (identity.foreignNow(sid)) return false;
   const who = gate.who;
   const event: EventPayload = { type: 'turn.end', host: HOST, background: background(state, sid) };
-  // A root lists its running and settling children; a child's turn end lists none.
+  // A root lists its running, settling and waiting children; a child's turn end lists none.
   if (who.agentId === 'main') event.backgroundIds = listedChildren(state, sid);
   // The run owns the post-dispatch ownership check: the session can also turn foreign while the
   // handler runs, and then its result is dropped with no trace line and no delivery at all.
