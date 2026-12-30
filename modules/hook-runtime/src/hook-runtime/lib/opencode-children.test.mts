@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { queueFinished } from './opencode-children.mts';
+import { isActive, noteJob, queueFinished } from './opencode-children.mts';
 import type { State } from './opencode.types.mts';
 
 const stateOf = (): State =>
-  ({ pendingFinished: new Map(), lifecycle: new Map(), settling: new Set() }) as unknown as State;
+  ({ pendingFinished: new Map(), lifecycle: new Map(), settling: new Set(), jobs: new Set() }) as unknown as State;
 
 test('queueFinished keeps at most 32 ids per root and drops the oldest', () => {
   const state = stateOf();
@@ -21,4 +21,22 @@ test('queueFinished keeps all ids below the cap and does not evict a re-queued i
   queueFinished(state, 'root', 'child0');
   assert.equal(state.pendingFinished.get('root')!.size, 32);
   assert.ok(state.pendingFinished.get('root')!.has('child0'));
+});
+
+test('noteJob counts only a subagent job with a child id', () => {
+  const state = stateOf();
+  const ignored = [
+    undefined,
+    null,
+    'x',
+    {},
+    { kind: 'subagent', status: 'running' },
+    { kind: 'shell', status: 'running', childSessionID: 'c' },
+  ];
+  for (const info of ignored) noteJob(state, info);
+  assert.equal(state.jobs.size, 0);
+  noteJob(state, { kind: 'subagent', status: 'running', childSessionID: 'c' });
+  assert.equal(isActive(state, 'c'), true);
+  noteJob(state, { kind: 'subagent', status: 'error', childSessionID: 'c' });
+  assert.equal(isActive(state, 'c'), false);
 });

@@ -1,7 +1,8 @@
 // The OpenCode adapter's child bookkeeping for the `launch`, `backgroundIds` and `finishedIds` event
 // fields (deny-parallel-writable-subagents design D3). A child settles from its
-// session.execution.succeeded until its own turn-end dispatch finishes without a block; a finished
-// child's id is withheld while it runs or settles, then delivered on every root event up to and
+// session.execution.succeeded until its own turn-end dispatch finishes without a block, and waits
+// while the host reports its subagent job as running; a finished child's id is withheld while it
+// runs, settles or waits, then delivered on every root event up to and
 // including the root's next turn end. Plain synchronous functions of the shared state.
 import { isId, isObject } from './opencode-event.mts';
 import type { EventPayload } from '../../../api/lib/handler.types.mts';
@@ -14,9 +15,9 @@ const SUBAGENT_TOOLS = new Set(['subagent', 'task']);
 
 export const isSubagentTool = (name: unknown): boolean => typeof name === 'string' && SUBAGENT_TOOLS.has(name);
 
-// Running or settling: the child has not finished for the new fields.
+// Running, settling or waiting: the child has not finished for the new fields.
 export function isActive(state: State, child: string): boolean {
-  return state.lifecycle.get(child) === 'running' || state.settling.has(child);
+  return state.lifecycle.get(child) === 'running' || state.settling.has(child) || state.jobs.has(child);
 }
 
 // Queues `child` for delivery on the root `root`'s events, withheld while it is still active.
@@ -47,10 +48,29 @@ export function noteNotice(state: State, sid: string, data: HostObject): void {
   queueFinished(state, sid, child);
 }
 
-// The child settled (or failed): its withheld ids are delivered from now on.
+// A child that is no longer active: its withheld ids are delivered from now on.
+function deliver(state: State, child: string): void {
+  if (isActive(state, child)) return;
+  for (const ids of state.pendingFinished.values()) if (ids.get(child) === 'withheld') ids.set(child, 'delivering');
+}
+
+// The child settled (or failed): delivery starts unless its job still runs.
 export function settle(state: State, child: string): void {
   state.settling.delete(child);
-  for (const ids of state.pendingFinished.values()) if (ids.get(child) === 'withheld') ids.set(child, 'delivering');
+  deliver(state, child);
+}
+
+// The host's subagent job for the child ended.
+export function endJob(state: State, child: string): void {
+  state.jobs.delete(child);
+  deliver(state, child);
+}
+
+// experimental.job.updated: only a subagent job names a child; any status but running ends it.
+export function noteJob(state: State, info: unknown): void {
+  if (!isObject(info) || info.kind !== 'subagent' || !isId(info.childSessionID)) return;
+  if (info.status === 'running') state.jobs.add(info.childSessionID);
+  else endJob(state, info.childSessionID);
 }
 
 // The child runs again: an id being delivered is dropped, a withheld one waits for the next settle.

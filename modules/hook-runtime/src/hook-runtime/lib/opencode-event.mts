@@ -101,7 +101,7 @@ const metadataPaths = (input: HostObject): unknown[] => {
 };
 
 // `patch` files come from the patch text before the call and from the result's metadata after it,
-// `edit` and `write` files from input.path (OpenCode 2.4.1's native tools, relative to the session
+// `edit` and `write` files from input.path (OpenCode 2.7.0's native tools, relative to the session
 // directory) or input.filePath.
 function editPaths(
   type: HarnessEvent,

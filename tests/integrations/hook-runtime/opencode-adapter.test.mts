@@ -206,6 +206,13 @@ test('execute.before denies by throwing an Error with the text', async () => {
   await p.hooks['execute.before'](fx('execute.before-read', p.dir));
 });
 
+test('a deny stops a Code Mode call', async () => {
+  const { handler } = recorder(['tool.before'], (e: any) => (e.tool.name === 'execute' ? { deny: 'no script' } : null));
+  const p = await plugin({ handlers: [handler] });
+  const call = { sessionID: ROOT, tool: 'execute', id: 'c1', input: { code: 'return 1' } };
+  await assert.rejects(p.hooks['execute.before'](call), (err) => err instanceof Error && err.message === 'no script');
+});
+
 test('execute.after appends context to result.content only', async () => {
   const { handler, seen } = recorder(['tool.after'], (e: any) => ({ context: `after ${e.tool.kind} ${e.command}` }));
   const p = await plugin({ handlers: [handler] });
@@ -283,7 +290,7 @@ test('patch files come from the patch text before the call and from metadata aft
   assert.equal(seen[5].e.files, undefined);
   await p.hooks['execute.after'](fx('execute.after-subagent-completed', p.dir));
   assert.equal(seen[6].e.tool.kind, 'other');
-  // OpenCode 2.4.1's native `write` and `edit` name the file `path`, relative to the session directory.
+  // OpenCode 2.7.0's native `write` and `edit` name the file `path`, relative to the session directory.
   await p.hooks['execute.after']({ ...base, tool: 'write', id: 'c3', input: { path: 'src/c.ts', content: 'x' } });
   await p.hooks['execute.after']({
     ...base,
@@ -4173,6 +4180,126 @@ test('Child fails while its id is withheld: delivered, and no longer listed', as
   const end = await rootTurnEnd(p, k);
   assert.deepEqual(end.backgroundIds, []);
   k.release(C1);
+});
+
+// The recorded job event of the subagent `child`; it names no `data.sessionID`.
+function job(p: any, child: string, status: string, root = ROOT2) {
+  const name = status === 'running' ? 'event.job-subagent-running' : 'event.job-subagent-completed';
+  const { info } = fx(name, p.dir).data;
+  p.emit('experimental.job.updated', undefined, {
+    info: { ...info, id: child, childSessionID: child, sessionID: root, status },
+  });
+}
+// A plugin with `C1` as a child of `ROOT2`.
+async function withChild() {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  return { k, p };
+}
+// `C1` goes idle while its job stays running: it waits for its own background work.
+async function waitingChild() {
+  const { k, p } = await withChild();
+  job(p, C1, 'running');
+  turn(p.emit, C1);
+  await childSettled(k, C1);
+  return { k, p };
+}
+
+test('OpenCode child waiting for its own background work stays listed', async () => {
+  const { k, p } = await waitingChild();
+  const end = await rootTurnEnd(p, k);
+  assert.deepEqual(end.backgroundIds, [C1]);
+  assert.equal(end.background, 0);
+  assert.equal('finishedIds' in end, false);
+});
+
+test("a waiting child's notice is delivered when its job ends", async () => {
+  const { k, p } = await waitingChild();
+  notice(p, C1);
+  await applied(p);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+  job(p, C1, 'completed');
+  await applied(p);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+  assert.deepEqual((await rootTurnEnd(p, k)).backgroundIds, []);
+});
+
+test('a job that ends before the notice delivers the id once', async () => {
+  const { k, p } = await waitingChild();
+  job(p, C1, 'completed');
+  notice(p, C1);
+  await applied(p);
+  const end = await rootTurnEnd(p, k);
+  assert.deepEqual(end.finishedIds, [C1]);
+  assert.deepEqual(end.backgroundIds, []);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+});
+
+test('a cancelled job of an idle child ends its wait', async () => {
+  const { k, p } = await waitingChild();
+  job(p, C1, 'cancelled');
+  await applied(p);
+  assert.deepEqual((await rootTurnEnd(p, k)).backgroundIds, []);
+});
+
+test('Turn end finishes while the child waits: the id stays withheld', async () => {
+  const { k, p } = await withChild();
+  job(p, C1, 'running');
+  await heldRound(p, k, C1);
+  notice(p, C1);
+  await applied(p);
+  k.release(C1);
+  await childSettled(k, C1);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+});
+
+test('a waiting child that fails is delivered without a job event', async () => {
+  const { k, p } = await waitingChild();
+  notice(p, C1);
+  p.emit('session.execution.failed', C1);
+  await applied(p);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+  assert.deepEqual((await rootTurnEnd(p, k)).backgroundIds, []);
+});
+
+test('a finished child the root continues launches in the background', async () => {
+  const { k, p } = await withChild();
+  turn(p.emit, C1);
+  await childSettled(k, C1);
+  job(p, C1, 'running');
+  await applied(p);
+  await p.hooks['execute.after'](launchResult(p, C1));
+  assert.deepEqual(k.root('tool.after').at(-1).launch, { background: true, id: C1 });
+});
+
+// The order the host gives a continued child: the launch result first, its `running` job after it.
+test('a continued child launches in the background before its job event arrives', async () => {
+  const { k, p } = await withChild();
+  turn(p.emit, C1);
+  await childSettled(k, C1);
+  await p.hooks['execute.before']({ sessionID: ROOT2, tool: 'subagent', id: 'c2', input: { sessionID: C1 } });
+  const launched = launchResult(p, C1);
+  launched.result.metadata.status = 'running';
+  await p.hooks['execute.after'](launched);
+  assert.deepEqual(k.root('tool.after').at(-1).launch, { background: true, id: C1 });
+});
+
+test('a blocked child whose job completed stays withheld until its next round settles', async () => {
+  const { k, p } = await withChild();
+  job(p, C1, 'running');
+  k.block.add(C1);
+  await heldRound(p, k, C1);
+  notice(p, C1);
+  job(p, C1, 'completed');
+  await applied(p);
+  k.release(C1);
+  await childSettled(k, C1);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+  k.block.delete(C1);
+  turn(p.emit, C1);
+  await childSettled(k, C1, 2);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
 });
 
 test('an interrupted running child delivers its withheld id', async () => {

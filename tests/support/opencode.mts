@@ -1,4 +1,4 @@
-// A fake OpenCode 2.4.1 server and plugin ctx (see fixtures/spike/opencode-plugin.mjs): one session
+// A fake OpenCode 2.7.0 server and plugin ctx (see fixtures/spike/opencode-plugin.mjs): one session
 // table and one event stream fanned out to every registered subscriber, and a ctx per plugin
 // instance. Hooks and recorded calls stay per ctx, because the host routes hooks to the instance of
 // the session's folder, while one server can serve several instances.

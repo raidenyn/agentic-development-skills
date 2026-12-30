@@ -3,7 +3,7 @@
 // behaviour: every helper awaits where the original inline code did.
 import { requirementNotice } from './requirements.mts';
 import { CALLBACK_MS, errText, eventDeadlines, HOST, JOIN, LOOKUP_MS, unique } from './opencode-event.mts';
-import { afterRootEvent, attachFinished, settle } from './opencode-children.mts';
+import { afterRootEvent, attachFinished, isActive, settle } from './opencode-children.mts';
 import { isSettledRoot } from './opencode-identity.mts';
 import { callBounded, detached } from './opencode-records.mts';
 import { sendReports } from './opencode-send.mts';
@@ -34,13 +34,13 @@ function background(state: State, sid: string): number {
   return n;
 }
 
-// The direct children a root turn end lists in `backgroundIds`: running ones, and settling ones
-// whose own turn-end dispatch has not finished without a block (design D3). `background()` keeps
-// counting running ones only.
+// The direct children a root turn end lists in `backgroundIds`: running ones, settling ones whose
+// own turn-end dispatch has not finished without a block (design D3), and waiting ones whose job the
+// host still reports as running. `background()` keeps counting running ones only.
 export function listedChildren(state: State, sid: string): string[] {
   const ids: string[] = [];
   for (const [child, parent] of state.parents) {
-    if (parent === sid && (state.lifecycle.get(child) === 'running' || state.settling.has(child))) ids.push(child);
+    if (parent === sid && isActive(state, child)) ids.push(child);
   }
   return ids;
 }
@@ -377,7 +377,7 @@ async function dispatchTurnEnd(
   if (identity.foreignNow(sid)) return false;
   const who = gate.who;
   const event: EventPayload = { type: 'turn.end', host: HOST, background: background(state, sid) };
-  // A root lists its running and settling children; a child's turn end lists none.
+  // A root lists its running, settling and waiting children; a child's turn end lists none.
   if (who.agentId === 'main') event.backgroundIds = listedChildren(state, sid);
   // The run owns the post-dispatch ownership check: the session can also turn foreign while the
   // handler runs, and then its result is dropped with no trace line and no delivery at all.
