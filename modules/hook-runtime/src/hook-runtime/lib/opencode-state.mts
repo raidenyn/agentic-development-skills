@@ -15,6 +15,7 @@ export function createState(): State {
     parents: new Map(), // session id -> direct parent id, or null for a known root
     lifecycle: new Map(), // session id -> 'running' | 'idle'
     settling: new Set(), // idle sessions whose own turn-end dispatch has not finished without a block
+    jobs: new Set(), // child ids whose subagent job the host reports as running
     pendingFinished: new Map(), // root session id -> finished child id -> withheld | delivering
     generations: new Map(), // session id -> count of session.execution.started
     slots: new Map(), // session id -> {busy, queue: [{generation}]}

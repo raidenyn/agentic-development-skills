@@ -1,0 +1,20 @@
+{
+  "id": "evt_2c504be5e0010k1QhIxoiiZxVf",
+  "created": 1798601752158,
+  "type": "experimental.job.updated",
+  "data": {
+    "info": {
+      "kind": "subagent",
+      "id": "ses_d3afb41c5ffevfUzdJAcJtI6bD",
+      "sessionID": "ses_d3afb42a5ffePS6s48j0RH4OxD",
+      "status": "running",
+      "title": "d",
+      "time": {
+        "started": 1798601752157
+      },
+      "childSessionID": "ses_d3afb41c5ffevfUzdJAcJtI6bD",
+      "agent": "General",
+      "description": "d"
+    }
+  }
+}

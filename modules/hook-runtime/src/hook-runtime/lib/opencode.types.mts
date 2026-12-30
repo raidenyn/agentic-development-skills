@@ -61,6 +61,8 @@ export type State = {
   parents: Map<string, string | null>;
   lifecycle: Map<string, 'running' | 'idle'>;
   settling: Set<string>;
+  // children whose subagent job the host reports as running
+  jobs: Set<string>;
   pendingFinished: Map<string, Map<string, Finished>>;
   generations: Map<string, number>;
   slots: Map<string, Slot>;

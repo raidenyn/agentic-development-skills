@@ -3,7 +3,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { HOST, isId, isObject, STREAMED, toToolEvent, unique } from './opencode-event.mts';
-import { isSubagentTool, launchFields, noteNotice, restart, settle } from './opencode-children.mts';
+import { isSubagentTool, launchFields, noteJob, noteNotice, restart, settle } from './opencode-children.mts';
 import { detached } from './opencode-records.mts';
 import { supplyParent } from './opencode-state.mts';
 import type { EventPayload, HarnessEvent } from '../../../api/lib/handler.types.mts';
@@ -238,6 +238,7 @@ function applyLifecycle(
     case 'session.execution.failed':
     case 'session.execution.interrupted':
       state.lifecycle.set(sid, 'idle');
+      state.jobs.delete(sid);
       settle(state, sid);
       break;
     case 'session.inbox.enqueued':
@@ -290,6 +291,11 @@ function onEvent(
 ): void {
   const type = ev?.type;
   const data = ev?.data;
+  // A job event names no session of its own: the child is inside its info.
+  if (type === 'experimental.job.updated') {
+    noteJob(state, data?.info);
+    return;
+  }
   const sid = data?.sessionID;
   if (!isId(sid)) return;
   if (type === 'session.created') seedSession(host, state, records, sid, data);
