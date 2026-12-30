@@ -15,7 +15,7 @@
 
 ## 4. Documentation
 
-- [ ] 4.1 The skill text of `skill-authoring` with the rules, the capabilities and the release checklist, tested against the rule ids; `AGENTS.md`, `README.md` and the module's description name the scan
+- [x] 4.1 The skill text of `skill-authoring` with the rules, the capabilities and the release checklist, tested against the rule ids; `AGENTS.md`, `README.md` and the module's description name the scan (evidence: skill text tests red then 5/5, validate and scan 0 errors, instruction-files ok)
 - [ ] 4.2 `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass on the final tree
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

@@ -58,9 +58,9 @@ Install it to run planned work unattended from a project board.
 
 These belong to no group.
 
-| Skill                                                                        | What it is for                                                                                                                                                          |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md) | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, and check a skills folder against those conventions in any repository. |
+| Skill                                                                        | What it is for                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`skill-authoring`](modules/skill-authoring/skills/skill-authoring/SKILL.md) | Lets an agent create a skill that loads in every agent, on claude.ai and through the Skills API, check a skills folder against those conventions, and scan it for security risks, in any repository. |
 
 What each skill does step by step is in its `SKILL.md`.
 
@@ -176,6 +176,7 @@ The Node tooling uses [pnpm](https://pnpm.io) at the version pinned in `package.
 node scripts/skills.mts new --module planning my-skill "Use when ... (what triggers it, what it produces)."
 # write modules/planning/skills/my-skill/SKILL.md and add a row to its group's table above
 node scripts/skills.mts validate
+node scripts/skills.mts scan       # security risks in the built skills
 claude plugin validate .
 pnpm run format
 pnpm run check

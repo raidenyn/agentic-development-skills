@@ -1,6 +1,6 @@
 {
   "name": "skill-authoring",
-  "description": "Creates skills from a template and checks skill folders against the Agent Skills conventions, in any repository.",
+  "description": "Creates skills from a template, checks skill folders against the Agent Skills conventions and scans them for security risks, in any repository.",
   "layer": "checks",
   "uses": [],
   "external": [],

@@ -4,6 +4,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
+import { RULES } from '../../src/skill-authoring/lib/scan.mts';
+
 const SKILL = resolve(import.meta.dirname, '..', '..', 'skills', 'skill-authoring');
 const files = readdirSync(SKILL, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
@@ -26,4 +28,15 @@ test('SKILL.md names its tool and both commands', () => {
 
 test('the description starts with Use when', () => {
   assert.match(skillMd, /^---\nname: skill-authoring\ndescription: "?Use when /);
+});
+
+test('every scan rule is explained in the skill', () => {
+  const text = files.map((file) => readFileSync(file, 'utf8')).join('\n');
+  for (const rule of Object.keys(RULES)) assert.ok(text.includes(`\`${rule}\``), `${rule} is not explained`);
+});
+
+test('SKILL.md names the scan and its SARIF output, and the description names security', () => {
+  assert.match(skillMd, /cli\.mjs scan /);
+  assert.match(skillMd, /--sarif /);
+  assert.match(skillMd, /^description: .*security risks/m);
 });
