@@ -8,13 +8,16 @@ import type { Stats } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ADAPTER as CLAUDE_ADAPTER, CLAUDE_EVENTS } from './lib/claude-adapter.mts';
+import { ADAPTER as CODEX_ADAPTER, CODEX_EVENTS } from './lib/codex-adapter.mts';
 import { ADAPTER as OPENCODE_ADAPTER } from './lib/opencode-adapter.mts';
 import { requirementReport } from './lib/requirements.mts';
 import { loadSection } from '../../api/lib/config.mts';
 import {
   checkTool,
   claudeTimeoutIssues,
+  codexTimeoutIssues,
   DEFAULT_CLAUDE_COMMAND,
+  DEFAULT_CODEX_COMMAND,
   DEFAULT_OPENCODE_PLUGIN,
   ensureSection,
   installHookRuntime,
@@ -144,6 +147,19 @@ export function sectionErrors(repoRoot: string): string[] {
   return errors;
 }
 
+// What a changed host config asks of the user.
+function hostNotes(messages: string[]): string[] {
+  const notes: string[] = [];
+  // A running session keeps the hook snapshot it started with, so a rewritten timeout needs a restart.
+  if (messages.some((m) => /^updated \d+ hook timeouts in .*settings\.json$/.test(m)))
+    notes.push('restart Claude Code sessions, or review the hooks in /hooks, so the new timeouts apply');
+  if (messages.some((m) => /^(added|updated) \d+ hook .* (?:in|to) .*[\\/]\.codex[\\/]hooks\.json$/.test(m)))
+    notes.push(
+      'Codex skips new and changed hooks until you trust them: open Codex in this repository and review .codex/hooks.json in /hooks',
+    );
+  return notes;
+}
+
 function install(repoRoot: string, mode: InstallMode, io: Io): number {
   const node = requireNode24();
   if (node) return io.fail([node]);
@@ -163,14 +179,28 @@ function install(repoRoot: string, mode: InstallMode, io: Io): number {
     events: CLAUDE_EVENTS,
     command: DEFAULT_CLAUDE_COMMAND,
     pluginPath: DEFAULT_OPENCODE_PLUGIN,
+    codexEvents: CODEX_EVENTS,
+    codexCommand: DEFAULT_CODEX_COMMAND,
   });
   if (res.code !== 0) return io.fail(res.messages);
   const messages = [...res.messages];
   if (ensureSection(repoRoot, TOOL, {})) messages.push(`added "${TOOL}" to .agents/harness.json`);
-  // A running session keeps the hook snapshot it started with, so a rewritten timeout needs a restart.
-  if (res.messages.some((m) => /^updated \d+ hook timeouts in /.test(m)))
-    messages.push('restart Claude Code sessions, or review the hooks in /hooks, so the new timeouts apply');
+  messages.push(...hostNotes(res.messages));
   return io.ok(messages);
+}
+
+function hostIssues(repoRoot: string): string[] {
+  const checks = [
+    () => claudeTimeoutIssues(repoRoot, DEFAULT_CLAUDE_COMMAND, CLAUDE_EVENTS),
+    () => codexTimeoutIssues(repoRoot, DEFAULT_CODEX_COMMAND, CODEX_EVENTS),
+  ];
+  return checks.flatMap((check) => {
+    try {
+      return check();
+    } catch (err) {
+      return [errText(err)];
+    }
+  });
 }
 
 function check(repoRoot: string, io: Io): number {
@@ -185,18 +215,14 @@ function check(repoRoot: string, io: Io): number {
   } catch (err) {
     issues.push(errText(err));
   }
-  try {
-    issues.push(...claudeTimeoutIssues(repoRoot, DEFAULT_CLAUDE_COMMAND, CLAUDE_EVENTS));
-  } catch (err) {
-    issues.push(errText(err));
-  }
+  issues.push(...hostIssues(repoRoot));
   if (issues.length) return io.fail(issues.map((i) => `${TOOL}: ${i}`));
   return io.ok([`${TOOL}: ok`]);
 }
 
 // The environment requirements and which each adapter meets. It starts no handler worker.
 function capabilities(io: Io): number {
-  io.out(requirementReport([CLAUDE_ADAPTER, OPENCODE_ADAPTER]));
+  io.out(requirementReport([CLAUDE_ADAPTER, OPENCODE_ADAPTER, CODEX_ADAPTER]));
   return 0;
 }
 

@@ -13,7 +13,7 @@ A repo can configure two levels instead of the one command; `.agents/harness.jso
 Setting up, updating or removing the tool belongs to the onboarding module; this skill covers the tool
 once it is installed.
 
-Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` or `verify-gate.gates` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit in scope and at every turn end.
+Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `.codex/hooks.json`, `opencode.json`, `.agents/harness.json` and `.agents/harness/`, and the scripts the `verify-gate.command` or `verify-gate.gates` in `.agents/harness.json` runs: these hooks run code on every tool call, and that command runs on the first edit in scope and at every turn end.
 
 ## When to use
 
@@ -91,7 +91,8 @@ Every trigger that reaches the gate first compares the working-tree content key 
   - A tick seen by two overlapping calls, such as a subagent's edit during a long root shell call, is reported once.
 - **Turn end.** Every turn end runs a full run with `VERIFY_TRIGGER=turn-end`: the root agent's and each subagent's.
   - **Failure.** A failure returns a block: `verify: <command> failed (attempt n of m). Fix the failure before ending the turn: ...`. The agent continues and fixes it.
-  - **The background notice.** When the root agent's turn ends while its subagents still run, a failure is only a notice: `verify: <command> fails while <n> subagent(s) still run; verification runs again at the next turn end.` A subagent may still be changing the tree, so it does not block and is not counted. Both hosts start a new root turn when a subagent finishes, and that turn's end verifies again.
+  - **The background notice.** When the root agent's turn ends while its subagents still run, a failure is only a notice: `verify: <command> fails while <n> subagent(s) still run; verification runs again at the next turn end.` A subagent may still be changing the tree, so it does not block and is not counted. Claude Code and OpenCode start a new root turn when a subagent finishes, and that turn's end verifies again.
+  - **Codex CLI.** A turn end does not know about a running subagent, so it can run and charge a block while a subagent still edits.
   - **OpenCode one-shot.** `opencode run --standalone` does not get turn-end checks or blocks: the process exits when the session goes idle and kills the detached check. Use the long-lived server (`opencode serve` or the TUI), or run `node .agents/harness/verify-gate/cli.mjs run` afterwards.
   - **The read-only notice.** An agent that edited no files is never blocked; a failure is only the notice `verify: <command> fails, but this agent edited no files, so this turn end is not blocked. <output>`.
     - An agent edited when it made an edit tool call on a repo file, or a shell call that changed `git status` or the size or times of the listed files. A subagent counts its own edits; the root agent counts its whole session, including its subagents.

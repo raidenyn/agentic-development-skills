@@ -1,8 +1,8 @@
 # Writable-child guard
 
 The handler denies a second writable child while one is still running in the same session, so two
-agents never edit one checkout at once. It needs no rule file and no config key. It runs on both hosts
-and with or without a conductor run mark. It needs hook runtime 0.8.0 or newer, which adds the event
+agents never edit one checkout at once. It needs no rule file and no config key. It runs on Claude Code and
+OpenCode, not on Codex CLI, whose subagents it does not guard, with or without a conductor run mark. It needs hook runtime 0.8.0 or newer, which adds the event
 fields it reads (`launch`, `backgroundIds`, `finishedIds`, `waitingIds`); update the runtime first, then
 the tools.
 

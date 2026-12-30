@@ -9,7 +9,7 @@ reference only gives the order a repository's setup follows.
 
 Do these in order; each install step is in the named reference, not repeated here.
 
-1. **Install the hook runtime** by [hook-runtime](hook-runtime.md). It copies the runtime, wires both hosts
+1. **Install the hook runtime** by [hook-runtime](hook-runtime.md). It copies the runtime, wires the three hosts
    and creates `~/.config/agent-harness/telemetry.json` holding `{}`.
 2. **Optionally install the verify gate** by [verify-gate](verify-gate.md), when agents should be blocked
    while the verify command fails, and the **rule engine** by [rule-engine](rule-engine.md) when the

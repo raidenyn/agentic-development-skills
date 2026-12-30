@@ -1,15 +1,11 @@
 // Claude Code adapter (design D2 tool kinds, D3 event mapping and result delivery): hook payload to
 // normalized event, and merged dispatch result to the host's hook JSON.
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { repoRelative } from './patch-paths.mts';
 import { skillFromPath } from './skill-path.mts';
-import type {
-  AdaptedEvent,
-  DispatchResult,
-  EventPayload,
-  HarnessEvent,
-  ToolKind,
-} from '../../../api/lib/handler.types.mts';
+import type { AdaptedEvent, EventPayload, HarnessEvent, ToolKind } from '../../../api/lib/handler.types.mts';
 import type { AdapterDeclaration } from './requirements.types.mts';
+
+export { crashOutput, toOutput } from './hook-output.mts';
 
 export const HOST = 'claude-code';
 
@@ -67,15 +63,6 @@ const KINDS: Record<string, ToolKind> = {
 };
 
 const isObject = (v: unknown): v is Record<string, any> => v !== null && typeof v === 'object' && !Array.isArray(v);
-const JOIN = '\n\n';
-
-// Repo-relative path with forward slashes, or null when it lies outside the root.
-function repoRelative(path: unknown, repoRoot: string, base: string): string | null {
-  if (typeof path !== 'string' || !path) return null;
-  const rel = relative(repoRoot, resolve(base, path));
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
-  return rel.split(sep).join('/');
-}
 
 function editFiles(input: Record<string, unknown>, repoRoot: string, base: string): string[] {
   const paths = [input.file_path, input.notebook_path].filter((p) => typeof p === 'string');
@@ -196,68 +183,4 @@ export function toEvent(payload: unknown, repoRoot: string): AdaptedEvent | null
   else if (type === 'session.start') sessionFields(body, event);
   else if (type === 'turn.end') turnEndFields(body, event, name);
   return { event, sessionId, agentId };
-}
-
-const unique = (list: unknown[]): string[] => [...new Set(list.filter((t) => typeof t === 'string' && t))] as string[];
-
-// The host's hook JSON for a merged dispatch result, or null for no output.
-export function toOutput(hookEventName: string, merged: Partial<DispatchResult> = {}): Record<string, any> | null {
-  const notices = unique(merged.notices ?? []);
-  const text = (...parts: unknown[]) => unique(parts.flat()).join(JOIN);
-  const specific = (fields: Record<string, unknown>): { hookSpecificOutput: Record<string, unknown> } => ({
-    hookSpecificOutput: { hookEventName, ...fields },
-  });
-  switch (hookEventName) {
-    case 'PreToolUse': {
-      if (typeof merged.deny === 'string') {
-        const out = specific({ permissionDecision: 'deny', permissionDecisionReason: merged.deny });
-        if (notices.length) out.hookSpecificOutput.additionalContext = text(notices);
-        return out;
-      }
-      // A failure notice goes out without a permissionDecision, so the command still runs.
-      return notices.length ? specific({ additionalContext: text(notices) }) : null;
-    }
-    case 'PostToolUse':
-    case 'PostToolUseFailure':
-    case 'UserPromptSubmit':
-    case 'SessionStart': {
-      const all = text(merged.context ?? [], notices);
-      return all ? specific({ additionalContext: all }) : null;
-    }
-    case 'Stop':
-    case 'SubagentStop': {
-      // systemMessage reaches the user only; a block's reason reaches the model.
-      const message = text(merged.context ?? [], notices);
-      if (typeof merged.block === 'string') {
-        const out: Record<string, string> = { decision: 'block', reason: merged.block };
-        if (message) out.systemMessage = message;
-        return out;
-      }
-      return message ? { systemMessage: message } : null;
-    }
-    default:
-      return null; // PreCompact has no channel; its notices are dropped.
-  }
-}
-
-// The deny JSON a crash writes when a handler armed a tool.before call but the entry never wrote the
-// merged result. `armed` maps handler name to its armed text; order follows the name.
-export function crashOutput({
-  armed,
-  written,
-  reason = 'unknown error',
-}: {
-  armed: Record<string, string>;
-  written: boolean;
-  reason?: unknown;
-}): string | null {
-  if (written) return null;
-  const texts = Object.keys(armed)
-    .sort()
-    .map((name) => armed[name])
-    .filter((text) => typeof text === 'string' && text !== '');
-  if (!texts.length) return null;
-  const denial = `${texts.join(JOIN)}${JOIN}hook-runtime failed on tool.before: ${String(reason)}`;
-  const out = toOutput('PreToolUse', { deny: denial });
-  return out ? JSON.stringify(out) : null;
 }

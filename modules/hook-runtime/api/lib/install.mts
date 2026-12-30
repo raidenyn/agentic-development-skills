@@ -26,6 +26,10 @@ export type HookEvents = Record<
 
 export const DEFAULT_CLAUDE_COMMAND = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
 export const DEFAULT_OPENCODE_PLUGIN = './.agents/harness/hook-runtime/opencode';
+// Codex names no project folder, so the command asks git. It runs the checkout's own copy, also in a
+// linked worktree, and does nothing in one without it. The text stays fixed, so it keeps its trust.
+const CODEX_ENTRY = '"$(git rev-parse --show-toplevel)/.agents/harness/hook-runtime/codex.mjs"';
+export const DEFAULT_CODEX_COMMAND = `test ! -f ${CODEX_ENTRY} || node ${CODEX_ENTRY}`;
 
 const isObject = (v: unknown): v is Record<string, any> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const RESTORE =
@@ -224,12 +228,54 @@ function readJsonFile(file: string): { exists: boolean; value?: unknown; error?:
   }
 }
 
-function planClaude(repoRoot: string, command: string, events: HookEvents): WritePlan {
-  const file = join(repoRoot, '.claude', 'settings.json');
-  const entryFor = (timeout: number) => ({ hooks: [{ type: 'command', command, timeout }] });
+const entryFor = (command: string, timeout: number) => ({ hooks: [{ type: 'command', command, timeout }] });
+
+// One event's list with the runtime's own hook added or its timeout corrected. That hook keeps its
+// position and every other property.
+function mergeEvent(
+  list: unknown[],
+  command: string,
+  timeout: number,
+): { next: unknown[]; added: number; updated: number } {
+  let has = false;
+  let updated = 0;
+  const hook = (h: unknown) => {
+    if (!isObject(h) || h.command !== command) return h;
+    has = true;
+    if (h.timeout === timeout) return h;
+    updated++;
+    return { ...h, timeout };
+  };
+  const next = list.map((entry) => {
+    if (!isObject(entry) || !Array.isArray(entry.hooks)) return entry;
+    const before = updated;
+    const inner = entry.hooks.map(hook);
+    return updated === before ? entry : { ...entry, hooks: inner };
+  });
+  if (!has) next.push(entryFor(command, timeout));
+  return { next, added: has ? 0 : 1, updated };
+}
+
+type MergedEvents = { changed: [string, unknown[]][]; added: number; updated: number } | { error: string };
+
+function mergeEvents(hooks: Record<string, unknown>, command: string, events: HookEvents): MergedEvents {
+  const merged = { changed: [] as [string, unknown[]][], added: 0, updated: 0 };
+  for (const [event, timeout] of Object.entries(events)) {
+    const list = hooks[event] ?? [];
+    if (!Array.isArray(list)) return { error: `"hooks.${event}" is not an array` };
+    const result = mergeEvent(list, command, timeout);
+    merged.added += result.added;
+    merged.updated += result.updated;
+    if (result.added || result.updated) merged.changed.push([event, result.next]);
+  }
+  return merged;
+}
+
+// Claude Code's `.claude/settings.json` and Codex's `.codex/hooks.json` share this shape.
+function planHookFile({ file, command, events }: { file: string; command: string; events: HookEvents }): WritePlan {
   const byHand = () =>
     Object.entries(events)
-      .map(([ev, t]) => `  ${ev}: ${JSON.stringify(entryFor(t))}`)
+      .map(([ev, t]) => `  ${ev}: ${JSON.stringify(entryFor(command, t))}`)
       .join('\n');
   const refuse = (why: string): WritePlan => ({
     code: 1,
@@ -241,51 +287,24 @@ function planClaude(repoRoot: string, command: string, events: HookEvents): Writ
   const settings = read.exists ? read.value : {};
   if (!isObject(settings)) return refuse('must contain a JSON object');
   if (settings.hooks !== undefined && !isObject(settings.hooks)) return refuse('"hooks" is not an object');
-  const hooks: Record<string, unknown[]> = settings.hooks ?? {};
-  const changed: [string, unknown[]][] = [];
-  let added = 0;
-  let updated = 0;
-  for (const [event, timeout] of Object.entries(events)) {
-    if (hooks[event] !== undefined && !Array.isArray(hooks[event])) return refuse(`"hooks.${event}" is not an array`);
-    const list = hooks[event] ?? [];
-    let has = false;
-    let touched = false;
-    // The runtime's own hook keeps its position and every other property; only its timeout changes.
-    const next = list.map((entry) => {
-      if (!isObject(entry) || !Array.isArray(entry.hooks)) return entry;
-      let entryTouched = false;
-      const inner = entry.hooks.map((h: unknown) => {
-        if (!isObject(h) || h.command !== command) return h;
-        has = true;
-        if (h.timeout === timeout) return h;
-        entryTouched = true;
-        updated++;
-        return { ...h, timeout };
-      });
-      if (!entryTouched) return entry;
-      touched = true;
-      return { ...entry, hooks: inner };
-    });
-    if (!has) {
-      next.push(entryFor(timeout));
-      added++;
-      touched = true;
-    }
-    if (touched) changed.push([event, next]);
-  }
+  const hooks: Record<string, unknown> = settings.hooks ?? {};
+  const merged = mergeEvents(hooks, command, events);
+  if ('error' in merged) return refuse(merged.error);
+  const { changed, added, updated } = merged;
   if (!changed.length) return { code: 0, messages: [], write: null };
   const next = { ...settings, hooks: { ...hooks, ...Object.fromEntries(changed) } };
   const messages: string[] = [];
   if (added) messages.push(`added ${added} hook entries to ${file}`);
   if (updated) messages.push(`updated ${updated} hook timeouts in ${file}`);
-  return {
-    code: 0,
-    messages,
-    write: () => writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`),
-  };
+  return { code: 0, messages, write: () => writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`) };
 }
 
-const CLAUDE_TIMEOUT_FIX = 'run node .agents/harness/hook-runtime/cli.mjs update';
+const planClaude = (repoRoot: string, command: string, events: HookEvents): WritePlan =>
+  planHookFile({ file: join(repoRoot, '.claude', 'settings.json'), command, events });
+const planCodex = (repoRoot: string, command: string, events: HookEvents): WritePlan =>
+  planHookFile({ file: join(repoRoot, '.codex', 'hooks.json'), command, events });
+
+const TIMEOUT_FIX = 'run node .agents/harness/hook-runtime/cli.mjs update';
 
 function ownHooks(list: unknown, command: string): Record<string, any>[] {
   const own: Record<string, any>[] = [];
@@ -296,25 +315,30 @@ function ownHooks(list: unknown, command: string): Record<string, any>[] {
   return own;
 }
 
-function timeoutIssue(event: string, expected: number, own: Record<string, any>[]): string | null {
+function timeoutIssue(rel: string, event: string, expected: number, own: Record<string, any>[]): string | null {
   const wrong = own.find((h) => h.timeout !== expected);
   if (own.length && !wrong) return null;
   const found = wrong && wrong.timeout !== undefined ? String(wrong.timeout) : 'missing';
-  return `.claude/settings.json: hooks.${event} timeout is ${found}, expected ${expected}; ${CLAUDE_TIMEOUT_FIX}`;
+  return `${rel}: hooks.${event} timeout is ${found}, expected ${expected}; ${TIMEOUT_FIX}`;
 }
 
-export function claudeTimeoutIssues(repoRoot: string, command: string, events: HookEvents): string[] {
-  const read = readJsonFile(join(repoRoot, '.claude', 'settings.json'));
+function hookTimeoutIssues(repoRoot: string, rel: string, command: string, events: HookEvents): string[] {
+  const read = readJsonFile(join(repoRoot, rel));
   if (!read.exists) return [];
-  if (read.error) return [".claude/settings.json: cannot parse; fix it or add the runtime's entries by hand"];
+  if (read.error) return [`${rel}: cannot parse; fix it or add the runtime's entries by hand`];
   const hooks = isObject(read.value) && isObject(read.value.hooks) ? read.value.hooks : {};
   const issues: string[] = [];
   for (const [event, expected] of Object.entries(events)) {
-    const issue = timeoutIssue(event, expected, ownHooks(hooks[event], command));
+    const issue = timeoutIssue(rel, event, expected, ownHooks(hooks[event], command));
     if (issue) issues.push(issue);
   }
   return issues;
 }
+
+export const claudeTimeoutIssues = (repoRoot: string, command: string, events: HookEvents): string[] =>
+  hookTimeoutIssues(repoRoot, '.claude/settings.json', command, events);
+export const codexTimeoutIssues = (repoRoot: string, command: string, events: HookEvents): string[] =>
+  hookTimeoutIssues(repoRoot, '.codex/hooks.json', command, events);
 
 function planOpencode(repoRoot: string, pluginPath: string): WritePlan {
   const file = join(repoRoot, 'opencode.json');
@@ -338,20 +362,48 @@ function planOpencode(repoRoot: string, pluginPath: string): WritePlan {
   };
 }
 
+function writePlan(plan: WritePlan): { code: number; messages: string[] } {
+  if (plan.code === 0 && plan.write) plan.write();
+  return { code: plan.code, messages: plan.messages };
+}
+
 export function mergeClaudeSettings(
   repoRoot: string,
   command: string,
   events: HookEvents,
 ): { code: number; messages: string[] } {
-  const plan = planClaude(repoRoot, command, events);
-  if (plan.code === 0 && plan.write) plan.write();
-  return { code: plan.code, messages: plan.messages };
+  return writePlan(planClaude(repoRoot, command, events));
+}
+
+export function mergeCodexHooks(
+  repoRoot: string,
+  command: string,
+  events: HookEvents,
+): { code: number; messages: string[] } {
+  return writePlan(planCodex(repoRoot, command, events));
 }
 
 export function mergeOpencodeConfig(repoRoot: string, pluginPath: string): { code: number; messages: string[] } {
-  const plan = planOpencode(repoRoot, pluginPath);
-  if (plan.code === 0 && plan.write) plan.write();
-  return { code: plan.code, messages: plan.messages };
+  return writePlan(planOpencode(repoRoot, pluginPath));
+}
+
+// The host configs install writes; without `codexEvents` `.codex/` is left alone.
+function hostPlans(
+  repoRoot: string,
+  opts: { command: string; events: HookEvents; pluginPath: string; codexEvents?: HookEvents; codexCommand: string },
+): WritePlan[] {
+  const plans = [planClaude(repoRoot, opts.command, opts.events), planOpencode(repoRoot, opts.pluginPath)];
+  if (opts.codexEvents) plans.push(planCodex(repoRoot, opts.codexCommand, opts.codexEvents));
+  return plans;
+}
+
+function harnessConfigError(repoRoot: string): string | null {
+  try {
+    readHarnessConfig(repoRoot);
+    return null;
+  } catch (err) {
+    return (err as Error).message;
+  }
 }
 
 export function installHookRuntime({
@@ -361,6 +413,8 @@ export function installHookRuntime({
   events,
   command = DEFAULT_CLAUDE_COMMAND,
   pluginPath = DEFAULT_OPENCODE_PLUGIN,
+  codexEvents,
+  codexCommand = DEFAULT_CODEX_COMMAND,
 }: {
   sourceDir: string;
   repoRoot: string;
@@ -368,28 +422,23 @@ export function installHookRuntime({
   events?: HookEvents;
   command?: string;
   pluginPath?: string;
+  codexEvents?: HookEvents;
+  codexCommand?: string;
 }): InstallResult {
   const tool = planTool({ sourceDir, repoRoot, mode });
-  const claude = planClaude(repoRoot, command, events ?? {});
-  const opencode = planOpencode(repoRoot, pluginPath);
+  const hosts = hostPlans(repoRoot, { command, events: events ?? {}, pluginPath, codexEvents, codexCommand });
   const messages: string[] = [];
-  let configError: string | null = null;
-  try {
-    readHarnessConfig(repoRoot);
-  } catch (err) {
-    configError = (err as Error).message;
-  }
-  const plans = [tool, claude, opencode];
+  const configError = harnessConfigError(repoRoot);
+  const plans = [tool, ...hosts];
   if (configError || plans.some((p) => p.code !== 0)) {
     for (const p of plans) if (p.code !== 0) messages.push(...p.messages);
     if (configError) messages.push(configError);
     return { code: 1, messages, changed: false };
   }
   // Host configs first, then copies, with the lock written last by tool.apply().
-  if (claude.write) claude.write();
-  if (opencode.write) opencode.write();
+  for (const p of hosts) p.write?.();
   tool.apply();
   for (const p of plans) messages.push(...p.messages);
   noteTelemetrySettings(messages);
-  return { code: 0, messages, changed: tool.changed || Boolean(claude.write || opencode.write) };
+  return { code: 0, messages, changed: tool.changed || hosts.some((p) => Boolean(p.write)) };
 }

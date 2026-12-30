@@ -1,0 +1,14 @@
+{
+  "session_id": "01a2c8af-c94a-7510-8854-b587b0ba5b17",
+  "turn_id": "01a2c8af-cb37-74d2-a64d-9891e256b766",
+  "transcript_path": "/HOME/sessions/2026/12/30/rollout-2026-12-30T20-41-33-01a2c8af-c94a-7510-8854-b587b0ba5b17.jsonl",
+  "agent_transcript_path": "/HOME/sessions/2026/12/30/rollout-2026-12-30T20-41-33-01a2c8af-cb17-7f90-946e-5b47fc62bcef.jsonl",
+  "cwd": "/REPO",
+  "hook_event_name": "SubagentStop",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "stop_hook_active": false,
+  "agent_id": "01a2c8af-cb17-7f90-946e-5b47fc62bcef",
+  "agent_type": "default",
+  "last_assistant_message": "done"
+}

@@ -55,3 +55,11 @@ test('the skill keeps what an agent meets at work', () => {
     assert.ok(TEXT.includes(text), `the skill no longer contains ${text}`);
   }
 });
+
+test('the skill explains when Codex skips a hook', () => {
+  assert.ok(hasHeading('Trust on Codex'), 'missing the "## Trust on Codex" section');
+  const section = TEXT.split('## Trust on Codex')[1]?.split('\n## ')[0] ?? '';
+  for (const text of ['/hooks', '.codex/hooks.json', 'hash', 'untrusted', 'worktree']) {
+    assert.ok(section.includes(text), `the trust section does not mention ${text}`);
+  }
+});

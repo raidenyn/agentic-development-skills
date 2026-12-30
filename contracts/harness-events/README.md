@@ -55,13 +55,13 @@ means a free value governed by its rule.
 
 ### All events
 
-| Attribute       | Type   | Presence | Values                    | Rule                                                                  |
-| --------------- | ------ | -------- | ------------------------- | --------------------------------------------------------------------- |
-| `event.name`    | string | always   | the event's own name      | The record name.                                                      |
-| `event.version` | int    | always   | `1`                       | The wire event version; it must equal `contract.json` `eventVersion`. |
-| `session.id`    | string | always   | free                      | The root session id as the host reports it.                           |
-| `agent.id`      | string | always   | free                      | `main` for a root agent, else the subagent id.                        |
-| `agent.host`    | string | always   | `claude-code`, `opencode` | The host that ran the hook.                                           |
+| Attribute       | Type   | Presence | Values                             | Rule                                                                  |
+| --------------- | ------ | -------- | ---------------------------------- | --------------------------------------------------------------------- |
+| `event.name`    | string | always   | the event's own name               | The record name.                                                      |
+| `event.version` | int    | always   | `1`                                | The wire event version; it must equal `contract.json` `eventVersion`. |
+| `session.id`    | string | always   | free                               | The root session id as the host reports it.                           |
+| `agent.id`      | string | always   | free                               | `main` for a root agent, else the subagent id.                        |
+| `agent.host`    | string | always   | `claude-code`, `opencode`, `codex` | The host that ran the hook. `harness.usage` is not sent from `codex`. |
 
 ### `harness.versions`
 
@@ -191,13 +191,13 @@ examples/
 Each file is the exact body `postRecords` posts for one record, pretty-printed with two spaces and a
 final newline. Inputs are fixed so the bytes are stable: session `ses-example`, agent `main` (the
 subagent case uses `agent-example`), host `claude-code` (`opencode` for the host and `time_source`
-cases and `harness.versions/all-fields`), `duration_ms` `1234`. Times are distinct so the source is
+cases and `harness.versions/all-fields`, `codex` for the `agent.host-codex` cases), `duration_ms` `1234`. Times are distinct so the source is
 visible: the `harness.versions` cases take the serializer's send time `1767225605000` ms while the
 reporter's preparation clock is `1767225600000`; the verify cases take the trigger time from
 `receivedAt` `1767225600000` (`time_source` `receipt`, what Claude Code produces), except the
 `time_source` `host` case, whose host clock is `1767225600037` ms. The `harness.rule` cases use the rule
-`example-rule.md` and the receipt time, except `agent.host-opencode`, whose host clock is
-`1767225600037` ms.
+`example-rule.md` and the receipt time, except `agent.host-opencode` and `agent.host-codex`, whose
+host clock is `1767225600037` ms.
 
 `examples/index.json` is a list of rows:
 

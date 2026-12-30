@@ -2,6 +2,7 @@
 // input to normalized tool event mapping. Everything here is a plain function of its arguments.
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { patchPaths } from './patch-paths.mts';
 import { skillFromPath } from './skill-path.mts';
 import { CLEANUP_MS, DEFAULT_DEADLINE_MS } from './runtime.mts';
 import type { EventPayload, Handler, HarnessEvent, ToolKind } from '../../../api/lib/handler.types.mts';
@@ -61,23 +62,6 @@ function repoRelative(path: unknown, repoRoot: string): string | null {
   const rel = relative(repoRoot, resolve(repoRoot, path));
   if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
   return rel.split(sep).join('/');
-}
-
-// The paths the file headers of a `patch` call's text name, in patch order. Inside an update section
-// an indented line is file content, so only there leading spaces stop a line from being a header.
-const PATCH_HEADER = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/;
-
-function patchPaths(patchText: unknown): string[] {
-  if (typeof patchText !== 'string') return [];
-  const paths: string[] = [];
-  let updating = false;
-  for (const line of patchText.split(/\r?\n/)) {
-    const match = PATCH_HEADER.exec(updating ? line.trimEnd() : line.trim());
-    if (!match) continue;
-    updating = match[1] === 'Update File' || match[1] === 'Move to';
-    paths.push(match[2]!.trim());
-  }
-  return paths;
 }
 
 // OpenCode's file tools read a leading `~` as the home folder.

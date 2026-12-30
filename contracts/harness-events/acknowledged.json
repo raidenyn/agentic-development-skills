@@ -1,8 +1,8 @@
 {
-  "fingerprint": "a2043872852fdc9d9b6900da67a32611c8ac478fcc602a6bfdd64e7ebb9ff61e",
+  "fingerprint": "e9c12dce715689d2b3d25ef147547853c61db92700b0080c952277c2bc52f741",
   "files": {
-    "contracts/harness-events/contract.json": "df59f720adf76365f4d757f8fb52b945f0580e105b552c902861390f16f8b3c5",
-    "tests/unit/harness-contract.test.mts": "b023acc5a501664f15c8c9d9f302f95fd79f4b2e1fef41722439bfec96bab2cf",
+    "contracts/harness-events/contract.json": "41a0557bb6c869e2033b5609948a59078f1ab8a80f61744349bca3b6a1bd4557",
+    "tests/unit/harness-contract.test.mts": "f5d6869accdc074300fcf9d8f95644137dce2fd3d32ea4bf1c969658f853caea",
     "modules/verify-gate/tests/integration/contract.test.mts": "24f921ff73888e66f8a5741ac3a2b90fa1409a1f4d3ce8da03a842c7dac949c1",
     "modules/hook-runtime/tests/integration/contract.test.mts": "03eb79e992cc945788114feda9b3d6e5d228bc5b345676f8f1097b914a74f49d",
     "modules/rule-engine/tests/integration/contract.test.mts": "449d1df161d98bc6d1d64cba6d77478a000e4e81a43f1d4ca7cbf28c96ace57b",
@@ -14,6 +14,7 @@
     "tests/support/fixtures/claude/SessionStart-compact.json": "065a0681c8ee23b702d1b7ae6e0485ae44ac3db126bd9a9a9054955f7cf8c3b7",
     "tests/support/fixtures/claude/SessionStart-startup.json": "017cdd0ffca991a1866e6be60af994ad04424f9ab7de1e4f9c0a421cfa8c590d",
     "tests/support/fixtures/claude/Stop.json": "ba7c719b912ce6fe33281c5a879e1766a0eec1e0badb68b8b379c1c0a58e9c82",
+    "contracts/harness-events/examples/harness.rule/agent.host-codex.json": "40e9bddc0062991498465578addefa07bfdf513cc4c7e2b4de1d8b217fd25eb4",
     "contracts/harness-events/examples/harness.rule/agent.host-opencode.json": "1ce4396736cb5174a2241c6b2c2868c5984f0cf9e0cb531413047e73a8a2384b",
     "contracts/harness-events/examples/harness.rule/agent.id-agent-example.json": "887d0efff10de84dd08b9c9d87c4df57dc656eef6dfcb82b65420f7eb288ee24",
     "contracts/harness-events/examples/harness.rule/default.json": "2160b2ccc84cfef5668b1152446183ee2bfd147dd0230b906656917c6c827d4d",
@@ -25,6 +26,7 @@
     "contracts/harness-events/examples/harness.usage/agent.host-opencode.json": "272648efafb1c3217f040393709f59557c8799d633a566935f3ce95eaabd7654",
     "contracts/harness-events/examples/harness.usage/agent.id-agent-example.json": "e7784e7a2a792f1c7536a03182628cb3f3d878a6fac3ee3f0f161f7cb9e12ff0",
     "contracts/harness-events/examples/harness.usage/default.json": "ed57de799d23f5d505ca3d08d7383b262d516d41ec25f6f2c22b3e5ded70a17c",
+    "contracts/harness-events/examples/harness.verify_run/agent.host-codex.json": "8ac158a3034a237c362fb9041844babfdf8597a6073f75f895579dc6e9c1f9c2",
     "contracts/harness-events/examples/harness.verify_run/agent.host-opencode.json": "f1c6a32f068714cb208e65671dffb7bb44ff6d4e02a78afd411ec528f7e1b9ca",
     "contracts/harness-events/examples/harness.verify_run/agent.id-agent-example.json": "8094c6a5444d6ba24edec230ce1eb0ef226aa1fcac27cf6790fef45c236bd68f",
     "contracts/harness-events/examples/harness.verify_run/block_limit-present.json": "3da881e00300d47cda3e4b5e57678b5fbcbf0d9c21d812a0c9e3dd1b876aa87d",
@@ -46,9 +48,10 @@
     "contracts/harness-events/examples/harness.verify_run/time_source-receipt-late.json": "e14eb302663ee8aa8e0179440dd42ad330c4374639e923f7aa604a0239fbbecf",
     "contracts/harness-events/examples/harness.verify_run/trigger-task.json": "d2952efa9051c43f60a846b9c0a2dd2599df1f5ee74676a73f8ea191062aa244",
     "contracts/harness-events/examples/harness.verify_run/trigger-turn-end.json": "71bb63fd1bb1a007de2598c4c65a42bd98ab8fe7d82bfad4e1b3aae979fe6437",
+    "contracts/harness-events/examples/harness.versions/agent.host-codex.json": "206936c001769224e314c82cb465249e93394bdc8b0b0b744b88dbe3ea3d9106",
     "contracts/harness-events/examples/harness.versions/all-fields.json": "43e0d1aa5be7088e93468cab346108a9e1b60c0b68d50dd65428917743f170b8",
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
-    "contracts/harness-events/examples/index.json": "f10cb285b67b6af0eacbb1af7b5471f23afc94771abae51381a68baf1b481656"
+    "contracts/harness-events/examples/index.json": "d40b43aa7ad1b7270af683d4dfac2e51cc2fa97ba0b32d90cef65c9ba32d0b3d"
   },
-  "note": "adds the event `harness.usage`. `eventVersion` stays 1 and stored events stay valid. The agent-stats parser in `raidenyn/server-config` does not know the event until a parser is added there, and a reader must sum the records, since each holds only the usage since the one before."
+  "note": "Contract extension, additive: `agent.host` of `harness.versions`, `harness.verify_run` and `harness.rule` also allows `codex`. Stored events stay valid. The agent-stats parser in `raidenyn/server-config` may drop or misgroup records if it knows only the two old hosts."
 }

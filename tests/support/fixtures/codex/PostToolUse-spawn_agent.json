@@ -1,0 +1,16 @@
+{
+  "session_id": "01a2c8af-c94a-7510-8854-b587b0ba5b17",
+  "turn_id": "01a2c8af-c9a8-7490-9771-45caa4929c3e",
+  "transcript_path": "/HOME/sessions/2026/12/30/rollout-2026-12-30T20-41-33-01a2c8af-c94a-7510-8854-b587b0ba5b17.jsonl",
+  "cwd": "/REPO",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "collaborationspawn_agent",
+  "tool_input": {
+    "message": "child task",
+    "task_name": "t1"
+  },
+  "tool_response": "{\"task_name\":\"/root/t1\"}",
+  "tool_use_id": "call4"
+}

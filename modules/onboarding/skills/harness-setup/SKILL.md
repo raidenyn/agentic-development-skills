@@ -14,7 +14,7 @@ installs, updates and removes them. The text an agent needs while it works with 
 that tool's own `agent-harness-*` skill, which the references here name where the settings or the checks
 belong.
 
-Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`,
+Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `.codex/hooks.json`, `opencode.json`,
 `.agents/harness.json` and `.agents/harness/`, its `.agents/hooked-rules/`, and the scripts the
 `verify-gate.command` in `.agents/harness.json` runs: these hooks run code on every tool call, that
 command runs on the first edit in scope and at every turn end, and rule text is injected into the model's
@@ -59,7 +59,7 @@ without `--repo`, a command uses the git checkout around the current directory.
 - **Every install and update** creates `~/.config/agent-harness/telemetry.json` holding `{}` when it is
   missing and prints its path. An existing file is left byte for byte as it was; adding `endpoint` there
   turns sending on, and nothing else can.
-- **Only the runtime writes host configs.** `.claude/settings.json` and `opencode.json` are the runtime's;
+- **Only the runtime writes host configs.** `.claude/settings.json`, `.codex/hooks.json` and `opencode.json` are the runtime's;
   remove them with it when no handler is left.
 
 ## References

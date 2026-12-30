@@ -1,0 +1,15 @@
+{
+  "session_id": "01a2c8af-c92c-7753-82f8-0882241af2af",
+  "turn_id": "01a2c8af-c982-7460-874b-db4012b4bc81",
+  "transcript_path": "/HOME/sessions/2026/12/30/rollout-2026-12-30T20-41-33-01a2c8af-c92c-7753-82f8-0882241af2af.jsonl",
+  "cwd": "/REPO",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo hi"
+  },
+  "tool_response": "hi\n",
+  "tool_use_id": "call1"
+}

@@ -5,7 +5,7 @@ This repo publishes Agent Skills, grouped into modules. Each skill lives in `mod
 ## Modules
 
 - `modules/telemetry/` — Records harness events through OpenTelemetry and owns the harness event contract every tool emits against.
-- `modules/hook-runtime/` — Wires agent hooks for Claude Code and OpenCode and offers the install, config and state code every harness tool shares.
+- `modules/hook-runtime/` — Wires agent hooks for Claude Code, OpenCode and Codex CLI and offers the install, config and state code every harness tool shares.
 - `modules/verify-gate/` — Runs the repository's verify command on agent edits, ticked tasks and turn end, and blocks the agent while it fails.
 - `modules/rule-engine/` — Runs hook-delivered rules and the guards that plug-in tools bring: delivery at a skill or command, command gates, and turn-end stops.
 - `modules/hooked-rules/` — Ships the generic rules any repository can enable in the rule engine: push only after verify, search first and a read-only harness folder.

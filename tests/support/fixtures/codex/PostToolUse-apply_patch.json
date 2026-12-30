@@ -1,0 +1,16 @@
+{
+  "session_id": "01a2c8af-c926-7e51-bb22-e9e400c2a758",
+  "turn_id": "01a2c8af-c9a1-7a13-8dc8-21eee0ee2a55",
+  "transcript_path": "/HOME/sessions/2026/12/30/rollout-2026-12-30T20-41-33-01a2c8af-c926-7e51-bb22-e9e400c2a758.jsonl",
+  "cwd": "/REPO",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** Add File: d/b.txt\n+x\n*** End Patch"
+  },
+  "tool_response": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA a.txt\nA d/b.txt\n",
+  "tool_use_id": "call3",
+  "tool_target_is_remote": false
+}

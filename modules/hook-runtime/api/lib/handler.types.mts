@@ -3,7 +3,7 @@
 import type { HarnessEventRecord } from '../../../telemetry/api/lib/telemetry.types.mts';
 
 export type HarnessEvent = 'tool.before' | 'tool.after' | 'prompt' | 'turn.end' | 'compact' | 'session.start';
-export type HostName = 'claude-code' | 'opencode' | (string & {});
+export type HostName = 'claude-code' | 'opencode' | 'codex' | (string & {});
 export type ToolKind = 'shell' | 'edit' | 'read' | 'skill' | 'other';
 
 // A host event after the adapter normalized it. Fields beyond `type` and `host` depend on the type.
@@ -19,11 +19,11 @@ export interface EventPayload {
   skill?: string;
   // how a tool event reached the skill: a Skill call, or a Read of the skill file.
   skillVia?: 'call' | 'read';
-  // tool.after: whether the call succeeded.
+  // tool.after: whether the call succeeded. Absent on Codex when a shell call's exit code is unknown.
   ok?: boolean;
   prompt?: string;
   afterCompact?: boolean;
-  // turn.end: running background subagents.
+  // turn.end: running background subagents; always 0 on Codex, which names none.
   background?: number;
   // tool.after of a call that starts a child (a subagent tool call, a backgrounded shell call):
   // whether it runs on in the background, and its agent, task or child session id when known.
