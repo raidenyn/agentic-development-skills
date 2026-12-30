@@ -47,19 +47,19 @@ Run every task in three arms that differ only in the skill:
 
 A skill with no previous release has two arms. Use the same host, model, effort, permissions and prompt in every arm, and do not name the skill in the prompt. Set a time limit and a cost limit before the first run, the same for every arm.
 
-Give each run a fresh copy of the repository: the files of the starting commit with a new history, no remote, no eval files and no source of the skill, in a folder whose path names neither the repository, the skill nor the arm. Each copy can run the repository's verify command before the agent starts: install what it needs and run it once on the untouched copy, or every arm is scored on a broken copy.
+Give each run a fresh copy of the repository: the files of the starting commit with a new history, no remote, no eval files and no source of the skill, in a folder whose path names neither the repository, the skill nor the arm. Each copy can run the repository's verify command before the agent starts: install what it needs and run it once on the untouched copy, or every arm is scored on a broken copy. When it fails there, run it again with nothing else running before you call the copy broken: checks that depend on timing can fail under load.
 
 A copy of the skill installed for the user or by a plugin would reach all arms. Switch off every user-level and plugin copy, and check the host's list of loaded skills: it shows the skill in the arms that have it and not in the third.
 
-Read each run's transcript. A run that read the skill, the eval files or the original checkout from outside its copy, or that a fault outside the task ended (an API or host error), is not counted: run it once more, and say so in the entry. A run that failed its task, or reached the time or cost limit, is counted as failed.
+Read each run's transcript. A run that read the skill, the eval files, the original checkout or another run's files from outside its copy, or that a fault outside the task ended (an API or host error), is not counted: run it once more, and say so in the entry. A run that failed its task, or reached the time or cost limit, is counted as failed.
 
-On Claude Code, one way to do this: put the arm's skill in the copy's `.claude/skills/`, then run in the copy `claude -p "<prompt>" --setting-sources project --strict-mcp-config --output-format stream-json --verbose`, with the model, permissions and limits you chose. The first event lists the loaded skills.
+On Claude Code, one way to do this: put the arm's skill in the copy's `.claude/skills/`, then run in the copy `claude -p "<prompt>" --setting-sources project --strict-mcp-config --output-format stream-json --verbose`, with the model, permissions and limits you chose. The first event lists the loaded skills. When you start the runs from inside an agent session, remove that session's `CLAUDE*` variables from each run's environment.
 
 ## Score
 
 Each counted run passed or failed. Use the repository's own verify command where the check can be one, and run it yourself after the agent has ended. Otherwise give a reviewer the prompt, the check and the outcome, with everything that names the arm removed.
 
-Note for each run whether the skill was loaded. A skill that never loads fails by its description, not by its text, and it counts.
+Note for each run whether the skill was loaded, and write `no skill` for the arm without one. A skill that never loads fails by its description, not by its text, and it counts.
 
 ## Report
 
