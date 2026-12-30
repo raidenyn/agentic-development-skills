@@ -54,6 +54,12 @@
     "value": "63e6c56f6ecd"
   },
   {
+    "file": "harness.versions/agent.host-codex.json",
+    "event": "harness.versions",
+    "field": "agent.host",
+    "value": "codex"
+  },
+  {
     "file": "harness.versions/no-optional-fields.json",
     "event": "harness.versions",
     "field": "event.name",
@@ -226,6 +232,12 @@
     "event": "harness.verify_run",
     "field": "exit_kind",
     "value": "spawn-error"
+  },
+  {
+    "file": "harness.verify_run/agent.host-codex.json",
+    "event": "harness.verify_run",
+    "field": "agent.host",
+    "value": "codex"
   },
   {
     "file": "harness.verify_run/agent.host-opencode.json",
@@ -406,6 +418,12 @@
     "event": "harness.rule",
     "field": "outcome",
     "value": "blocked"
+  },
+  {
+    "file": "harness.rule/agent.host-codex.json",
+    "event": "harness.rule",
+    "field": "agent.host",
+    "value": "codex"
   },
   {
     "file": "harness.rule/agent.host-opencode.json",

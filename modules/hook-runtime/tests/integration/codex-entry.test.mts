@@ -2,7 +2,8 @@
 // answered, which checkout handles an event and what a signal leaves behind. It runs the built tool.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -202,4 +203,48 @@ test('a patch from a cwd reached through a symlink has repo-relative files', asy
   symlinkSync(r.dir, link);
   const out = await run(r.dir, codexPayload('PostToolUse-apply_patch', link));
   assert.equal(contextOf(out), JSON.stringify(['a.txt', 'd/b.txt']));
+});
+
+// A local receiver and a settings file in a home of its own, as telemetry.test.mts has them.
+async function telemetry() {
+  const posted: Record<string, string | number>[] = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      for (const record of JSON.parse(body).resourceLogs[0].scopeLogs[0].logRecords)
+        posted.push(
+          Object.fromEntries(
+            record.attributes.map((a: any) => [a.key, a.value.stringValue ?? Number(a.value.intValue)]),
+          ),
+        );
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(() => void server.close());
+  const home = await tempDir();
+  cleanups.push(home.cleanup);
+  const { port } = server.address() as { port: number };
+  await home.write('.config/agent-harness/telemetry.json', JSON.stringify({ endpoint: `http://127.0.0.1:${port}` }));
+  return { posted, env: { HOME: home.dir, USERPROFILE: home.dir } };
+}
+
+test('a root session start posts harness.versions with the host codex, and nothing posts usage', async () => {
+  const r = await repo(['turn.end'], `handle: () => null`);
+  const { posted, env } = await telemetry();
+  await run(r.dir, codexPayload('SessionStart-compact', r.dir), env);
+  await run(r.dir, codexPayload('Stop', r.dir), env);
+  await run(r.dir, codexPayload('SessionStart-startup', r.dir), env);
+  await until(() => posted.length > 0, 30_000, 'the record');
+  assert.equal(posted.length, 1);
+  const [record] = posted;
+  assert.equal(record?.['event.name'], 'harness.versions');
+  assert.equal(record?.['event.version'], 1);
+  assert.equal(record?.['agent.host'], 'codex');
+  const contract = JSON.parse(
+    readFileSync(join(import.meta.dirname, '../../../../contracts/harness-events/contract.json'), 'utf8'),
+  );
+  const event = contract.events['harness.versions'];
+  assert.ok(event.attributes['agent.host'].values.includes(record?.['agent.host']), 'the contract allows the host');
 });

@@ -405,6 +405,14 @@ const ruleCases: RuleCase[] = [
     ],
   },
   {
+    file: 'harness.rule/agent.host-codex.json',
+    event: 'harness.rule',
+    outcome: ruleOutcome('gate', 'denied'),
+    ctx: { host: 'codex', hostCreatedAt: FIXED_MS + 37 },
+    timeMs: FIXED_MS + 37,
+    proves: [{ field: 'agent.host', value: 'codex' }],
+  },
+  {
     file: 'harness.rule/agent.host-opencode.json',
     event: 'harness.rule',
     outcome: ruleOutcome('gate', 'denied'),
@@ -517,6 +525,12 @@ const versionsCases: VersionsCase[] = [
     ],
   },
   {
+    file: 'harness.versions/agent.host-codex.json',
+    event: 'harness.versions',
+    host: 'codex',
+    proves: [{ field: 'agent.host', value: 'codex' }],
+  },
+  {
     file: 'harness.versions/no-optional-fields.json',
     event: 'harness.versions',
     host: 'claude-code',
@@ -598,6 +612,14 @@ const verifyCases: VerifyCase[] = [
     trigger: 'edit',
     gate: gate({ status: 'failed', exitKind: 'spawn-error' }),
     proves: [{ field: 'exit_kind', value: 'spawn-error' }],
+  },
+  {
+    file: 'harness.verify_run/agent.host-codex.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    ctx: { host: 'codex' },
+    proves: [{ field: 'agent.host', value: 'codex' }],
   },
   {
     file: 'harness.verify_run/agent.host-opencode.json',
