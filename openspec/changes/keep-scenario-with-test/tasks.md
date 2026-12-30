@@ -10,10 +10,10 @@
 ## 3. Skills and docs
 
 - [x] 3.1 The `agent-harness-superspec-guards` skill with `references/scenario-reminder.md`, the setup reference, the audit table, `README.md` and the module's own files describe the reminder; `check:modules`, `validate` and `scan` pass (evidence: unit test failed first then 5/5; check:modules, skills validate and scan 0 errors; lint at 251a7253)
-- [ ] 3.2 `task-run` settles the scenarios of changed tests before the pull request; its text test passes and `SKILL.md` stays within 85 lines
+- [x] 3.2 `task-run` settles the scenarios of changed tests before the pull request; its text test passes and `SKILL.md` stays within 85 lines (evidence: task-run.test.mts failed first then 25/25; SKILL.md 78 lines at 2f0d17f7)
 
 ## 4. Whole change
 
-- [ ] 4.1 `pnpm run check`, `claude plugin validate .` and `openspec validate keep-scenario-with-test` pass
+- [x] 4.1 `pnpm run check`, `claude plugin validate .` and `openspec validate keep-scenario-with-test` pass (evidence: pnpm run check, claude plugin validate, openspec validate at 2f0d17f7)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
