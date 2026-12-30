@@ -62,17 +62,18 @@ Source: criteria
 - Downstream cost: holds — the risky assumptions were tested before the design; no later decision rests on an untested one.
 - Reversible: holds — every contract, mark and spec change is an addition; ledger files are local and may be deleted.
 - No staged review required: holds — no Ask or Stop row covers the planned work, and the owner asked for no staged review.
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 3 rounds, clean
 
 ## Decided without you
 
 - Usage is taken from the host's own record at turn end and kept in a local ledger that the conductor reads at settle (see Approach).
 - Review mode: `batch`, by criteria.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 3 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Contract note: adds the event `harness.usage`. `eventVersion` stays 1 and stored events stay valid. The agent-stats parser in `raidenyn/server-config` does not know the event until a parser is added there, and a reader must sum the records, since each holds only the usage since the one before.
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 
 ## Open Questions
 
