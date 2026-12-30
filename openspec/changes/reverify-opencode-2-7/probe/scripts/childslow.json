@@ -1,0 +1,1 @@
+[{"tool":"shell","args":{"command":"sleep 6"}},{"text":"child slow final"}]

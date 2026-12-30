@@ -1,0 +1,55 @@
+{
+ "$schema": "https://opencode.ai/config.json",
+ "permission": "allow",
+ "model": "fake/m",
+ "plugins": [
+  "./.agents/harness/hook-runtime/opencode",
+  "./.opencode/plugins/raw"
+ ],
+ "provider": {
+  "fake": {
+   "npm": "@ai-sdk/openai-compatible",
+   "name": "fake",
+   "options": {
+    "baseURL": "http://127.0.0.1:8791/v1",
+    "apiKey": "x"
+   },
+   "models": {
+    "m": {
+     "name": "m",
+     "limit": {
+      "context": 200000,
+      "output": 8000
+     }
+    },
+    "gpt-6.2-sol": {
+     "name": "g",
+     "limit": {
+      "context": 200000,
+      "output": 8000
+     }
+    }
+   }
+  }
+ },
+ "agent": {
+  "noweb": {
+   "mode": "primary",
+   "permission": {
+    "webfetch": "deny"
+   }
+  },
+  "noapi": {
+   "mode": "primary",
+   "permission": {
+    "opencode_api": "deny"
+   }
+  },
+  "noexec": {
+   "mode": "primary",
+   "permission": {
+    "execute": "deny"
+   }
+  }
+ }
+}
