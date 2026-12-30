@@ -22,7 +22,7 @@
 ## 5. Documentation and proof
 
 - [x] 5.1 Describe the event in the telemetry skill's `SKILL.md` and `events.md`, how to read usage in `metrics.md`, the ledger and its limits in the hook-runtime skill, and the roll-up in `board-thread.md`. Outcome: the telemetry skill's unit test and `node scripts/skills.mts validate` pass. (evidence: telemetry skill test 16/16 and skills validate at d58feced)
-- [ ] 5.2 Prove it on the real hosts: install the built tools in a scratch repository and run one short session with a subagent on Claude Code and one on OpenCode. Outcome: the ledger totals equal the host's own totals (transcripts on Claude Code, the `session_v2` rows on OpenCode, which include titles), noted in `apply.md` with the host versions.
-- [ ] 5.3 Acknowledge the contract change with the note from "Decided without you", and run `pnpm run check`. Outcome: both pass.
+- [x] 5.2 Prove it on the real hosts: install the built tools in a scratch repository and run one short session with a subagent on Claude Code and one on OpenCode. Outcome: the ledger totals equal the host's own totals (transcripts on Claude Code, the `session_v2` rows on OpenCode, which include titles), noted in `apply.md` with the host versions. (evidence: ledger equals the transcripts on Claude Code 2.1.358 and session_v2 on OpenCode 2.7.0, at 4a4efe55)
+- [x] 5.3 Acknowledge the contract change with the note from "Decided without you", and run `pnpm run check`. Outcome: both pass. (evidence: acknowledged and pnpm run check passes at 4a4efe55)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
