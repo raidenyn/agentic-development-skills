@@ -69,6 +69,9 @@ Batched review: 4 rounds, clean
 - Telemetry counts blocked turn ends, not single test edits: one block can name several scenarios. The edit notice sends no record. No contract change.
 - This repository does not switch the reminder on in this change: the pinned release does not ship it, and the engine's `check` refuses an unknown name. The pull request that pins a release with it also enables the rule and the stop; `tests/unit/shipped-rules.test.mts` then fails until it does. That test now compares the settings with the installed tools' rules, as `generic-rule-set` says, not with the source.
 - `task-run` runs the list command only where the installed tool has it; elsewhere the thread looks the scenarios up itself.
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: 2 rounds, ended with no critical or high finding. Round 1's two high findings (a title on the line below the call, a test call without parentheses) are fixed.
+- Apply, whole-branch review: low findings left open: a non-`spec.md` file under `openspec/specs`, a moved submodule or an oversized fixture under `tests/` stops the whole check; one `git show` per changed test file runs at once; a notice can list a file whose named test did not change; a failing scenario write can drop the child guard's notice; a renamed requirement with new scenario text is still listed; `--base` with an unknown ref exits 0 without `openspec/specs`; the reference says "indented less" where "not indented deeper" is right; a table closing with `}])(` or with two-deep parentheses is not linked when the title is below.
 
 ## Open Questions
 
