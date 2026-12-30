@@ -136,6 +136,8 @@ const nodeModule = (names: string): RegExp =>
 
 const FS_MODULE = nodeModule('fs(?:/promises)?');
 const REDIRECT = /(?<![-=])>{1,2}\s*(?!&|\/dev\/(?:null|stderr|stdout|fd\/))[^\s>=]/;
+/** The arguments before a mode, calls nested in them included. */
+const ARGUMENTS = `(?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*?`;
 /** A complete quoted mode that writes, such as "w" or 'ab'. */
 const MODE = `(['"])[rbt+]*[wax][rbt+]*\\1`;
 /** Shell text in which a `>` redirects nothing: a quoted string, a test, an arithmetic and a `<name>` placeholder. */
@@ -151,7 +153,7 @@ const PATTERNS: Record<Language, Patterns> = {
       /\bnew\s+(?:WebSocket|EventSource)\b/,
     ],
     write: [
-      /(?<!\w)open(?:Sync)?\s*\([^)]*,\s*['"`](?:[wa]|r\+)/,
+      new RegExp(`(?<!\\w)open(?:Sync)?\\s*\\(${ARGUMENTS},\\s*(['"\`])(?:[wa][sx]?\\+?|r\\+)\\1`),
       /(?<!\w)(?:writeFile|appendFile|mkdir|mkdtemp|rename|rm|rmdir|unlink|copyFile|cp|chmod|symlink|truncate|createWriteStream)(?:Sync)?\s*\(/,
     ],
   },
@@ -169,7 +171,7 @@ const PATTERNS: Record<Language, Patterns> = {
       /\burllib\.request\.\w+\s*\(/,
     ],
     write: [
-      new RegExp(`\\bopen\\s*\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*?,\\s*(?:mode\\s*=\\s*)?${MODE}`),
+      new RegExp(`\\bopen\\s*\\(${ARGUMENTS},\\s*(?:mode\\s*=\\s*)?${MODE}`),
       new RegExp(`\\.open\\s*\\(\\s*(?:mode\\s*=\\s*)?${MODE}`),
       /\.(?:write_text|write_bytes|unlink|mkdir|rmdir|touch)\s*\(/,
       /\bos\.(?:remove|unlink|rename|replace|mkdir|makedirs|rmdir|chmod|symlink|truncate)\s*\(/,

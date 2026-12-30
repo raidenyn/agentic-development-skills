@@ -328,3 +328,10 @@ test('a file opened to write and a path method that changes files are writes', (
     assert.deepEqual(shown('python', text), ['write'], text);
   }
 });
+
+test('a JavaScript write mode is a whole quoted token, behind a nested call too', () => {
+  const fs = "import fs from 'node:fs';";
+  assert.deepEqual(shown('javascript', fs, "fs.openSync(path.join(d, 'x'), 'w')"), ['write']);
+  assert.deepEqual(shown('javascript', fs, "fs.open(p, 'ax+', done)"), ['write']);
+  assert.deepEqual(shown('javascript', fs, "dialog.open(x, 'about')", "ui.open(p, 'warning')"), []);
+});
