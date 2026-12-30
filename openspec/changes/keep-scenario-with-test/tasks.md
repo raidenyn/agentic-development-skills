@@ -1,6 +1,6 @@
 ## 1. The check
 
-- [ ] 1.1 `lib/scenario-links.mts`: words, test paths, scenarios of a spec, tests by the scenario they name, changed tests and updated scenarios; its unit tests pass for each language form in the plan
+- [x] 1.1 `lib/scenario-links.mts`: words, test paths, scenarios of a spec, tests by the scenario they name, changed tests and updated scenarios; its unit tests pass for each language form in the plan (evidence: scenario-links.test.mts 17/17, typecheck, biome at 2cd84b4e)
 - [ ] 1.2 `lib/scenario-check.mts` over a git runner and the command `cli.mjs scenarios [--base REF]`; the integration test of the built command passes in a real repository
 
 ## 2. The reminder
