@@ -12,7 +12,7 @@
 
 ## 3. Live proof on OpenCode 2.7.0
 
-- [ ] 3.1 The probe of `probe/` runs against the built runtime on 2.7.0: a waiting child is listed at the root's turn end with and without a compaction, a continued child launches with `background: true`, and the interrupted, cancelled, blocked, persistent and nested cases end with nothing listed. The timelines' turn ends are added to `spike.md` under "After the fix".
-- [ ] 3.2 `pnpm run check` passes.
+- [x] 3.1 The probe of `probe/` runs against the built runtime on 2.7.0: a waiting child is listed at the root's turn end with and without a compaction, a continued child launches with `background: true`, and the interrupted, cancelled, blocked, persistent and nested cases end with nothing listed. The timelines' turn ends are added to `spike.md` under "After the fix". (evidence: the 11 probe scenarios in spike.md "After the fix" at e3044365)
+- [x] 3.2 `pnpm run check` passes. (evidence: pnpm run check exit 0 at e3044365)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

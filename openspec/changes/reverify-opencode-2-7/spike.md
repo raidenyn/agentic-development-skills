@@ -105,3 +105,28 @@ A manual compaction of the root, once with a running and once with a waiting chi
 record lives in the plugin and is not touched by a compaction: with a running child the root's turn ends
 after it listed the child as before, and in both runs the notice still produced `finishedIds`. The waiting
 child was missing from `backgroundIds` before and after the compaction alike, which is the mismatch above.
+
+## After the fix
+
+The same probe on OpenCode 2.7.0 with the built runtime, the scenarios run one at a time. The first run
+(ten in parallel after `blockedChildThenBackground`) found that a continued child still launched with
+`background: false`: the adapter got the child's `running` job after its `tool.after` hook had run, in 3 of
+3 runs. The `tool.before` of a continuing call now drops the child's `idle` mark, and the runs below are
+from that build. The parallel run also delayed the server enough that fixed waits ended scenarios early.
+
+Each row lists the root's turn ends in order. "listed" is `backgroundIds: [child]` with no `finishedIds`;
+"done" is `finishedIds: [child]` with `backgroundIds: []`; "empty" is `backgroundIds: []` alone.
+
+| Scenario | Launch | Root turn ends |
+|---|---|---|
+| `blockedChildThenBackground` | `background: true` | listed (child running), listed (child waiting), done |
+| `secondTurnWhileWaiting` | `true` | listed, listed (child waiting), done |
+| `interruptWaitingChild` | `true` | listed, listed, done |
+| `interruptRunningChild` | `true` | listed, done, empty |
+| `cancelWaitingJob` | `true` | listed, done, empty |
+| `directPromptToFinishedChild` | `true` | done, listed (child prompted directly), done |
+| `continueFinishedChildWithBackground` | `true`, continued `true` | done, listed, listed, done |
+| `persistentChild` | `true` | listed, done, empty |
+| `nested` | `true` | listed, done |
+| `compactWhileChildWaits` | `true` | listed, listed, listed, done |
+| `compactWhileChildRuns` | `true` | listed, listed, listed, done |
