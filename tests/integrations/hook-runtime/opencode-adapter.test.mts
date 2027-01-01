@@ -4642,46 +4642,55 @@ test("a child's call is filed under the root session and named with the child's 
   assert.ok(noticeOf(await contextOf(p, ROOT2))?.includes(`subagent ${CHILD}`));
 });
 
-test('the event: one harness.unknown_call for a recovered call', async () => {
-  const bodies: any[] = [];
-  const server = createServer((req, res) => {
-    let text = '';
-    req.setEncoding('utf8');
-    req.on('data', (chunk: string) => (text += chunk));
-    req.on('end', () => {
-      bodies.push(JSON.parse(text));
-      res.end();
+for (const count of [1, 40]) {
+  test(`the event: one harness.unknown_call for each of ${count} recovered calls`, async () => {
+    const bodies: any[] = [];
+    const server = createServer((req, res) => {
+      let text = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk: string) => (text += chunk));
+      req.on('end', () => {
+        bodies.push(JSON.parse(text));
+        res.end();
+      });
     });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const home = await tempDir();
+    await home.write(
+      join('.config', 'agent-harness', 'telemetry.json'),
+      JSON.stringify({ endpoint: `http://127.0.0.1:${(server.address() as { port: number }).port}` }),
+    );
+    const previous = { HOME: process.env.HOME, budget: process.env.AGENT_HARNESS_SEND_BUDGET_MS };
+    process.env.HOME = home.dir;
+    process.env.AGENT_HARNESS_SEND_BUDGET_MS = '20000';
+    cleanups.push(async () => {
+      server.closeAllConnections();
+      server.close();
+      await home.cleanup();
+    });
+    try {
+      newProcess(`first-many-${count}`);
+      const first = await plugin({ handlers: [] });
+      for (let i = 0; i < count; i++) await first.hooks['execute.before'](shellInput(ROOT, `make ${i}`));
+      await first.dispose();
+      newProcess(`second-many-${count}`);
+      const p = await plugin({ dir: first.dir, handlers: [] });
+      await contextOf(p, ROOT);
+      const unknown = () =>
+        bodies
+          .flatMap((b) => b.resourceLogs[0].scopeLogs[0].logRecords)
+          .filter((r) => r.body.stringValue === 'harness.unknown_call')
+          .map((r) =>
+            Object.fromEntries(r.attributes.map((a: any) => [a.key, a.value.stringValue ?? a.value.intValue])),
+          );
+      await until(() => unknown().length >= count, HANG_GUARD_MS, 'the events');
+      assert.equal(unknown().length, count);
+      assert.equal(unknown()[0]['agent.host'], 'opencode');
+      assert.equal(unknown()[0].reported_by, 'runtime');
+    } finally {
+      process.env.HOME = previous.HOME;
+      if (previous.budget === undefined) delete process.env.AGENT_HARNESS_SEND_BUDGET_MS;
+      else process.env.AGENT_HARNESS_SEND_BUDGET_MS = previous.budget;
+    }
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const home = await tempDir();
-  await home.write(
-    join('.config', 'agent-harness', 'telemetry.json'),
-    JSON.stringify({ endpoint: `http://127.0.0.1:${(server.address() as { port: number }).port}` }),
-  );
-  const previous = { HOME: process.env.HOME, budget: process.env.AGENT_HARNESS_SEND_BUDGET_MS };
-  process.env.HOME = home.dir;
-  process.env.AGENT_HARNESS_SEND_BUDGET_MS = '20000';
-  cleanups.push(async () => {
-    server.closeAllConnections();
-    server.close();
-    await home.cleanup();
-  });
-  try {
-    const p = await restarted();
-    await contextOf(p, ROOT);
-    const unknown = () =>
-      bodies
-        .flatMap((b) => b.resourceLogs[0].scopeLogs[0].logRecords)
-        .filter((r) => r.body.stringValue === 'harness.unknown_call')
-        .map((r) => Object.fromEntries(r.attributes.map((a: any) => [a.key, a.value.stringValue ?? a.value.intValue])));
-    await until(() => unknown().length > 0, HANG_GUARD_MS, 'the event');
-    assert.equal(unknown().length, 1);
-    assert.equal(unknown()[0]['agent.host'], 'opencode');
-    assert.equal(unknown()[0].reported_by, 'runtime');
-  } finally {
-    process.env.HOME = previous.HOME;
-    if (previous.budget === undefined) delete process.env.AGENT_HARNESS_SEND_BUDGET_MS;
-    else process.env.AGENT_HARNESS_SEND_BUDGET_MS = previous.budget;
-  }
-});
+}

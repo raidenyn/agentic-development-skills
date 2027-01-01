@@ -56,5 +56,6 @@ export function finishRecovery(host: Host, state: State, sid: string): void {
   const session = sessionOf(sid);
   const taken = takeCalls(host.repoRoot, session, calls);
   const reports = unknownReports(taken, session, () => false, { now: host.now(), env: process.env });
-  void sendReports(reports);
+  // One send per report: each already holds no more than one send takes.
+  for (const report of reports) void sendReports([report]);
 }
