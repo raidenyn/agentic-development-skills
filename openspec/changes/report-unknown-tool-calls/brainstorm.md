@@ -60,7 +60,7 @@ Source: criteria
 - Downstream cost: holds — the assumptions that could change the approach were probed before the design.
 - Reversible: holds — every contract and spec change is an addition or a wider list; the files are local and may be deleted.
 - No staged review required: holds — no Ask or Stop row covers the planned work, and the owner asked for no staged review.
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 2 rounds, clean
 
 ## Decided without you
@@ -70,7 +70,7 @@ Batched review: 2 rounds, clean
 - `read` and `skill` calls are not recorded.
 - The event `harness.unknown_call` also counts the calls the host reported itself; `reported_by` tells them apart.
 - Review mode: `batch`, by criteria.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Contract note: adds the event `harness.unknown_call`. `eventVersion` stays 1 and stored events stay valid. The agent-stats parser in `raidenyn/server-config` does not know the event until a parser is added there.
