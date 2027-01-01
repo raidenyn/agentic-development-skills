@@ -12,38 +12,20 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { gitCommonDir, showToplevel } from '../../../api/lib/state.mts';
+import { showToplevel } from '../../../api/lib/state.mts';
 import { parseLedger } from '../../../api/lib/usage.mts';
+import { cleanName, commonArea, type SessionName, sessionFolderName } from './session-folder.mts';
 import type { UsageEntry, UsageOwner } from '../../../api/lib/usage.types.mts';
-
-type SessionName = Pick<UsageOwner, 'host' | 'session'>;
 
 export const USAGE_MAX_AGE_MS = 90 * 24 * 3600 * 1000;
 
-// The rule `state.mts` uses for session folders, kept here so that file, which every tool ships,
-// does not change.
-const clean = (id: string): string => {
-  const s = id.replace(/[^A-Za-z0-9._-]/g, '_');
-  return s === '' || /^\.+$/.test(s) ? `_${s}` : s;
-};
+export const usageRoot = (repoRoot: string): string => commonArea(repoRoot, 'usage');
 
-const folderName = ({ host, session }: SessionName): string => `${clean(host)}-${clean(session)}`;
-
-// Asked of git once per checkout: a turn end asks for the folder once for each agent it has seen.
-const roots = new Map<string, string>();
-
-export function usageRoot(repoRoot: string): string {
-  const known = roots.get(repoRoot);
-  if (known !== undefined) return known;
-  const root = join(gitCommonDir(repoRoot), 'agent-harness', 'usage');
-  roots.set(repoRoot, root);
-  return root;
-}
-
-const sessionFolder = (repoRoot: string, name: SessionName): string => join(usageRoot(repoRoot), folderName(name));
+const sessionFolder = (repoRoot: string, name: SessionName): string =>
+  join(usageRoot(repoRoot), sessionFolderName(name));
 
 export function agentLedger(repoRoot: string, owner: UsageOwner): string {
-  return join(sessionFolder(repoRoot, owner), `${clean(owner.agent)}.jsonl`);
+  return join(sessionFolder(repoRoot, owner), `${cleanName(owner.agent)}.jsonl`);
 }
 
 function readText(file: string): string {
@@ -110,7 +92,7 @@ function touchSession(folder: string, now: number): void {
 export function pruneUsage(repoRoot: string, starting: SessionName, now: number): void {
   try {
     const root = usageRoot(repoRoot);
-    const own = folderName(starting);
+    const own = sessionFolderName(starting);
     for (const name of readdirSync(root)) {
       if (name === own) touchSession(join(root, name), now);
       else pruneFolder(join(root, name), now);
