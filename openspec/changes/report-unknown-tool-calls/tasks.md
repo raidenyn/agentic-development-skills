@@ -16,7 +16,7 @@
 
 ## 4. Documentation and proof
 
-- [ ] 4.1 Describe the event in the telemetry skill and the records, the notice and its limits in the hook-runtime skill, and bump `tool.json` to 0.14.0. Outcome: the telemetry skill's unit test, `node scripts/skills.mts validate` and `node scripts/skills.mts scan` pass.
+- [x] 4.1 Describe the event in the telemetry skill and the records, the notice and its limits in the hook-runtime skill, and bump `tool.json` to 0.14.0. Outcome: the telemetry skill's unit test, `node scripts/skills.mts validate` and `node scripts/skills.mts scan` pass. (evidence: telemetry skill test 16/16, skills validate and scan at c024543c)
 - [ ] 4.2 Prove it on real hosts with the built tool in a scratch repository: kill Claude Code and OpenCode during a shell call and resume. Outcome: the OpenCode agent quotes the notice, Claude Code has no second notice, and both send the event to a local receiver, noted with the host versions in `apply.md`.
 - [ ] 4.3 Acknowledge the contract change with the note from "Decided without you", and run `pnpm run check`. Outcome: both pass.
 
