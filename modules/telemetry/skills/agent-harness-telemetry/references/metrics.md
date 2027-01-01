@@ -109,6 +109,17 @@ These come from `harness.usage` records and are apart from the metrics above. `a
 - On OpenCode, a call without a step, such as a compaction, is missed when it is the first one seen of a session that was running before the plugin loaded.
 - A lost send is not repeated, so the receiver's sum is then short.
 
+## Unknown calls
+
+These come from `harness.unknown_call` records, one per call. `agent-stats` does not show them yet: query the records at the receiver.
+
+**Counting.** Count records by `session.id` to see how many calls a resumed session found without a recorded result. `reported_by` tells whether the runtime's notice (`runtime`) or the host (`host`) told the agent.
+
+**Limits.**
+
+- A session that is never resumed sends none.
+- A call that ended without a result event can be among them, for example a declined permission on Claude Code followed by a quit.
+
 ## See also
 
 - [Harness events](events.md): every field with its type, presence and fixed values, the never-sent cases and the phase line format.
