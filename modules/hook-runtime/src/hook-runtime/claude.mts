@@ -73,6 +73,12 @@ async function resolveCheckout(
   return { root: 'other' in found ? found.other : project };
 }
 
+// Where the session's records live, whatever folder its agent moved to.
+function home(payload: any, { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }): string {
+  if (env.CLAUDE_PROJECT_DIR) return env.CLAUDE_PROJECT_DIR;
+  return typeof payload?.cwd === 'string' && payload.cwd ? payload.cwd : cwd;
+}
+
 // The session's checkout, or a delegation to another worktree's own copy. A delegated call already
 // has CLAUDE_PROJECT_DIR set to the agent's checkout.
 async function locate(
@@ -101,6 +107,7 @@ const entry = createHookEntry({
   events: CLAUDE_EVENTS,
   toEvent,
   locate,
+  home,
   configuredTimeout,
   usage,
 });

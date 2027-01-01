@@ -5,6 +5,7 @@ import { channel } from 'node:diagnostics_channel';
 import { existsSync, realpathSync, writeSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { defaultSpawn, type Spawn } from './checkout.mts';
+import { type CallHost, closeCalls, recordStart } from './entry-calls.mts';
 import { crashOutput, toOutput } from './hook-output.mts';
 import { requirementNotice } from './requirements.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './runtime.mts';
@@ -29,11 +30,9 @@ export interface UsageTurn {
   now: () => number;
 }
 // What one command-hook host says about itself; everything else is shared.
-export interface HookHost {
-  host: string;
+export interface HookHost extends CallHost {
   adapter: AdapterDeclaration;
   events: Readonly<Record<string, number>>; // host event -> mapped timeout, seconds
-  toEvent(payload: unknown, repoRoot: string): AdaptedEvent | null;
   locate(
     payload: any,
     opts: { cwd: string; env: NodeJS.ProcessEnv; spawn: Spawn; resolved: boolean },
@@ -458,6 +457,7 @@ async function runMain(
   const payload = parse(String(stdin ?? ''));
   const name = payload?.hook_event_name;
   if (!Object.hasOwn(host.events, name ?? '')) return empty;
+  closeCalls(host, payload, { cwd, env, start });
   const { hostDeadline, cleanupDeadline } = hostDeadlines(host, name, {
     start,
     processStart,
@@ -470,6 +470,9 @@ async function runMain(
   const state: MainState = { merged: undefined, type: 'event', orphaned: undefined, handlers: undefined };
   // The turn end whose usage is recorded, once the event is mapped to this copy's checkout.
   const turn: UsageTurn = { mapped: null, payload, repoRoot: '', env, now };
+  // Before the answer reaches the host, so no gap lets the call run unrecorded.
+  const record = (denied: boolean) =>
+    recordStart(host.host, turn.mapped, { repoRoot: turn.repoRoot, at: start, denied });
   try {
     const found = await host.locate(payload, { cwd, env, spawn, resolved });
     if ('skip' in found) return empty;
@@ -480,10 +483,13 @@ async function runMain(
     if (found.delegate) {
       return await delegateToWorktree(found.delegate, { stdin, spawn, now, start, hostDeadline, empty });
     }
-    const skipped = skipUnsubscribed(repoRoot, state.type, mapped.event, { start, env, now, empty });
-    if (skipped) return skipped;
-    host.complete?.(mapped.event, payload);
     Object.assign(turn, { mapped, repoRoot });
+    const skipped = skipUnsubscribed(repoRoot, state.type, mapped.event, { start, env, now, empty });
+    if (skipped) {
+      record(false);
+      return skipped;
+    }
+    host.complete?.(mapped.event, payload);
     const handlersLoadedAt = await dispatchEvent(host, state, {
       repoRoot,
       event: mapped.event,
@@ -504,8 +510,10 @@ async function runMain(
       cleanupDeadline,
       adapter,
     });
+    record(typeof state.merged?.deny === 'string');
     return withUsage(host, done, turn);
   } catch (err) {
+    record(typeof state.merged?.deny === 'string' || Object.keys(slot.armed).length > 0);
     return withUsage(host, await failureResult(state, { err, empty, name, cleanupDeadline }), turn);
   }
 }

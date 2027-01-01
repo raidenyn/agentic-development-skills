@@ -14,6 +14,7 @@ export const INPUT_LIMIT = 200;
 const RAW_LIMIT = 4000;
 
 const KINDS: readonly string[] = ['shell', 'edit', 'other'];
+export const recordedKind = (kind: string | undefined): boolean => KINDS.includes(kind ?? '');
 
 function oneLine(text: string): string {
   const line = text.slice(0, RAW_LIMIT).replace(/\s+/g, ' ').trim();
@@ -35,7 +36,7 @@ export function startedCall(
 ): StartedCall | null {
   const tool = event.tool;
   const id = tool?.callId;
-  if (!tool || !KINDS.includes(tool.kind) || typeof id !== 'string' || id === '') return null;
+  if (!tool || !recordedKind(tool.kind) || typeof id !== 'string' || id === '') return null;
   try {
     const call: StartedCall = {
       v: 1,
