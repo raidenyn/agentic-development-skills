@@ -41,20 +41,22 @@ Constraints: see the Outcome section of `brainstorm.md`.
 |---|---|---|
 | `tool.before` | write | after the handlers answered, when the answer is no deny, before it goes to the host |
 | `tool.after` | remove | on receipt, before the handlers run |
-| `turn.end` | remove the agent's files with `at` before the turn end's receipt time | on receipt, before the handlers run |
-| root `session.start`, not after a compaction | read, report, remove | D3 |
+| `turn.end` | remove the agent's files with `at` before the turn end's receipt time and the same `owner` | on receipt, before the handlers run |
+| root `session.start`; on Claude Code and Codex not after a compaction | read, report, remove | D3 |
 
 - Writing before the answer leaves no gap in which the call runs unrecorded. Writing after the handlers keeps a denied call out.
 - Removing first matters because a `tool.after` or `turn.end` handler may run a verify command for minutes, and a crash then must not make a finished call unknown.
+- On Claude Code and Codex the removal is the first thing the entry does, before it looks for the event's checkout, and it goes through the session's own checkout (`CLAUDE_PROJECT_DIR`; on Codex the process's working directory). A command may have moved the session to another repository, whose events are skipped, or to a worktree without the runtime. The common dir is the same for every worktree, so a copy the event is delegated to finds nothing left to remove.
+- On OpenCode the same `owner` (D5) keeps a turn end from deleting calls of an earlier server process that were not handed over yet. On the command hosts no process can be told apart, see Risks.
 - On an OpenCode turn end the receipt time is the time the completion arrived, since the dispatch is queued and a call of the next round may already have started.
-- A session start after a compaction reads nothing: calls of background subagents may be running in the same process.
+- On Claude Code and Codex a session start after a compaction reads nothing: calls of background subagents may be running in the same process. On OpenCode `owner` leaves such calls out, and the first start of a new server process can carry the compaction mark of the earlier one, so it recovers either way.
 - On Claude Code the write also happens on the path that skips handlers; that path still loads none.
-- When a dispatch of `tool.before` fails open, the call runs, so it is kept; when it fails closed, it is not.
+- When a dispatch of `tool.before` fails open, the call runs, so it is kept; when it fails closed, it is not. A hook that the host kills, or that crashes outside the dispatch, writes nothing.
 
 ### D3. Recovery at a root session start
 
 1. Read the session's files. No file means nothing to do.
-2. Put the notice (D4) in front of the handlers' context, so a host that cuts long context keeps it.
+2. Put the notice (D4) in front of the handlers' context, so a host that cuts long context keeps it. On Claude Code and Codex a dispatch that throws still answers with the notice, beside the failure notice.
 3. When the notice was handed over, remove the files and send one record per file this process removed (D6). Two processes that start at once therefore count a call once.
 4. Delete folders of other sessions whose modification time is older than 90 days. Adding and removing a file updates it, so a folder in use is never old.
 
@@ -101,9 +103,12 @@ A call beyond the 10 listed ones counts as `runtime`. No attribute carries the i
 
 ## Risks / Trade-offs
 
-- [A call that ended without a result event is reported as unknown when the host dies in the same turn, for example a declined permission on Claude Code or a failed `apply_patch` on Codex] → the notice claims only that no result was recorded, and a turn end closes such calls.
+- [A call that ended without a result event is reported as unknown when the host dies in the same turn, for example a declined permission on Claude Code or a failed `apply_patch` on Codex] → the notice claims only that no result was recorded, and the agent's next turn end closes such calls. Without one the call is counted even after a normal quit, for example when the user declines a permission on Claude Code and then leaves.
+- [A subagent that was stopped or failed on OpenCode sends no turn end, and only the same agent's turn end closes a call] → a call of it without a result can be named after a later restart; the notice names the subagent and the start time.
+- [On Claude Code and Codex a `session.start` hook that the host kills hands nothing over, and the next turn end then closes the calls unreported] → handlers are bounded well below the host's timeout, and a dispatch that throws still gives the notice. The same loss happens when a session is resumed in a worktree whose runtime is missing or older: that copy gives no notice, as for every other event there.
+- [On OpenCode the notice is in one model request only, as every startup text, while the host's `aborted` stays in the conversation] → it is there when the model makes its first decision after the restart; the skill names the limit.
 - [Another live process works on the same session] → its running calls would be named; the notice says they may still be running.
-- [On OpenCode a session whose root identity is not settled at its start recovers nothing] → a lookup miss is rare; the next start of the server reports the calls unless a turn end closed them.
+- [On OpenCode a session whose root identity is not settled at its start recovers nothing] → a lookup miss is rare; the calls stay, and the next start of the server reports them.
 - [A command may hold a secret] → the file stays in the local git folder with mode `0600`, holds at most 200 characters and is removed with the result; the notice shows the model only what it wrote itself.
 - [The Claude Code rule goes by version, and a later release could drop its text] → the version the adapter is verified on is bumped after a check, and the skill names the rule.
 - [Two more file operations and a `git rev-parse` per tool call on Claude Code] → a few milliseconds beside the start of a Node process.

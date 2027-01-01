@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Started calls are recorded
-Before the host gets the answer that lets a tool call of kind `shell`, `edit` or `other` run, the runtime SHALL record the call in a file of its own under `<git common dir>/agent-harness/calls/<host>-<root session>/`, whether or not a handler is installed. A denied call, a call of kind `read` or `skill`, and a call without an id SHALL NOT be recorded. Recording SHALL load no handler.
+Before the host gets the answer that lets a tool call of kind `shell`, `edit` or `other` run, the runtime SHALL record the call in a file of its own under `<git common dir>/agent-harness/calls/<host>-<root session>/`, whether or not a handler is installed. A denied call, a call of kind `read` or `skill`, and a call without an id SHALL NOT be recorded. Recording SHALL load no handler. A hook that is killed or crashes before its answer MAY leave its call unrecorded.
 
 #### Scenario: Shell call with no handler installed
 - **WHEN** `claude.mjs` receives a `PreToolUse` for `Bash` with id `t1` in session `S` and no installed handler needs it
@@ -41,8 +41,23 @@ The runtime SHALL remove a call's record when its `tool.after` arrives, and at a
 - **WHEN** an OpenCode turn end is dispatched after a call of the next round started
 - **THEN** the record of that call stays
 
+### Requirement: Started calls are closed: moved session and restarted server
+On Claude Code and Codex the runtime SHALL close calls through the session's own checkout, also when the event names a folder in another repository, outside any checkout, or in a worktree without the runtime; such an event SHALL still give no output. On OpenCode a turn end SHALL NOT remove the record of a call that an earlier server process started.
+
+#### Scenario: Command that leaves the repository
+- **WHEN** a recorded `Bash` call of Claude Code ran `cd /other/repo && make` and its `PostToolUse` has `/other/repo` as `cwd`
+- **THEN** the record is gone and the output is empty
+
+#### Scenario: Turn end in another repository
+- **WHEN** a `Stop` arrives with a `cwd` outside any checkout and a call of the root agent without a result is recorded
+- **THEN** the record is gone and the output is empty
+
+#### Scenario: Turn end before the notice was taken
+- **WHEN** an OpenCode server is restarted and a turn of the root session ends before its first `context` hook took the notice
+- **THEN** the records of the earlier process stay, and the next `context` hook gives the notice
+
 ### Requirement: Unknown calls are named at a resumed session's start
-When a root session starts, not after a compaction, and has recorded calls, the runtime SHALL put a notice in front of the handlers' context. It SHALL list the 10 newest calls and give the number of the others.
+When a root session starts and has recorded calls, the runtime SHALL put a notice in front of the handlers' context. It SHALL list the 10 newest calls and give the number of the others. On Claude Code and Codex a start after a compaction SHALL name and remove no call; on OpenCode no start SHALL name a call of the running server process.
 
 #### Scenario: Session resumed after a crash
 - **WHEN** the `PreToolUse` of `Bash` with `gh workflow run deploy.yml` was answered, no further event came, and a `SessionStart` with source `resume` arrives on Codex for the same session
@@ -57,8 +72,12 @@ When a root session starts, not after a compaction, and has recorded calls, the 
 - **THEN** the call is not named and its record stays until its result arrives
 
 #### Scenario: Compaction
-- **WHEN** `SessionStart` has source `compact` and a background subagent's call is recorded
+- **WHEN** a Claude Code `SessionStart` has source `compact` and a background subagent's call is recorded
 - **THEN** there is no notice and the record stays
+
+#### Scenario: OpenCode server died after a compaction
+- **WHEN** a new OpenCode process starts a root session whose compaction mark and recorded call are of an earlier process
+- **THEN** the notice names the call
 
 #### Scenario: More than ten calls
 - **WHEN** 12 calls are recorded
@@ -72,15 +91,19 @@ The notice SHALL name each call with its tool, its recorded input, its start tim
 - **THEN** the notice has one line for each, with the start time, and only the second names `a1`
 
 ### Requirement: Unknown calls are reported once
-The runtime SHALL remove the records only after the notice was handed to the host: on Claude Code and Codex after the hook's output was written, on OpenCode when the `context` hook took it. A start that fails before that SHALL leave them for the next start.
+The runtime SHALL remove the records only after the notice was handed to the host: on Claude Code and Codex after the hook's output was written, on OpenCode when the `context` hook took it. A start that ends before that SHALL leave them. On Claude Code and Codex a start whose dispatch throws SHALL still give the notice.
 
 #### Scenario: Second start
 - **WHEN** a session whose notice was written starts again
 - **THEN** there is no notice
 
 #### Scenario: Failed start
-- **WHEN** the dispatch of `session.start` throws
-- **THEN** the records stay and the next start names the calls
+- **WHEN** the dispatch of `session.start` throws on Codex
+- **THEN** the output has the notice and the failure notice, and the records are removed after it was written
+
+#### Scenario: Output not written
+- **WHEN** the process ends before the output of a start was written, and the session starts again
+- **THEN** the second start names the calls
 
 ### Requirement: Calls the host reports itself
 The notice SHALL leave out a call that the host itself reports to the model as unknown. That is a call of the root agent on Claude Code 2.1.332 or later, and in a cloud session (`CLAUDE_CODE_REMOTE` is `true`) on 2.1.354 or later, the version being read from `AI_AGENT`. A call of a subagent, and every call when the version cannot be read, SHALL stay in the notice. A call that is left out SHALL still be removed and counted.

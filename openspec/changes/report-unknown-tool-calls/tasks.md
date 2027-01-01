@@ -10,9 +10,9 @@
 
 ## 3. Hosts
 
-- [ ] 3.1 Record and close calls in `lib/hook-entry.mts` for Claude Code and Codex. Outcome: integration tests on the built entries show a record after an allowed call with and without handlers, none after a deny or an armed failure, and its removal before a `tool.after` handler runs.
+- [ ] 3.1 Record and close calls in `lib/hook-entry.mts` for Claude Code and Codex. Outcome: integration tests on the built entries show a record after an allowed call with and without handlers, none after a deny or an armed failure, its removal before a `tool.after` handler runs, and its removal when the event's `cwd` is in another repository.
 - [ ] 3.2 Recover at a root session start in `lib/hook-entry.mts`, with the Claude Code version rule in its adapter. Outcome: integration tests show the notice on Codex and on an unknown Claude Code version, none for a root call on 2.1.358, one for a subagent's call there, the event at the receiver, and no second notice.
-- [ ] 3.3 Record, close and recover on OpenCode. Outcome: adapter tests show a restarted server's notice at the next `context` hook, no notice after a plugin reload, a queued turn end that keeps the next round's call, and the event at the receiver.
+- [ ] 3.3 Record, close and recover on OpenCode. Outcome: adapter tests show a restarted server's notice at the next `context` hook, no notice after a plugin reload, a queued turn end that keeps the next round's call, a turn end that keeps an earlier process's call, and the event at the receiver.
 
 ## 4. Documentation and proof
 

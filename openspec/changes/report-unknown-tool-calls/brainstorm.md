@@ -16,7 +16,8 @@ Authority: issue #262, trusted by the conductor's start instruction ("its task f
 Assumptions (all probed on 2027-01-01 in a scratch repository, unless a source is named):
 - A killed host sends no result event — Claude Code 2.1.358 killed with SIGKILL and with SIGTERM during a `Bash` call: `PreToolUse` arrived, then neither `PostToolUse`, `PostToolUseFailure` nor `Stop`. OpenCode 2.6.7 with its server killed during a `shell` call: `execute.before` arrived, `execute.after` never did.
 - A resumed session keeps its id and starts with an event the runtime maps — Claude Code: `SessionStart` with `source: "resume"` and the same `session_id`, before the first prompt. OpenCode: a new process set the plugin up and called the `context` hook with the same session id. Codex documents the same `SessionStart` shape, and `codex.mjs` already maps it; no Codex CLI is installed here, so Codex is proved with payloads only.
-- Claude Code already reports the unknown outcome, and not only in cloud sessions as the issue says — after SIGKILL, local sessions of 2.1.332, 2.1.354 and 2.1.358 gave the model "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown. ...]". The cloud fix is in the changelog of 2.1.354.
+- Claude Code already reports the unknown outcome, and not only in cloud sessions as the issue says — after SIGKILL, local sessions of 2.1.332, 2.1.354 and 2.1.358 gave the model "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown. ...]". The cloud fix is in the changelog of 2.1.354. After SIGTERM, 2.1.358 gave it a result instead: "This command was cut off: it was killed while Claude Code was shutting down, [...] may be half done. Check what it completed before you continue or rerun it."
+- A Claude Code event names the folder the session is in now — 2.1.358, a command `cd <other repository> && ls`: `PreToolUse` had the session's repository as `cwd`, its `PostToolUse` and the later `Stop` the other one, which the runtime skips.
 - A hook can tell the version and a cloud session — `SessionStart` hooks had `AI_AGENT=claude-code_2-1-358_harness` (and `2-1-354`, `2-1-332` for those versions). `CLAUDE_CODE_REMOTE=true` in cloud sessions is documented by Claude Code; not probed.
 - OpenCode and Codex overstate — OpenCode gave the model `{"error":{"type":"aborted","message":"Tool execution interrupted: shell"}}`; Codex 0.180.0 adds the output `aborted` for a call without one (`codex-rs/core/src/context_manager/normalize.rs`).
 - Claude Code's own text cannot be found in the transcript at `SessionStart` — its line stands after the lines written once the hook had started, so the rule has to go by version.
@@ -41,7 +42,7 @@ Constraints:
 - **Which calls are kept:** kinds `shell`, `edit` and `other` (subagents, MCP tools, web calls). `read` and `skill` calls change nothing, so repeating them does no harm.
 - **A denied call never started,** so it is not kept. The file is written after the handlers answered and before the answer goes to the host.
 - **Results are not stored.** The result of a call is the absence of its file; "unknown" is not written anywhere else. A session that is never resumed keeps its files until they are 90 days old.
-- **A turn end closes the agent's calls that started before it.** Hosts send no result for some calls that did end: a declined permission on Claude Code, a failed non-shell call on Codex. Once the turn ended, the model has seen what happened.
+- **A turn end closes the agent's calls that started before it.** Hosts send no result for some calls that did end: a declined permission on Claude Code, a failed non-shell call on Codex. Once the turn ended, the model has seen what happened. A turn end on OpenCode does not touch the calls of an earlier server process.
 - **The notice says only what the runtime saw:** the call started and no result was recorded.
 - **Only part of the input is kept:** one line of at most 200 characters, in a file only the user can read. The event carries no input.
 - **A call is removed once its notice was handed over,** so a crash before that reports it again.
@@ -60,6 +61,7 @@ Source: criteria
 - Reversible: holds — every contract and spec change is an addition or a wider list; the files are local and may be deleted.
 - No staged review required: holds — no Ask or Stop row covers the planned work, and the owner asked for no staged review.
 Re-check: holds
+Batched review: 2 rounds, clean
 
 ## Decided without you
 
@@ -69,6 +71,7 @@ Re-check: holds
 - The event `harness.unknown_call` also counts the calls the host reported itself; `reported_by` tells them apart.
 - Review mode: `batch`, by criteria.
 - Re-check: holds
+- Batched review: 2 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Contract note: adds the event `harness.unknown_call`. `eventVersion` stays 1 and stored events stay valid. The agent-stats parser in `raidenyn/server-config` does not know the event until a parser is added there.
 
