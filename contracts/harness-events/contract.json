@@ -441,6 +441,103 @@
           "rule": "A sender that finds its report deadline already passed sends nothing."
         }
       ]
+    },
+    "harness.unknown_call": {
+      "timeSource": "record",
+      "attributes": {
+        "event.name": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "harness.unknown_call"
+          ],
+          "rule": "The record name, always this event's own name."
+        },
+        "event.version": {
+          "type": "int",
+          "presence": "always",
+          "values": [
+            "1"
+          ],
+          "rule": "The wire event version; it must equal the top-level eventVersion. Encoded as intValue, a decimal string."
+        },
+        "session.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "The root session id as the host reports it."
+        },
+        "agent.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "`main` for a root agent, else the id of the subagent that made the call."
+        },
+        "agent.host": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "claude-code",
+            "opencode",
+            "codex"
+          ],
+          "rule": "The host that ran the hook."
+        },
+        "tool": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "The tool's name as the host gives it."
+        },
+        "kind": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "shell",
+            "edit",
+            "other"
+          ],
+          "rule": "The kind of the recorded call."
+        },
+        "age_ms": {
+          "type": "int",
+          "presence": "always",
+          "values": null,
+          "rule": "Milliseconds from the start of the call to the recovery, at least 0."
+        },
+        "reported_by": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "runtime",
+            "host"
+          ],
+          "rule": "`runtime`: the runtime's notice covers the call. `host`: the notice left it out because the host tells the model itself."
+        }
+      },
+      "notSent": [
+        {
+          "rule": "A session start without a recorded call sends nothing."
+        },
+        {
+          "rule": "A session start after a compaction on Claude Code and Codex, or the start of a subagent, sends nothing."
+        },
+        {
+          "rule": "A call of kind `read` or `skill`, or one that was denied, is not recorded and sends nothing."
+        },
+        {
+          "rule": "A call whose result arrived, or whose agent's turn ended, sends nothing."
+        },
+        {
+          "rule": "A session that is never resumed sends nothing."
+        },
+        {
+          "rule": "With no usable endpoint in ~/.config/agent-harness/telemetry.json nothing is sent. The endpoint is usable only when that path is a regular file, parses as an object with a string endpoint, and the value is an http(s) URL without embedded credentials."
+        },
+        {
+          "rule": "A sender that finds its report deadline already passed sends nothing."
+        }
+      ]
     }
   },
   "phaseReport": {

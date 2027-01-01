@@ -8,6 +8,8 @@ import { isSettledRoot } from './opencode-identity.mts';
 import { callBounded, detached } from './opencode-records.mts';
 import { sendReports } from './opencode-send.mts';
 import { takeUsage } from './opencode-usage.mts';
+import { callsOwner, recoverCalls } from './opencode-calls.mts';
+import { closeTurn, pruneCalls } from './started-calls.mts';
 import { pruneUsage } from './usage-ledger.mts';
 import { failureNotice, writeTrace } from './runtime.mts';
 import { reportSessionStart } from './versions.mts';
@@ -142,6 +144,12 @@ export async function run(
   return out;
 }
 
+// Old usage ledgers and call records of other sessions, at a root start.
+function pruneRecords(host: Host, session: string): void {
+  pruneUsage(host.repoRoot, { host: HOST, session }, host.now());
+  pruneCalls(host.repoRoot, { host: HOST, session }, host.now());
+}
+
 export async function sessionStart(
   host: Host,
   state: State,
@@ -158,7 +166,10 @@ export async function sessionStart(
   // The root session start reports `harness.versions` beside the dispatch (design D2). The plugin
   // process lives on, so the first model request is never held for the send. Only an affirmative
   // settled root reports: a provisional identity may be a child whose lookup missed (design D2).
+  let unknown: string | null = null;
   if (isSettledRoot(state, sid, who)) {
+    // After a compaction too: the owner token leaves this process's running calls out.
+    unknown = recoverCalls(host, state, sid, who);
     void reportSessionStart({
       repoRoot: host.repoRoot,
       host: HOST,
@@ -166,10 +177,18 @@ export async function sessionStart(
       agentId: who.agentId,
       afterCompact,
     });
-    if (!afterCompact) pruneUsage(host.repoRoot, { host: HOST, session: who.sessionId }, host.now());
+    if (!afterCompact) pruneRecords(host, who.sessionId);
   }
   const problems = Array.isArray(host.runtime.problems) ? host.runtime.problems : [];
-  queueSystem(state, sid, merged.context, merged.notices, problems, requirementNotice(host.adapter, host.handlers));
+  queueSystem(
+    state,
+    sid,
+    unknown,
+    merged.context,
+    merged.notices,
+    problems,
+    requirementNotice(host.adapter, host.handlers),
+  );
 }
 
 // session.start runs once per session id, from the first accepted path: a hook that passed the
@@ -408,6 +427,17 @@ async function dispatchTurnEnd(
   // line, no state write, no synthetic message.
   if (identity.foreignNow(sid)) return dropUsage(state, sid);
   const who = gate.who;
+  // The agent's calls that started before this completion arrived have ended, unless another
+  // server process started them. Before the handlers, which may run for minutes.
+  closeTurn(
+    host.repoRoot,
+    { host: HOST, session: who.sessionId },
+    {
+      agent: who.agentId,
+      before: entry.received.receivedAt ?? host.now(),
+      owner: callsOwner(),
+    },
+  );
   const event: EventPayload = { type: 'turn.end', host: HOST, background: background(state, sid) };
   // A root lists its running, settling and waiting children; a child's turn end lists none.
   if (who.agentId === 'main') event.backgroundIds = listedChildren(state, sid);

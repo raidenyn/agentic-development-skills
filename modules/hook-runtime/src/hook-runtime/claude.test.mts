@@ -10,6 +10,7 @@ import { fakeClock, untilPending } from '../../../../tests/support/clock.mts';
 import { fakeRepo, tempDir } from '../../../../tests/support/temp.mts';
 import { installTool } from '../../api/lib/install.mts';
 import { closeAll, main, onSignal } from './claude.mts';
+import { claudeReportsCall } from './lib/claude-adapter.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', '..', '..', 'tests', 'support', 'fixtures', 'claude');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -163,4 +164,21 @@ test('onSignal bounds a release that never settles at 1 second', async () => {
   await pending;
   assert.equal(closed, true, 'the runtimes close after the bound');
   assert.equal(exitCode, 0);
+});
+
+test('claudeReportsCall follows the version, the cloud flag and the agent', () => {
+  const rows: [string | undefined, string | undefined, string, boolean][] = [
+    ['claude-code_2-1-332_harness', undefined, 'main', true],
+    ['claude-code_2-1-331_harness', undefined, 'main', false],
+    ['claude-code_2-1-353_harness', 'true', 'main', false],
+    ['claude-code_2-1-354_harness', 'true', 'main', true],
+    ['claude-code_2-2-0_harness', 'true', 'main', true],
+    ['claude-code_2-1-358_harness', undefined, 'a1', false],
+    [undefined, undefined, 'main', false],
+    ['other_2-1-358_x', undefined, 'main', false],
+  ];
+  for (const [agentVar, remote, agent, expected] of rows) {
+    const env = { AI_AGENT: agentVar, CLAUDE_CODE_REMOTE: remote };
+    assert.equal(claudeReportsCall({ agent }, env), expected, `${agentVar} ${remote} ${agent}`);
+  }
 });

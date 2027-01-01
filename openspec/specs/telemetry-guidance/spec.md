@@ -36,7 +36,7 @@ The `harness-setup` skill's `references/telemetry.md` SHALL give the steps to on
 - **THEN** it runs each named reference's Onboard in the stated order and ends with the two `agent-stats` commands that show the repository's sessions with versions
 
 ### Requirement: The skill names the events as the contract has them
-The skill's event reference SHALL list all four events, `harness.versions`, `harness.verify_run`, `harness.rule` and `harness.usage`, and for each every attribute with its type, its presence and its fixed values (or `free` where the contract has no fixed set), the values that are never sent, and every phase name of the Verify phase report, exactly as `contracts/harness-events/contract.json` has them. It SHALL state that `contract.json` is authoritative.
+The skill's event reference SHALL list all five events, `harness.versions`, `harness.verify_run`, `harness.rule`, `harness.usage` and `harness.unknown_call`, and for each every attribute with its type, its presence and its fixed values (or `free` where the contract has no fixed set), the values that are never sent, and every phase name of the Verify phase report, exactly as `contracts/harness-events/contract.json` has them. It SHALL state that `contract.json` is authoritative.
 
 #### Scenario: In step with the contract
 - **WHEN** the skill's unit test compares the event reference with `contract.json`
@@ -110,3 +110,10 @@ The metrics reference SHALL say how to read `harness.usage`: sum the records, th
 #### Scenario: Missing cost
 - **WHEN** an agent asks why a Claude Code record has no cost
 - **THEN** the reference says that Claude Code logs its cost per session and not per response, and that the conductor's roll-up reads it
+
+### Requirement: The skill tells how to read unknown calls
+The metrics reference SHALL say that `harness.unknown_call` records are counted one per call, that `reported_by` tells whether the runtime's notice or the host told the agent, that a session that was never resumed sends none, that a call which ended without a result event can be among them, and whether `agent-stats` shows them yet.
+
+#### Scenario: Counting recovered calls
+- **WHEN** an agent asks how often a session was resumed with a call of unknown outcome
+- **THEN** the reference says to count the records by `session.id`, and that a session never resumed is not among them

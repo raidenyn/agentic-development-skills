@@ -12,10 +12,10 @@ example bodies, the producer contract tests and the guard that makes a change to
 ### Requirement: Written wire contract
 
 The repository SHALL state the wire contract of `harness.versions`, `harness.verify_run`, `harness.rule`,
-`harness.usage` and the Verify phase report in `contracts/harness-events/contract.json`, written from what the
-code on `main` sends: the OTLP envelope, every attribute of each event with its OTLP type, its allowed values or
-value rule and its presence rule, the records that are never sent, and the phase file line and `phases` entry
-formats.
+`harness.usage`, `harness.unknown_call` and the Verify phase report in `contracts/harness-events/contract.json`,
+written from what the code on `main` sends: the OTLP envelope, every attribute of each event with its OTLP type,
+its allowed values or value rule and its presence rule, the records that are never sent, and the phase file line
+and `phases` entry formats.
 
 #### Scenario: Every sent attribute is in the contract
 
@@ -215,3 +215,26 @@ The contract SHALL state that the four token attributes of `harness.usage` are d
 
 - **WHEN** the Claude Code example is read
 - **THEN** it has `source` `transcript` and no `cost_microusd`
+
+### Requirement: Unknown call event
+
+The contract SHALL define `harness.unknown_call`, one record per tool call that started and had no recorded result when its session started again. It SHALL state the event's time source in the event's own entry, as `record`, and SHALL leave `envelope` and `eventVersion` unchanged.
+
+#### Scenario: The new event is additive
+
+- **WHEN** `check` compares the contract holding `harness.unknown_call` with the contract before it, after `acknowledge`
+- **THEN** it exits zero, `eventVersion` is 1 in both and `envelope` is equal in both
+
+#### Scenario: No input on the wire
+
+- **WHEN** the record of a shell call is built
+- **THEN** no attribute holds the command
+
+### Requirement: Unknown call event: attributes
+
+`harness.unknown_call` SHALL have these attributes, all always present: the strings `agent.host` (`claude-code`, `opencode` or `codex`), `tool` (the host's name of the tool), `kind` (`shell`, `edit` or `other`) and `reported_by` (`runtime` or `host`), and the int `age_ms`, the milliseconds from the call's start to the record. `agent.id` SHALL be the agent that made the call.
+
+#### Scenario: Subagent's call
+
+- **WHEN** the example of a subagent's call is read
+- **THEN** its `agent.id` is the subagent's id and its `session.id` is the root session's

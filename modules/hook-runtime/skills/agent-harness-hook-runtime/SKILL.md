@@ -70,7 +70,7 @@ The second key is `hook-runtime.buildFiles`: a non-empty list of repository-rela
 
 ## Telemetry
 
-The runtime can post a `harness.versions` record when a root session starts, so a team can tell which tool and skill versions run where. It also posts the records a handler reports (see `report` below) and a `harness.usage` record of the tokens a turn's model responses used. It sends nothing unless the machine's settings file gives a receiver.
+The runtime can post a `harness.versions` record when a root session starts, so a team can tell which tool and skill versions run where. It also posts the records a handler reports (see `report` below), a `harness.usage` record of the tokens a turn's model responses used and a `harness.unknown_call` record for each call a resumed session found without a result (see Calls with an unknown outcome). It sends nothing unless the machine's settings file gives a receiver.
 For host wiring and what each harness metric means, see the `agent-harness-telemetry` skill.
 
 **Settings.** The address lives in `~/.config/agent-harness/telemetry.json`, under the home folder; `XDG_CONFIG_HOME` is not read. It is a user-level file outside the repository:
@@ -102,6 +102,16 @@ A field whose source cannot be read is left out and the record is still sent. Th
 **A send never fails or blocks.** The POST times out after 900 ms, so a send stays inside the 1 s a hook may take for it; that is not a limit on the hook as a whole. Every failure — a refused connection, an error status, a receiver that never answers — is swallowed: the hook keeps its result, no notice appears and no second request is made. A dropped record is not retried, queued or written to disk. On Claude Code the send runs beside the handlers; on OpenCode no hook waits for it.
 
 **Behind a proxy.** Claude Code hooks run on Node, whose `fetch` ignores proxy variables by default. The OpenCode plugin runs on Bun, whose `fetch` honours `HTTP_PROXY` and `HTTPS_PROXY`: when OpenCode runs with a proxy set, list the receiver in `NO_PROXY`, or the post goes to the proxy.
+
+## Calls with an unknown outcome
+
+A host that crashes or is stopped during a tool call loses its result, and the resumed session may still be running the call as a local process or a remote job.
+
+**The record.** Before the host gets the answer that lets a call of kind `shell`, `edit` or `other` run, the runtime writes one file for it under `<git common dir>/agent-harness/calls/<host>-<root session>/`: id, agent, tool, kind, start time and one line of at most 200 characters of its input, readable only by its user. A denied call and a `read` or `skill` call are not recorded. The file goes when the result arrives, or when the agent's turn ends.
+
+**The notice.** When the root session starts again with such files, a notice at the start of its context names the calls (the 10 newest, then a count), says their outcome is unknown and asks to check the state before repeating one. Before you repeat such a call, check running processes, changed files, job status and the pull request with its checks. The files are removed once the notice was handed over, so a crash before that names the calls again. Claude Code reports a root agent's unknown calls itself, from 2.1.332 locally and from 2.1.354 in a cloud session, so the notice leaves those out; a subagent's calls and an unknown version stay in.
+
+**Limits.** Not covered: work a finished call left behind, such as a background command whose launch result arrived; a forked session, which has a new id; a call that ran while the hook was killed or crashed; a call that ended without a result event when the host dies in the same turn. On Claude Code and Codex a `session.start` hook that the host kills hands nothing over, and a session resumed in a worktree whose runtime is missing or older gets no notice; the next turn end then closes the calls. On OpenCode the notice is in one model request only, and a stopped subagent's call can be named after a later restart. A call of another live process on the same session is named too; the notice says it may still be running. Records of sessions never resumed are deleted after 90 days.
 
 ## Handler interface
 

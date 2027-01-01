@@ -42,6 +42,17 @@ function complete(event: EventPayload, payload: Record<string, unknown>): void {
   if (ok !== undefined) event.ok = ok;
 }
 
-const entry = createHookEntry({ host: HOST, adapter: ADAPTER, events: CODEX_EVENTS, toEvent, locate, complete });
+// The process working directory is the session's, wherever the call's `cwd` points.
+const home = (_payload: unknown, { cwd }: { cwd: string }): string => cwd;
+
+const entry = createHookEntry({
+  host: HOST,
+  adapter: ADAPTER,
+  events: CODEX_EVENTS,
+  toEvent,
+  locate,
+  home,
+  complete,
+});
 export const { main, closeAll } = entry;
 entry.start(import.meta.url);

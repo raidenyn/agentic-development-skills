@@ -4,7 +4,7 @@
 
 ## Envelope
 
-Each event is one OTLP/HTTP JSON log record. The sender makes a `POST` to `<endpoint>/v1/logs`, where `<endpoint>` is the usable `endpoint` of `~/.config/agent-harness/telemetry.json`. The resource attribute `service.name` is `agent-harness`, the instrumentation scope is `agent-harness`, and the log record body is the event name, which the `event.name` attribute repeats. Integer attributes are encoded as `intValue`, a decimal string; string attributes use `stringValue`. `timeUnixNano` uses the `send` time for `harness.versions` and the `record` time for `harness.verify_run`, `harness.rule` and `harness.usage`, in milliseconds with `000000` appended. The contract declares the first two in `envelope` and the last two in their own entries. For `harness.usage` the record time is that of the newest response in the record.
+Each event is one OTLP/HTTP JSON log record. The sender makes a `POST` to `<endpoint>/v1/logs`, where `<endpoint>` is the usable `endpoint` of `~/.config/agent-harness/telemetry.json`. The resource attribute `service.name` is `agent-harness`, the instrumentation scope is `agent-harness`, and the log record body is the event name, which the `event.name` attribute repeats. Integer attributes are encoded as `intValue`, a decimal string; string attributes use `stringValue`. `timeUnixNano` uses the `send` time for `harness.versions` and the `record` time for `harness.verify_run`, `harness.rule`, `harness.usage` and `harness.unknown_call`, in milliseconds with `000000` appended. The contract declares the first two in `envelope` and the others in their own entries. For `harness.usage` the record time is that of the newest response in the record, and for `harness.unknown_call` that of the recovery.
 
 ## `harness.versions`
 
@@ -126,6 +126,34 @@ No `harness.usage` record is sent when:
 - a sender finds its report deadline already passed.
 
 A response without a valid input or output count is left out of the record.
+
+## `harness.unknown_call`
+
+One record per tool call that had started without a recorded result and was found when a root session started again, when the machine has a usable endpoint. It carries none of the call's input.
+
+| Field           | Type   | Presence | Values                             | Meaning                                                                                                           |
+| --------------- | ------ | -------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `event.name`    | string | always   | `harness.unknown_call`             | The record name, always this event's own name.                                                                    |
+| `event.version` | int    | always   | `1`                                | The wire event version; it equals the contract's `eventVersion` and is sent as a decimal string.                  |
+| `session.id`    | string | always   | free                               | The root session id as the host reports it.                                                                       |
+| `agent.id`      | string | always   | free                               | `main` for a root agent, else the id of the subagent that made the call.                                          |
+| `agent.host`    | string | always   | `claude-code`, `opencode`, `codex` | The host that ran the hook.                                                                                       |
+| `tool`          | string | always   | free                               | The tool's name as the host gives it.                                                                             |
+| `kind`          | string | always   | `shell`, `edit`, `other`           | The kind of the recorded call.                                                                                    |
+| `age_ms`        | int    | always   | free                               | Milliseconds from the start of the call to the recovery, at least 0.                                              |
+| `reported_by`   | string | always   | `runtime`, `host`                  | `runtime`: the runtime's notice covers the call. `host`: the notice left it out because the host tells the model. |
+
+### Never sent
+
+No `harness.unknown_call` record is sent when:
+
+- a session start has no recorded call;
+- a start follows a compaction on Claude Code or Codex, or is a subagent's;
+- a call is of kind `read` or `skill`, or was denied, and so was never recorded;
+- a call's result arrived, or its agent's turn ended;
+- the session is never resumed;
+- the machine has no usable endpoint in `~/.config/agent-harness/telemetry.json`;
+- a sender finds its report deadline already passed.
 
 ## Phase report
 

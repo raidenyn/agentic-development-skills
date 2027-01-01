@@ -540,6 +540,96 @@
     "value": "agent-example"
   },
   {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "event.name",
+    "value": "harness.unknown_call"
+  },
+  {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "event.version",
+    "value": "1"
+  },
+  {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "session.id",
+    "value": "ses-example"
+  },
+  {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "agent.id",
+    "value": "main"
+  },
+  {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "agent.host",
+    "value": "claude-code"
+  },
+  {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "tool",
+    "value": "Bash"
+  },
+  {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "kind",
+    "value": "shell"
+  },
+  {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "age_ms",
+    "value": "1234"
+  },
+  {
+    "file": "harness.unknown_call/default.json",
+    "event": "harness.unknown_call",
+    "field": "reported_by",
+    "value": "host"
+  },
+  {
+    "file": "harness.unknown_call/agent.host-opencode.json",
+    "event": "harness.unknown_call",
+    "field": "agent.host",
+    "value": "opencode"
+  },
+  {
+    "file": "harness.unknown_call/agent.host-opencode.json",
+    "event": "harness.unknown_call",
+    "field": "kind",
+    "value": "edit"
+  },
+  {
+    "file": "harness.unknown_call/agent.host-opencode.json",
+    "event": "harness.unknown_call",
+    "field": "reported_by",
+    "value": "runtime"
+  },
+  {
+    "file": "harness.unknown_call/agent.host-codex.json",
+    "event": "harness.unknown_call",
+    "field": "agent.host",
+    "value": "codex"
+  },
+  {
+    "file": "harness.unknown_call/agent.host-codex.json",
+    "event": "harness.unknown_call",
+    "field": "kind",
+    "value": "other"
+  },
+  {
+    "file": "harness.unknown_call/agent.id-agent-example.json",
+    "event": "harness.unknown_call",
+    "field": "agent.id",
+    "value": "agent-example"
+  },
+  {
     "file": null,
     "event": "harness.verify_run",
     "field": "status",
