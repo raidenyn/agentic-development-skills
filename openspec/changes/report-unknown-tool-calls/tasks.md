@@ -17,7 +17,7 @@
 ## 4. Documentation and proof
 
 - [x] 4.1 Describe the event in the telemetry skill and the records, the notice and its limits in the hook-runtime skill, and bump `tool.json` to 0.14.0. Outcome: the telemetry skill's unit test, `node scripts/skills.mts validate` and `node scripts/skills.mts scan` pass. (evidence: telemetry skill test 16/16, skills validate and scan at c024543c)
-- [ ] 4.2 Prove it on real hosts with the built tool in a scratch repository: kill Claude Code and OpenCode during a shell call and resume. Outcome: the OpenCode agent quotes the notice, Claude Code has no second notice, and both send the event to a local receiver, noted with the host versions in `apply.md`.
-- [ ] 4.3 Acknowledge the contract change with the note from "Decided without you", and run `pnpm run check`. Outcome: both pass.
+- [x] 4.2 Prove it on real hosts with the built tool in a scratch repository: kill Claude Code and OpenCode during a shell call and resume. Outcome: the OpenCode agent quotes the notice, Claude Code has no second notice, and both send the event to a local receiver, noted with the host versions in `apply.md`. (evidence: kill and resume runs on Claude Code 2.1.358 (KILL, TERM) and OpenCode 2.6.7 at d0a831a7)
+- [x] 4.3 Acknowledge the contract change with the note from "Decided without you", and run `pnpm run check`. Outcome: both pass. (evidence: harness-contract check and pnpm run check exit 0, 723 tests at d0a831a7)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
