@@ -34,6 +34,8 @@ export function createState(): State {
     steps: new Map(), // step message id -> the model of its start
     usage: new Map(), // session id -> usage not yet recorded
     totals: new Map(), // session id -> the running total the usage seen so far adds up to
+    calls: new Map(), // `<sid>\0<call id>` of a recorded call -> the record it is filed under
+    recovered: new Map(), // session id -> calls named at its start, not yet handed over
     disposed: false,
   };
 }

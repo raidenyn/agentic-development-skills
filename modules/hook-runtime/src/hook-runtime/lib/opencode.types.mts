@@ -3,6 +3,7 @@ import type { DispatchResult, EventPayload, Handler } from '../../../api/lib/han
 import type { UsageCounts } from '../../../api/lib/usage.types.mts';
 import type { AdapterDeclaration } from './requirements.types.mts';
 import type { Runtime } from './runtime.mts';
+import type { StartedCall } from './started-calls.types.mts';
 
 export type HostObject = any;
 export type Who = { sessionId: string; agentId: string };
@@ -89,6 +90,10 @@ export type State = {
   steps: Map<string, string>;
   usage: Map<string, StepUsage[]>;
   totals: Map<string, SessionTotal>;
+  // `<sid>\0<call id>` of a recorded call -> the record it is filed under
+  calls: Map<string, { session: string; agent: string }>;
+  // session id -> calls named at its start, not yet handed over
+  recovered: Map<string, StartedCall[]>;
   disposed: boolean;
 };
 

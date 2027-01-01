@@ -2,12 +2,13 @@
 // D5 turn-end queue): a fake plugin ctx that records calls and replays the recorded fixtures.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeClock, untilPending } from '../../support/clock.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
-import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { stretchChildTimeouts } from '../../support/test-clock.mts';
 import ruleEngine from '../../../modules/rule-engine/src/rule-engine/handler.mts';
@@ -4467,4 +4468,220 @@ test('usage: a root session start deletes old ledgers, but not after a compactio
   p.emit('session.compaction.ended', ROOT);
   await p.hooks['session.context'](contextInput(ROOT));
   assert.equal(existsSync(folder), true);
+});
+
+// ---- calls with an unknown outcome (design D5) ---------------------------------------------------
+
+const OWNER_KEY = Symbol.for('agent-harness.calls-owner');
+const newProcess = (name: string) => {
+  (globalThis as any)[OWNER_KEY] = name;
+};
+
+const callFolder = (dir: string, sid: string) => join(dir, '.git', 'agent-harness', 'calls', `opencode-${sid}`);
+function callsOf(dir: string, sid: string): any[] {
+  const folder = callFolder(dir, sid);
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder).map((name) => JSON.parse(readFileSync(join(folder, name), 'utf8')));
+}
+
+const done = (input: any, status = 'completed') => ({ ...input, status, result: { content: [], metadata: {} } });
+const noticeOf = (input: any) => systemTexts(input).find((t: string) => t.startsWith('hook-runtime: '));
+
+async function contextOf(p: any, sid: string) {
+  const input = contextInput(sid);
+  await p.hooks['session.context'](input);
+  return input;
+}
+
+// A process that started one call and then went away, and the plugin of the next process.
+async function restarted(sid = ROOT, opts: Record<string, unknown> = {}) {
+  newProcess(`first-${Math.random()}`);
+  const first = await plugin({ handlers: [] });
+  await first.hooks['execute.before'](shellInput(sid, 'make deploy'));
+  await first.dispose();
+  newProcess(`second-${Math.random()}`);
+  return plugin({ dir: first.dir, handlers: [], ...opts });
+}
+
+for (const status of ['completed', 'error']) {
+  test(`a started call is recorded and removed (${status})`, async () => {
+    const p = await plugin({ handlers: [] });
+    const call = shellInput(ROOT, 'make');
+    await p.hooks['execute.before'](call);
+    const [record] = callsOf(p.dir, ROOT);
+    assert.equal(record.input, 'make');
+    assert.equal(typeof record.owner, 'string');
+    await p.hooks['execute.after'](done(call, status));
+    assert.deepEqual(callsOf(p.dir, ROOT), []);
+  });
+}
+
+test('a denied call is not recorded', async () => {
+  const p = await plugin({ handlers: [recorder(['tool.before'], () => ({ deny: 'no' })).handler] });
+  await assert.rejects(p.hooks['execute.before'](shellInput(ROOT, 'make')), /no/);
+  assert.deepEqual(callsOf(p.dir, ROOT), []);
+});
+
+test('a restart names the call once, first in system', async () => {
+  const p = await restarted();
+  const first = await contextOf(p, ROOT);
+  assert.match(systemTexts(first)[0]!, /^hook-runtime: 1 tool call /);
+  assert.ok(systemTexts(first)[0]!.includes('make deploy'));
+  assert.deepEqual(callsOf(p.dir, ROOT), []);
+  assert.equal(noticeOf(await contextOf(p, ROOT)), undefined);
+});
+
+test('a restart after a compaction still names the call', async () => {
+  newProcess('first-compact');
+  const first = await plugin({ handlers: [] });
+  await first.hooks['execute.before'](shellInput(ROOT, 'make deploy'));
+  first.emit('session.compaction.ended', ROOT);
+  await until(
+    () =>
+      existsSync(
+        join(
+          sessionStateDir({
+            repoRoot: first.dir,
+            tool: 'hook-runtime',
+            host: 'opencode',
+            sessionId: ROOT,
+            agentId: 'main',
+          }),
+          'compacted',
+        ),
+      ),
+    HANG_GUARD_MS,
+    'the mark',
+  );
+  await first.dispose();
+  newProcess('second-compact');
+  const p = await plugin({ dir: first.dir, handlers: [] });
+  assert.ok(noticeOf(await contextOf(p, ROOT))?.includes('make deploy'));
+});
+
+test('a record stays until the context hook takes the call', async () => {
+  const p = await restarted(ROOT, { handlers: [] });
+  p.emit('session.execution.started', ROOT);
+  await until(() => p.calls.get.includes(ROOT), HANG_GUARD_MS, 'the session start');
+  assert.equal(callsOf(p.dir, ROOT).length, 1);
+});
+
+test('a reload does not name a running call, and either plugin removes its record', async () => {
+  newProcess('same');
+  const first = await plugin({ handlers: [] });
+  const kept = shellInput(ROOT, 'make one');
+  const other = { ...shellInput(ROOT, 'make two'), id: 'call-two' };
+  await first.hooks['execute.before'](kept);
+  await first.hooks['execute.before'](other);
+  const second = await plugin({ dir: first.dir, handlers: [] });
+  assert.equal(noticeOf(await contextOf(second, ROOT)), undefined);
+  await second.hooks['execute.after'](done(kept));
+  await first.dispose();
+  await first.hooks['execute.after'](done(other));
+  assert.deepEqual(callsOf(first.dir, ROOT), []);
+});
+
+test('a call filed before its identity was corrected is still removed', async () => {
+  let readable = false;
+  const p = await plugin({
+    handlers: [],
+    get: async (sid: string) => {
+      if (sid === CHILD && !readable) throw new Error('not yet');
+      return (SESSIONS as any)[sid];
+    },
+  });
+  const call = shellInput(CHILD, 'make');
+  await p.hooks['execute.before'](call);
+  assert.equal(callsOf(p.dir, CHILD).length, 1);
+  readable = true;
+  p.emit('session.created', CHILD, { parentID: ROOT2 });
+  await until(() => p.server.applied(), HANG_GUARD_MS, 'the event');
+  await p.hooks['execute.after'](done(call));
+  assert.deepEqual(callsOf(p.dir, CHILD), []);
+});
+
+test('a queued turn end keeps the call of the next round', async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { handler, seen } = recorder(['turn.end'], () => held.then(() => null));
+  // Strictly increasing, so the next round's call is later than the completion before it.
+  let t = Date.now();
+  const p = await plugin({ handlers: [handler], now: () => ++t });
+  await p.hooks['execute.before'](shellInput(ROOT, 'first round'));
+  turn(p.emit, ROOT);
+  turn(p.emit, ROOT);
+  await until(() => p.server.applied() && seen.length === 1, HANG_GUARD_MS, 'the held turn end');
+  await p.hooks['execute.before']({ ...shellInput(ROOT, 'next round'), id: 'call-next' });
+  release();
+  await until(() => seen.length === 2, HANG_GUARD_MS, 'the queued turn end');
+  await until(() => callsOf(p.dir, ROOT).length === 1, HANG_GUARD_MS, 'the close');
+  assert.equal(callsOf(p.dir, ROOT)[0].input, 'next round');
+});
+
+test('a turn end does not close calls of an earlier process', async () => {
+  const { handler, seen } = recorder(['turn.end']);
+  const p = await restarted(ROOT, { handlers: [handler] });
+  p.emit('session.execution.succeeded', ROOT);
+  await until(() => seen.length === 1, HANG_GUARD_MS, 'the turn end');
+  await sleep(50);
+  assert.equal(callsOf(p.dir, ROOT).length, 1);
+  assert.ok(noticeOf(await contextOf(p, ROOT)));
+  assert.deepEqual(callsOf(p.dir, ROOT), []);
+});
+
+test("a child's call is filed under the root session and named with the child's id", async () => {
+  newProcess('first-child');
+  const first = await plugin({ handlers: [] });
+  await first.hooks['execute.before'](fx('execute.before-shell-child', first.dir));
+  assert.equal(callsOf(first.dir, ROOT2)[0]?.agent, CHILD);
+  await first.dispose();
+  newProcess('second-child');
+  const p = await plugin({ dir: first.dir, handlers: [] });
+  assert.ok(noticeOf(await contextOf(p, ROOT2))?.includes(`subagent ${CHILD}`));
+});
+
+test('the event: one harness.unknown_call for a recovered call', async () => {
+  const bodies: any[] = [];
+  const server = createServer((req, res) => {
+    let text = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => (text += chunk));
+    req.on('end', () => {
+      bodies.push(JSON.parse(text));
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const home = await tempDir();
+  await home.write(
+    join('.config', 'agent-harness', 'telemetry.json'),
+    JSON.stringify({ endpoint: `http://127.0.0.1:${(server.address() as { port: number }).port}` }),
+  );
+  const previous = { HOME: process.env.HOME, budget: process.env.AGENT_HARNESS_SEND_BUDGET_MS };
+  process.env.HOME = home.dir;
+  process.env.AGENT_HARNESS_SEND_BUDGET_MS = '20000';
+  cleanups.push(async () => {
+    server.closeAllConnections();
+    server.close();
+    await home.cleanup();
+  });
+  try {
+    const p = await restarted();
+    await contextOf(p, ROOT);
+    const unknown = () =>
+      bodies
+        .flatMap((b) => b.resourceLogs[0].scopeLogs[0].logRecords)
+        .filter((r) => r.body.stringValue === 'harness.unknown_call')
+        .map((r) => Object.fromEntries(r.attributes.map((a: any) => [a.key, a.value.stringValue ?? a.value.intValue])));
+    await until(() => unknown().length > 0, HANG_GUARD_MS, 'the event');
+    assert.equal(unknown().length, 1);
+    assert.equal(unknown()[0]['agent.host'], 'opencode');
+    assert.equal(unknown()[0].reported_by, 'runtime');
+  } finally {
+    process.env.HOME = previous.HOME;
+    if (previous.budget === undefined) delete process.env.AGENT_HARNESS_SEND_BUDGET_MS;
+    else process.env.AGENT_HARNESS_SEND_BUDGET_MS = previous.budget;
+  }
 });

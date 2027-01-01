@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { HOST, isId, isObject, STREAMED, toToolEvent, unique } from './opencode-event.mts';
 import { isSubagentTool, launchFields, noteJob, noteNotice, restart, settle } from './opencode-children.mts';
+import { noteCall, finishRecovery, settleCall } from './opencode-calls.mts';
 import { noteStep } from './opencode-usage.mts';
 import { detached } from './opencode-records.mts';
 import { supplyParent } from './opencode-state.mts';
@@ -99,19 +100,15 @@ async function toolBefore(
     if (state.disposed) return;
     const gate = await dispatch.begin(id, 'hook');
     if (!gate) return;
-    const merged = await dispatch.run(
-      id,
-      toolEvent(host, state, records, 'tool.before', input, id),
-      gate.who,
-      undefined,
-      { receivedAt: enteredAt },
-    );
+    const event = toolEvent(host, state, records, 'tool.before', input, id);
+    const merged = await dispatch.run(id, event, gate.who, undefined, { receivedAt: enteredAt });
     if (!merged) return; // foreign since the handler ran: no deny, no notice
     // A seed can land after `run`'s check and before this caller resumes.
     if (identity.foreignNow(id)) return;
     dispatch.queueSystem(id, merged.notices);
     // A dispose during the call does not open an armed tool.before: the deny still reaches the host.
     if (typeof merged.deny === 'string') deny = merged.deny;
+    else noteCall(host, state, id, event, gate.who, enteredAt);
   } catch {}
   // The deny itself is a visible effect: check ownership once more immediately before throwing.
   if (deny !== undefined && !identity.foreignNow(sid)) throw new Error(deny);
@@ -147,9 +144,12 @@ async function toolAfter(
     const id = toolGuard(state, input);
     if (!id) return;
     noteLaunch(host, state, input);
+    // Before the disposed check: a plugin that is being reloaded still sees its running calls.
+    settleCall(host, state, id, input.id);
     if (state.disposed) return;
     const gate = await dispatch.begin(id, 'hook');
     if (!gate) return;
+    settleCall(host, state, id, input.id, gate.who);
     const merged = await dispatch.run(
       id,
       toolEvent(host, state, records, 'tool.after', input, id),
@@ -185,6 +185,7 @@ async function promptHook(state: State, identity: Identity, dispatch: Dispatch, 
 }
 
 async function contextHook(
+  host: Host,
   state: State,
   identity: Identity,
   marks: Marks,
@@ -204,6 +205,7 @@ async function contextHook(
     // Pending text belongs to the session's owner: a seed that made it foreign drops it instead.
     if (identity.foreignNow(sid)) return;
     dispatch.flush(sid, input);
+    finishRecovery(host, state, sid);
   } catch {}
 }
 
@@ -334,7 +336,7 @@ export function createHooks(
         toolAfter(host, state, records, identity, dispatch, input),
       );
       await attach(host.ctx.session, 'prompt', (input) => promptHook(state, identity, dispatch, input));
-      await attach(host.ctx.session, 'context', (input) => contextHook(state, identity, marks, dispatch, input));
+      await attach(host.ctx.session, 'context', (input) => contextHook(host, state, identity, marks, dispatch, input));
     },
     onEvent: (ev) => onEvent(host, state, records, identity, marks, dispatch, ev),
   };
