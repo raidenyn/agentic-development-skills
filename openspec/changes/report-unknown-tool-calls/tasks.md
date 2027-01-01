@@ -6,7 +6,7 @@
 
 ## 2. Event contract
 
-- [ ] 2.1 Add `harness.unknown_call` to `contract.json`, its examples and index rows, and the contract README. Outcome: `tests/unit/harness-contract.test.mts` passes with cases for all three hosts, kinds and both `reported_by` values.
+- [x] 2.1 Add `harness.unknown_call` to `contract.json`, its examples and index rows, and the contract README. Outcome: `tests/unit/harness-contract.test.mts` passes with cases for all three hosts, kinds and both `reported_by` values. (evidence: harness-contract.test.mts 3/3 and harness-contract check at 52e312d1)
 
 ## 3. Hosts
 
