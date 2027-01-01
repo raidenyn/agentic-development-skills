@@ -1,8 +1,8 @@
 ## 1. Record and notice
 
-- [ ] 1.1 Add `lib/session-folder.mts` with the folder name rule and the cached common-dir lookup of `usage-ledger.mts`, and use it there. Outcome: the usage ledger's unit tests pass unchanged.
-- [ ] 1.2 Add `lib/started-calls.mts` with its types: build, write, remove, close a turn, read, take and prune. Outcome: unit tests cover the recorded kinds, the 200-character line, file mode, a broken file, two takers, a turn end's time limit, the 90 days and a folder that cannot be written.
-- [ ] 1.3 Add `lib/unknown-calls.mts` with the notice and the event records. Outcome: unit tests fix the notice text for one call, a subagent's call and 12 calls, and the records without any input.
+- [x] 1.1 Add `lib/session-folder.mts` with the folder name rule and the cached common-dir lookup of `usage-ledger.mts`, and use it there. Outcome: the usage ledger's unit tests pass unchanged. (evidence: usage ledger unit tests 26/26 pass unchanged at abd08569)
+- [x] 1.2 Add `lib/started-calls.mts` with its types: build, write, remove, close a turn, read, take and prune. Outcome: unit tests cover the recorded kinds, the 200-character line, file mode, a broken file, two takers, a turn end's time limit, the 90 days and a folder that cannot be written. (evidence: started-calls.test.mts 9/9 at d367463a)
+- [x] 1.3 Add `lib/unknown-calls.mts` with the notice and the event records. Outcome: unit tests fix the notice text for one call, a subagent's call and 12 calls, and the records without any input. (evidence: unknown-calls.test.mts 5/5 at 50ef336d)
 
 ## 2. Event contract
 
