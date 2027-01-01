@@ -2,7 +2,7 @@
 // Code is in lib/hook-entry.mts.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ADAPTER, CLAUDE_EVENTS, HOST, toEvent } from './lib/claude-adapter.mts';
+import { ADAPTER, CLAUDE_EVENTS, claudeReportsCall, HOST, toEvent } from './lib/claude-adapter.mts';
 import { claudeUsage, pruneClaudeUsage } from './lib/claude-usage.mts';
 import { compareCheckouts, defaultSpawn, findRepoRoot, type Spawn } from './lib/checkout.mts';
 import { ARM_CHANNEL_NAME, createHookEntry, onSignal, type Location, type UsageTurn } from './lib/hook-entry.mts';
@@ -108,6 +108,7 @@ const entry = createHookEntry({
   toEvent,
   locate,
   home,
+  reportsUnknownCall: claudeReportsCall,
   configuredTimeout,
   usage,
 });

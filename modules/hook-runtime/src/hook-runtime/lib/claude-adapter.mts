@@ -184,3 +184,23 @@ export function toEvent(payload: unknown, repoRoot: string): AdaptedEvent | null
   else if (type === 'turn.end') turnEndFields(body, event, name);
   return { event, sessionId, agentId };
 }
+
+// Claude Code tells the model itself when a root call has no result: locally from 2.1.332, in a
+// cloud session from 2.1.354. It never names a subagent's call to the root agent.
+const REPORTS_LOCAL = [2, 1, 332];
+const REPORTS_REMOTE = [2, 1, 354];
+
+function version(env: NodeJS.ProcessEnv): number[] | null {
+  const found = /^claude-code_(\d+)-(\d+)-(\d+)_/.exec(env.AI_AGENT ?? '');
+  return found ? found.slice(1).map(Number) : null;
+}
+
+const atLeast = (have: number[], want: number[]): boolean => {
+  const at = want.findIndex((part, i) => have[i] !== part);
+  return at < 0 || (have[at] as number) > (want[at] as number);
+};
+
+export function claudeReportsCall(call: { agent: string }, env: NodeJS.ProcessEnv): boolean {
+  const have = call.agent === 'main' ? version(env) : null;
+  return have !== null && atLeast(have, env.CLAUDE_CODE_REMOTE === 'true' ? REPORTS_REMOTE : REPORTS_LOCAL);
+}

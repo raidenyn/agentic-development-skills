@@ -1,14 +1,15 @@
 // The record of started calls on the built Claude Code and Codex entries (design D1 to D3): what a
 // call leaves behind, when it goes, and what a resumed session is told. It runs the built tool.
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../../../tests/support/assets.mts';
 import { claudePayload } from '../../../../tests/support/claude-payloads.mts';
 import { codexPayload } from '../../../../tests/support/codex-payloads.mts';
-import { guardDeadlines, runNode } from '../../../../tests/support/process.mts';
+import { guardDeadlines, runNode, until } from '../../../../tests/support/process.mts';
 import { linkedWorktree, tempDir, tempRepo } from '../../../../tests/support/temp.mts';
 import { slowClockEnv, stretchChildTimeouts } from '../../../../tests/support/test-clock.mts';
 
@@ -55,7 +56,8 @@ async function run(host: Hosts, at: string, payload: unknown, env: Record<string
   const out = await runNode(HOSTS[host].entry, [], {
     cwd: at,
     input: JSON.stringify(payload),
-    env: { ...claude, ...slowClockEnv(), ...env },
+    // The suite may itself run under Claude Code, so the version and cloud flags are set here.
+    env: { ...claude, ...slowClockEnv(), AI_AGENT: '', CLAUDE_CODE_REMOTE: '', ...env },
   });
   assert.equal(out.code, 0, out.stderr);
   return out;
@@ -197,4 +199,187 @@ test('a folder that cannot be written changes nothing', async () => {
   writeFileSync(join(r.dir, '.git', 'agent-harness', 'calls'), '');
   const out = await run('claude', r.dir, payload('claude', 'PreToolUse-Bash', r.dir));
   assert.equal(out.stdout, '');
+});
+
+const RESUME = { source: 'resume' };
+const CURRENT = { AI_AGENT: 'claude-code_2-1-358_harness' };
+const NOTICE = /^hook-runtime: 1 tool call /;
+
+const startOf = (host: Hosts, root: string, source = RESUME) =>
+  host === 'claude'
+    ? payload('claude', `SessionStart-${source.source}`, root)
+    : payload('codex', 'SessionStart-startup', root, source);
+
+// A start of the session whose call `pre` recorded.
+const resume = (host: Hosts, at: string, pre: Record<string, any>, env: Record<string, string> = {}, source = RESUME) =>
+  run(host, at, { ...startOf(host, at, source), session_id: pre.session_id }, env);
+
+const contextOf = (out: { stdout: string }): string =>
+  out.stdout ? JSON.parse(out.stdout).hookSpecificOutput.additionalContext : '';
+
+async function recorded(host: Hosts, root: string, name = 'PreToolUse-Bash') {
+  const pre = payload(host, name, root);
+  await run(host, root, pre);
+  return pre;
+}
+
+test('codex names the call before the handlers context, once', async () => {
+  const r = await repo(['session.start'], `handle: () => ({ context: 'handler context' })`);
+  const pre = await recorded('codex', r.dir);
+  const text = contextOf(await resume('codex', r.dir, pre));
+  assert.match(text, NOTICE);
+  assert.ok(text.includes(pre.tool_input.command));
+  assert.ok(text.indexOf('handler context') > text.indexOf(pre.tool_input.command));
+  assert.equal(callsAfter(r.dir, 'codex', pre).length, 0);
+  assert.doesNotMatch(contextOf(await resume('codex', r.dir, pre)), /hook-runtime: /);
+});
+
+test('claude code with no version names the call', async () => {
+  const r = await repo();
+  const pre = await recorded('claude', r.dir);
+  assert.match(contextOf(await resume('claude', r.dir, pre)), NOTICE);
+});
+
+test('a current claude code reports its root call itself, not a subagent call', async () => {
+  const r = await repo();
+  const root = await recorded('claude', r.dir);
+  assert.equal((await resume('claude', r.dir, root, CURRENT)).stdout, '');
+  assert.equal(callsAfter(r.dir, 'claude', root).length, 0);
+  const child = await recorded('claude', r.dir, 'PreToolUse-Bash-agent');
+  assert.ok(contextOf(await resume('claude', r.dir, child, CURRENT)).includes(child.agent_id));
+});
+
+test('a compaction reports nothing', async () => {
+  const r = await repo();
+  const pre = await recorded('claude', r.dir);
+  const out = await resume('claude', r.dir, pre, {}, { source: 'compact' });
+  assert.equal(out.stdout, '');
+  assert.equal(callsAfter(r.dir, 'claude', pre).length, 1);
+});
+
+async function inProcessCodex() {
+  const { main, closeAll } = await import(pathToFileURL(CODEX_MJS).href);
+  cleanups.push(() => closeAll());
+  return main as (opts: Record<string, unknown>) => Promise<{ text: string; usage?: () => unknown[] }>;
+}
+
+const startStdin = (root: string, pre: Record<string, any>) =>
+  JSON.stringify({ ...startOf('codex', root), session_id: pre.session_id });
+
+test('a failed start still names the call', async () => {
+  const r = await repo();
+  const pre = await recorded('codex', r.dir);
+  const main = await inProcessCodex();
+  // writeTrace reads AGENT_HARNESS_TRACE outside its try, so this throws after the dispatch.
+  const env = new Proxy({} as Record<string, string>, {
+    get(target, key) {
+      if (key === 'AGENT_HARNESS_TRACE') throw new Error('trace failed');
+      return Reflect.get(target, key);
+    },
+  });
+  const result = await main({ stdin: startStdin(r.dir, pre), cwd: r.dir, env });
+  const text = JSON.parse(result.text).hookSpecificOutput.additionalContext;
+  assert.match(text, /hook-runtime: 1 tool call /);
+  assert.match(text, /hook-runtime failed on session\.start: trace failed/);
+  assert.equal(callsAfter(r.dir, 'codex', pre).length, 1);
+  result.usage?.();
+  assert.equal(callsAfter(r.dir, 'codex', pre).length, 0);
+});
+
+test('an output that was not written keeps the record', async () => {
+  const r = await repo();
+  const pre = await recorded('codex', r.dir);
+  const main = await inProcessCodex();
+  await main({ stdin: startStdin(r.dir, pre), cwd: r.dir, env: {} });
+  assert.equal(callsAfter(r.dir, 'codex', pre).length, 1);
+  assert.match(contextOf(await resume('codex', r.dir, pre)), NOTICE);
+});
+
+async function receiver() {
+  const bodies: any[] = [];
+  const server = createServer((req, res) => {
+    let text = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => (text += chunk));
+    req.on('end', () => {
+      bodies.push(JSON.parse(text));
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const unknown = () =>
+    bodies
+      .flatMap((b) => b.resourceLogs[0].scopeLogs[0].logRecords)
+      .filter((record) => record.body.stringValue === 'harness.unknown_call')
+      .map((record) =>
+        Object.fromEntries(record.attributes.map((a: any) => [a.key, a.value.stringValue ?? a.value.intValue])),
+      );
+  return { url, bodies, unknown };
+}
+
+async function homeFor(settings: Record<string, string>) {
+  const home = await tempDir();
+  cleanups.push(home.cleanup);
+  await home.write(join('.config', 'agent-harness', 'telemetry.json'), JSON.stringify(settings));
+  return { HOME: home.dir, AGENT_HARNESS_SEND_BUDGET_MS: '20000' };
+}
+
+async function recordedPair(root: string) {
+  const main = await recorded('claude', root);
+  await recorded('claude', root, 'PreToolUse-Bash-agent');
+  return main;
+}
+
+test('the receiver gets one record per call', async () => {
+  const r = await repo();
+  const got = await receiver();
+  const env = { ...(await homeFor({ endpoint: got.url })), ...CURRENT };
+  const pre = await recordedPair(r.dir);
+  const out = await resume('claude', r.dir, pre, env);
+  await until(() => got.unknown().length === 2, 30_000, 'two records');
+  const byAgent = got.unknown().sort((a, b) => a['agent.id'].localeCompare(b['agent.id']));
+  assert.deepEqual(
+    byAgent.map((a) => a.reported_by),
+    ['runtime', 'host'],
+  );
+  assert.deepEqual(Object.keys(byAgent[0]).sort(), [
+    'age_ms',
+    'agent.host',
+    'agent.id',
+    'event.name',
+    'event.version',
+    'kind',
+    'reported_by',
+    'session.id',
+    'tool',
+  ]);
+  assert.match(contextOf(out), NOTICE);
+});
+
+test('without an endpoint the notice is the same and nothing is sent', async () => {
+  const r = await repo();
+  const got = await receiver();
+  const pre = await recordedPair(r.dir);
+  const out = await resume('claude', r.dir, pre, { ...(await homeFor({})), ...CURRENT });
+  assert.match(contextOf(out), NOTICE);
+  assert.equal(got.bodies.length, 0);
+  assert.equal(callsAfter(r.dir, 'claude', pre).length, 0);
+});
+
+test('a root start deletes folders older than 90 days, a compaction does not', async () => {
+  const r = await repo();
+  const old = folderOf(r.dir, 'claude', 'gone');
+  mkdirSync(old, { recursive: true });
+  const at = new Date(Date.now() - 91 * 24 * 3600 * 1000);
+  utimesSync(old, at, at);
+  const pre = payload('claude', 'SessionStart-startup', r.dir);
+  await run('claude', r.dir, { ...pre, source: 'compact' });
+  assert.equal(existsSync(old), true);
+  await run('claude', r.dir, pre);
+  assert.equal(existsSync(old), false);
 });
