@@ -5,7 +5,7 @@ import { channel } from 'node:diagnostics_channel';
 import { existsSync, realpathSync, writeSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { defaultSpawn, type Spawn } from './checkout.mts';
-import { type CallHost, closeCalls, type Recovery, recordStart, recoverCalls } from './entry-calls.mts';
+import { type CallHost, closeCalls, type Recovery, recordAway, recordStart, recoverCalls } from './entry-calls.mts';
 import { crashOutput, toOutput } from './hook-output.mts';
 import { requirementNotice } from './requirements.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './runtime.mts';
@@ -226,10 +226,11 @@ async function delegateToWorktree(
     now: () => number;
     start: number;
     hostDeadline: number;
-    empty: MainResult;
+    // The answer when the worktree has no copy to handle the event.
+    unhandled: () => MainResult;
   },
 ): Promise<MainResult> {
-  if (!existsSync(target.entry)) return opts.empty;
+  if (!existsSync(target.entry)) return opts.unhandled();
   const mod = await import(pathToFileURL(target.entry).href);
   if (typeof mod.main !== 'function') throw new Error(`${target.entry} exports no main`);
   delegate = mod;
@@ -484,15 +485,19 @@ async function runMain(
   // Before the answer reaches the host, so no gap lets the call run unrecorded.
   const record = (denied: boolean) =>
     recordStart(host.host, turn.mapped, { repoRoot: turn.repoRoot, at: start, denied });
+  const unhandled = () => {
+    recordAway(host, payload, { cwd, env, start });
+    return empty;
+  };
   try {
     const found = await host.locate(payload, { cwd, env, spawn, resolved });
-    if ('skip' in found) return empty;
+    if ('skip' in found) return unhandled();
     const repoRoot = found.root;
     const mapped = host.toEvent(payload, repoRoot);
     if (!mapped) return empty;
     state.type = mapped.event.type;
     if (found.delegate) {
-      return await delegateToWorktree(found.delegate, { stdin, spawn, now, start, hostDeadline, empty });
+      return await delegateToWorktree(found.delegate, { stdin, spawn, now, start, hostDeadline, unhandled });
     }
     Object.assign(turn, { mapped, repoRoot });
     const skipped = skipUnsubscribed(repoRoot, state.type, mapped.event, { start, env, now, empty });

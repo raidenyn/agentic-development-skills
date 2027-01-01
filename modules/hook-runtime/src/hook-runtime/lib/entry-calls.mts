@@ -54,6 +54,19 @@ function closeMapped(host: string, mapped: AdaptedEvent, home: string, start: nu
   }
 }
 
+// A call that no copy handles runs all the same: made from another repository, or from a worktree
+// without the runtime. The session's own checkout records it, where its result closes it.
+export function recordAway(
+  host: CallHost,
+  payload: unknown,
+  { cwd, env, start }: { cwd: string; env: NodeJS.ProcessEnv; start: number },
+): void {
+  try {
+    const home = host.home(payload, { cwd, env });
+    recordStart(host.host, host.toEvent(payload, home), { repoRoot: home, at: start, denied: false });
+  } catch {}
+}
+
 /** Records a call the host is about to be allowed to run. */
 export function recordStart(
   host: string,

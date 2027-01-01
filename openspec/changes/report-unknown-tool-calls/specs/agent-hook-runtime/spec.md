@@ -11,6 +11,10 @@ Before the host gets the answer that lets a tool call of kind `shell`, `edit` or
 - **WHEN** a handler denies a `tool.before`, or an armed handler fails closed
 - **THEN** no record is written
 
+#### Scenario: Call made from outside the session's repository
+- **WHEN** a `PreToolUse` on Claude Code or Codex names a folder in another repository, outside any checkout, or in a worktree without the runtime
+- **THEN** the call is recorded in the session's own checkout and the output is empty
+
 #### Scenario: Read call
 - **WHEN** a `PreToolUse` for `Read` arrives
 - **THEN** no record is written

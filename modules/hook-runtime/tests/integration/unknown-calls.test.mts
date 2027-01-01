@@ -183,6 +183,21 @@ for (const end of ['PostToolUse-Bash', 'Stop']) {
   });
 }
 
+test('a call made outside the repository is recorded in the session checkout', async () => {
+  const { r, cwds } = await elsewhere();
+  for (const host of ['claude', 'codex'] as const) {
+    for (const [index, cwd] of cwds.entries()) {
+      const pre = payload(host, 'PreToolUse-Bash', r.dir, { cwd, tool_use_id: `away-${index}` });
+      const out = await run(host, r.dir, pre);
+      assert.equal(out.stdout, '', `${host} ${cwd}`);
+      assert.ok(
+        callsAfter(r.dir, host, pre).some((call) => call.id === pre.tool_use_id),
+        `${host} ${cwd}`,
+      );
+    }
+  }
+});
+
 test('a linked worktree shares the folder', async () => {
   const r = await repo();
   const wt = await linkedWorktree(r);
