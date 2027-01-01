@@ -1,7 +1,8 @@
 # Harness event contract
 
-This folder is the checked-in wire contract of the four events the harness sends to the telemetry
-receiver, `harness.versions`, `harness.verify_run`, `harness.rule` and `harness.usage`, and of the Verify phase report the verify
+This folder is the checked-in wire contract of the five events the harness sends to the telemetry
+receiver, `harness.versions`, `harness.verify_run`, `harness.rule`, `harness.usage` and
+`harness.unknown_call`, and of the Verify phase report the verify
 command writes for the gate. It is written from the code on `main`, which wins over the RFC: see
 `openspec/changes/archive/2026-12-04-prove-harness-event-contract/rfc-differences.md`.
 
@@ -39,8 +40,9 @@ The time is per event, and `contract.json` names each event's source:
   receipt time when that is, else the clock at record build.
 
 - `harness.usage` (`timeSource` `record`): the time of the newest model response in the record.
+- `harness.unknown_call` (`timeSource` `record`): the time of the recovery, at the session's start.
 
-`harness.rule` and `harness.usage` state their source in their own event entry and not in `envelope.timeUnixNano.sources`: a
+`harness.rule`, `harness.usage` and `harness.unknown_call` state their source in their own event entry and not in `envelope.timeUnixNano.sources`: a
 changed envelope key needs a raised `eventVersion`, and adding an event must not.
 
 In every case `postRecords` truncates the record's `timeMs` and substitutes its own send time when the
@@ -111,6 +113,19 @@ One record per model for the responses a turn end added to the local usage ledge
 
 The four token attributes are disjoint and add up to the record's total.
 
+### `harness.unknown_call`
+
+One record per tool call that had started without a recorded result and was found at a root session's start.
+
+| Attribute     | Type   | Presence | Values                   | Rule                                                                                                                     |
+| ------------- | ------ | -------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `tool`        | string | always   | free                     | The tool's name as the host gives it.                                                                                    |
+| `kind`        | string | always   | `shell`, `edit`, `other` | The kind of the recorded call.                                                                                           |
+| `age_ms`      | int    | always   | free                     | Milliseconds from the start of the call to the recovery, at least 0.                                                     |
+| `reported_by` | string | always   | `runtime`, `host`        | `runtime`: the runtime's notice covers the call. `host`: the notice left it out because the host tells the model itself. |
+
+No attribute carries the call's input.
+
 ## Never sent
 
 The `notSent` array of each event lists records the code builds or decides not to build but never
@@ -140,6 +155,15 @@ posts. Each entry is `{rule, values?}`.
 - a rule that did not act: no match, already delivered, or left out by the text cap, in a stop block too;
 - a plug-in guard's denial, because no rule made it;
 - an event that expired or failed before its answer;
+- no usable endpoint, or a report deadline already passed, as above.
+
+`harness.unknown_call`:
+
+- a session start without a recorded call;
+- a session start after a compaction on Claude Code and Codex, or the start of a subagent;
+- a call of kind `read` or `skill`, or one that was denied;
+- a call whose result arrived, or whose agent's turn ended;
+- a session that is never resumed;
 - no usable endpoint, or a report deadline already passed, as above.
 
 `harness.usage`:
@@ -183,6 +207,7 @@ part appears only when the line had a boolean `cached`. The complete `phaseRepor
 examples/
   index.json
   harness.rule/<case>.json
+  harness.unknown_call/<case>.json
   harness.usage/<case>.json
   harness.verify_run/<case>.json
   harness.versions/<case>.json
@@ -219,7 +244,7 @@ host clock is `1767225600037` ms.
 ## Consuming the examples from server-config
 
 `raidenyn/server-config#17` consumes these bodies: copy the `.json` files the index names under
-`contracts/harness-events/examples/harness.verify_run/`, `.../harness.versions/` `.../harness.rule/` and `.../harness.usage/` into the
+`contracts/harness-events/examples/harness.verify_run/`, `.../harness.versions/` `.../harness.rule/` `.../harness.unknown_call/` and `.../harness.usage/` into the
 receiver's test fixtures and run the agent-stats parser over each body. Copy only those indexed body
 files, never `examples/index.json` itself: it is the manifest, not a wire body. The files are
 byte-stable (fixed inputs, two-space JSON, final newline), so a copy is a plain file copy, not a

@@ -10,7 +10,9 @@ import { dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
 import { outcomeRecords } from '../../modules/rule-engine/src/rule-engine/lib/outcomes.mts';
 import type { RuleOutcome } from '../../modules/rule-engine/src/rule-engine/lib/outcomes.types.mts';
+import { unknownRecords } from '../../modules/hook-runtime/src/hook-runtime/lib/unknown-calls.mts';
 import { usageRecords } from '../../modules/hook-runtime/src/hook-runtime/lib/usage-event.mts';
+import type { StartedCall } from '../../modules/hook-runtime/src/hook-runtime/lib/started-calls.types.mts';
 import type { UsageSource } from '../../modules/hook-runtime/src/hook-runtime/lib/usage-event.mts';
 import type { UsageEntry, UsageOwner } from '../../modules/hook-runtime/api/lib/usage.types.mts';
 import { reportSessionStart } from '../../modules/hook-runtime/src/hook-runtime/lib/versions.mts';
@@ -735,11 +737,91 @@ const verifyCases: VerifyCase[] = [
   },
 ];
 
+interface UnknownCase {
+  file: string;
+  event: 'harness.unknown_call';
+  proves: Proves[];
+  host: string;
+  call?: Partial<StartedCall>;
+  reportedByHost?: boolean;
+}
+
+function unknownRecordsOf(c: UnknownCase) {
+  const call: StartedCall = {
+    v: 1,
+    id: 't1',
+    agent: 'main',
+    tool: 'Bash',
+    kind: 'shell',
+    input: 'make',
+    at: FIXED_MS - 1234,
+    ...c.call,
+  };
+  return unknownRecords([call], { host: c.host, session: SESSION }, () => c.reportedByHost === true, FIXED_MS);
+}
+
+async function unknownBody(c: UnknownCase): Promise<Posted> {
+  const [record] = unknownRecordsOf(c);
+  assert.ok(record, `${c.file} built no record`);
+  const cap = capture();
+  await postRecords(ENDPOINT, [record], cap.send);
+  return { url: cap.url(), body: cap.body(), timeMs: FIXED_MS, source: 'record' };
+}
+
+const unknownCases: UnknownCase[] = [
+  {
+    file: 'harness.unknown_call/default.json',
+    event: 'harness.unknown_call',
+    host: 'claude-code',
+    reportedByHost: true,
+    proves: [
+      { field: 'event.name', value: 'harness.unknown_call' },
+      { field: 'event.version', value: '1' },
+      { field: 'session.id', value: SESSION },
+      { field: 'agent.id', value: 'main' },
+      { field: 'agent.host', value: 'claude-code' },
+      { field: 'tool', value: 'Bash' },
+      { field: 'kind', value: 'shell' },
+      { field: 'age_ms', value: '1234' },
+      { field: 'reported_by', value: 'host' },
+    ],
+  },
+  {
+    file: 'harness.unknown_call/agent.host-opencode.json',
+    event: 'harness.unknown_call',
+    host: 'opencode',
+    call: { tool: 'edit', kind: 'edit' },
+    proves: [
+      { field: 'agent.host', value: 'opencode' },
+      { field: 'kind', value: 'edit' },
+      { field: 'reported_by', value: 'runtime' },
+    ],
+  },
+  {
+    file: 'harness.unknown_call/agent.host-codex.json',
+    event: 'harness.unknown_call',
+    host: 'codex',
+    call: { tool: 'mcp__mail__send', kind: 'other' },
+    proves: [
+      { field: 'agent.host', value: 'codex' },
+      { field: 'kind', value: 'other' },
+    ],
+  },
+  {
+    file: 'harness.unknown_call/agent.id-agent-example.json',
+    event: 'harness.unknown_call',
+    host: 'claude-code',
+    call: { agent: 'agent-example' },
+    proves: [{ field: 'agent.id', value: 'agent-example' }],
+  },
+];
+
 const CASES: Case[] = [
   ...versionsCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => versionsBody(c) })),
   ...verifyCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => verifyBody(c) })),
   ...ruleCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => ruleBody(c) })),
   ...usageCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => usageBody(c) })),
+  ...unknownCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => unknownBody(c) })),
 ];
 
 async function buildAll(): Promise<Map<string, Posted>> {
@@ -804,7 +886,7 @@ function assertExamples(posted: Map<string, Posted>): void {
   }
 }
 
-const EVENT_DIRS = ['harness.versions', 'harness.verify_run', 'harness.rule', 'harness.usage'];
+const EVENT_DIRS = ['harness.versions', 'harness.verify_run', 'harness.rule', 'harness.usage', 'harness.unknown_call'];
 
 /** Every file under examples/, as a POSIX path relative to examples/. */
 function exampleFiles(): string[] {
@@ -960,6 +1042,7 @@ function assertEnvelope(posted: Map<string, Posted>, contract: Contract): void {
   assert.deepEqual(Object.keys(time.sources).sort(), ['harness.verify_run', 'harness.versions'], DUTY);
   assert.equal(contract.events['harness.rule']?.timeSource, 'record', DUTY);
   assert.equal(contract.events['harness.usage']?.timeSource, 'record', DUTY);
+  assert.equal(contract.events['harness.unknown_call']?.timeSource, 'record', DUTY);
   for (const [file, { url, body, timeMs, source }] of posted) {
     assert.equal(
       new URL(url).pathname,
