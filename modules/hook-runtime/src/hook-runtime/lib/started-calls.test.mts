@@ -59,7 +59,9 @@ test('recorded kinds', () => {
   for (const kind of ['read', 'skill'] as const) {
     assert.equal(startedCall(event(kind), { agent: 'main', at: 1 }), null);
   }
-  assert.equal(startedCall(event('shell', {}, undefined), { agent: 'main', at: 1 }), null);
+  const noId = event('shell');
+  delete noId.tool!.callId;
+  assert.equal(startedCall(noId, { agent: 'main', at: 1 }), null);
   assert.equal(startedCall(event('shell', {}, ''), { agent: 'main', at: 1 }), null);
   const owned = startedCall(event('shell'), { agent: 'a1', at: 7, owner: 'o' });
   assert.deepEqual(owned, { v: 1, id: 't1', agent: 'a1', tool: 'Bash', kind: 'shell', input: '{}', at: 7, owner: 'o' });
